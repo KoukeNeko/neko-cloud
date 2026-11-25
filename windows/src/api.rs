@@ -196,13 +196,31 @@ impl Session {
         std::fs::rename(&tmp, dest).map_err(|e| e.to_string())
     }
 
+    /// Streams a server file from byte `start` on (HTTP Range), for on-demand hydration.
+    pub fn download_from(&self, lib: &str, path: &str, start: u64) -> R<Box<dyn Read + Send + Sync>> {
+        let mut r = self.req("GET", "/files/download", &[("lib", lib), ("path", path)]);
+        if start > 0 {
+            r = r.set("Range", &format!("bytes={start}-"));
+        }
+        Ok(r.call().map_err(err)?.into_reader())
+    }
+
     /// Uploads a local file. Ok(false) means the server already has a file at that path.
     pub fn upload(&self, lib: &str, remote: &str, local: &Path) -> R<bool> {
+        self.upload_as(lib, remote, local, false)
+    }
+
+    /// Uploads a local file, replacing whatever the server has at that path.
+    pub fn upload_replace(&self, lib: &str, remote: &str, local: &Path) -> R<()> {
+        self.upload_as(lib, remote, local, true).map(|_| ())
+    }
+
+    fn upload_as(&self, lib: &str, remote: &str, local: &Path, overwrite: bool) -> R<bool> {
         let meta = std::fs::metadata(local).map_err(|e| e.to_string())?;
         let mtime = meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_millis()).unwrap_or(0);
         let f = std::fs::File::open(local).map_err(|e| e.to_string())?;
         let r = self
-            .req("PUT", "/files/upload", &[("lib", lib), ("path", remote)])
+            .req("PUT", "/files/upload", &[("lib", lib), ("path", remote), ("overwrite", if overwrite { "1" } else { "0" })])
             .set("Content-Length", &meta.len().to_string())
             .set("X-Mtime", &mtime.to_string())
             .send(f);
@@ -243,6 +261,20 @@ pub fn map_tile(z: u32, x: u32, y: u32) -> R<Vec<u8>> {
     let _ = std::fs::create_dir_all(path.parent().unwrap());
     let _ = std::fs::write(&path, &b);
     Ok(b)
+}
+
+// ---- File Explorer drive (neko-drive.exe) ----
+
+/// The Neko Cloud folder in File Explorer's navigation pane.
+pub fn drive_root() -> PathBuf {
+    std::env::var_os("USERPROFILE").map(PathBuf::from).unwrap_or_else(std::env::temp_dir).join("Neko Cloud")
+}
+
+/// Starts the background drive process next to this exe; it exits by itself if already running.
+pub fn start_drive() {
+    if let Ok(exe) = std::env::current_exe() {
+        let _ = std::process::Command::new(exe.with_file_name("neko-drive.exe")).spawn();
+    }
 }
 
 // ---- local settings (%APPDATA%\NekoCloud\settings.json) ----

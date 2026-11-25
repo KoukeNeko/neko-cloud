@@ -68,6 +68,15 @@ cd windows; cargo run --release --bin neko-photos # Neko 相片
 
 - **Files**: browse, download, upload (drag files onto the window), create folders, move to trash.
 - **Backup**: copy a local folder to a library. Files the server already has are skipped, and nothing on the server is overwritten.
+- **在檔案總管開啟** (Open in File Explorer): opens the current folder in the Neko Cloud drive (below).
+
+**Neko Cloud in File Explorer** works like Google Drive: after you sign in, **Neko Cloud** appears in Explorer's navigation pane at `%USERPROFILE%\Neko Cloud`, with one folder per library. It is run by `neko-drive.exe`, a background process with no window. The app starts it after sign-in, and it also starts when you sign in to Windows (`HKCU\...\Run\NekoDrive`).
+
+- Folders are listed from the NAS the first time you open them. Files are placeholders (the cloud icon in the Status column) and download when something opens them. Use Explorer's **Free up space** to make a file cloud-only again.
+- New files and folders, edits, renames and moves are sent to the NAS after the file has been unchanged for 2 seconds. Deleting a file, or moving it to the Recycle Bin, moves it to the library's `.neko-trash/`.
+- Changes made on the NAS show up within 30 seconds in folders you have opened. Only items that are in sync are updated or removed, so edits that haven't been uploaded yet are never overwritten.
+- Signing out of Neko Cloud disconnects the drive and removes it from Explorer. The folder and any downloaded files stay on disk.
+- Log: `%LOCALAPPDATA%\NekoCloud\drive.log`. To remove the drive by hand, run `neko-drive.exe --unregister`.
 
 **Neko 相片** is the photo gallery:
 
@@ -87,6 +96,13 @@ Photo API additions: `GET /api/photos/months`, `GET /api/photos/favorites`, `PUT
 - Live Photos, RAW/HDR handling, editing, smart albums, duplicate detection, and shared/family libraries.
 - Places: no place names (no reverse geocoding), no HEIC locations, no time filter, and no mouse-wheel zoom (use the + / − buttons).
 - Recently deleted is never emptied automatically. Files deleted from the Files page go to `.neko-trash/` but do not appear in Recently deleted.
+- Explorer drive:
+  - You can't move items between libraries, or rename or delete a library folder.
+  - Items placed directly in the `Neko Cloud` folder, outside any library, aren't uploaded.
+  - It checks for NAS changes by polling every 30 s, because nekod has no change feed.
+  - If the same file changes on both sides, the last upload wins.
+  - It uses a stock folder icon.
+  - It doesn't show sync progress or a tray icon.
 - XMP sidecars.
 - Per-library permissions: every user sees every library. Albums are private.
 - Automatic rescans: you run Rescan by hand.

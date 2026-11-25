@@ -33,12 +33,19 @@ impl Component for Root {
     type Message = Msg;
 
     fn create(_: &(), _: &ComponentContext<Self>) -> Self {
-        Root { session: api::load_settings().session, page: "files".into() }
+        let session = api::load_settings().session;
+        if session.is_some() {
+            api::start_drive(); // keeps the Neko Cloud folder in File Explorer connected
+        }
+        Root { session, page: "files".into() }
     }
 
     fn update(&mut self, msg: Msg, cx: &ComponentContext<Self>) {
         match msg {
-            Msg::LoggedIn(s) => self.session = Some(s),
+            Msg::LoggedIn(s) => {
+                self.session = Some(s);
+                api::start_drive();
+            }
             Msg::Nav(Some(tag)) if tag == "photos" => {
                 // Photos lives in its own window/app; open it next to this exe.
                 if let Ok(exe) = std::env::current_exe() {

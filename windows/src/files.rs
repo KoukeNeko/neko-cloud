@@ -35,6 +35,7 @@ pub enum Msg {
     Download,
     Downloaded(R<String>),
     Reveal,
+    OpenExplorer,
     AskDelete,
     DeleteClosed(ContentDialogResult),
     Drop(DroppedData),
@@ -176,6 +177,15 @@ impl Component for FilesPage {
                     let _ = std::process::Command::new("explorer.exe").arg(format!("/select,{p}")).spawn();
                 }
             }
+            Msg::OpenExplorer => {
+                let mut p = crate::api::drive_root();
+                if let Some(l) = &self.lib {
+                    p.push(&l.name);
+                    p.extend(self.path.split('/').filter(|c| !c.is_empty() && *c != "."));
+                }
+                crate::api::start_drive(); // in case it was closed; folders list on demand once it's up
+                let _ = std::process::Command::new("explorer.exe").arg(p).spawn();
+            }
             Msg::AskDelete => self.confirm_delete = self.selected.is_some(),
             Msg::DeleteClosed(res) => {
                 self.confirm_delete = false;
@@ -237,6 +247,7 @@ impl Component for FilesPage {
             Button::new().is_enabled(sel.is_some()).on_click(cx.message(Msg::AskDelete)).content("移到垃圾桶"),
             TextBox::new().width(180.0).is_enabled(in_lib).placeholder_text("新資料夾名稱").text(self.new_folder.clone()).on_text_changed(cx.callback(Msg::NewFolder)),
             Button::new().is_enabled(in_lib && !self.new_folder.trim().is_empty()).on_click(cx.message(Msg::Mkdir)).content("建立資料夾"),
+            Button::new().on_click(cx.message(Msg::OpenExplorer)).automation_name("在檔案總管開啟").content("在檔案總管開啟"),
         ));
         let notices = StackPanel::new().spacing(4.0).children((
             InfoBar::new()

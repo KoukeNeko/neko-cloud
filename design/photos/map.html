@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1440">
+<title>Neko 相片 地點</title>
+<style>
+:root{--mica:#1f1f1f;--layer:#282828;--hover:#ffffff0f;--stroke:#ffffff14;--ink:#fff;--ink2:#ffffffc9;--ink3:#ffffff9e;--accent:#60cdff;--on-accent:#00283a;
+  --water:#1a1c1f;--land:#2d3135;--land-edge:#ffffff1a;
+  --ico:"Segoe Fluent Icons","Segoe MDL2 Assets";}
+*{box-sizing:border-box;margin:0}
+html,body{height:100%}
+body{background:var(--mica);color:var(--ink);font:14px/20px "Segoe UI Variable Text","Segoe UI","Microsoft JhengHei UI",sans-serif;overflow:hidden;
+  display:grid;grid-template-columns:260px 1fr;grid-template-rows:48px 1fr}
+.i{font-family:var(--ico);font-style:normal;line-height:1}
+.cap{grid-column:1/-1;display:grid;grid-template-columns:260px 1fr auto;align-items:center}
+.cap .app{padding-left:16px;font-size:12px;color:var(--ink2)}
+.search{justify-self:center;width:520px;height:32px;display:flex;align-items:center;gap:10px;padding:0 12px;border-radius:6px;background:#ffffff0b;border:1px solid var(--stroke);border-bottom-color:#ffffff2e;color:var(--ink3)}
+.ctl{display:flex}.ctl span{width:46px;text-align:center;font-family:var(--ico);font-size:10px;color:var(--ink2)}
+nav{padding:4px 6px 12px;display:flex;flex-direction:column;gap:2px}
+nav a{display:flex;align-items:center;gap:14px;height:40px;padding:0 12px;border-radius:6px;color:var(--ink);position:relative;text-decoration:none}
+nav a .i{font-size:16px;width:16px}
+nav a.on{background:var(--hover)}
+nav a.on::before{content:"";position:absolute;left:0;top:12px;width:3px;height:16px;border-radius:2px;background:var(--accent)}
+nav a.sub{padding-left:42px;color:var(--ink2)}
+nav .foot{margin-top:auto;padding:0 12px;color:var(--ink2)}
+nav .foot div{margin-top:14px;color:var(--ink)}
+main{background:var(--layer);border-top-left-radius:8px;border:1px solid var(--stroke);border-width:1px 0 0 1px;display:grid;grid-template-rows:auto 1fr;overflow:hidden}
+.head{display:flex;align-items:center;gap:8px;padding:20px 24px 16px 40px}
+.head h1{font:600 28px/36px "Segoe UI Variable Display","Segoe UI","Microsoft JhengHei UI",sans-serif}
+.head .note{margin:6px auto 0 16px;color:var(--ink3);font-size:13px}
+.drop{display:flex;align-items:center;gap:10px;height:32px;padding:0 10px 0 12px;border-radius:4px;background:#ffffff0f;border:1px solid var(--stroke);border-bottom-color:#ffffff2e}
+.drop .i{font-size:10px;color:var(--ink2)}
+.work{position:relative;display:grid;grid-template-columns:1fr 392px;min-height:0;border-top:1px solid var(--stroke)}
+.map{position:relative;overflow:hidden;background:var(--water)}
+.map svg.base{position:absolute;inset:0;width:100%;height:100%}
+.map .country{fill:#ffffff52;font:600 12px "Segoe UI","Microsoft JhengHei UI";letter-spacing:4px}
+.pin{position:absolute;transform:translate(-50%,-50%);cursor:pointer;transition:transform .15s}
+.pin:hover{transform:translate(-50%,-50%) scale(1.06)}
+.pin .ph{width:var(--s);height:var(--s);border-radius:10px;border:2px solid #fff;background-size:cover;background-position:center;box-shadow:0 4px 14px #000a}
+.pin b{position:absolute;right:-8px;top:-8px;min-width:24px;height:22px;padding:0 7px;border-radius:11px;background:#fff;color:#111;font:600 12px/22px "Segoe UI";text-align:center;box-shadow:0 1px 4px #0008}
+.pin span{position:absolute;left:50%;top:calc(100% + 6px);transform:translateX(-50%);white-space:nowrap;font-size:12px;font-weight:600;text-shadow:0 1px 3px #000,0 0 8px #000}
+.pin.on .ph{border-color:var(--accent);box-shadow:0 0 0 3px #60cdff55,0 6px 18px #000c}
+.pin.on b{background:var(--accent);color:var(--on-accent)}
+.zoom{position:absolute;right:16px;bottom:32px;display:flex;flex-direction:column;border-radius:6px;background:#2c2c2cf0;border:1px solid var(--stroke);overflow:hidden}
+.zoom span{width:36px;height:36px;display:grid;place-items:center;font-family:var(--ico);font-size:14px;color:var(--ink)}
+.zoom span+span{border-top:1px solid var(--stroke)}
+.attr{position:absolute;right:8px;bottom:6px;font-size:11px;color:var(--ink3)}
+aside{display:flex;flex-direction:column;min-height:0;border-left:1px solid var(--stroke);animation:in .2s ease-out}
+@keyframes in{from{transform:translateX(24px);opacity:0}}
+aside .top{display:flex;align-items:flex-start;gap:8px;padding:20px 20px 14px 24px}
+aside h2{font:600 20px/28px "Segoe UI Variable Display","Segoe UI","Microsoft JhengHei UI"}
+aside .meta{color:var(--ink3);font-size:13px;margin-top:2px}
+aside .x{margin-left:auto;width:32px;height:32px;display:grid;place-items:center;border-radius:4px;font-family:var(--ico);font-size:12px;color:var(--ink2)}
+aside .acts{display:flex;gap:8px;padding:0 24px 16px}
+.btn{height:32px;display:flex;align-items:center;gap:8px;padding:0 12px;border-radius:4px;background:#ffffff0f;border:1px solid var(--stroke);border-bottom-color:#ffffff2e}
+.btn.prime{background:var(--accent);color:var(--on-accent);border-color:transparent;font-weight:600}
+.btn .i{font-size:14px}
+.list{overflow:hidden;padding:0 24px;position:relative;flex:1}
+.list::after{content:"";position:absolute;left:0;right:0;bottom:0;height:48px;background:linear-gradient(transparent,var(--layer))}
+.list h3{display:flex;justify-content:space-between;font-size:14px;font-weight:600;margin:6px 0 8px}
+.list h3 small{font-size:12px;font-weight:400;color:var(--ink3)}
+.row{display:flex;gap:3px;margin-bottom:3px}
+.row figure{margin:0;border-radius:4px;background-size:cover;background-position:center}
+.list section{margin-bottom:18px}
+</style>
+</head>
+<body>
+<div class="cap">
+  <div class="app">Neko 相片</div>
+  <div class="search"><i class="i">&#xE721;</i>搜尋檔名或資料夾，例如「京都」「IMG_0412」</div>
+  <div class="ctl"><span>&#xE921;</span><span>&#xE922;</span><span>&#xE8BB;</span></div>
+</div>
+<nav>
+  <a><i class="i">&#xE91B;</i>圖庫</a>
+  <a><i class="i">&#xE734;</i>我的最愛</a>
+  <a class="on"><i class="i">&#xE707;</i>地點</a>
+  <a><i class="i">&#xE8F1;</i>相簿</a>
+  <a><i class="i">&#xE8B7;</i>資料夾</a>
+  <a class="sub">外接硬碟 USB</a>
+  <a class="sub">家庭相片</a>
+  <a><i class="i">&#xE74D;</i>最近刪除</a>
+  <div class="foot">neko-admin · nas.local:8080<div>登出</div></div>
+</nav>
+<main>
+  <div class="head">
+    <h1>地點</h1>
+    <span class="note">1,422 張相片有位置，另有 16,920 張沒有位置資訊</span>
+    <span class="drop">全部時間<i class="i">&#xE70D;</i></span>
+  </div>
+  <div class="work">
+    <div class="map" id="map">
+      <div class="zoom"><span>&#xE710;</span><span>&#xE738;</span><span title="顯示全部地點">&#xE81D;</span></div>
+      <div class="attr">地圖資料 © OpenStreetMap</div>
+    </div>
+    <aside id="side"></aside>
+  </div>
+</main>
+<script src="data.js"></script>
+<script>
+const {PHOTOS} = NEKO;
+// Simplified coastlines (lon,lat), enough to read as East Asia offline.
+const LAND = [
+  [[117,22.6],[117.5,23.5],[118,24.4],[119,25.3],[119.6,26],[120,26.8],[120.7,28],[121.6,29.5],[122,30],[121.3,30.8],[121.9,31.7],[120.9,32.6],[120.3,34.3],[119.2,35],[120.3,36],[121,36.8],[122.5,37.4],[121,37.8],[119.5,37.2],[118.7,37.8],[117.7,38.6],[118.5,39.2],[119.5,39.9],[121.2,40.8],[122.2,40.5],[121.2,39.5],[121.6,38.9],[122.3,39.4],[124.3,39.9],[125.2,38.5],[126,37.6],[126.5,36.8],[126.3,35],[126.6,34.4],[127.6,34.7],[128.6,35.1],[129.3,35.4],[129.5,36.5],[129.4,37.6],[128.4,38.6],[127.5,39.8],[128.6,40.8],[129.7,41],[130.4,42.3],[131,42.6],[132.5,43.2],[133.9,42.8],[135.5,43.9],[137.5,45.5],[138.5,47.5],[100,47.5],[100,21],[110,21.2],[113,22.2],[115,22.8]],
+  [[121,25.3],[121.6,25.3],[122,25],[121.9,24.6],[121.6,24],[121.4,23.2],[121,22.6],[120.85,21.9],[120.7,22],[120.6,22.4],[120.2,22.8],[120.1,23.3],[120.2,23.8],[120.6,24.5]],
+  [[130.9,34],[131.4,34.4],[132.4,35.4],[133.2,35.6],[134.3,35.6],[135.3,35.6],[135.9,35.7],[136,36.2],[136.7,37.1],[137.3,37.5],[137,36.8],[138.2,37.2],[139.2,38],[139.8,39],[140,40],[139.9,40.7],[140.4,41.3],[141.2,41.3],[141.5,40.5],[142,39.6],[141.8,38.6],[141,38.2],[141,37],[140.7,36.2],[140.9,35.7],[140.3,35.1],[139.8,34.9],[139.2,35.2],[138.8,34.6],[138.2,34.6],[137.2,34.6],[136.8,34.3],[136.2,33.5],[135.8,33.5],[135.2,34],[135.4,34.7],[134.8,34.7],[133.9,34.5],[133,34.3],[132.2,33.9],[131.1,33.9]],
+  [[129.8,33.4],[130.4,33.9],[131,33.9],[131.6,33.3],[131.9,32.6],[131.5,31.5],[130.8,31],[130.2,31.3],[130.3,32],[130,32.7],[129.6,33]],
+  [[132.5,33.3],[133,34],[134,34.4],[134.6,34.2],[134.7,33.8],[134.2,33.3],[133.6,33.4],[133,32.8]],
+  [[140,41.5],[140.5,41.8],[141.2,41.8],[141,42.6],[140.4,42.6],[140.4,43.3],[141.4,43.4],[141.6,44.3],[141.8,45.4],[142.5,45],[143.4,44.3],[144.4,43.9],[145.3,44.3],[145.5,43.3],[144,42.9],[143.3,42],[142,42.5],[141,42.3]],
+  [[127.65,26.08],[127.9,26.45],[128.3,26.85],[128.1,26.6],[127.8,26.2],[127.7,26.05]],
+];
+const COUNTRIES = [["中國",116.5,31.5],["韓國",128.1,35.1],["日本",140.4,38.9]];
+// Nearby places merge into one pin at this zoom; `places` feeds the side panel.
+const PINS = [
+  {name:"關西", lon:135.6, lat:34.85, n:289, sub:"日本 · 2026年11月24日–26日", places:["京都市 東山區","京都市 嵐山","大阪市"], big:true},
+  {name:"台灣", lon:121.2, lat:24.2, n:545, sub:"台北、花蓮、台南等 6 個地點 · 2023 年至今", places:["台北市 大安區","台北市 信義區","花蓮縣 秀林鄉","新北市 瑞芳區"], big:true},
+  {name:"札幌", lon:141.35, lat:43.06, n:152, sub:"日本 · 2026年2月11日", places:["北海道 札幌市"]},
+  {name:"東京", lon:139.7, lat:35.68, n:128, sub:"日本 · 2025年4月3日–7日", places:["大阪市"]},
+  {name:"那霸", lon:127.68, lat:26.21, n:64, sub:"日本 · 2024年7月20日–23日", places:["花蓮縣 秀林鄉"]},
+  {name:"首爾", lon:126.98, lat:37.57, n:45, sub:"韓國 · 2024年12月28日–31日", places:["台北市 信義區"]},
+];
+const map = document.getElementById('map'), side = document.getElementById('side');
+const W = map.clientWidth, H = map.clientHeight;
+// Mercator fit with padding.
+const B = {w:116.5, e:146.5, s:19.5, n:45.5};
+const my = lat => Math.log(Math.tan(Math.PI/4 + lat*Math.PI/360));
+const k = Math.min((W-80)/(B.e-B.w), (H-60)/((my(B.n)-my(B.s))*180/Math.PI));
+const ox = (W - (B.e-B.w)*k)/2, oy = (H - (my(B.n)-my(B.s))*180/Math.PI*k)/2;
+const P = (lon,lat) => [ox + (lon-B.w)*k, oy + (my(B.n)-my(lat))*180/Math.PI*k];
+let svg = `<svg class="base" viewBox="0 0 ${W} ${H}">`;
+for (const poly of LAND) svg += `<path d="M${poly.map(p=>P(...p).map(v=>v.toFixed(1)).join(',')).join('L')}Z" fill="var(--land)" stroke="var(--land-edge)" stroke-width="1"/>`;
+for (const [t,lon,lat] of COUNTRIES) { const [x,y]=P(lon,lat); svg += `<text class="country" x="${x}" y="${y}" text-anchor="middle">${t}</text>`; }
+map.insertAdjacentHTML('afterbegin', svg + '</svg>');
+
+const photosOf = pin => { const ps = PHOTOS.filter(p => pin.places.includes(p.place)); return ps.length ? ps : PHOTOS.slice(0, 8); };
+PINS.forEach((pin, idx) => {
+  const [x,y] = P(pin.lon, pin.lat);
+  const s = pin.big ? 64 : 48;
+  const el = document.createElement('div');
+  el.className = 'pin'; el.style.left = x+'px'; el.style.top = y+'px';
+  el.innerHTML = `<div class="ph" style="--s:${s}px;background-image:url('${photosOf(pin)[0].src}')"></div><b>${pin.n}</b><span>${pin.name}</span>`;
+  el.setAttribute('role','button'); el.setAttribute('aria-label', `${pin.name}，${pin.n} 項`);
+  el.onclick = () => select(idx);
+  pin.el = el; map.appendChild(el);
+});
+
+function justify(ps, width, target) {
+  let out = '', row = [];
+  const flush = last => {
+    const ar = row.reduce((s,p)=>s+p.w/p.h,0);
+    const h = last ? Math.min(target, (width-3*(row.length-1))/ar) : (width-3*(row.length-1))/ar;
+    out += '<div class="row">' + row.map(p=>`<figure style="width:${(h*p.w/p.h).toFixed(1)}px;height:${h.toFixed(1)}px;background-image:url('${p.src}')"></figure>`).join('') + '</div>';
+    row = [];
+  };
+  for (const p of ps) { row.push(p); if (row.reduce((s,q)=>s+q.w/q.h,0)*target >= width) flush(false); }
+  if (row.length) flush(true);
+  return out;
+}
+function select(idx) {
+  PINS.forEach((p,i) => p.el.classList.toggle('on', i===idx));
+  const pin = PINS[idx], ps = photosOf(pin);
+  const byPlace = {};
+  ps.forEach(p => (byPlace[p.place + '|' + p.date] ||= []).push(p));
+  side.style.animation = 'none'; side.offsetWidth; side.style.animation = '';
+  side.innerHTML = `<div class="top"><div><h2>${pin.name}</h2><div class="meta">${pin.sub} · ${pin.n} 項</div></div><span class="x" title="關閉">&#xE8BB;</span></div>
+    <div class="acts"><span class="btn prime"><i class="i">&#xE8B9;</i>播放幻燈片</span><span class="btn"><i class="i">&#xE8F4;</i>建立相簿</span></div>
+    <div class="list">${Object.entries(byPlace).map(([key, g]) => { const [pl, d] = key.split('|'); const [, m, dd] = d.split('-').map(Number);
+      return `<section><h3>${pl}<small>${m}月${dd}日 · ${g.length} 項</small></h3>${justify(g, 344, 96)}</section>`; }).join('')}</div>`;
+}
+select(0);
+</script>
+</body>
+</html>

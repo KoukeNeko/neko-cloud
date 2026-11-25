@@ -2,6 +2,15 @@
 name = "neko-cloud"
 version = "0.1.0"
 edition = "2024"
+default-run = "neko-cloud"
+
+[[bin]]
+name = "neko-cloud"
+path = "src/main.rs"
+
+[[bin]]
+name = "neko-photos"
+path = "src/photos_app.rs"
 
 [dependencies]
 serde = { version = "1.0.229", features = ["derive"] }

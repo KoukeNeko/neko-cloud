@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1440">
+<title>A 相片庫・明亮日記</title>
+<style>
+:root{--bg:#fbfbfd;--side:#efeff3;--line:#d9d9e0;--ink:#1d1d1f;--ink2:#5c5c66;--ink3:#5e5e68;--blue:#0058d6;--sel:#dfe3ec;--r:10px;
+  --ico:"Segoe Fluent Icons","Segoe MDL2 Assets";}
+*{box-sizing:border-box;margin:0}
+html,body{height:100%}
+body{background:var(--bg);color:var(--ink);font:14px/1.45 "Segoe UI Variable Text","Segoe UI","Microsoft JhengHei UI",sans-serif;overflow:hidden;
+  display:grid;grid-template-columns:248px 1fr;grid-template-rows:36px 1fr}
+.i{font-family:var(--ico);font-style:normal;line-height:1}
+.cap{grid-column:1/-1;display:flex;align-items:center;background:var(--side);font-size:12px;color:var(--ink2);padding-left:16px;gap:8px}
+.cap .i{color:var(--ink);font-size:13px}
+.cap .ctl{margin-left:auto;display:flex}.cap .ctl span{width:46px;text-align:center;font-family:var(--ico);font-size:10px}
+aside{background:var(--side);padding:6px 10px 16px;overflow:hidden;display:flex;flex-direction:column;gap:14px}
+aside h6{font-size:12px;font-weight:600;color:var(--ink3);padding:0 10px 4px}
+aside a{display:flex;align-items:center;gap:10px;height:32px;padding:0 10px;border-radius:8px;color:var(--ink);text-decoration:none}
+aside a .i{font-size:15px;color:var(--blue);width:18px;text-align:center}
+aside a.on{background:var(--sel);font-weight:600}
+aside a em{margin-left:auto;font-style:normal;color:var(--ink3);font-size:12px}
+aside .foot{margin-top:auto;padding:12px 10px 0;border-top:1px solid var(--line);font-size:13px;color:var(--ink3);line-height:1.6}
+aside .foot b{color:var(--ink2);font-weight:600}
+main{position:relative;overflow:hidden;display:flex;flex-direction:column}
+.bar{height:56px;display:flex;align-items:center;gap:12px;padding:0 20px;border-bottom:1px solid #0000000d;background:#fbfbfdcc;backdrop-filter:blur(20px);position:relative;z-index:2}
+.bar h1{font-size:17px;font-weight:700;letter-spacing:.2px}
+.seg{position:absolute;left:50%;transform:translateX(-50%);display:flex;background:#e9e9ee;border-radius:9px;padding:2px}
+.seg span{padding:4px 18px;border-radius:7px;font-size:13px;color:var(--ink2)}
+.seg span.on{background:#fff;color:var(--ink);font-weight:600;box-shadow:0 1px 3px #0002}
+.tools{margin-left:auto;display:flex;align-items:center;gap:14px;color:var(--ink2)}
+.zoom{display:flex;align-items:center;gap:8px}
+.zoom i{font-size:12px}.zoom b{width:84px;height:4px;border-radius:2px;background:linear-gradient(90deg,var(--ink2) 55%,#d3d3da 55%);position:relative}
+.zoom b::after{content:"";position:absolute;left:55%;top:-6px;width:16px;height:16px;margin-left:-8px;border-radius:50%;background:#fff;box-shadow:0 1px 4px #0004}
+.search{display:flex;align-items:center;gap:8px;width:230px;height:30px;padding:0 10px;border-radius:8px;background:#e9e9ee;color:var(--ink2);font-size:13px}
+.scroll{flex:1;overflow:hidden;padding:24px 28px 0}
+.day{margin-bottom:34px}
+.day header{display:flex;align-items:baseline;gap:12px;margin-bottom:12px}
+.day h2{font-size:26px;font-weight:700;letter-spacing:-.2px}
+.day header small{color:var(--ink2);font-size:14px}
+.day header .more{margin-left:auto;color:var(--blue);font-size:13px}
+.mosaic{display:grid;grid-template-columns:repeat(6,1fr);grid-auto-rows:150px;gap:3px;border-radius:var(--r);overflow:hidden}
+.mosaic .t{position:relative;background-size:cover;background-position:center}
+.mosaic .t.hero{grid-column:span 3;grid-row:span 2}
+.mosaic .t.wide{grid-column:span 2}
+.mosaic .t.wide3{grid-column:span 3}
+.badge{position:absolute;left:8px;bottom:8px;display:flex;gap:5px;align-items:center;font-size:11px;font-weight:600;color:#fff;text-shadow:0 1px 3px #0008}
+.fav{position:absolute;right:8px;bottom:7px;color:#fff;font-size:13px;text-shadow:0 1px 3px #0008}
+.memory{position:relative;height:178px;border-radius:14px;overflow:hidden;margin-bottom:30px;background-size:cover;background-position:center 60%;display:flex;align-items:flex-end;padding:20px 24px;color:#fff}
+.memory::before{content:"";position:absolute;inset:0;background:linear-gradient(90deg,#0009,#0000 60%)}
+.memory div{position:relative}.memory small{font-size:13px;opacity:.85}.memory h3{font-size:30px;font-weight:700;letter-spacing:.5px}
+.memory .play{position:absolute;right:22px;bottom:22px;display:flex;gap:8px;align-items:center;padding:8px 16px;border-radius:999px;background:#ffffffe0;color:var(--ink);font-weight:600;font-size:13px}
+</style>
+</head>
+<body>
+<div class="cap"><i class="i">&#xE91B;</i>Neko 相片<span class="ctl"><span>&#xE921;</span><span>&#xE922;</span><span>&#xE8BB;</span></span></div>
+<aside>
+  <nav>
+    <a class="on"><i class="i">&#xE91B;</i>相片庫<em>18,342</em></a>
+    <a><i class="i">&#xE734;</i>我的最愛</a>
+    <a><i class="i">&#xE81C;</i>最近加入</a>
+  </nav>
+  <nav><h6>收藏</h6>
+    <a><i class="i">&#xE93C;</i>回憶</a>
+    <a><i class="i">&#xE716;</i>人物與寵物</a>
+    <a><i class="i">&#xE707;</i>地點</a>
+    <a><i class="i">&#xE8F1;</i>相簿<em>24</em></a>
+    <a><i class="i">&#xE902;</i>家庭共享</a>
+  </nav>
+  <nav><h6>媒體類型</h6>
+    <a><i class="i">&#xE714;</i>影片</a>
+    <a><i class="i">&#xE91C;</i>原況相片</a>
+    <a><i class="i">&#xE7B3;</i>RAW</a>
+  </nav>
+  <nav><h6>工具</h6>
+    <a><i class="i">&#xE8C8;</i>重複項目<em>37</em></a>
+    <a><i class="i">&#xE74D;</i>最近刪除</a>
+  </nav>
+  <div class="foot"><b>Neko NAS</b> · 已同步<br>18,342 張相片、1,206 部影片 · 1.8 TB</div>
+</aside>
+<main>
+  <div class="bar">
+    <h1>相片庫</h1>
+    <div class="seg"><span>年</span><span>月</span><span class="on">日</span><span>全部</span></div>
+    <div class="tools">
+      <span class="zoom"><i class="i">&#xE71F;</i><b></b><i class="i">&#xE8A3;</i></span>
+      <span class="search"><i class="i">&#xE721;</i>搜尋人物、地點、物品</span>
+    </div>
+  </div>
+  <div class="scroll" id="feed"></div>
+</main>
+<script src="data.js"></script>
+<script>
+const {PHOTOS, MEMORY, fmtDay} = NEKO;
+const feed = document.getElementById('feed');
+feed.insertAdjacentHTML('beforeend', `<div class="memory" style="background-image:url('${MEMORY.src}')"><div><small>回憶 · ${MEMORY.sub}</small><h3>${MEMORY.title}</h3></div><span class="play"><i class="i">&#xE768;</i>播放回憶</span></div>`);
+const days = {};
+PHOTOS.forEach(p => (days[p.date] ||= []).push(p));
+Object.entries(days).slice(0, 3).forEach(([d, ps]) => {
+  const f = fmtDay(d);
+  const shape = ps.length >= 6 ? ['hero', '', '', '', '', 'wide'] : ['hero', '', '', '', 'wide3'];
+  const tiles = ps.slice(0, shape.length).map((p, i) => `<div class="t ${shape[i] || ''}" style="background-image:url('${p.src}')">
+    ${p.kind === 'video' ? `<span class="badge"><i class="i">&#xE768;</i>${p.dur}</span>` : p.kind === 'live' ? `<span class="badge">原況</span>` : ''}
+    ${p.fav ? '<span class="fav i">&#xE735;</span>' : ''}</div>`).join('');
+  feed.insertAdjacentHTML('beforeend', `<section class="day"><header><h2>${f.m}月${f.d}日 星期${f.w}</h2><small>${ps[0].place}</small><span class="more">全部 ${ps.length} 項</span></header><div class="mosaic">${tiles}</div></section>`);
+});
+</script>
+</body>
+</html>

@@ -20,6 +20,8 @@ pub struct Session {
 pub struct Library {
     pub id: String,
     pub name: String,
+    #[serde(default)]
+    pub photos: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -45,12 +47,41 @@ pub struct Asset {
     pub taken_at: Option<String>,
     pub duration_ms: Option<u64>,
     pub thumb_ready: bool,
+    #[serde(default)]
+    pub width: Option<u32>,
+    #[serde(default)]
+    pub height: Option<u32>,
+    #[serde(default)]
+    pub lat: Option<f64>,
+    #[serde(default)]
+    pub lon: Option<f64>,
+}
+
+impl Asset {
+    pub fn name(&self) -> &str {
+        self.path.rsplit('/').next().unwrap_or(&self.path)
+    }
+    /// Display aspect ratio (width / height); 4:3 until the server has probed the file.
+    pub fn aspect(&self) -> f64 {
+        match (self.width, self.height) {
+            (Some(w), Some(h)) if w > 0 && h > 0 => (w as f64 / h as f64).clamp(0.4, 3.0),
+            _ => 4.0 / 3.0,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Month {
+    pub month: String, // "2026-11"
+    pub count: u64,
+    pub cursor: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct Timeline {
     pub assets: Vec<Asset>,
-    pub next: String,
+    #[serde(default)]
+    pub next: String, // empty for albums and recently deleted (not paged)
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -60,11 +91,6 @@ pub struct Album {
     pub name: String,
     pub count: u64,
     pub cover_id: Option<String>,
-}
-
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-pub struct AlbumDetail {
-    pub assets: Vec<Asset>,
 }
 
 #[derive(Deserialize)]
@@ -197,6 +223,28 @@ impl Session {
     }
 }
 
+/// One 256px OpenStreetMap tile, cached on disk (the OSM tile policy asks clients to cache).
+// shortcut: cached tiles never expire; add a max-age when basemap changes matter.
+pub fn map_tile(z: u32, x: u32, y: u32) -> R<Vec<u8>> {
+    let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
+    let path = base.join("NekoCloud").join("tiles").join("osm").join(format!("{z}/{x}/{y}.png"));
+    if let Ok(b) = std::fs::read(&path) {
+        return Ok(b);
+    }
+    let mut b = Vec::new();
+    agent()
+        .get(&format!("https://tile.openstreetmap.org/{z}/{x}/{y}.png"))
+        .set("User-Agent", "NekoPhotos/0.1 (self-hosted photo library)")
+        .call()
+        .map_err(err)?
+        .into_reader()
+        .read_to_end(&mut b)
+        .map_err(|e| e.to_string())?;
+    let _ = std::fs::create_dir_all(path.parent().unwrap());
+    let _ = std::fs::write(&path, &b);
+    Ok(b)
+}
+
 // ---- local settings (%APPDATA%\NekoCloud\settings.json) ----
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -253,12 +301,15 @@ pub fn fmt_time(s: &str) -> String {
     format!("{} {}", s[..10].replace('-', "/"), &s[11..16])
 }
 
-/// "2026-11-25T..." -> "2026 年 11 月"
-pub fn month_of(s: &str) -> String {
-    match (s.get(..4), s.get(5..7)) {
-        (Some(y), Some(m)) => format!("{y} 年 {} 月", m.trim_start_matches('0')),
-        _ => "日期不明".into(),
-    }
+/// "2026-11-26T..." -> "2026年11月26日 星期四"
+pub fn day_label(s: &str) -> String {
+    let p = |a: usize, b: usize| s.get(a..b).and_then(|v| v.parse::<i64>().ok());
+    let (Some(y), Some(m), Some(d)) = (p(0, 4), p(5, 7), p(8, 10)) else { return "日期不明".into() };
+    // Sakamoto's day-of-week, 0 = Sunday.
+    const T: [i64; 12] = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4];
+    let yy = if m < 3 { y - 1 } else { y };
+    let w = (yy + yy / 4 - yy / 100 + yy / 400 + T[(m - 1) as usize] + d).rem_euclid(7);
+    format!("{y}年{m}月{d}日 星期{}",["日", "一", "二", "三", "四", "五", "六"][w as usize])
 }
 
 #[cfg(test)]
@@ -266,10 +317,12 @@ mod tests {
     use super::*;
     #[test]
     fn formats() {
+        assert_eq!(day_label("2026-11-26T04:30:00+08:00"), "2026年11月26日 星期四");
+        assert_eq!(day_label("2024-02-29T00:00:00Z"), "2024年2月29日 星期四");
+        assert_eq!(day_label("bad"), "日期不明");
         assert_eq!(fmt_bytes(512), "512 B");
         assert_eq!(fmt_bytes(1536), "1.5 KB");
         assert_eq!(fmt_time("2026-11-25T14:02:11+08:00"), "2026/11/25 14:02");
-        assert_eq!(month_of("2026-03-01T00:00:00Z"), "2026 年 3 月");
         assert_eq!(normalize_server(" nas.local:8080/ "), "http://nas.local:8080");
         assert_eq!(normalize_server("https://x"), "https://x");
     }

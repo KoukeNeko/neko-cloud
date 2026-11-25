@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1440">
+<title>B 原生 Fluent 圖庫</title>
+<style>
+:root{--mica:#1f1f1f;--layer:#282828;--hover:#ffffff0f;--stroke:#ffffff14;--ink:#fff;--ink2:#ffffffc9;--ink3:#ffffff99;--accent:#60cdff;--on-accent:#00283a;
+  --ico:"Segoe Fluent Icons","Segoe MDL2 Assets";}
+*{box-sizing:border-box;margin:0}
+html,body{height:100%}
+body{background:var(--mica);color:var(--ink);font:14px/20px "Segoe UI Variable Text","Segoe UI","Microsoft JhengHei UI",sans-serif;overflow:hidden;
+  display:grid;grid-template-columns:260px 1fr;grid-template-rows:48px 1fr}
+.i{font-family:var(--ico);font-style:normal;line-height:1}
+/* title bar carries search, like Windows Photos / Explorer */
+.cap{grid-column:1/-1;display:grid;grid-template-columns:260px 1fr auto;align-items:center}
+.cap .app{display:flex;gap:12px;align-items:center;padding-left:16px;font-size:12px;color:var(--ink2)}
+.cap .app .i{color:var(--accent);font-size:16px}
+.search{justify-self:center;width:520px;height:32px;display:flex;align-items:center;gap:10px;padding:0 12px;border-radius:6px;background:#ffffff0b;border:1px solid var(--stroke);border-bottom-color:#ffffff2e;color:var(--ink3)}
+.search kbd{margin-left:auto;font:12px "Segoe UI";color:var(--ink3);border:1px solid var(--stroke);border-radius:4px;padding:0 5px}
+.ctl{display:flex}.ctl span{width:46px;text-align:center;font-family:var(--ico);font-size:10px;color:var(--ink2)}
+nav{padding:4px 6px 12px;display:flex;flex-direction:column;gap:2px;overflow:hidden}
+nav a{display:flex;align-items:center;gap:14px;height:36px;padding:0 12px;border-radius:6px;color:var(--ink);position:relative;text-decoration:none}
+nav a .i{font-size:16px;width:16px}
+nav a.on{background:var(--hover)}
+nav a.on::before{content:"";position:absolute;left:0;top:10px;width:3px;height:16px;border-radius:2px;background:var(--accent)}
+nav a.sub{padding-left:42px;height:32px;color:var(--ink2)}
+nav a em{margin-left:auto;font-style:normal;font-size:12px;color:var(--ink3)}
+nav hr{border:0;height:1px;background:var(--stroke);margin:8px 10px}
+nav .store{margin-top:auto;padding:12px;border-radius:8px;background:#ffffff08;border:1px solid var(--stroke);font-size:13px;color:var(--ink2)}
+nav .store b{display:block;color:var(--ink);font-weight:600;margin-bottom:6px}
+nav .meter{height:4px;border-radius:2px;background:#ffffff1f;margin:8px 0 6px;overflow:hidden}nav .meter i{display:block;width:62%;height:100%;background:var(--accent)}
+main{background:var(--layer);border-top-left-radius:8px;border:1px solid var(--stroke);border-width:1px 0 0 1px;display:grid;grid-template-rows:auto 1fr;overflow:hidden;position:relative}
+.head{display:flex;align-items:center;gap:6px;padding:20px 64px 12px 32px}
+.head h1{font:600 28px/36px "Segoe UI Variable Display","Segoe UI","Microsoft JhengHei UI",sans-serif;margin-right:auto}
+.cmd{display:flex;align-items:center;gap:8px;height:32px;padding:0 12px;border-radius:4px;color:var(--ink)}
+.cmd.prime{background:var(--accent);color:var(--on-accent);font-weight:600}
+.cmd .i{font-size:14px}
+.chips{display:flex;gap:8px;padding:0 64px 14px 32px}
+.chip{height:30px;display:flex;align-items:center;gap:6px;padding:0 12px;border-radius:15px;border:1px solid var(--stroke);background:#ffffff08;color:var(--ink2);font-size:13px}
+.chip.on{background:var(--accent);color:var(--on-accent);border-color:transparent;font-weight:600}
+.gallery{overflow:hidden;padding:0 64px 0 32px}
+.group h2{display:flex;align-items:baseline;gap:10px;font-size:16px;font-weight:600;margin:14px 0 10px}
+.group h2 small{font-size:13px;font-weight:400;color:var(--ink3)}
+.row{display:flex;gap:4px;margin-bottom:4px}
+.row figure{margin:0;position:relative;border-radius:4px;overflow:hidden;background-size:cover;background-position:center}
+.row figure .b{position:absolute;left:6px;bottom:6px;font-size:11px;padding:2px 6px;border-radius:4px;background:#000b;color:#fff;display:flex;gap:4px;align-items:center}
+.row figure .f{position:absolute;right:7px;top:7px;font-size:13px;color:#fff;text-shadow:0 0 4px #000}
+.row figure.sel{outline:2px solid var(--accent);outline-offset:-2px}
+.row figure.sel::after{content:"\E73E";font-family:var(--ico);position:absolute;left:7px;top:7px;width:20px;height:20px;border-radius:4px;background:var(--accent);color:var(--on-accent);font-size:12px;display:grid;place-items:center}
+/* right-side date scrubber */
+.rail{position:absolute;right:0;top:0;bottom:0;width:56px;display:flex;flex-direction:column;align-items:center;padding:96px 0 24px;gap:0;font-size:12px;color:var(--ink3)}
+.rail b{font-weight:600;color:var(--ink2);margin:10px 0 4px}
+.rail i{font-style:normal;height:14px;line-height:14px}
+.rail .now{margin:2px 0;padding:1px 8px;border-radius:4px;background:var(--accent);color:var(--on-accent);font-weight:600;white-space:nowrap}
+</style>
+</head>
+<body>
+<div class="cap">
+  <div class="app"><i class="i">&#xE91B;</i>Neko 相片</div>
+  <div class="search"><i class="i">&#xE721;</i>搜尋「海邊的夕陽」「媽媽」「2024 京都」<kbd>Ctrl+E</kbd></div>
+  <div class="ctl"><span>&#xE921;</span><span>&#xE922;</span><span>&#xE8BB;</span></div>
+</div>
+<nav>
+  <a class="on"><i class="i">&#xE91B;</i>圖庫</a>
+  <a><i class="i">&#xE734;</i>我的最愛</a>
+  <a><i class="i">&#xE93C;</i>回憶</a>
+  <hr>
+  <a><i class="i">&#xE716;</i>人物<em>5</em></a>
+  <a><i class="i">&#xE707;</i>地點<em>38</em></a>
+  <a><i class="i">&#xE8F1;</i>相簿<em>24</em></a>
+  <hr>
+  <a><i class="i">&#xE8B7;</i>資料夾</a>
+  <a class="sub">家庭相片</a>
+  <a class="sub">外接硬碟 USB</a>
+  <a class="sub">手機備份</a>
+  <hr>
+  <a><i class="i">&#xE74D;</i>最近刪除<em>12</em></a>
+  <div class="store"><b>Neko NAS</b>18,342 張相片 · 1,206 部影片<div class="meter"><i></i></div>已用 1.8 TB，共 2.9 TB</div>
+</nav>
+<main>
+  <div>
+    <div class="head">
+      <h1>圖庫</h1>
+      <span class="cmd"><i class="i">&#xE8F4;</i>新增相簿</span>
+      <span class="cmd"><i class="i">&#xE71C;</i>篩選</span>
+      <span class="cmd"><i class="i">&#xE8A9;</i>大小</span>
+      <span class="cmd prime"><i class="i">&#xE898;</i>匯入</span>
+    </div>
+    <div class="chips"><span class="chip on">全部</span><span class="chip"><i class="i">&#xE714;</i>影片</span><span class="chip">原況相片</span><span class="chip">RAW</span><span class="chip"><i class="i">&#xE734;</i>我的最愛</span></div>
+  </div>
+  <div class="gallery" id="g"></div>
+  <div class="rail"><b>2026</b><span class="now">11月</span><i>·</i><i>10月</i><i>·</i><i>·</i><i>2月</i><b>2025</b><i>·</i><i>·</i><b>2024</b><i>·</i><b>2023</b><b>2022</b></div>
+</main>
+<script src="data.js"></script>
+<script>
+const {PHOTOS, fmtDay} = NEKO;
+const g = document.getElementById('g');
+const W = g.clientWidth - 64 - 32, H = 190, GAP = 4;
+const days = {};
+PHOTOS.forEach(p => (days[p.date] ||= []).push(p));
+let first = true;
+for (const [d, ps] of Object.entries(days)) {
+  const f = fmtDay(d);
+  let html = `<section class="group"><h2>${f.m}月${f.d}日 星期${f.w}<small>${ps[0].place} · ${ps.length} 項</small></h2>`;
+  let row = [];
+  const flush = (last) => {
+    const ar = row.reduce((s, p) => s + p.w / p.h, 0);
+    const h = last ? H : (W - GAP * (row.length - 1)) / ar;
+    html += '<div class="row">' + row.map(p => `<figure class="${first && p === ps[2] ? 'sel' : ''}" style="width:${(h * p.w / p.h).toFixed(1)}px;height:${h.toFixed(1)}px;background-image:url('${p.src}')">
+      ${p.kind === 'video' ? `<span class="b"><i class="i">&#xE768;</i>${p.dur}</span>` : p.kind === 'live' ? '<span class="b">原況</span>' : p.kind === 'raw' ? '<span class="b">RAW</span>' : ''}
+      ${p.fav ? '<span class="f i">&#xE735;</span>' : ''}</figure>`).join('') + '</div>';
+    row = [];
+  };
+  for (const p of ps) {
+    row.push(p);
+    const ar = row.reduce((s, q) => s + q.w / q.h, 0);
+    if (ar * H + GAP * (row.length - 1) >= W) flush(false);
+  }
+  if (row.length) flush(true);
+  g.insertAdjacentHTML('beforeend', html + '</section>');
+  first = false;
+}
+</script>
+</body>
+</html>

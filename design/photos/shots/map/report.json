@@ -1,0 +1,22 @@
+[
+  {
+    "file": "page-關西.png",
+    "state": null,
+    "size": "1440x900",
+    "zoom": 1,
+    "group": "關西",
+    "animationWaitMs": 0,
+    "issues": [],
+    "lint": []
+  },
+  {
+    "file": "page-台灣.png",
+    "state": null,
+    "size": "1440x900",
+    "zoom": 1,
+    "group": "台灣",
+    "animationWaitMs": 0,
+    "issues": [],
+    "lint": []
+  }
+]

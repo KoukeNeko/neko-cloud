@@ -43,6 +43,19 @@ CREATE TABLE IF NOT EXISTS assets (
 );
 CREATE INDEX IF NOT EXISTS assets_timeline ON assets (taken_at DESC, id) WHERE NOT missing;
 CREATE INDEX IF NOT EXISTS assets_sha ON assets (sha256);
+-- Photos "Recently deleted": the file sits at trash_path until restored to rel_path.
+ALTER TABLE assets ADD COLUMN IF NOT EXISTS deleted_at timestamptz;
+ALTER TABLE assets ADD COLUMN IF NOT EXISTS trash_path text;
+-- Where it was taken (EXIF GPS / video ISO 6709 tag). geo_checked lets a rescan backfill older rows.
+ALTER TABLE assets ADD COLUMN IF NOT EXISTS lat double precision;
+ALTER TABLE assets ADD COLUMN IF NOT EXISTS lon double precision;
+ALTER TABLE assets ADD COLUMN IF NOT EXISTS geo_checked boolean NOT NULL DEFAULT false;
+
+CREATE TABLE IF NOT EXISTS favorites (
+    user_id  uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    asset_id uuid NOT NULL REFERENCES assets(id) ON DELETE CASCADE,
+    PRIMARY KEY (user_id, asset_id)
+);
 
 CREATE TABLE IF NOT EXISTS albums (
     id         uuid PRIMARY KEY DEFAULT gen_random_uuid(),

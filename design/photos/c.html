@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1440">
+<title>C 暗房印樣</title>
+<style>
+:root{--bg:#161513;--panel:#1d1c19;--well:#100f0e;--line:#2e2c28;--ink:#ece6da;--ink2:#b9b2a4;--ink3:#a39b8c;--amber:#f0a83c;--red:#e0573f;
+  --mono:"Cascadia Mono","Consolas",monospace;--ico:"Segoe Fluent Icons","Segoe MDL2 Assets";}
+*{box-sizing:border-box;margin:0}
+html,body{height:100%}
+body{background:var(--bg);color:var(--ink);font:13px/1.5 "Segoe UI Variable Text","Segoe UI","Microsoft JhengHei UI",sans-serif;overflow:hidden;
+  display:grid;grid-template-columns:236px 1fr 320px;grid-template-rows:34px 46px 1fr 30px}
+.i{font-family:var(--ico);font-style:normal;line-height:1}
+.cap{grid-column:1/-1;display:flex;align-items:center;gap:10px;padding-left:14px;font-size:12px;color:var(--ink2);border-bottom:1px solid var(--line)}
+.cap b{color:var(--amber);font-weight:600;letter-spacing:.5px}
+.cap .menu{display:flex;gap:16px;margin-left:18px}
+.cap .ctl{margin-left:auto;display:flex}.cap .ctl span{width:46px;text-align:center;font-family:var(--ico);font-size:10px}
+.bar{grid-column:1/-1;display:flex;align-items:center;gap:18px;padding:0 16px;border-bottom:1px solid var(--line);background:var(--panel)}
+.path{font-family:var(--mono);font-size:13px;color:var(--ink2)}.path b{color:var(--ink);font-weight:400}
+.filters{display:flex;gap:2px;margin-left:12px}
+.filters span{padding:4px 10px;border-radius:3px;color:var(--ink2)}
+.filters span.on{background:#f0a83c22;color:var(--amber)}
+.stars{color:var(--amber);letter-spacing:1px}
+.bar .right{margin-left:auto;display:flex;gap:16px;align-items:center;color:var(--ink2)}
+.bar .search{width:220px;height:28px;border:1px solid var(--line);border-radius:3px;background:var(--well);display:flex;align-items:center;gap:8px;padding:0 8px;color:var(--ink3)}
+aside{background:var(--panel);border-right:1px solid var(--line);padding:12px 8px;overflow:hidden}
+aside h6{font-size:11px;font-weight:600;letter-spacing:1.5px;color:var(--ink3);padding:10px 8px 6px}
+aside a{display:flex;align-items:center;gap:8px;height:28px;padding:0 8px;border-radius:3px;color:var(--ink2);text-decoration:none}
+aside a .i{font-size:13px;color:var(--ink3)}
+aside a em{margin-left:auto;font:12px var(--mono);color:var(--ink3);font-style:normal}
+aside a.on{background:#f0a83c1c;color:var(--ink)}
+aside a.on .i{color:var(--amber)}
+aside .l2{padding-left:26px}.aside .l3{padding-left:44px}
+aside .l3{padding-left:44px}
+.sheet{background:var(--well);overflow:hidden;padding:18px 20px;display:grid;grid-template-columns:repeat(auto-fill,minmax(172px,1fr));gap:14px;align-content:start}
+.cell{background:#22201c;border:1px solid var(--line);border-radius:3px;padding:10px 10px 8px;display:flex;flex-direction:column;gap:7px}
+.cell .ph{height:132px;display:grid;place-items:center;background:#0c0b0a}
+.cell img{max-width:100%;max-height:132px;display:block;box-shadow:0 0 0 1px #0006}
+.cell .meta{display:flex;justify-content:space-between;align-items:center;font:12px var(--mono);color:var(--ink2)}
+.cell .tag{font:11px var(--mono);padding:0 4px;border-radius:2px;border:1px solid var(--line);color:var(--ink3)}
+.cell .tag.raw{color:var(--amber);border-color:#f0a83c66}
+.cell .rate{color:var(--amber);font-size:11px;letter-spacing:1px}
+.cell .rate s{color:#6b655a;text-decoration:none}
+.cell.sel{border-color:var(--amber);background:#2a251b}
+.cell .lbl{width:8px;height:8px;border-radius:50%}
+.insp{background:var(--panel);border-left:1px solid var(--line);padding:14px 16px;overflow:hidden;display:flex;flex-direction:column;gap:14px}
+.insp .big{height:214px;background:#0c0b0a;display:grid;place-items:center}
+.insp .big img{max-width:100%;max-height:214px}
+.insp h3{font:500 14px var(--mono)}
+.insp small{color:var(--ink3)}
+.hist{height:64px;display:flex;align-items:flex-end;gap:1px;padding:0 2px;border-bottom:1px solid var(--line)}
+.hist i{flex:1;background:linear-gradient(#e8dccb88,#e8dccb33)}
+.exif{display:grid;grid-template-columns:repeat(4,1fr);border:1px solid var(--line);border-radius:3px}
+.exif div{padding:8px 0;text-align:center;font:13px var(--mono);border-left:1px solid var(--line)}.exif div:first-child{border:0}
+.kv{display:grid;grid-template-columns:72px 1fr;row-gap:6px;color:var(--ink2)}
+.kv dt{color:var(--ink3)}.kv dd{margin:0;font-family:var(--mono);font-size:12px}
+.people{display:flex;gap:6px}.people img{width:30px;height:30px;border-radius:50%}
+.status{grid-column:1/-1;display:flex;align-items:center;gap:22px;padding:0 16px;border-top:1px solid var(--line);font:12px var(--mono);color:var(--ink3);background:var(--panel)}
+.status .dot{width:7px;height:7px;border-radius:50%;background:#6cbf5a;display:inline-block;margin-right:6px}
+</style>
+</head>
+<body>
+<div class="cap"><b>NEKO 相片</b><span class="menu"><span>檔案</span><span>編輯</span><span>相片</span><span>檢視</span></span><span class="ctl"><span>&#xE921;</span><span>&#xE922;</span><span>&#xE8BB;</span></span></div>
+<div class="bar">
+  <span class="path">家庭相片 / 2026 / <b>京都旅行</b></span>
+  <span class="filters"><span class="on">全部 46</span><span>RAW</span><span>影片</span><span class="stars">★★★ 以上</span><span>未評分</span></span>
+  <span class="right"><span><i class="i">&#xE8A9;</i></span><span><i class="i">&#xE8FD;</i></span><span class="search"><i class="i">&#xE721;</i>搜尋檔名、人物、地點</span></span>
+</div>
+<aside>
+  <h6>相片庫</h6>
+  <a><i class="i">&#xE787;</i>時間軸<em>18,342</em></a>
+  <a><i class="i">&#xE734;</i>我的最愛<em>612</em></a>
+  <a><i class="i">&#xE716;</i>人物<em>5</em></a>
+  <a><i class="i">&#xE707;</i>地點<em>38</em></a>
+  <h6>資料夾</h6>
+  <a><i class="i">&#xE838;</i>家庭相片<em>12,904</em></a>
+  <a class="l2"><i class="i">&#xE8B7;</i>2025<em>4,120</em></a>
+  <a class="l2"><i class="i">&#xE838;</i>2026<em>2,316</em></a>
+  <a class="l3 on"><i class="i">&#xE8B7;</i>京都旅行<em>46</em></a>
+  <a class="l3"><i class="i">&#xE8B7;</i>花蓮<em>131</em></a>
+  <a class="l3"><i class="i">&#xE8B7;</i>家<em>880</em></a>
+  <a><i class="i">&#xE8B7;</i>外接硬碟 USB<em>3,211</em></a>
+  <a><i class="i">&#xE8B7;</i>手機備份<em>2,227</em></a>
+  <h6>相簿</h6>
+  <a><i class="i">&#xE8F1;</i>京都 2026 秋<em>214</em></a>
+  <a><i class="i">&#xE8F1;</i>麻糬成長日記<em>388</em></a>
+  <h6>整理</h6>
+  <a><i class="i">&#xE8C8;</i>重複項目<em>37</em></a>
+  <a><i class="i">&#xE74D;</i>最近刪除<em>12</em></a>
+</aside>
+<div class="sheet" id="s"></div>
+<div class="insp" id="insp"></div>
+<div class="status"><span><span class="dot"></span>Neko NAS 已連線</span><span>選取 1 / 46</span><span>索引中 128 個檔案 · 縮圖 87%</span><span style="margin-left:auto">1.8 TB / 2.9 TB</span></div>
+<script src="data.js"></script>
+<script>
+const {PHOTOS, PEOPLE} = NEKO;
+const ps = PHOTOS.slice(0, 24), sel = ps.find(p => p.kind === 'raw') || ps[1];
+const labels = ['', '', '#e0573f', '', '#6cbf5a', '', '', '#f0a83c'];
+document.getElementById('s').innerHTML = ps.map((p, i) => `<div class="cell ${p === sel ? 'sel' : ''}">
+  <div class="ph"><img src="${p.src}" style="aspect-ratio:${p.w}/${p.h};${p.w >= p.h ? 'width:100%' : 'height:132px'}"></div>
+  <div class="meta"><span>${p.name}</span><span class="tag ${p.kind === 'raw' ? 'raw' : ''}">${p.kind === 'raw' ? 'RAW' : p.kind === 'video' ? 'MOV ' + p.dur : p.kind === 'live' ? 'LIVE' : 'HEIC'}</span></div>
+  <div class="meta"><span class="rate">${'★'.repeat(p.rating)}<s>${'★'.repeat(5 - p.rating)}</s></span>${labels[i % 8] ? `<span class="lbl" style="background:${labels[i % 8]}"></span>` : ''}</div>
+</div>`).join('');
+const hist = Array.from({length: 48}, (_, i) => `<i style="height:${(8 + 56 * Math.abs(Math.sin(i / 7) * Math.cos(i / 17)) + (i % 5) * 2).toFixed(0)}px"></i>`).join('');
+const e = sel.exif;
+document.getElementById('insp').innerHTML = `
+  <div class="big"><img src="${sel.src}" style="aspect-ratio:${sel.w}/${sel.h};${sel.w >= sel.h ? 'width:100%' : 'height:214px'}"></div>
+  <div><h3>${sel.name}</h3><small>${sel.date.replaceAll('-', '/')} ${sel.time} · ${sel.place}</small></div>
+  <div class="hist">${hist}</div>
+  <div class="exif"><div>${e.mm}mm</div><div>${e.f}</div><div>${e.s}</div><div>ISO ${e.iso}</div></div>
+  <dl class="kv">
+    <dt>相機</dt><dd>${e.cam}</dd>
+    <dt>尺寸</dt><dd>${sel.w > sel.h ? '6000 × 4000' : '4000 × 6000'} · ${sel.size}</dd>
+    <dt>位置</dt><dd>家庭相片/2026/京都旅行/</dd>
+    <dt>Sidecar</dt><dd>${sel.name.replace(/\.\w+$/, '.xmp')} 已同步</dd>
+    <dt>人物</dt><dd><span class="people">${PEOPLE.slice(0, 3).map(p => `<img src="${p.src}" title="${p.name}">`).join('')}</span></dd>
+  </dl>`;
+</script>
+</body>
+</html>

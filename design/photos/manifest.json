@@ -1,0 +1,30 @@
+{
+  "title": "Neko 相片：三個方向",
+  "nativeViewport": "1440x900",
+  "candidates": [
+    {
+      "source": "a.html",
+      "name": "A 明亮日記",
+      "concept": "像翻一本按日子排好的相簿：每天一張主角大圖，回憶放在最上面。",
+      "typography": "Segoe UI Variable 粗體大日期，內文 14px",
+      "palette": ["#fbfbfd", "#efeff3", "#1d1d1f", "#0a6cff"],
+      "traits": ["淺色", "年／月／日切換", "每日拼貼", "回憶橫幅", "側欄分收藏、媒體類型、工具"]
+    },
+    {
+      "source": "b.html",
+      "name": "B 原生 Fluent 圖庫",
+      "concept": "和 Windows 檔案總管、相片 App 同一套語言：照原比例排滿，搜尋放在標題列。",
+      "typography": "Segoe UI Variable，28px 頁標題",
+      "palette": ["#1f1f1f", "#282828", "#ffffff", "#60cdff"],
+      "traits": ["深色 Mica", "原比例排列", "右側日期軸", "資料夾在側欄", "篩選標籤"]
+    },
+    {
+      "source": "c.html",
+      "name": "C 暗房印樣",
+      "concept": "給攝影的人整理底片：資料夾是主角，每張都看得到檔名、評分和拍攝參數。",
+      "typography": "Segoe UI 搭配 Cascadia Mono 檔名與參數",
+      "palette": ["#161513", "#100f0e", "#ece6da", "#f0a83c"],
+      "traits": ["暖灰暗房", "印樣格", "星等與色標", "右側檢查器與直方圖", "XMP 狀態"]
+    }
+  ]
+}

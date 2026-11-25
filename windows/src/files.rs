@@ -266,10 +266,11 @@ impl Component for FilesPage {
         let list: View = if empty {
             TextBlock::new()
                 .text(if in_lib { "這個資料夾是空的。把檔案拖進這個視窗就能上傳。" } else { "沒有可用的儲存空間。請管理員在 Web 管理介面新增。" })
-                .margin(Thickness::uniform(12.0))
+                .margin(Thickness::xy(0.0, 12.0))
                 .into()
         } else {
             ListView::new()
+                .margin(Thickness::new(-20.0, 0.0, 0.0, 0.0)) // ListViewItem's 4px margin + 16px padding: keep icons on the page edge, let the highlight bleed
                 .selection_mode(ListViewSelectionMode::Single)
                 .selected_index(self.selected)
                 .on_selection_changed(cx.callback(Msg::Select))
@@ -278,8 +279,8 @@ impl Component for FilesPage {
 
         let page = Grid::new()
             .rows([GridLength::Auto, GridLength::Auto, GridLength::Auto, GridLength::Auto, GridLength::STAR])
-            .row_spacing(12.0)
-            .margin(Thickness::new(32.0, 24.0, 32.0, 16.0))
+            .row_spacing(crate::ui::GAP)
+            .margin(crate::ui::band(crate::ui::TOP, crate::ui::BOTTOM))
             .children((
                 TextBlock::new().text("檔案").font_size(28.0).font_weight(FontWeight::SEMI_BOLD),
                 BreadcrumbBar::new().grid_row(1).items_source(crumbs).on_item_clicked(cx.callback(Msg::Crumb)),

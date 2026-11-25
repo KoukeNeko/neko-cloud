@@ -1,0 +1,30 @@
+[
+  {
+    "file": "page.png",
+    "state": null,
+    "size": "1440x900",
+    "zoom": 1,
+    "animationWaitMs": 0,
+    "issues": [],
+    "lint": [
+      {
+        "rule": "contrastLow",
+        "label": "文字对比度不达标（正文低于 4.5:1，大字低于 3:1）",
+        "count": 11,
+        "examples": [
+          "em「18,342」（2.52:1）",
+          "h6「收藏」（2.83:1）",
+          "em「24」（2.83:1）"
+        ]
+      },
+      {
+        "rule": "smallText",
+        "label": "正文小于 13px",
+        "count": 1,
+        "examples": [
+          "div.foot「Neko NAS · 已同步 18,342 張相」（12px）"
+        ]
+      }
+    ]
+  }
+]

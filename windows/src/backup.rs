@@ -160,11 +160,11 @@ impl Component for BackupPage {
             String::new()
         };
         let form = StackPanel::new().spacing(16.0).max_width(640.0).horizontal_alignment(HorizontalAlignment::Left).children((
-            crate::labeled(
+            crate::login::labeled(
                 "要備份的資料夾（也可以把資料夾拖進這個視窗）",
                 TextBox::new().text(self.folder.clone()).placeholder_text(r"C:\Users\你\Pictures").is_enabled(!self.running).on_text_changed(cx.callback(Msg::Folder)),
             ),
-            crate::labeled(
+            crate::login::labeled(
                 "備份到儲存空間",
                 ComboBox::new()
                     .width(320.0)
@@ -174,7 +174,7 @@ impl Component for BackupPage {
                     .is_enabled(!self.running)
                     .on_selection_changed(cx.callback(Msg::PickLib)),
             ),
-            crate::labeled("儲存空間裡的資料夾", TextBox::new().text(self.target.clone()).is_enabled(!self.running).on_text_changed(cx.callback(Msg::Target))),
+            crate::login::labeled("儲存空間裡的資料夾", TextBox::new().text(self.target.clone()).is_enabled(!self.running).on_text_changed(cx.callback(Msg::Target))),
             StackPanel::new().orientation(Orientation::Horizontal).spacing(8.0).children((
                 if self.running {
                     Button::new().on_click(cx.message(Msg::Stop)).content("停止")
@@ -196,12 +196,12 @@ impl Component for BackupPage {
                 .text_wrapping(TextWrapping::Wrap)
                 .foreground(ThemeBrush::SystemCritical),
         ));
-        let page = StackPanel::new().spacing(8.0).margin(Thickness::new(32.0, 24.0, 32.0, 24.0)).children((
+        let page = StackPanel::new().spacing(crate::ui::GAP).margin(crate::ui::band(crate::ui::TOP, crate::ui::BOTTOM)).children((
             TextBlock::new().text("備份").font_size(28.0).font_weight(FontWeight::SEMI_BOLD),
             TextBlock::new()
                 .text("把這台電腦的資料夾複製到 NAS。已經在 NAS 上、大小相同的檔案會略過；同名但不同的檔案不會被覆寫。")
                 .text_wrapping(TextWrapping::Wrap)
-                .margin(Thickness::new(0.0, 0.0, 0.0, 16.0)),
+                .margin(Thickness::new(0.0, 0.0, 0.0, crate::ui::GAP)),
             form,
         ));
         Border::new()

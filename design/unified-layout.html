@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Neko Cloud 版面統一</title>
+<style>
+:root{
+  --mica:#202020; --layer:#272727; --card:#2d2d2d; --card-hover:#323232; --stroke:#ffffff14; --stroke-strong:#ffffff24;
+  --text:#ffffff; --text2:#ffffffc8; --text3:#ffffff8a; --accent:#60cdff; --accent-text:#003a52;
+  --ok:#6ccb5f; --warn:#fce100;
+  --icon:"Segoe Fluent Icons","Segoe MDL2 Assets";
+}
+*{box-sizing:border-box;margin:0}
+body{background:#141414;color:var(--text);font:14px/20px "Segoe UI Variable Text","Segoe UI","Microsoft JhengHei UI",sans-serif;padding:32px 16px 64px}
+.sheet{max-width:1240px;margin:0 auto;display:grid;gap:48px}
+.cap{display:flex;gap:12px;align-items:baseline;margin-bottom:12px;color:var(--text2)}
+.cap b{color:var(--text);font-weight:600;font-size:16px}
+.rules{max-width:1240px;margin:0 auto 40px;display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px}
+.rules div{background:var(--layer);border:1px solid var(--stroke);border-radius:8px;padding:14px 16px;color:var(--text2)}
+.rules b{display:block;color:var(--text);margin-bottom:4px;font-weight:600}
+h1.top{max-width:1240px;margin:0 auto 6px;font:600 28px/36px "Segoe UI Variable Display","Segoe UI","Microsoft JhengHei UI",sans-serif}
+p.lede{max-width:1240px;margin:0 auto 20px;color:var(--text2)}
+
+/* ---- window ---- */
+.win{height:700px;border-radius:8px;overflow:hidden;border:1px solid var(--stroke-strong);background:var(--mica);display:grid;grid-template-columns:240px 1fr;grid-template-rows:32px 1fr;box-shadow:0 24px 64px #0008}
+.title{grid-column:1/-1;display:flex;align-items:center;gap:10px;padding:0 0 0 14px;font-size:12px;color:var(--text2)}
+.title .glyph{font-family:var(--icon);font-size:14px;color:var(--accent)}
+.title .caps{margin-left:auto;display:flex}
+.title .caps span{width:46px;text-align:center;font-family:var(--icon);font-size:10px;color:var(--text2)}
+.ico{font-family:var(--icon);font-style:normal;font-size:16px;line-height:1}
+
+nav{display:flex;flex-direction:column;padding:4px 4px 8px}
+nav .item{display:flex;align-items:center;gap:14px;height:40px;padding:0 14px;border-radius:6px;color:var(--text);position:relative}
+nav .item.on{background:#ffffff0f}
+nav .item.on::before{content:"";position:absolute;left:0;top:12px;width:3px;height:16px;border-radius:2px;background:var(--accent)}
+nav .grow{flex:1}
+nav .sep{height:1px;background:var(--stroke);margin:6px 10px}
+nav .acct .who{display:flex;flex-direction:column;line-height:18px}
+nav .acct small{color:var(--text3);font-size:12px}
+
+/* ---- page frame: the one shared header ---- */
+.page{background:var(--layer);border-top-left-radius:8px;border-left:1px solid var(--stroke);border-top:1px solid var(--stroke);display:flex;flex-direction:column;min-width:0}
+.head{padding:28px 40px 0;display:grid;grid-template-columns:1fr auto;grid-template-rows:auto 44px;column-gap:16px;align-items:center}
+.head h2{font:600 28px/36px "Segoe UI Variable Display","Segoe UI","Microsoft JhengHei UI",sans-serif}
+.sub{grid-column:1/-1;display:flex;align-items:center;gap:4px;color:var(--text2);min-width:0}
+.cmd{display:flex;gap:2px}
+.cmd .b{display:flex;align-items:center;gap:8px;height:32px;padding:0 10px;border-radius:4px;color:var(--text)}
+.cmd .b:hover{background:#ffffff0f}
+.cmd .b.dis{color:var(--text3)}
+.cmd .b.prime{background:var(--accent);color:var(--accent-text);font-weight:600}
+.cmd .div{width:1px;margin:6px 6px;background:var(--stroke-strong)}
+.body{flex:1;overflow:hidden;padding:16px 40px 24px;min-height:0}
+
+/* sub-row variants */
+.seg{display:flex;gap:4px}
+.seg span{padding:4px 12px;border-radius:4px;position:relative;color:var(--text2)}
+.seg span.on{color:var(--text)}
+.seg span.on::after{content:"";position:absolute;left:50%;bottom:-3px;width:16px;height:3px;margin-left:-8px;border-radius:2px;background:var(--accent)}
+.crumb{display:flex;align-items:center;gap:8px;font-size:14px}
+.crumb a{color:var(--text2);text-decoration:none}
+.crumb a:last-child{color:var(--text)}
+.crumb .ico{font-size:10px;color:var(--text3)}
+.sub .meta{margin-left:auto;color:var(--text3);font-size:12px}
+
+/* photos */
+.month{font-weight:600;font-size:16px;margin:4px 0 10px;display:flex;gap:10px;align-items:baseline}
+.month small{color:var(--text3);font-weight:400;font-size:12px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:4px}
+.grid div{aspect-ratio:1;border-radius:4px;position:relative}
+.grid .v::after{content:"\E768  0:04";font-family:var(--icon),"Segoe UI";position:absolute;right:6px;bottom:6px;font-size:11px;padding:2px 6px;border-radius:4px;background:#000a;color:#fff}
+
+/* files */
+.tbl{border:1px solid var(--stroke);border-radius:8px;overflow:hidden;background:#ffffff05}
+.row{display:grid;grid-template-columns:28px 1fr 110px 150px;align-items:center;gap:12px;height:40px;padding:0 16px;border-top:1px solid var(--stroke)}
+.row:first-child{border-top:0}
+.row.h{height:34px;color:var(--text3);font-size:12px;background:#ffffff06}
+.row.sel{background:#ffffff0d;box-shadow:inset 3px 0 var(--accent)}
+.row .ico{color:#ffd86b}
+.row .ico.f{color:var(--text2)}
+.row .n,.row .d{color:var(--text2);font-variant-numeric:tabular-nums}
+.row .n{text-align:right}
+
+/* backup */
+.stack{max-width:none;display:grid;gap:4px}
+.card{display:grid;grid-template-columns:36px 1fr minmax(220px,360px);align-items:center;gap:12px;min-height:68px;padding:10px 16px;border-radius:6px;background:var(--card);border:1px solid var(--stroke)}
+.card .ico{font-size:20px;color:var(--text2)}
+.card small{display:block;color:var(--text3);font-size:12px;line-height:16px}
+.field{height:32px;border-radius:4px;background:#ffffff0f;border:1px solid var(--stroke);border-bottom-color:#ffffff40;padding:0 10px;display:flex;align-items:center;justify-content:space-between;color:var(--text2);white-space:nowrap;overflow:hidden}
+.field .ico{font-size:12px}
+.status{margin-top:16px;display:grid;grid-template-columns:36px 1fr auto;gap:12px;align-items:center;padding:14px 16px;border-radius:6px;background:var(--card);border:1px solid var(--stroke)}
+.status .ico{font-size:20px;color:var(--ok)}
+.status small{color:var(--text3);font-size:12px}
+.bar{grid-column:2/-1;height:3px;border-radius:2px;background:#ffffff1a;overflow:hidden}
+.bar i{display:block;height:100%;width:100%;background:var(--ok)}
+.note{margin-top:12px;color:var(--text3);font-size:12px}
+
+.guides .head,.guides .body{background-image:linear-gradient(90deg,transparent 39px,#ff5c8a 39px,#ff5c8a 40px,transparent 40px);background-repeat:no-repeat}
+
+@media (max-width:900px){
+  .win{grid-template-columns:56px 1fr;height:auto;min-height:640px}
+  nav .item span:not(.ico),nav .acct .who{display:none}
+  nav .item{padding:0;justify-content:center}
+  .head,.body{padding-left:20px;padding-right:20px}
+  .head{grid-template-columns:1fr;grid-template-rows:auto auto 44px}
+  .cmd{overflow:hidden}
+  .cmd .b span{display:none}
+  .row{grid-template-columns:28px 1fr 90px}
+  .row .d{display:none}
+  .card{grid-template-columns:28px 1fr}
+  .card .field{grid-column:1/-1}
+}
+</style>
+</head>
+<body>
+<h1 class="top">Neko Cloud for Windows：統一版面</h1>
+<p class="lede">三個頁面共用同一個頁首：標題列（左標題、右指令）＋一條 44px 的情境列（分頁、路徑或說明）。內容一律從同一條 40px 左邊界開始。</p>
+
+<div class="rules">
+  <div><b>同一個頁首</b>標題 28px，右側放這一頁的指令；下方情境列固定高度，相片放分頁、檔案放路徑、備份放一句說明。</div>
+  <div><b>同一條左邊界</b>標題、情境列、內容都對齊 40px。現在是 327、340、352 三條線。</div>
+  <div><b>同一種指令列</b>圖示＋文字的扁平按鈕，主動作只有一個用強調色。新增資料夾改成按鈕叫出對話框，不在列上放輸入框。</div>
+  <div><b>內容填滿寬度</b>相片格自動補滿每一列、改成正方形；檔案有欄位標題；備份改成設定卡片，進度只在跑的時候出現。</div>
+</div>
+
+<div class="sheet">
+
+<!-- ============ Photos ============ -->
+<section>
+  <div class="cap"><b>相片</b>分頁從標題右邊移到情境列；格子正方形、間距 4px、自動填滿</div>
+  <div class="win">
+    <div class="title"><span class="glyph">&#xE753;</span>Neko Cloud<span class="caps"><span>&#xE921;</span><span>&#xE922;</span><span>&#xE8BB;</span></span></div>
+    <nav>
+      <div class="item on"><i class="ico">&#xE8B9;</i><span>相片</span></div>
+      <div class="item"><i class="ico">&#xE8B7;</i><span>檔案</span></div>
+      <div class="item"><i class="ico">&#xE898;</i><span>備份</span></div>
+      <div class="grow"></div><div class="sep"></div>
+      <div class="item acct"><i class="ico">&#xE77B;</i><span class="who">neko-admin<small>localhost:8080</small></span></div>
+      <div class="item"><i class="ico">&#xF3B1;</i><span>登出</span></div>
+    </nav>
+    <div class="page">
+      <div class="head">
+        <h2>相片</h2>
+        <div class="cmd"><span class="b"><i class="ico">&#xE72C;</i><span>重新整理</span></span></div>
+        <div class="sub"><div class="seg"><span class="on">全部相片</span><span>相簿</span></div><span class="meta">9 個項目</span></div>
+      </div>
+      <div class="body">
+        <div class="month">2026 年 11 月<small>9 張</small></div>
+        <div class="grid">
+          <div style="background:#008080"></div>
+          <div style="background:#ffa500"></div>
+          <div class="v" style="background:linear-gradient(90deg,red 0 33%,#0f0 33% 66%,#ff0 66%)"></div>
+          <div style="background:linear-gradient(90deg,#666,#bbb,#bb0,#1cc,#0d0,#a0a);"></div>
+          <div style="background:repeating-linear-gradient(45deg,#777 0 2px,#999 2px 4px)"></div>
+          <div style="background:repeating-linear-gradient(80deg,#888 0 1px,#aaa 1px 5px)"></div>
+          <div style="background:linear-gradient(60deg,#36f 30%,#270)"></div>
+          <div style="background:radial-gradient(circle at 70% 60%,#2a2 0 18%,#f8f 19%)"></div>
+          <div style="background:linear-gradient(90deg,red 0 25%,#0f0 25% 50%,#ff0 50% 75%,#00f 75%)"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ Files ============ -->
+<section>
+  <div class="cap"><b>檔案</b>路徑放情境列；指令列移到標題右側；清單有欄位標題，左緣對齊</div>
+  <div class="win">
+    <div class="title"><span class="glyph">&#xE753;</span>Neko Cloud<span class="caps"><span>&#xE921;</span><span>&#xE922;</span><span>&#xE8BB;</span></span></div>
+    <nav>
+      <div class="item"><i class="ico">&#xE8B9;</i><span>相片</span></div>
+      <div class="item on"><i class="ico">&#xE8B7;</i><span>檔案</span></div>
+      <div class="item"><i class="ico">&#xE898;</i><span>備份</span></div>
+      <div class="grow"></div><div class="sep"></div>
+      <div class="item acct"><i class="ico">&#xE77B;</i><span class="who">neko-admin<small>localhost:8080</small></span></div>
+      <div class="item"><i class="ico">&#xF3B1;</i><span>登出</span></div>
+    </nav>
+    <div class="page">
+      <div class="head">
+        <h2>檔案</h2>
+        <div class="cmd">
+          <span class="b"><i class="ico">&#xE8F4;</i><span>新增資料夾</span></span>
+          <span class="b"><i class="ico">&#xE898;</i><span>上傳</span></span>
+          <span class="div"></span>
+          <span class="b"><i class="ico">&#xE896;</i><span>下載</span></span>
+          <span class="b"><i class="ico">&#xE74D;</i><span>移到垃圾桶</span></span>
+          <span class="div"></span>
+          <span class="b"><i class="ico">&#xE72C;</i></span>
+        </div>
+        <div class="sub">
+          <div class="crumb"><a>全部儲存空間</a><i class="ico">&#xE76C;</i><a>家庭相片</a><i class="ico">&#xE76C;</i><a>2026</a></div>
+          <span class="meta">可以把檔案拖進視窗上傳</span>
+        </div>
+      </div>
+      <div class="body">
+        <div class="tbl">
+          <div class="row h"><span></span><span>名稱</span><span class="n">大小</span><span>修改日期</span></div>
+          <div class="row"><i class="ico">&#xE8B7;</i><span>京都旅行</span><span class="n">—</span><span class="d">2026/11/26 04:30</span></div>
+          <div class="row"><i class="ico">&#xE8B7;</i><span>家</span><span class="n">—</span><span class="d">2026/11/26 04:30</span></div>
+          <div class="row sel"><i class="ico f">&#xE91B;</i><span>IMG_003.jpg</span><span class="n">2.4 MB</span><span class="d">2026/11/26 04:30</span></div>
+          <div class="row"><i class="ico f">&#xE91B;</i><span>IMG_004.jpg</span><span class="n">1.9 MB</span><span class="d">2026/11/26 04:30</span></div>
+          <div class="row"><i class="ico f">&#xE714;</i><span>clip.mp4</span><span class="n">412.0 KB</span><span class="d">2026/11/26 04:30</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ Backup ============ -->
+<section>
+  <div class="cap"><b>備份</b>說明縮成情境列一句；三個設定改成同寬卡片；進度卡只在備份時或剛完成時出現</div>
+  <div class="win">
+    <div class="title"><span class="glyph">&#xE753;</span>Neko Cloud<span class="caps"><span>&#xE921;</span><span>&#xE922;</span><span>&#xE8BB;</span></span></div>
+    <nav>
+      <div class="item"><i class="ico">&#xE8B9;</i><span>相片</span></div>
+      <div class="item"><i class="ico">&#xE8B7;</i><span>檔案</span></div>
+      <div class="item on"><i class="ico">&#xE898;</i><span>備份</span></div>
+      <div class="grow"></div><div class="sep"></div>
+      <div class="item acct"><i class="ico">&#xE77B;</i><span class="who">neko-admin<small>localhost:8080</small></span></div>
+      <div class="item"><i class="ico">&#xF3B1;</i><span>登出</span></div>
+    </nav>
+    <div class="page">
+      <div class="head">
+        <h2>備份</h2>
+        <div class="cmd"><span class="b prime"><i class="ico">&#xE768;</i><span>開始備份</span></span></div>
+        <div class="sub">NAS 上已有的檔案會略過，不會覆寫任何東西。</div>
+      </div>
+      <div class="body">
+        <div class="stack">
+          <div class="card"><i class="ico">&#xE838;</i><div>要備份的資料夾<small>也可以把資料夾拖進視窗</small></div><div class="field">D:\Pictures<i class="ico">&#xE8DA;</i></div></div>
+          <div class="card"><i class="ico">&#xEDA2;</i><div>備份到儲存空間</div><div class="field">家庭相片<i class="ico">&#xE70D;</i></div></div>
+          <div class="card"><i class="ico">&#xE8B7;</i><div>儲存空間裡的資料夾</div><div class="field">Backup/DESKTOP-S8J3VVO</div></div>
+        </div>
+        <div class="status"><i class="ico">&#xE73E;</i><div>備份完成<br><small>3 / 3 個檔案 · 新上傳 0 · 已存在 3 · 失敗 0</small></div><small>剛剛</small><div class="bar"><i></i></div></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+</div>
+</body>
+</html>

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image/jpeg"
 	"io"
 	"io/fs"
 	"log"
@@ -81,6 +82,8 @@ func (s *Server) runOneJob(ctx context.Context) (bool, error) {
 		err = s.jobScan(ctx, p["library"])
 	case "index_asset":
 		err = s.jobIndex(ctx, p["asset"])
+	case "geo_asset":
+		err = s.jobGeo(ctx, p["asset"])
 	default:
 		err = fmt.Errorf("unknown job kind %q", kind)
 	}
@@ -146,11 +149,25 @@ func (s *Server) jobScan(ctx context.Context, libID string) error {
 	for i, f := range files {
 		paths[i] = f.rel
 	}
-	if _, err := s.db.Exec(ctx, `UPDATE assets SET missing = true WHERE library_id=$1 AND NOT missing AND NOT (rel_path = ANY($2))`, l.ID, paths); err != nil {
+	if _, err := s.db.Exec(ctx, `UPDATE assets SET missing = true WHERE library_id=$1 AND NOT missing AND deleted_at IS NULL AND NOT (rel_path = ANY($2))`, l.ID, paths); err != nil {
 		return err
 	}
 	for _, f := range files {
 		if err := s.trackFile(ctx, l.ID, f.rel, f.info); err != nil {
+			return err
+		}
+	}
+	// Rows indexed before locations were stored: read just their location.
+	rows, err := s.db.Query(ctx, `SELECT id FROM assets WHERE library_id=$1 AND thumb_ready AND NOT geo_checked AND NOT missing AND deleted_at IS NULL`, l.ID)
+	if err != nil {
+		return err
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		if err := s.enqueue(ctx, "geo_asset", map[string]string{"asset": id}); err != nil {
 			return err
 		}
 	}
@@ -210,9 +227,7 @@ func (s *Server) jobIndex(ctx context.Context, assetID string) error {
 
 	pr := s.probe(ctx, full)
 	if kind == "image" {
-		if t, ok := exifTime(root, rel); ok {
-			pr.taken = &t
-		}
+		readExif(root, rel, &pr)
 	}
 	thumb := s.thumbPath(assetID)
 	if err := os.MkdirAll(filepath.Dir(thumb), 0o755); err != nil {
@@ -221,8 +236,46 @@ func (s *Server) jobIndex(ctx context.Context, assetID string) error {
 	if err := s.makeThumb(ctx, full, thumb, kind, pr.durationMs); err != nil {
 		return err
 	}
-	_, err = s.db.Exec(ctx, `UPDATE assets SET sha256=$2, taken_at=$3, width=$4, height=$5, duration_ms=$6, thumb_ready=true WHERE id=$1`,
-		assetID, sum, pr.taken, pr.width, pr.height, pr.durationMs)
+	// ffmpeg auto-rotates thumbnails; store display orientation so clients can lay out before decoding.
+	if pr.width != nil && pr.height != nil {
+		if f, err := os.Open(thumb); err == nil {
+			c, err := jpeg.DecodeConfig(f)
+			f.Close()
+			if err == nil && c.Width != c.Height && (c.Width < c.Height) != (*pr.width < *pr.height) {
+				pr.width, pr.height = pr.height, pr.width
+			}
+		}
+	}
+	_, err = s.db.Exec(ctx, `UPDATE assets SET sha256=$2, taken_at=$3, width=$4, height=$5, duration_ms=$6, lat=$7, lon=$8, geo_checked=true, thumb_ready=true WHERE id=$1`,
+		assetID, sum, pr.taken, pr.width, pr.height, pr.durationMs, pr.lat, pr.lon)
+	return err
+}
+
+// jobGeo backfills the location of an asset indexed before locations were stored.
+func (s *Server) jobGeo(ctx context.Context, assetID string) error {
+	var libID, rel, kind string
+	err := s.db.QueryRow(ctx, `SELECT library_id, rel_path, kind FROM assets WHERE id=$1 AND NOT missing AND deleted_at IS NULL`, assetID).Scan(&libID, &rel, &kind)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	l, err := s.library(ctx, libID)
+	if err != nil {
+		return err
+	}
+	var pr probeResult
+	if kind == "image" {
+		root, err := os.OpenRoot(l.Path)
+		if err != nil {
+			return err
+		}
+		defer root.Close()
+		readExif(root, rel, &pr)
+	} else {
+		pr = s.probe(ctx, filepath.Join(l.Path, filepath.FromSlash(rel)))
+	}
+	_, err = s.db.Exec(ctx, `UPDATE assets SET lat=$2, lon=$3, geo_checked=true WHERE id=$1`, assetID, pr.lat, pr.lon)
 	return err
 }
 
@@ -242,6 +295,31 @@ func hashFile(root *os.Root, rel string) (string, error) {
 type probeResult struct {
 	width, height, durationMs *int
 	taken                     *time.Time
+	lat, lon                  *float64
+}
+
+// parseISO6709 reads the "+25.0330+121.5654/" location tag phones write into videos.
+func parseISO6709(s string) (lat, lon float64, ok bool) {
+	s = strings.TrimSuffix(strings.TrimSpace(s), "/")
+	if len(s) < 4 {
+		return 0, 0, false
+	}
+	i := strings.IndexAny(s[1:], "+-")
+	if i < 0 {
+		return 0, 0, false
+	}
+	rest := s[i+1:]
+	if j := strings.IndexAny(rest[1:], "+-"); j >= 0 {
+		rest = rest[:j+1] // drop altitude
+	}
+	lat, e1 := strconv.ParseFloat(s[:i+1], 64)
+	lon, e2 := strconv.ParseFloat(rest, 64)
+	return lat, lon, e1 == nil && e2 == nil && validLatLon(lat, lon)
+}
+
+// validLatLon rejects out-of-range values and the 0,0 many cameras write when they have no fix.
+func validLatLon(lat, lon float64) bool {
+	return lat >= -90 && lat <= 90 && lon >= -180 && lon <= 180 && !(lat == 0 && lon == 0)
 }
 
 func (s *Server) probe(ctx context.Context, file string) probeResult {
@@ -278,22 +356,33 @@ func (s *Server) probe(ctx context.Context, file string) probeResult {
 	if t, err := time.Parse(time.RFC3339Nano, j.Format.Tags["creation_time"]); err == nil {
 		pr.taken = &t
 	}
+	for _, k := range []string{"location", "com.apple.quicktime.location.ISO6709"} {
+		if lat, lon, ok := parseISO6709(j.Format.Tags[k]); ok {
+			pr.lat, pr.lon = &lat, &lon
+			break
+		}
+	}
 	return pr
 }
 
-// shortcut: goexif reads JPEG/TIFF-based files only; HEIC falls back to ffprobe's creation_time or mtime. Upgrade to exiftool when HEIC dates matter.
-func exifTime(root *os.Root, rel string) (time.Time, bool) {
+// readExif fills the capture time and GPS position from EXIF when present.
+// shortcut: goexif reads JPEG/TIFF-based files only; HEIC falls back to ffprobe's creation_time or mtime and has no location. Upgrade to exiftool when HEIC matters.
+func readExif(root *os.Root, rel string, pr *probeResult) {
 	f, err := root.Open(rel)
 	if err != nil {
-		return time.Time{}, false
+		return
 	}
 	defer f.Close()
 	x, err := exif.Decode(f)
 	if err != nil {
-		return time.Time{}, false
+		return
 	}
-	t, err := x.DateTime()
-	return t, err == nil
+	if t, err := x.DateTime(); err == nil {
+		pr.taken = &t
+	}
+	if lat, lon, err := x.LatLong(); err == nil && validLatLon(lat, lon) {
+		pr.lat, pr.lon = &lat, &lon
+	}
 }
 
 func (s *Server) makeThumb(ctx context.Context, src, dst, kind string, durationMs *int) error {

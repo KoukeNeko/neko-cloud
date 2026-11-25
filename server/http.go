@@ -1,0 +1,314 @@
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"embed"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"log"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"golang.org/x/crypto/bcrypt"
+)
+
+//go:embed web
+var webFS embed.FS
+
+type User struct {
+	ID       string `json:"id"`
+	Username string `json:"username"`
+	IsAdmin  bool   `json:"isAdmin"`
+}
+
+type ctxKey struct{}
+
+func userOf(r *http.Request) User { return r.Context().Value(ctxKey{}).(User) }
+
+func writeJSON(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	json.NewEncoder(w).Encode(v)
+}
+
+type httpError struct {
+	code int
+	msg  string
+}
+
+func (e httpError) Error() string { return e.msg }
+
+func errBad(msg string) error      { return httpError{400, msg} }
+func errNotFound(msg string) error { return httpError{404, msg} }
+
+// handler adapts func(w, r) error so handlers can just return errors.
+type handler func(w http.ResponseWriter, r *http.Request) error
+
+func (h handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	err := h(w, r)
+	if err == nil {
+		return
+	}
+	var he httpError
+	switch {
+	case errors.As(err, &he):
+		writeJSON(w, he.code, map[string]string{"error": he.msg})
+	case errors.Is(err, pgx.ErrNoRows), errors.Is(err, fs.ErrNotExist):
+		writeJSON(w, 404, map[string]string{"error": "找不到"})
+	case errors.Is(err, fs.ErrExist):
+		writeJSON(w, 409, map[string]string{"error": "已經存在"})
+	default:
+		log.Printf("%s %s: %v", r.Method, r.URL.Path, err)
+		writeJSON(w, 500, map[string]string{"error": "伺服器內部錯誤"})
+	}
+}
+
+func decode(r *http.Request, v any) error {
+	if err := json.NewDecoder(http.MaxBytesReader(nil, r.Body, 1<<20)).Decode(v); err != nil {
+		return errBad("請求格式錯誤")
+	}
+	return nil
+}
+
+func (s *Server) routes() http.Handler {
+	mux := http.NewServeMux()
+	pub := func(p string, h handler) { mux.Handle(p, h) }
+	auth := func(p string, h handler) { mux.Handle(p, s.requireUser(h, false)) }
+	admin := func(p string, h handler) { mux.Handle(p, s.requireUser(h, true)) }
+
+	pub("GET /api/health", func(w http.ResponseWriter, r *http.Request) error {
+		writeJSON(w, 200, map[string]string{"status": "ok", "version": version})
+		return nil
+	})
+	pub("GET /api/setup", s.getSetup)
+	pub("POST /api/setup", s.postSetup)
+	pub("POST /api/login", s.login)
+	auth("POST /api/logout", s.logout)
+	auth("GET /api/me", func(w http.ResponseWriter, r *http.Request) error {
+		writeJSON(w, 200, userOf(r))
+		return nil
+	})
+	auth("POST /api/me/password", s.changeOwnPassword)
+
+	auth("GET /api/libraries", s.listLibraries)
+	auth("GET /api/files", s.listDir)
+	auth("GET /api/files/stat", s.statFile)
+	auth("GET /api/files/download", s.download)
+	auth("PUT /api/files/upload", s.upload)
+	auth("POST /api/files/mkdir", s.mkdir)
+	auth("POST /api/files/move", s.move)
+	auth("DELETE /api/files", s.deleteFile)
+
+	auth("GET /api/photos/timeline", s.timeline)
+	auth("GET /api/photos/{id}", s.getAsset)
+	auth("GET /api/photos/{id}/thumb", s.thumb)
+	auth("GET /api/photos/{id}/original", s.original)
+	auth("GET /api/albums", s.listAlbums)
+	auth("POST /api/albums", s.createAlbum)
+	auth("GET /api/albums/{id}", s.getAlbum)
+	auth("DELETE /api/albums/{id}", s.deleteAlbum)
+	auth("POST /api/albums/{id}/assets", s.addAlbumAssets)
+	auth("DELETE /api/albums/{id}/assets/{asset}", s.removeAlbumAsset)
+
+	admin("GET /api/admin/system", s.system)
+	admin("GET /api/admin/users", s.listUsers)
+	admin("POST /api/admin/users", s.createUser)
+	admin("DELETE /api/admin/users/{id}", s.deleteUser)
+	admin("POST /api/admin/users/{id}/password", s.resetPassword)
+	admin("GET /api/admin/libraries", s.listLibraries)
+	admin("POST /api/admin/libraries", s.createLibrary)
+	admin("DELETE /api/admin/libraries/{id}", s.deleteLibrary)
+	admin("POST /api/admin/libraries/{id}/scan", s.scanLibrary)
+	admin("GET /api/admin/jobs", s.listJobs)
+	admin("POST /api/admin/jobs/retry", s.retryJobs)
+
+	mux.Handle("/api/", handler(func(w http.ResponseWriter, r *http.Request) error { return errNotFound("沒有這個 API") }))
+	web, _ := fs.Sub(webFS, "web")
+	static := http.FileServerFS(web)
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-cache") // embedded files have no mtime; without this, upgrades show stale UI
+		static.ServeHTTP(w, r)
+	})
+	return mux
+}
+
+// ---- auth ----
+
+func hashToken(t string) string {
+	h := sha256.Sum256([]byte(t))
+	return hex.EncodeToString(h[:])
+}
+
+func (s *Server) requireUser(h handler, adminOnly bool) http.Handler {
+	return handler(func(w http.ResponseWriter, r *http.Request) error {
+		tok, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if !ok || tok == "" {
+			return httpError{401, "請先登入"}
+		}
+		var u User
+		err := s.db.QueryRow(r.Context(), `
+			SELECT u.id, u.username, u.is_admin FROM sessions s JOIN users u ON u.id = s.user_id
+			WHERE s.token_hash = $1 AND s.expires_at > now()`, hashToken(tok)).Scan(&u.ID, &u.Username, &u.IsAdmin)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return httpError{401, "登入已過期，請重新登入"}
+		} else if err != nil {
+			return err
+		}
+		if adminOnly && !u.IsAdmin {
+			return httpError{403, "需要管理員權限"}
+		}
+		return h(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, u)))
+	})
+}
+
+func validCredentials(username, password string) error {
+	if len(username) < 1 || len(username) > 64 || strings.ContainsAny(username, " /\\") {
+		return errBad("帳號需為 1 到 64 個字元，不能有空白或斜線")
+	}
+	if len(password) < 8 || len(password) > 72 { // bcrypt ignores bytes past 72
+		return errBad("密碼需為 8 到 72 個字元")
+	}
+	return nil
+}
+
+func (s *Server) insertUser(ctx context.Context, username, password string, isAdmin bool) (User, error) {
+	if err := validCredentials(username, password); err != nil {
+		return User{}, err
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	if err != nil {
+		return User{}, err
+	}
+	u := User{Username: username, IsAdmin: isAdmin}
+	err = s.db.QueryRow(ctx, `INSERT INTO users (username, password_hash, is_admin) VALUES ($1,$2,$3)
+		ON CONFLICT (username) DO NOTHING RETURNING id`, username, hash, isAdmin).Scan(&u.ID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return User{}, httpError{409, "這個帳號已經有人使用"}
+	}
+	return u, err
+}
+
+func (s *Server) getSetup(w http.ResponseWriter, r *http.Request) error {
+	var n int
+	if err := s.db.QueryRow(r.Context(), `SELECT count(*) FROM users`).Scan(&n); err != nil {
+		return err
+	}
+	writeJSON(w, 200, map[string]any{"needsSetup": n == 0, "version": version})
+	return nil
+}
+
+// postSetup creates the first admin. Only works while there are no users.
+func (s *Server) postSetup(w http.ResponseWriter, r *http.Request) error {
+	var in struct{ Username, Password string }
+	if err := decode(r, &in); err != nil {
+		return err
+	}
+	tx, err := s.db.Begin(r.Context())
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(r.Context())
+	// Serialize concurrent setup attempts.
+	if _, err := tx.Exec(r.Context(), `LOCK TABLE users IN EXCLUSIVE MODE`); err != nil {
+		return err
+	}
+	var n int
+	tx.QueryRow(r.Context(), `SELECT count(*) FROM users`).Scan(&n)
+	if n > 0 {
+		return httpError{409, "伺服器已經設定過了"}
+	}
+	if err := validCredentials(in.Username, in.Password); err != nil {
+		return err
+	}
+	hash, _ := bcrypt.GenerateFromPassword([]byte(in.Password), bcrypt.DefaultCost)
+	if _, err := tx.Exec(r.Context(), `INSERT INTO users (username, password_hash, is_admin) VALUES ($1,$2,true)`, in.Username, hash); err != nil {
+		return err
+	}
+	if err := tx.Commit(r.Context()); err != nil {
+		return err
+	}
+	return s.login(w, r.WithContext(context.WithValue(r.Context(), loginBody{}, in)))
+}
+
+type loginBody struct{}
+
+var dummyHash, _ = bcrypt.GenerateFromPassword([]byte("not-a-user"), bcrypt.DefaultCost)
+
+func (s *Server) login(w http.ResponseWriter, r *http.Request) error {
+	in, ok := r.Context().Value(loginBody{}).(struct{ Username, Password string })
+	if !ok {
+		if err := decode(r, &in); err != nil {
+			return err
+		}
+	}
+	var u User
+	var hash []byte
+	err := s.db.QueryRow(r.Context(), `SELECT id, username, is_admin, password_hash FROM users WHERE username=$1`, in.Username).
+		Scan(&u.ID, &u.Username, &u.IsAdmin, &hash)
+	if errors.Is(err, pgx.ErrNoRows) {
+		bcrypt.CompareHashAndPassword(dummyHash, []byte(in.Password)) // same timing as a real user
+		return httpError{401, "帳號或密碼錯誤"}
+	} else if err != nil {
+		return err
+	}
+	if bcrypt.CompareHashAndPassword(hash, []byte(in.Password)) != nil {
+		return httpError{401, "帳號或密碼錯誤"}
+	}
+	b := make([]byte, 32)
+	rand.Read(b)
+	tok := hex.EncodeToString(b)
+	exp := time.Now().Add(30 * 24 * time.Hour)
+	if _, err := s.db.Exec(r.Context(), `INSERT INTO sessions (token_hash, user_id, expires_at) VALUES ($1,$2,$3)`, hashToken(tok), u.ID, exp); err != nil {
+		return err
+	}
+	s.db.Exec(r.Context(), `DELETE FROM sessions WHERE expires_at < now()`)
+	writeJSON(w, 200, map[string]any{"token": tok, "expiresAt": exp, "user": u})
+	return nil
+}
+
+func (s *Server) logout(w http.ResponseWriter, r *http.Request) error {
+	tok := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+	_, err := s.db.Exec(r.Context(), `DELETE FROM sessions WHERE token_hash=$1`, hashToken(tok))
+	w.WriteHeader(204)
+	return err
+}
+
+func (s *Server) changeOwnPassword(w http.ResponseWriter, r *http.Request) error {
+	var in struct{ Current, Password string }
+	if err := decode(r, &in); err != nil {
+		return err
+	}
+	var hash []byte
+	if err := s.db.QueryRow(r.Context(), `SELECT password_hash FROM users WHERE id=$1`, userOf(r).ID).Scan(&hash); err != nil {
+		return err
+	}
+	if bcrypt.CompareHashAndPassword(hash, []byte(in.Current)) != nil {
+		return httpError{403, "目前的密碼不正確"}
+	}
+	return s.setPassword(w, r, userOf(r).ID, in.Password)
+}
+
+func (s *Server) setPassword(w http.ResponseWriter, r *http.Request, id, password string) error {
+	if err := validCredentials("x", password); err != nil {
+		return err
+	}
+	hash, _ := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	tag, err := s.db.Exec(r.Context(), `UPDATE users SET password_hash=$2 WHERE id=$1`, id, hash)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return errNotFound("找不到這個使用者")
+	}
+	// Sign out everywhere else after a password change.
+	s.db.Exec(r.Context(), `DELETE FROM sessions WHERE user_id=$1 AND token_hash <> $2`, id,
+		hashToken(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")))
+	w.WriteHeader(204)
+	return nil
+}

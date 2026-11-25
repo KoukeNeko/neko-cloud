@@ -1,0 +1,260 @@
+package main
+
+import (
+	"net/http"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"time"
+)
+
+func (s *Server) system(w http.ResponseWriter, r *http.Request) error {
+	ctx := r.Context()
+	var dbVersion string
+	s.db.QueryRow(ctx, `SHOW server_version`).Scan(&dbVersion)
+	var users, libs, assets, missing int
+	s.db.QueryRow(ctx, `SELECT (SELECT count(*) FROM users), (SELECT count(*) FROM libraries),
+		(SELECT count(*) FROM assets WHERE NOT missing), (SELECT count(*) FROM assets WHERE missing)`).Scan(&users, &libs, &assets, &missing)
+
+	jobs := map[string]int{"queued": 0, "running": 0, "done": 0, "failed": 0}
+	rows, err := s.db.Query(ctx, `SELECT status, count(*) FROM jobs GROUP BY status`)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var st string
+		var n int
+		rows.Scan(&st, &n)
+		jobs[st] = n
+	}
+	rows.Close()
+
+	type worker struct {
+		Name     string    `json:"name"`
+		LastSeen time.Time `json:"lastSeen"`
+		Online   bool      `json:"online"`
+	}
+	workers := []worker{}
+	rows, err = s.db.Query(ctx, `SELECT name, last_seen, last_seen > now() - interval '30 seconds' FROM workers
+		WHERE last_seen > now() - interval '1 hour' ORDER BY last_seen DESC`)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var wk worker
+		rows.Scan(&wk.Name, &wk.LastSeen, &wk.Online)
+		workers = append(workers, wk)
+	}
+	rows.Close()
+
+	type storage struct {
+		ID        string `json:"id"`
+		Name      string `json:"name"`
+		Path      string `json:"path"`
+		Available bool   `json:"available"`
+		Total     uint64 `json:"total"`
+		Free      uint64 `json:"free"`
+		Assets    int    `json:"assets"`
+	}
+	stores := []storage{}
+	rows, err = s.db.Query(ctx, `SELECT l.id, l.name, l.path, count(a.id) FILTER (WHERE NOT a.missing)
+		FROM libraries l LEFT JOIN assets a ON a.library_id = l.id GROUP BY l.id ORDER BY l.name`)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var st storage
+		rows.Scan(&st.ID, &st.Name, &st.Path, &st.Assets)
+		stores = append(stores, st)
+	}
+	rows.Close()
+	for i := range stores {
+		if fi, err := os.Stat(stores[i].Path); err == nil && fi.IsDir() {
+			stores[i].Available = true
+			stores[i].Total, stores[i].Free, _ = diskUsage(stores[i].Path)
+		}
+	}
+
+	writeJSON(w, 200, map[string]any{
+		"version": version, "role": s.cfg.Role, "os": runtime.GOOS + "/" + runtime.GOARCH,
+		"startedAt": s.started, "database": "PostgreSQL " + dbVersion,
+		"counts":  map[string]int{"users": users, "libraries": libs, "assets": assets, "missing": missing},
+		"jobs":    jobs, "workers": workers, "storage": stores,
+	})
+	return nil
+}
+
+func (s *Server) listUsers(w http.ResponseWriter, r *http.Request) error {
+	rows, err := s.db.Query(r.Context(), `SELECT u.id, u.username, u.is_admin, u.created_at,
+		(SELECT max(created_at) FROM sessions WHERE user_id = u.id) FROM users u ORDER BY u.username`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	type row struct {
+		User
+		CreatedAt time.Time  `json:"createdAt"`
+		LastLogin *time.Time `json:"lastLogin"`
+	}
+	out := []row{}
+	for rows.Next() {
+		var u row
+		rows.Scan(&u.ID, &u.Username, &u.IsAdmin, &u.CreatedAt, &u.LastLogin)
+		out = append(out, u)
+	}
+	writeJSON(w, 200, out)
+	return rows.Err()
+}
+
+func (s *Server) createUser(w http.ResponseWriter, r *http.Request) error {
+	var in struct {
+		Username, Password string
+		IsAdmin            bool
+	}
+	if err := decode(r, &in); err != nil {
+		return err
+	}
+	u, err := s.insertUser(r.Context(), strings.TrimSpace(in.Username), in.Password, in.IsAdmin)
+	if err != nil {
+		return err
+	}
+	writeJSON(w, 201, u)
+	return nil
+}
+
+func (s *Server) deleteUser(w http.ResponseWriter, r *http.Request) error {
+	id := r.PathValue("id")
+	if id == userOf(r).ID {
+		return errBad("不能刪除自己的帳號")
+	}
+	tag, err := s.db.Exec(r.Context(), `DELETE FROM users WHERE id::text=$1
+		AND (NOT is_admin OR (SELECT count(*) FROM users WHERE is_admin) > 1)`, id)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return errNotFound("找不到這個使用者，或他是最後一位管理員")
+	}
+	w.WriteHeader(204)
+	return nil
+}
+
+func (s *Server) resetPassword(w http.ResponseWriter, r *http.Request) error {
+	var in struct{ Password string }
+	if err := decode(r, &in); err != nil {
+		return err
+	}
+	return s.setPassword(w, r, r.PathValue("id"), in.Password)
+}
+
+func (s *Server) createLibrary(w http.ResponseWriter, r *http.Request) error {
+	var in struct {
+		Name, Path string
+		Photos     bool
+	}
+	if err := decode(r, &in); err != nil {
+		return err
+	}
+	in.Name, in.Path = strings.TrimSpace(in.Name), strings.TrimSpace(in.Path)
+	if in.Name == "" || len(in.Name) > 100 {
+		return errBad("名稱需為 1 到 100 個字元")
+	}
+	if !filepath.IsAbs(in.Path) {
+		return errBad("請填寫伺服器上的完整資料夾路徑")
+	}
+	in.Path = filepath.Clean(in.Path)
+	if fi, err := os.Stat(in.Path); err != nil || !fi.IsDir() {
+		return errBad("伺服器上找不到這個資料夾：" + in.Path)
+	}
+	var l Library
+	err := s.db.QueryRow(r.Context(), `INSERT INTO libraries (name, path, photos) VALUES ($1,$2,$3)
+		ON CONFLICT (name) DO NOTHING RETURNING id, name, path, photos`, in.Name, in.Path, in.Photos).Scan(&l.ID, &l.Name, &l.Path, &l.Photos)
+	if err != nil {
+		return httpError{409, "已經有同名的儲存空間"}
+	}
+	if l.Photos {
+		if err := s.enqueue(r.Context(), "scan_library", map[string]string{"library": l.ID}); err != nil {
+			return err
+		}
+	}
+	writeJSON(w, 201, l)
+	return nil
+}
+
+// deleteLibrary forgets the library. Files on disk are never touched.
+func (s *Server) deleteLibrary(w http.ResponseWriter, r *http.Request) error {
+	id := r.PathValue("id")
+	rows, err := s.db.Query(r.Context(), `SELECT id FROM assets WHERE library_id::text=$1`, id)
+	if err != nil {
+		return err
+	}
+	var ids []string
+	for rows.Next() {
+		var a string
+		rows.Scan(&a)
+		ids = append(ids, a)
+	}
+	rows.Close()
+	tag, err := s.db.Exec(r.Context(), `DELETE FROM libraries WHERE id::text=$1`, id)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return errNotFound("找不到這個儲存空間")
+	}
+	for _, a := range ids {
+		os.Remove(s.thumbPath(a))
+	}
+	w.WriteHeader(204)
+	return nil
+}
+
+func (s *Server) scanLibrary(w http.ResponseWriter, r *http.Request) error {
+	l, err := s.library(r.Context(), r.PathValue("id"))
+	if err != nil {
+		return errNotFound("找不到這個儲存空間")
+	}
+	if err := s.enqueue(r.Context(), "scan_library", map[string]string{"library": l.ID}); err != nil {
+		return err
+	}
+	w.WriteHeader(202)
+	return nil
+}
+
+func (s *Server) listJobs(w http.ResponseWriter, r *http.Request) error {
+	rows, err := s.db.Query(r.Context(), `SELECT id, kind, payload::text, status, attempts, coalesce(error,''), created_at, updated_at
+		FROM jobs WHERE status <> 'done' OR updated_at > now() - interval '1 hour'
+		ORDER BY (status='running') DESC, (status='failed') DESC, updated_at DESC LIMIT 100`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	type job struct {
+		ID        int64     `json:"id"`
+		Kind      string    `json:"kind"`
+		Payload   string    `json:"payload"`
+		Status    string    `json:"status"`
+		Attempts  int       `json:"attempts"`
+		Error     string    `json:"error"`
+		CreatedAt time.Time `json:"createdAt"`
+		UpdatedAt time.Time `json:"updatedAt"`
+	}
+	out := []job{}
+	for rows.Next() {
+		var j job
+		rows.Scan(&j.ID, &j.Kind, &j.Payload, &j.Status, &j.Attempts, &j.Error, &j.CreatedAt, &j.UpdatedAt)
+		out = append(out, j)
+	}
+	writeJSON(w, 200, out)
+	return rows.Err()
+}
+
+func (s *Server) retryJobs(w http.ResponseWriter, r *http.Request) error {
+	tag, err := s.db.Exec(r.Context(), `UPDATE jobs SET status='queued', attempts=0, run_after=now(), updated_at=now() WHERE status='failed'`)
+	if err != nil {
+		return err
+	}
+	writeJSON(w, 200, map[string]int64{"retried": tag.RowsAffected()})
+	return nil
+}

@@ -1,0 +1,13 @@
+[package]
+name = "neko-cloud"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+ureq = { version = "2", features = ["json"] }
+windows-reactor = "0.100.0"
+
+[build-dependencies]
+windows-reactor-setup = "0.100.0"

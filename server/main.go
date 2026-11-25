@@ -1,0 +1,116 @@
+// nekod: the Neko Cloud NAS server. One binary, roles: api, worker, or all.
+package main
+
+import (
+	"context"
+	_ "embed"
+	"errors"
+	"log"
+	"net/http"
+	"os"
+	"os/signal"
+	"runtime"
+	"strconv"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+const version = "0.1.0"
+
+//go:embed schema.sql
+var schemaSQL string
+
+type Config struct {
+	DatabaseURL string
+	Listen      string
+	DataDir     string // thumbnails live here, never inside a library
+	Role        string
+	Workers     int
+	FFmpeg      string
+	FFprobe     string
+}
+
+type Server struct {
+	cfg     Config
+	db      *pgxpool.Pool
+	started time.Time
+}
+
+func env(k, def string) string {
+	if v := os.Getenv(k); v != "" {
+		return v
+	}
+	return def
+}
+
+func loadConfig() Config {
+	w, _ := strconv.Atoi(env("NEKO_WORKERS", "0"))
+	if w <= 0 {
+		w = max(1, runtime.NumCPU()/2)
+	}
+	return Config{
+		DatabaseURL: env("NEKO_DATABASE_URL", "postgres://postgres@localhost:5432/neko"),
+		Listen:      env("NEKO_LISTEN", ":8080"),
+		DataDir:     env("NEKO_DATA", "./data"),
+		Role:        env("NEKO_ROLE", "all"),
+		Workers:     w,
+		FFmpeg:      env("NEKO_FFMPEG", "ffmpeg"),
+		FFprobe:     env("NEKO_FFPROBE", "ffprobe"),
+	}
+}
+
+func openServer(ctx context.Context, cfg Config) (*Server, error) {
+	if err := os.MkdirAll(cfg.DataDir, 0o755); err != nil {
+		return nil, err
+	}
+	db, err := pgxpool.New(ctx, cfg.DatabaseURL)
+	if err != nil {
+		return nil, err
+	}
+	// Postgres may still be starting under compose: retry for ~30s.
+	for i := 0; ; i++ {
+		if err = db.Ping(ctx); err == nil || i == 30 {
+			break
+		}
+		time.Sleep(time.Second)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if _, err := db.Exec(ctx, schemaSQL); err != nil {
+		return nil, err
+	}
+	return &Server{cfg: cfg, db: db, started: time.Now()}, nil
+}
+
+func main() {
+	cfg := loadConfig()
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+
+	s, err := openServer(ctx, cfg)
+	if err != nil {
+		log.Fatalf("startup: %v", err)
+	}
+	defer s.db.Close()
+
+	if cfg.Role == "all" || cfg.Role == "worker" {
+		go s.runWorkers(ctx)
+	}
+	if cfg.Role == "worker" {
+		<-ctx.Done()
+		return
+	}
+	srv := &http.Server{Addr: cfg.Listen, Handler: s.routes(), ReadHeaderTimeout: 10 * time.Second}
+	go func() {
+		<-ctx.Done()
+		sctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		srv.Shutdown(sctx)
+	}()
+	log.Printf("nekod %s listening on %s (role=%s, workers=%d)", version, cfg.Listen, cfg.Role, cfg.Workers)
+	if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+		log.Fatal(err)
+	}
+}

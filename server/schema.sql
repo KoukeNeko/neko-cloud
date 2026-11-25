@@ -1,0 +1,78 @@
+-- Applied on every start; every statement must be idempotent.
+CREATE TABLE IF NOT EXISTS users (
+    id            uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    username      text NOT NULL UNIQUE,
+    password_hash text NOT NULL,
+    is_admin      boolean NOT NULL DEFAULT false,
+    created_at    timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS sessions (
+    token_hash text PRIMARY KEY,
+    user_id    uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    expires_at timestamptz NOT NULL
+);
+
+-- A library is a storage mount: a host folder the server may read and write.
+CREATE TABLE IF NOT EXISTS libraries (
+    id         uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    name       text NOT NULL UNIQUE,
+    path       text NOT NULL,
+    photos     boolean NOT NULL DEFAULT true,
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+
+-- One row per media file. id survives a file move (matched by sha256).
+CREATE TABLE IF NOT EXISTS assets (
+    id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    library_id  uuid NOT NULL REFERENCES libraries(id) ON DELETE CASCADE,
+    rel_path    text NOT NULL,
+    kind        text NOT NULL,            -- image | video
+    size        bigint NOT NULL,
+    mtime       timestamptz NOT NULL,
+    sha256      text,
+    taken_at    timestamptz,
+    width       int,
+    height      int,
+    duration_ms int,
+    thumb_ready boolean NOT NULL DEFAULT false,
+    missing     boolean NOT NULL DEFAULT false,
+    created_at  timestamptz NOT NULL DEFAULT now(),
+    UNIQUE (library_id, rel_path)
+);
+CREATE INDEX IF NOT EXISTS assets_timeline ON assets (taken_at DESC, id) WHERE NOT missing;
+CREATE INDEX IF NOT EXISTS assets_sha ON assets (sha256);
+
+CREATE TABLE IF NOT EXISTS albums (
+    id         uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    owner_id   uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name       text NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS album_assets (
+    album_id uuid NOT NULL REFERENCES albums(id) ON DELETE CASCADE,
+    asset_id uuid NOT NULL REFERENCES assets(id) ON DELETE CASCADE,
+    added_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (album_id, asset_id)
+);
+
+-- PostgreSQL-backed job queue (FOR UPDATE SKIP LOCKED), no Redis.
+CREATE TABLE IF NOT EXISTS jobs (
+    id         bigserial PRIMARY KEY,
+    kind       text NOT NULL,
+    payload    jsonb NOT NULL DEFAULT '{}',
+    status     text NOT NULL DEFAULT 'queued',  -- queued | running | done | failed
+    attempts   int NOT NULL DEFAULT 0,
+    error      text,
+    run_after  timestamptz NOT NULL DEFAULT now(),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS jobs_queued ON jobs (run_after, id) WHERE status = 'queued';
+
+CREATE TABLE IF NOT EXISTS workers (
+    name      text PRIMARY KEY,
+    last_seen timestamptz NOT NULL
+);

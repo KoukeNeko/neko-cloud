@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Neko Cloud 管理</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="style.css">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><rect width='16' height='16' rx='3' fill='%231F2328'/><circle cx='5' cy='8' r='2' fill='%232FA866'/></svg>">
+</head>
+<body>
+<header class="faceplate" hidden>
+  <div class="model"><span class="led ok" id="sysLed"></span><b>NEKO CLOUD</b><span class="mono dim" id="ver"></span></div>
+  <nav class="tabs" aria-label="管理區">
+    <a href="#/">總覽</a><a href="#/storage">儲存空間</a><a href="#/users">使用者</a><a href="#/jobs">工作佇列</a>
+    <span class="tab-plate" aria-hidden="true"></span>
+  </nav>
+  <div class="who"><span id="whoami"></span><button class="ghost" id="logout">登出</button></div>
+</header>
+<main id="view"></main>
+<dialog id="dlg"><form method="dialog" id="dlgForm"></form></dialog>
+<div id="toast" role="status" aria-live="polite"></div>
+<script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,54 @@
+# Neko Cloud: PostgreSQL + nekod. Works with Docker or Kiri (see README.md).
+# Put the folders you want to serve under ./media (or change the bind mount);
+# in Web Admin, add libraries by their in-container path, e.g. /media/photos.
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: neko
+      POSTGRES_PASSWORD: ${NEKO_DB_PASSWORD:-change-me}
+      POSTGRES_DB: neko
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "neko"]
+      interval: 5s
+      retries: 10
+
+  nekod:
+    image: neko-cloud/nekod
+    build: ./server
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      NEKO_DATABASE_URL: postgres://neko:${NEKO_DB_PASSWORD:-change-me}@db:5432/neko
+      NEKO_ROLE: all
+    ports:
+      - "8080:8080"
+    volumes:
+      - nekodata:/data
+      - ./media:/media
+
+  # Optional: a separate worker box for thumbnails/indexing. Start with
+  #   docker compose --profile worker up -d
+  # It needs the same /media and /data mounts as nekod.
+  worker:
+    image: neko-cloud/nekod
+    profiles: [worker]
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      NEKO_DATABASE_URL: postgres://neko:${NEKO_DB_PASSWORD:-change-me}@db:5432/neko
+      NEKO_ROLE: worker
+    volumes:
+      - nekodata:/data
+      - ./media:/media
+
+volumes:
+  pgdata:
+  nekodata:

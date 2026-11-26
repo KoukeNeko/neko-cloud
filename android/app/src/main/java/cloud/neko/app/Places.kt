@@ -150,13 +150,16 @@ fun PlacesScreen(nav: NavHostController) {
         Box(Modifier.fillMaxSize().background(mapBackground()).layerBackdrop(LocalBackdrop.current)
             .pointerInput(Unit) {
                 // One finger pans, two pinch around their midpoint; lifting snaps to the nearest tile level.
+                var lastTap = 0L
                 awaitEachGesture {
-                    awaitFirstDown(requireUnconsumed = false)
+                    val down = awaitFirstDown(requireUnconsumed = false)
                     easing?.cancel()
                     var moving = false
                     var travel = Offset.Zero
+                    var upAt = down.uptimeMillis
                     do {
                         val e = awaitPointerEvent()
+                        upAt = e.changes.first().uptimeMillis
                         val z = e.calculateZoom()
                         val p = e.calculatePan()
                         travel += p
@@ -175,11 +178,14 @@ fun PlacesScreen(nav: NavHostController) {
                             e.changes.forEach { if (it.positionChanged()) it.consume() }
                         }
                     } while (e.changes.any { it.pressed })
+                    if (!moving) { // a tap: two in quick succession zoom in
+                        if (down.uptimeMillis - lastTap < viewConfiguration.doubleTapTimeoutMillis) { lastTap = 0; zoomBy(1); return@awaitEachGesture }
+                        lastTap = upAt
+                    }
                     if (scale > 1.41f && zoom < 18) { zoom++; scale /= 2f } else if (scale < 0.71f && zoom > 2) { zoom--; scale *= 2f }
                     easeHome()
                 }
             }
-            .pointerInput(Unit) { detectTapGestures(onDoubleTap = { zoomBy(1) }) }
             .graphicsLayer { scaleX = scale; scaleY = scale }) {
             // While zoomed out mid-gesture the layer shrinks, so lay tiles over a larger area to keep the edges filled.
             val cover = (ceil(max(1f, 1f / scale) * 4) / 4).coerceAtMost(2f)

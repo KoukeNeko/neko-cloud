@@ -124,8 +124,22 @@ fun EditorScreen(nav: NavHostController) {
                 scope.launch {
                     attempt {
                         val name = saveCopy(a, src!!, base!!, crop, adj)
+                        // The NAS makes the thumbnail in the background: wait for it, so the copy never shows as an empty tile.
+                        var copy: Asset? = null
+                        for (t in 0 until 30) {
+                            copy = runCatching { Api.timeline(null, q = name, lib = a.libraryId).assets.firstOrNull { it.name == name && it.folder == a.folder } }.getOrNull()
+                            if (copy?.thumbReady == true) break
+                            kotlinx.coroutines.delay(500)
+                        }
+                        // Awaited here: launched on this page's scope they would be cancelled as the editor closes.
+                        kotlinx.coroutines.coroutineScope { Home.feeds.forEach { f -> f?.let { launch { it.reload() } } } }
+                        // The viewer we return to shows the copy right away, beside the original.
+                        copy?.let { c -> if (Viewer.list.none { it.id == c.id }) {
+                            val list = Viewer.list.toMutableList().apply { add(indexOfFirst { it.id == a.id } + 1, c) }
+                            Viewer.list = list
+                            Viewer.start = list.filter { it.id !in Marks.deleted || Viewer.deleted }.indexOfFirst { it.id == c.id }
+                        } }
                         Toast.show("已另存為 $name")
-                        Home.feeds.forEach { f -> f?.let { scope.launch { it.reload() } } }
                         nav.popBackStack()
                     }
                     saving = false

@@ -52,14 +52,18 @@ fun Root() {
     val bg = MaterialTheme.colorScheme.background
     val backdrop = rememberLayerBackdrop { drawRect(bg); drawContent() }
     val overlays = remember { mutableStateListOf<Overlay>() }
-    val bar = remember { TopBarSlot() }
-    CompositionLocalProvider(LocalBackdrop provides backdrop, LocalOverlays provides overlays, LocalTopBar provides bar) {
+    val topBar = remember { BarSlot() }
+    val bottomBar = remember { BarSlot() }
+    CompositionLocalProvider(LocalBackdrop provides backdrop, LocalOverlays provides overlays, LocalTopBar provides topBar, LocalBottomBar provides bottomBar) {
         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
             if (session == null) {
                 LoginScreen()
             } else {
                 val nav = rememberNavController()
-                val route = nav.currentBackStackEntryAsState().value?.destination?.route
+                val entry = nav.currentBackStackEntryAsState().value
+                val route = entry?.destination?.route
+                val navBar = remember { BarSlot.Entry(null).apply { content = { NavBar(nav) } } }
+                val onTab = tabs.any { it.route == route }
                 NavHost(nav, startDestination = if (Backup.asked) "photos" else "onboard", modifier = Modifier.fillMaxSize(),
                     enterTransition = PageMotion.enter, exitTransition = PageMotion.exit, popEnterTransition = PageMotion.popEnter, popExitTransition = PageMotion.popExit) {
                     composable("onboard") { BackupOnboarding(onDone = { nav.navigate("photos") { popUpTo("onboard") { inclusive = true } } }) }
@@ -84,8 +88,8 @@ fun Root() {
                     composable("duplicates") { DuplicatesScreen(nav) }
                     composable("edit") { EditorScreen(nav) }
                 }
-                SharedTopBar(bar, nav.currentBackStackEntryAsState().value)
-                Appear(tabs.any { it.route == route }, Modifier.align(Alignment.BottomCenter), Motion.bottomEnter, Motion.bottomExit) { NavBar(nav, route) }
+                SharedBar(topBar, entry, top = true, shown = route !in topBarlessRoutes)
+                SharedBar(bottomBar, entry, top = false, shown = onTab || route in bottomBarRoutes, Modifier.align(Alignment.BottomCenter), fixed = if (onTab) navBar else null)
             }
             SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).padding(bottom = contentBottom(NavBarHeight), start = 12.dp, end = 12.dp))
             overlays.forEach { o -> key(o) {
@@ -96,12 +100,17 @@ fun Root() {
     }
 }
 
+/** Pages that put their own actions in the shared bottom bar; tabs show the nav bar there. */
+private val bottomBarRoutes = setOf("viewer")
+
+/** Tab buttons inside the shared bottom bar. */
 @Composable
-private fun NavBar(nav: NavHostController, route: String?) {
-    // Keep the last tab lit while the bar slides away, so its highlight does not jump.
+private fun NavBar(nav: NavHostController) {
+    val route = nav.currentBackStackEntryAsState().value?.destination?.route
+    // Keep the last tab lit while the bar changes to another page's actions, so its highlight does not jump.
     var shown by remember { mutableStateOf(route) }
     if (tabs.any { it.route == route }) shown = route
-    NavigationBar(Modifier.glass(), containerColor = androidx.compose.ui.graphics.Color.Transparent, tonalElevation = 0.dp) {
+    NavigationBar(containerColor = androidx.compose.ui.graphics.Color.Transparent, tonalElevation = 0.dp) {
         tabs.forEach { t ->
             val on = t.route == shown
             NavigationBarItem(

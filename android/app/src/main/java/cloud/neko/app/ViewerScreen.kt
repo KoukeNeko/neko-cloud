@@ -81,8 +81,8 @@ fun ViewerScreen(nav: NavHostController) {
             else ZoomImage(item) { chrome = !chrome }
         }
         if (motion && a.motion) MotionClip(a) { motion = false }
-        AnimatedVisibility(chrome, enter = Motion.topEnter, exit = Motion.topExit, modifier = Modifier.align(Alignment.TopCenter)) {
-            Row(Modifier.fillMaxWidth().glass(photo = true).padding(top = statusBarTop()).height(64.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        BarContent(LocalTopBar.current, photo = true, hidden = !chrome) {
+            Row(Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { nav.popBackStack() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回", tint = white) }
                 Column(Modifier.weight(1f).padding(start = 4.dp)) {
                     Text(a.time?.let { "${it.monthValue}月${it.dayOfMonth}日 %02d:%02d".format(it.hour, it.minute) } ?: a.name, color = white, style = MaterialTheme.typography.titleMedium)
@@ -101,8 +101,8 @@ fun ViewerScreen(nav: NavHostController) {
                 }
             }
         }
-        AnimatedVisibility(chrome, enter = Motion.bottomEnter, exit = Motion.bottomExit, modifier = Modifier.align(Alignment.BottomCenter)) {
-            Row(Modifier.fillMaxWidth().glass(photo = true).padding(top = 10.dp, bottom = barBottom()), horizontalArrangement = Arrangement.SpaceEvenly) {
+        BarContent(LocalBottomBar.current, photo = true, hidden = !chrome) {
+            Row(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = barBottom()), horizontalArrangement = Arrangement.SpaceEvenly) {
                 if (Viewer.deleted) {
                     ChromeButton(Icons.Outlined.Restore, "還原") { scope.launch { attempt { Api.restorePhoto(a.id); Marks.deleted -= a.id; Viewer.list = Viewer.list - a; Toast.show("已還原") } } }
                     ChromeButton(Icons.Outlined.DeleteForever, "永久刪除") { confirm = true }

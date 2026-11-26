@@ -152,17 +152,31 @@ suspend fun attempt(block: suspend () -> Unit) {
 @Composable fun statusBarTop(): Dp = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
 @Composable fun navBarBottom(): Dp = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
-/** The one app bar Root draws. Each screen's GlassTopBar fills it; the newest one on the current page shows. */
-class TopBarSlot {
-    class Entry(val owner: Any?) { var content by mutableStateOf<@Composable ColumnScope.() -> Unit>({}) }
+/**
+ * A bar Root draws once (the app bar on top, the nav bar or viewer actions at the bottom). Pages fill it
+ * instead of drawing their own, so the glass stays put while pages change and only the contents swap.
+ */
+class BarSlot {
+    class Entry(val owner: Any?) {
+        var content by mutableStateOf<@Composable ColumnScope.() -> Unit>({})
+        var photo by mutableStateOf(false)
+        var hidden by mutableStateOf(false)
+    }
     val entries = mutableStateListOf<Entry>()
 }
-val LocalTopBar = staticCompositionLocalOf<TopBarSlot> { error("LocalTopBar not provided") }
+val LocalTopBar = staticCompositionLocalOf<BarSlot> { error("LocalTopBar not provided") }
+val LocalBottomBar = staticCompositionLocalOf<BarSlot> { error("LocalBottomBar not provided") }
 
-/**
- * Fills the shared glass app bar under the status bar; it draws nothing in place, so the bar
- * stays still while pages change and only its contents swap. Put extra rows (chips, crumbs) in [below].
- */
+/** Puts [content] in a shared bar while this page is current. [photo] tints it dark; [hidden] slides it away. */
+@Composable
+fun BarContent(slot: BarSlot, photo: Boolean = false, hidden: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
+    val owner = androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner.current // the page's back stack entry
+    val entry = remember { BarSlot.Entry(owner) }
+    SideEffect { entry.content = content; entry.photo = photo; entry.hidden = hidden }
+    DisposableEffect(slot) { slot.entries += entry; onDispose { slot.entries -= entry } }
+}
+
+/** Fills the shared glass app bar under the status bar. Put extra rows (chips, crumbs) in [below]. */
 @Composable
 fun GlassTopBar(
     title: String? = null,
@@ -170,37 +184,35 @@ fun GlassTopBar(
     onNav: () -> Unit = {},
     actions: @Composable RowScope.() -> Unit = {},
     below: @Composable ColumnScope.() -> Unit = {},
-) {
-    val slot = LocalTopBar.current
-    val owner = androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner.current // the page's back stack entry
-    val entry = remember { TopBarSlot.Entry(owner) }
-    SideEffect { entry.content = { TopBarContent(title, navIcon, onNav, actions, below) } }
-    DisposableEffect(slot) { slot.entries += entry; onDispose { slot.entries -= entry } }
-}
+) = BarContent(LocalTopBar.current) { TopBarContent(title, navIcon, onNav, actions, below) }
 
-/** Pages that draw their own top controls instead of the shared bar. */
-private val barlessRoutes = setOf("onboard", "viewer", "story", "edit", "album/{id}", "places")
+/** Pages that draw their own top controls instead of the shared app bar. */
+val topBarlessRoutes = setOf("onboard", "story", "edit", "album/{id}", "places")
 
-/** Root's shared app bar: fixed glass, contents cross-fade between pages and it resizes smoothly. */
+/**
+ * Root's shared bar. [shown] says whether the current page has one; [fixed] is content Root owns (the nav bar).
+ * Contents cross-fade between pages and it resizes smoothly. When a page without the bar comes in, the bar
+ * drifts away with the page beneath; when a page hides it (viewer chrome), it slides off its edge.
+ */
 @Composable
-fun SharedTopBar(slot: TopBarSlot, owner: androidx.navigation.NavBackStackEntry?) {
-    val current = slot.entries.lastOrNull { it.owner == owner }
+fun SharedBar(slot: BarSlot, owner: androidx.navigation.NavBackStackEntry?, top: Boolean, shown: Boolean, modifier: Modifier = Modifier, fixed: BarSlot.Entry? = null) {
+    val current = fixed ?: slot.entries.lastOrNull { it.owner == owner }
     var last by remember { mutableStateOf(current) }
     if (current != null) last = current
-    // Known up front, so the bar leaves together with the page under it rather than a frame later.
-    val visible = owner?.destination?.route !in barlessRoutes
-    // Same drift as the page beneath when something slides over it, fading so it doesn't sit on top of the newcomer.
-    Appear(visible && last != null,
-        enter = fadeIn(Motion.enter(Motion.LONG)) + slideInHorizontally(Motion.enter(Motion.LONG)) { -it / 4 },
-        exit = fadeOut(Motion.exit()) + slideOutHorizontally(Motion.enter(Motion.LONG)) { -it / 4 }) {
-        Column(Modifier.fillMaxWidth().glass().padding(top = statusBarTop())) {
+    val hidden = shown && current?.hidden == true
+    val routeHid = remember { booleanArrayOf(false) } // whether the bar last left because of a page change
+    val drift = Motion.enter<androidx.compose.ui.unit.IntOffset>(Motion.LONG)
+    val enter = if (routeHid[0]) fadeIn(Motion.enter(Motion.LONG)) + slideInHorizontally(drift) { -it / 4 } else if (top) Motion.topEnter else Motion.bottomEnter
+    val exit = if (!shown) fadeOut(Motion.exit()) + slideOutHorizontally(drift) { -it / 4 } else if (top) Motion.topExit else Motion.bottomExit
+    if (!shown) routeHid[0] = true else if (!hidden) SideEffect { routeHid[0] = false }
+    Appear(shown && !hidden && last != null, modifier, enter, exit) {
+        Column(Modifier.fillMaxWidth().glass(photo = last?.photo == true).then(if (top) Modifier.padding(top = statusBarTop()) else Modifier)) {
             androidx.compose.animation.AnimatedContent(last, transitionSpec = {
                 (Motion.fadeEnter togetherWith Motion.fadeExit).using(androidx.compose.animation.SizeTransform(clip = false) { _, _ -> Motion.enter() })
             }, label = "bar") { e -> Column(Modifier.fillMaxWidth()) { e?.content?.invoke(this) } }
         }
     }
 }
-
 @Composable
 private fun TopBarContent(title: String?, navIcon: ImageVector?, onNav: () -> Unit, actions: @Composable RowScope.() -> Unit, below: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxWidth()) {

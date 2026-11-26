@@ -49,6 +49,13 @@ fun Root() {
     val session by Auth.session.collectAsState()
     val snack = remember { SnackbarHostState() }
     LaunchedEffect(Unit) { Toast.flow.collect { snack.showSnackbar(it) } }
+    // Android 17 blocks connections to the home network (where the NAS is) until the user allows it.
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val askLan = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) {}
+    LaunchedEffect(Unit) {
+        val perm = "android.permission.ACCESS_LOCAL_NETWORK"
+        if (android.os.Build.VERSION.SDK_INT >= 37 && ctx.checkSelfPermission(perm) != android.content.pm.PackageManager.PERMISSION_GRANTED) askLan.launch(perm)
+    }
     val bg = MaterialTheme.colorScheme.background
     val backdrop = rememberLayerBackdrop { drawRect(bg); drawContent() }
     val overlays = remember { mutableStateListOf<Overlay>() }

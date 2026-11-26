@@ -290,7 +290,10 @@ fun Thumb(a: Asset, modifier: Modifier = Modifier, dim: Boolean = false) {
     Box(modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
         // A still copy stays in the cell while the shared one flies to or from the viewer, so the cell never shows as an empty box.
         AsyncImage(model = Api.thumbUrl(a.id), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(), alpha = if (dim) 0.3f else 1f)
-        AsyncImage(model = Api.thumbUrl(a.id), contentDescription = a.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().sharedPhoto(a.id, visible = !Viewer.open), alpha = if (dim) 0.3f else 1f)
+        // While the viewer is up only the thumb it opened from stays linked: a thumb scrolled into view underneath would
+        // overwrite where the flight back starts, so it joins only on close and then flies from the viewer.
+        val linked = !Viewer.open || a.id == Viewer.from
+        AsyncImage(model = Api.thumbUrl(a.id), contentDescription = a.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().then(if (linked) Modifier.sharedPhoto(a.id, visible = !Viewer.open) else Modifier), alpha = if (dim) 0.3f else 1f)
         if (a.isVideo) Row(Modifier.align(Alignment.TopEnd).padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Filled.PlayArrow, null, tint = Color.White, modifier = Modifier.size(14.dp))
             Text(fmtDuration(a.durationMs), color = Color.White, style = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.Medium, shadow = Shadow(Color(0xAA000000), blurRadius = 4f)))

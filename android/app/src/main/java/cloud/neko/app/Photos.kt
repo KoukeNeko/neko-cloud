@@ -96,12 +96,13 @@ object Viewer {
     var open by mutableStateOf(false)
     var list by mutableStateOf(listOf<Asset>())
     var start by mutableIntStateOf(0) // follows the photo shown, so the grid underneath can keep it on screen
+    var from: String? = null // the photo it was opened on
     var albumId: String? = null
     var deleted = false // opened from Recently deleted
 }
 
 fun openViewer(nav: NavHostController, list: List<Asset>, index: Int, albumId: String? = null, deleted: Boolean = false) {
-    Viewer.list = list; Viewer.start = index; Viewer.albumId = albumId; Viewer.deleted = deleted
+    Viewer.list = list; Viewer.start = index; Viewer.albumId = albumId; Viewer.deleted = deleted; Viewer.from = list.getOrNull(index)?.id
     Viewer.open = true
 }
 
@@ -147,6 +148,8 @@ fun PhotosScreen(nav: NavHostController) {
     val lead = if (zoom == GROUP_DAY && columns >= 4) 1 + (columns - 2) * 2 else 0
     val cellList = remember(list, byDay, lead, group) { cells(list, byDay, lead, group) }
     val headerOffset = if (showMemories) 1 else 0
+    // Memories arrive after the grid: if it was still at the top, show them instead of holding on to the first date.
+    LaunchedEffect(showMemories) { if (showMemories && grid.firstVisibleItemIndex == 1 && grid.firstVisibleItemScrollOffset == 0) grid.scrollToItem(0) }
     val currentMonth by remember(cellList, headerOffset) {
         derivedStateOf {
             val c = cellList.getOrNull((grid.firstVisibleItemIndex - headerOffset).coerceAtLeast(0))

@@ -221,7 +221,7 @@ private fun ZoomImage(a: Asset, active: Boolean, light: Boolean = false, onTap: 
     var offset by remember { mutableStateOf(Offset.Zero) }
     val state = rememberTransformableState { zoom, pan, _ ->
         scale = (scale * zoom).coerceIn(1f, 6f)
-        offset = if (scale == 1f) Offset.Zero else offset + pan * scale
+        offset = if (scale == 1f) Offset.Zero else offset + pan // pan is in screen pixels, the same space as the layer's translation
     }
     val pc = LocalPlatformContext.current
     // Show the cached thumbnail at once, then swap in the original.

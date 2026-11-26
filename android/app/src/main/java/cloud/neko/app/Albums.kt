@@ -66,7 +66,7 @@ fun AlbumsScreen(nav: NavHostController) {
                 Text("還沒有相簿。在相片上長按選取，再按「加入相簿」。", color = MaterialTheme.colorScheme.outline, modifier = Modifier.padding(vertical = 8.dp))
             }
             items(list.orEmpty(), key = { it.id }) { a ->
-                Column(Modifier.clip(RoundedCornerShape(18.dp)).clickable { nav.navigate("album/${a.id}") }) {
+                Column(Modifier.animateItem().clip(RoundedCornerShape(18.dp)).clickable { nav.navigate("album/${a.id}") }) {
                     Box(Modifier.aspectRatio(1f).clip(RoundedCornerShape(18.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh), contentAlignment = Alignment.Center) {
                         if (a.coverId != null) AsyncImage(Api.thumbUrl(a.coverId), null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                         else Icon(Icons.Outlined.PhotoAlbum, null, tint = MaterialTheme.colorScheme.outline)
@@ -144,15 +144,15 @@ fun AlbumScreen(nav: NavHostController, id: String) {
                     }
                 }
             })
-        if (selected.isNotEmpty()) SelectionBar(selected, list, onClear = { selected = emptySet() }, extra = {
+        Appear(selected.isNotEmpty(), enter = Motion.topEnter, exit = Motion.topExit) { SelectionBar(selected, list, onClear = { selected = emptySet() }, extra = {
             if (mine) IconButton(onClick = {
                 scope.launch { attempt {
                     selected.forEach { Api.removeFromAlbum(id, it) }
                     album = album?.copy(assets = album!!.assets.filter { it.id !in selected }); selected = emptySet(); Toast.show("已從相簿移除")
                 } }
             }) { Icon(Icons.Outlined.RemoveCircleOutline, "從相簿移除") }
-        })
-        else Row(Modifier.padding(top = statusBarTop() + 4.dp, start = 8.dp, end = 8.dp).fillMaxWidth()) {
+        }) }
+        Appear(selected.isEmpty()) { Row(Modifier.padding(top = statusBarTop() + 4.dp, start = 8.dp, end = 8.dp).fillMaxWidth()) {
             GlassRound(Icons.AutoMirrored.Filled.ArrowBack, "返回") { nav.popBackStack() }
             Spacer(Modifier.weight(1f))
             GlassRound(Icons.Outlined.AddPhotoAlternate, "加入相片") { Toast.show("在「相片」長按選取後，按「加入相簿」。") }
@@ -167,7 +167,7 @@ fun AlbumScreen(nav: NavHostController, id: String) {
                     } else DropdownMenuItem(text = { Text("離開共享相簿") }, leadingIcon = { Icon(Icons.AutoMirrored.Outlined.Logout, null) }, onClick = { menu = false; confirmDelete = true })
                 }
             }
-        }
+        } }
     }
     if (link) ShareLinkDialog(title = album?.name.orEmpty(), onDismiss = { link = false }) { days -> Api.createShare(albumId = id, days = days) }
     if (members) album?.let { al -> MembersSheet(al, onDismiss = { members = false }) { scope.launch { attempt { album = Api.album(id) } } } }
@@ -208,8 +208,8 @@ fun CollectionScreen(nav: NavHostController, kind: String) {
             onNearEnd = { scope.launch { feed.more() } })
         if (list.isEmpty() && !feed.loading) EmptyState(if (kind == "fav") Icons.Outlined.StarOutline else Icons.Outlined.PlayCircle,
             if (kind == "fav") "還沒有我的最愛" else "沒有影片", if (kind == "fav") "在相片上點星號，就會出現在這裡。" else "NAS 上的影片會出現在這裡。", Modifier.align(Alignment.Center))
-        if (selected.isNotEmpty()) SelectionBar(selected, list, onClear = { selected = emptySet() })
-        else GlassTopBar(title = if (kind == "fav") "我的最愛" else "影片", navIcon = Icons.AutoMirrored.Filled.ArrowBack, onNav = { nav.popBackStack() })
+        Appear(selected.isNotEmpty(), enter = Motion.topEnter, exit = Motion.topExit) { SelectionBar(selected, list, onClear = { selected = emptySet() }) }
+        Appear(selected.isEmpty()) { GlassTopBar(title = if (kind == "fav") "我的最愛" else "影片", navIcon = Icons.AutoMirrored.Filled.ArrowBack, onNav = { nav.popBackStack() }) }
     }
 }
 
@@ -243,8 +243,8 @@ fun FolderScreen(nav: NavHostController, lib: String, dir: String) {
                     if (subdirs.isNotEmpty() && list.isNotEmpty()) SectionTitle("相片")
                 }
             })
-        if (selected.isNotEmpty()) SelectionBar(selected, list, onClear = { selected = emptySet() })
-        else GlassTopBar(title = dir.substringAfterLast('/').ifEmpty { libName }, navIcon = Icons.AutoMirrored.Filled.ArrowBack, onNav = { nav.popBackStack() })
+        Appear(selected.isNotEmpty(), enter = Motion.topEnter, exit = Motion.topExit) { SelectionBar(selected, list, onClear = { selected = emptySet() }) }
+        Appear(selected.isEmpty()) { GlassTopBar(title = dir.substringAfterLast('/').ifEmpty { libName }, navIcon = Icons.AutoMirrored.Filled.ArrowBack, onNav = { nav.popBackStack() }) }
     }
 }
 

@@ -139,7 +139,8 @@ fun PhotosScreen(nav: NavHostController) {
     }
 
     Box(Modifier.fillMaxSize()) {
-        val topH = contentTop(48.dp) + (if (feed.offline) 72.dp else 0.dp)
+        val banner by androidx.compose.animation.core.animateDpAsState(if (feed.offline) 72.dp else 0.dp, if (feed.offline) Motion.enter() else Motion.exit(), label = "banner")
+        val topH = contentTop(48.dp) + banner
         if (list.isEmpty() && !feed.loading) {
             Box(Modifier.fillMaxSize().padding(top = topH), contentAlignment = Alignment.Center) {
                 if (feed.error != null && !feed.offline) EmptyState(Icons.Outlined.ErrorOutline, "無法載入相片", feed.error!!)
@@ -161,9 +162,8 @@ fun PhotosScreen(nav: NavHostController) {
                 if (ci >= 0) grid.scrollToItem(ci + headerOffset)
             }
         }
-        if (selected.isNotEmpty()) {
-            SelectionBar(selected, list, onClear = { selected = emptySet() })
-        } else {
+        Appear(selected.isNotEmpty(), enter = Motion.topEnter, exit = Motion.topExit) { SelectionBar(selected, list, onClear = { selected = emptySet() }) }
+        Appear(selected.isEmpty()) {
             GlassTopBar(below = {
                 Row(Modifier.padding(horizontal = 16.dp, vertical = 6.dp).fillMaxWidth().height(52.dp).clip(RoundedCornerShape(26.dp))
                     .background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -173,7 +173,7 @@ fun PhotosScreen(nav: NavHostController) {
                     Avatar(Auth.session.value?.username.orEmpty(), progress = progress?.fraction, onClick = { nav.navigate("account") })
                 }
                 FilterChips(Home.filter) { Home.filter = it }
-                if (feed.offline) OfflineBanner(feed.error) { scope.launch { feed.reload() } }
+                Appear(feed.offline, enter = Motion.expandEnter, exit = Motion.expandExit) { OfflineBanner(feed.error) { scope.launch { feed.reload() } } }
             })
         }
     }
@@ -214,7 +214,10 @@ fun SelectionBar(selected: Set<String>, list: List<Asset>, onClear: () -> Unit, 
     var confirm by remember { mutableStateOf(false) }
     var link by remember { mutableStateOf(false) }
     val items = list.filter { it.id in selected }
-    GlassTopBar(title = "已選取 ${selected.size} 項", navIcon = Icons.Filled.Close, onNav = onClear, actions = {
+    // While the bar leaves, the selection is already empty: keep showing the last count.
+    var count by remember { mutableIntStateOf(selected.size) }
+    if (selected.isNotEmpty()) count = selected.size
+    GlassTopBar(title = "已選取 $count 項", navIcon = Icons.Filled.Close, onNav = onClear, actions = {
         IconButton(onClick = { scope.launch { attempt { share(ctx, items) } } }) { Icon(Icons.Outlined.Share, "分享") }
         IconButton(onClick = { link = true }) { Icon(Icons.Outlined.Link, "建立分享連結") }
         IconButton(onClick = { pickAlbum = true }) { Icon(Icons.Outlined.LibraryAdd, "加入相簿") }
@@ -390,8 +393,8 @@ fun SearchScreen(nav: NavHostController) {
                         if (people?.enabled == true) "搜尋會比對檔名、資料夾、地點、人物和相片內容。" else "搜尋會比對檔名、資料夾、地點和人物。")
                 }
             })
-        if (selected.isNotEmpty()) SelectionBar(selected, list, onClear = { selected = emptySet() })
-        else GlassTopBar(below = {
+        Appear(selected.isNotEmpty(), enter = Motion.topEnter, exit = Motion.topExit) { SelectionBar(selected, list, onClear = { selected = emptySet() }) }
+        Appear(selected.isEmpty()) { GlassTopBar(below = {
             Row(Modifier.padding(horizontal = 16.dp, vertical = 6.dp).fillMaxWidth().height(52.dp).clip(RoundedCornerShape(26.dp))
                 .background(MaterialTheme.colorScheme.surfaceContainerHighest), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { nav.popBackStack() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") }
@@ -402,7 +405,7 @@ fun SearchScreen(nav: NavHostController) {
                 if (q.isNotEmpty()) IconButton(onClick = { q = "" }) { Icon(Icons.Filled.Close, "清除") }
             }
             FilterChips(filter) { filter = it }
-        })
+        }) }
     }
 }
 
@@ -417,8 +420,8 @@ fun PlaceScreen(nav: NavHostController, place: String) {
     Box(Modifier.fillMaxSize()) {
         PhotoGrid(list, selected, { selected = it }, { openViewer(nav, list, it) }, top = contentTop(), bottom = contentBottom(),
             onNearEnd = { scope.launch { feed.more() } })
-        if (selected.isNotEmpty()) SelectionBar(selected, list, onClear = { selected = emptySet() })
-        else GlassTopBar(title = place, navIcon = Icons.AutoMirrored.Filled.ArrowBack, onNav = { nav.popBackStack() })
+        Appear(selected.isNotEmpty(), enter = Motion.topEnter, exit = Motion.topExit) { SelectionBar(selected, list, onClear = { selected = emptySet() }) }
+        Appear(selected.isEmpty()) { GlassTopBar(title = place, navIcon = Icons.AutoMirrored.Filled.ArrowBack, onNav = { nav.popBackStack() }) }
     }
 }
 

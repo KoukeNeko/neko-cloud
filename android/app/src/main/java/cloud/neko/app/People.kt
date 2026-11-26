@@ -42,7 +42,7 @@ fun FaceAvatar(p: Person, size: Dp) {
 fun PeopleRow(people: List<Person>, onOpen: (Person) -> Unit) {
     LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
         items(people, key = { it.id }) { p ->
-            Column(Modifier.width(72.dp).clickable { onOpen(p) }, horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(Modifier.animateItem().width(72.dp).clickable { onOpen(p) }, horizontalAlignment = Alignment.CenterHorizontally) {
                 FaceAvatar(p, 68.dp)
                 Text(p.name.ifEmpty { "新增名字" }, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     color = if (p.name.isEmpty()) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.onSurface, modifier = Modifier.padding(top = 6.dp))
@@ -62,7 +62,7 @@ fun PeopleScreen(nav: NavHostController) {
             contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = contentTop(), bottom = contentBottom()),
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
             items(list, key = { it.id }) { p ->
-                Column(Modifier.clickable { nav.navigate("person/${p.id}") }.padding(4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Column(Modifier.animateItem().clickable { nav.navigate("person/${p.id}") }.padding(4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     FaceAvatar(p, 84.dp)
                     Text(p.name.ifEmpty { "新增名字" }, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium,
                         color = if (p.name.isEmpty()) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.onSurface, modifier = Modifier.padding(top = 6.dp))
@@ -106,8 +106,8 @@ fun PersonScreen(nav: NavHostController, id: String) {
                     else Text("${person?.count ?: 0} 項", color = MaterialTheme.colorScheme.outline)
                 }
             })
-        if (selected.isNotEmpty()) SelectionBar(selected, list, onClear = { selected = emptySet() })
-        else GlassTopBar(navIcon = Icons.AutoMirrored.Filled.ArrowBack, onNav = { nav.popBackStack() }, title = "", actions = {
+        Appear(selected.isNotEmpty(), enter = Motion.topEnter, exit = Motion.topExit) { SelectionBar(selected, list, onClear = { selected = emptySet() }) }
+        Appear(selected.isEmpty()) { GlassTopBar(navIcon = Icons.AutoMirrored.Filled.ArrowBack, onNav = { nav.popBackStack() }, title = "", actions = {
             Box {
                 IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "更多") }
                 DropdownMenu(menu, { menu = false }) {
@@ -119,7 +119,7 @@ fun PersonScreen(nav: NavHostController, id: String) {
                     })
                 }
             }
-        })
+        }) }
     }
     if (naming) NameDialog("名字", "這個人叫什麼？", person?.name.orEmpty(), confirm = "完成", onDismiss = { naming = false }) { name ->
         naming = false
@@ -130,7 +130,7 @@ fun PersonScreen(nav: NavHostController, id: String) {
         Text("這個人的相片會併到你選的人底下。", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
         LazyVerticalGrid(GridCells.Adaptive(88.dp), contentPadding = PaddingValues(12.dp), modifier = Modifier.heightIn(max = 420.dp)) {
             items(everyone.filter { it.id != id }, key = { it.id }) { p ->
-                Column(Modifier.clickable {
+                Column(Modifier.animateItem().clickable {
                     merging = false
                     scope.launch { attempt { Api.mergePerson(id, p.id); Toast.show("已合併"); nav.popBackStack(); nav.navigate("person/${p.id}") } }
                 }.padding(6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -167,7 +167,7 @@ fun DuplicatesScreen(nav: NavHostController) {
                     }
                     LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(g, key = { it.id }) { a ->
-                            Column(Modifier.width(120.dp).clickable { openViewer(nav, g, g.indexOf(a)) }) {
+                            Column(Modifier.animateItem().width(120.dp).clickable { openViewer(nav, g, g.indexOf(a)) }) {
                                 Thumb(a, Modifier.size(120.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp)))
                                 Text(if (a == g[0]) "保留" else a.folder.ifEmpty { "（根目錄）" }, style = MaterialTheme.typography.bodySmall,
                                     color = if (a == g[0]) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))

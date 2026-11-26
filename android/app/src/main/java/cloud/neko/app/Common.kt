@@ -1,5 +1,8 @@
 package cloud.neko.app
 
+import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.EnterExitState
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -67,8 +70,13 @@ fun contentBottom(above: Dp = 0.dp) = navBarBottom() + above + 16.dp
 @Composable
 fun barBottom() = navBarBottom() + 12.dp
 
-/** Alerts on screen; Root draws them above everything in the activity window. */
-val LocalOverlays = staticCompositionLocalOf<MutableList<@Composable () -> Unit>> { error("LocalOverlays not provided") }
+/** Something Root draws above everything in the activity window; it stays through its exit animation. */
+class Overlay(val content: @Composable AnimatedVisibilityScope.() -> Unit) {
+    val shown = MutableTransitionState(false).apply { targetState = true }
+}
+
+/** Alerts on screen, drawn by Root. */
+val LocalOverlays = staticCompositionLocalOf<MutableList<Overlay>> { error("LocalOverlays not provided") }
 
 /**
  * Material's AlertDialog layout on liquid glass. It is drawn in the activity window, not a Dialog
@@ -83,11 +91,16 @@ fun GlassAlert(
     title: (@Composable () -> Unit)? = null,
     text: (@Composable () -> Unit)? = null,
 ) {
-    val body by rememberUpdatedState<@Composable () -> Unit> {
-        androidx.activity.compose.BackHandler(onBack = onDismissRequest)
-        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.32f)).clickableNoRipple(onDismissRequest).imePadding().padding(24.dp),
+    val body by rememberUpdatedState<@Composable AnimatedVisibilityScope.() -> Unit> {
+        // Once dismissed it only plays its exit: no more back presses, taps or button clicks.
+        val live = transition.targetState == EnterExitState.Visible
+        androidx.activity.compose.BackHandler(enabled = live, onBack = onDismissRequest)
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.32f))
+            .then(if (live) Modifier.clickableNoRipple(onDismissRequest)
+                else Modifier.pointerInput(Unit) { awaitEachGesture { awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() } } })
+            .imePadding().padding(24.dp),
             contentAlignment = Alignment.Center) {
-            Column(Modifier.widthIn(280.dp, 560.dp).glass(strong = true, shape = AlertDialogDefaults.shape)
+            Column(Modifier.animateEnterExit(Motion.popEnter, Motion.popExit).widthIn(280.dp, 560.dp).glass(strong = true, shape = AlertDialogDefaults.shape)
                 .pointerInput(Unit) { awaitEachGesture { awaitPointerEvent().changes.forEach { it.consume() } } } // taps on the card don't dismiss
                 .padding(24.dp)) {
                 icon?.let { CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.secondary) {
@@ -102,9 +115,9 @@ fun GlassAlert(
     }
     val overlays = LocalOverlays.current
     DisposableEffect(overlays) {
-        val entry: @Composable () -> Unit = { body() }
+        val entry = Overlay { body() }
         overlays += entry
-        onDispose { overlays -= entry }
+        onDispose { entry.shown.targetState = false }
     }
 }
 
@@ -253,7 +266,7 @@ fun PhotoGrid(
         items(list, key = { c -> when (c) { is Cell.Header -> "h" + c.day + c.ids.first(); is Cell.Photo -> c.a.id } },
             span = { c -> GridItemSpan(if (c is Cell.Header) maxLineSpan else 1) }) { c ->
             when (c) {
-                is Cell.Header -> Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp, top = 16.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                is Cell.Header -> Row(Modifier.animateItem().fillMaxWidth().padding(start = 16.dp, end = 12.dp, top = 16.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(dayLabel(c.day), style = MaterialTheme.typography.titleSmall)
                     Spacer(Modifier.width(8.dp))
                     Text(listOfNotNull(c.day?.let { if (it >= LocalDate.now().minusDays(1)) "${it.monthValue}月${it.dayOfMonth}日 ${weekday(it)}" else weekday(it) }, c.place.ifEmpty { null }).joinToString(" · "),
@@ -268,7 +281,7 @@ fun PhotoGrid(
                 is Cell.Photo -> {
                     val picked = c.a.id in selected
                     val anim by androidx.compose.animation.core.animateFloatAsState(if (picked) 0.86f else 1f, label = "pick")
-                    Box(Modifier.aspectRatio(1f).combinedClickable(
+                    Box(Modifier.animateItem().aspectRatio(1f).combinedClickable(
                         onClick = { if (selecting) onSelect(if (picked) selected - c.a.id else selected + c.a.id) else onOpen(c.index) },
                         onLongClick = { onSelect(selected + c.a.id) },
                     )) {
@@ -294,8 +307,8 @@ fun SectionTitle(text: String, action: String? = null, onAction: () -> Unit = {}
 }
 
 @Composable
-fun EmptyState(icon: ImageVector, title: String, body: String, modifier: Modifier = Modifier) {
-    Column(modifier.fillMaxWidth().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+fun EmptyState(icon: ImageVector, title: String, body: String, modifier: Modifier = Modifier) = Arrive(modifier) {
+    Column(Modifier.fillMaxWidth().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Icon(icon, null, Modifier.size(48.dp), tint = MaterialTheme.colorScheme.outline)
         Spacer(Modifier.height(16.dp))
         Text(title, style = MaterialTheme.typography.titleMedium)

@@ -51,7 +51,7 @@ fun Root() {
     LaunchedEffect(Unit) { Toast.flow.collect { snack.showSnackbar(it) } }
     val bg = MaterialTheme.colorScheme.background
     val backdrop = rememberLayerBackdrop { drawRect(bg); drawContent() }
-    val overlays = remember { mutableStateListOf<@Composable () -> Unit>() }
+    val overlays = remember { mutableStateListOf<Overlay>() }
     CompositionLocalProvider(LocalBackdrop provides backdrop, LocalOverlays provides overlays) {
         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
             if (session == null) {
@@ -59,7 +59,8 @@ fun Root() {
             } else {
                 val nav = rememberNavController()
                 val route = nav.currentBackStackEntryAsState().value?.destination?.route
-                NavHost(nav, startDestination = if (Backup.asked) "photos" else "onboard", modifier = Modifier.fillMaxSize()) {
+                NavHost(nav, startDestination = if (Backup.asked) "photos" else "onboard", modifier = Modifier.fillMaxSize(),
+                    enterTransition = PageMotion.enter, exitTransition = PageMotion.exit, popEnterTransition = PageMotion.popEnter, popExitTransition = PageMotion.popExit) {
                     composable("onboard") { BackupOnboarding(onDone = { nav.navigate("photos") { popUpTo("onboard") { inclusive = true } } }) }
                     composable("photos") { PhotosScreen(nav) }
                     composable("albums") { AlbumsScreen(nav) }
@@ -82,19 +83,25 @@ fun Root() {
                     composable("duplicates") { DuplicatesScreen(nav) }
                     composable("edit") { EditorScreen(nav) }
                 }
-                if (tabs.any { it.route == route }) NavBar(nav, route, Modifier.align(Alignment.BottomCenter))
+                Appear(tabs.any { it.route == route }, Modifier.align(Alignment.BottomCenter), Motion.bottomEnter, Motion.bottomExit) { NavBar(nav, route) }
             }
             SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).padding(bottom = contentBottom(NavBarHeight), start = 12.dp, end = 12.dp))
-            overlays.forEach { key(it) { it() } }
+            overlays.forEach { o -> key(o) {
+                androidx.compose.animation.AnimatedVisibility(o.shown, enter = Motion.fadeEnter, exit = Motion.fadeExit) { o.content(this) }
+                if (o.shown.isIdle && !o.shown.currentState) LaunchedEffect(Unit) { overlays -= o }
+            } }
         }
     }
 }
 
 @Composable
-private fun NavBar(nav: NavHostController, route: String?, modifier: Modifier) {
-    NavigationBar(modifier.glass(), containerColor = androidx.compose.ui.graphics.Color.Transparent, tonalElevation = 0.dp) {
+private fun NavBar(nav: NavHostController, route: String?) {
+    // Keep the last tab lit while the bar slides away, so its highlight does not jump.
+    var shown by remember { mutableStateOf(route) }
+    if (tabs.any { it.route == route }) shown = route
+    NavigationBar(Modifier.glass(), containerColor = androidx.compose.ui.graphics.Color.Transparent, tonalElevation = 0.dp) {
         tabs.forEach { t ->
-            val on = t.route == route
+            val on = t.route == shown
             NavigationBarItem(
                 selected = on,
                 onClick = { if (!on) nav.navigate(t.route) { popUpTo("photos") { saveState = true }; launchSingleTop = true; restoreState = true } },

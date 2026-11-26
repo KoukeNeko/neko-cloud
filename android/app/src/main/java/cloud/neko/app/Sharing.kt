@@ -146,7 +146,7 @@ fun SharesScreen(nav: NavHostController) {
                         }
                     },
                     colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                    modifier = Modifier.clickable { shareText(ctx, sh.title, Api.shareUrl(sh)) })
+                    modifier = Modifier.animateItem().clickable { shareText(ctx, sh.title, Api.shareUrl(sh)) })
             }
         }
         if (list?.isEmpty() == true) EmptyState(Icons.Outlined.Link, "沒有分享連結", "在相簿或選取的相片上按「分享連結」就會建立。", Modifier.align(Alignment.Center))

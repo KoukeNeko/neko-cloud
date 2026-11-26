@@ -204,7 +204,7 @@ fun FilesScreen() {
                         } else IconButton(onClick = { sheetFor = e }) { Icon(Icons.Filled.MoreVert, "更多動作") }
                     },
                     colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                    modifier = Modifier.combinedClickableCompat(onClick = { if (e.dir) path = e.path else open(e) }, onLong = { sheetFor = e }),
+                    modifier = Modifier.animateItem().combinedClickableCompat(onClick = { if (e.dir) path = e.path else open(e) }, onLong = { sheetFor = e }),
                 )
             }
             if (entries?.isEmpty() == true && Uploads.list.none { it.lib == lib && it.dir == path }) item {
@@ -346,7 +346,7 @@ private fun FolderPicker(lib: String, moving: Entry, onDismiss: () -> Unit, onPi
                 Spacer(Modifier.height(8.dp))
                 LazyColumn(Modifier.heightIn(max = 320.dp)) {
                     if (at != ".") item { ListItem(headlineContent = { Text("上一層") }, leadingContent = { Icon(Icons.Filled.ArrowUpward, null) }, modifier = Modifier.clickable { at = at.substringBeforeLast('/', ".") }, colors = ListItemDefaults.colors(containerColor = Color.Transparent)) }
-                    items(dirs, key = { it.path }) { d -> ListItem(headlineContent = { Text(d.name) }, leadingContent = { FolderIcon() }, modifier = Modifier.clickable { at = d.path }, colors = ListItemDefaults.colors(containerColor = Color.Transparent)) }
+                    items(dirs, key = { it.path }) { d -> ListItem(headlineContent = { Text(d.name) }, leadingContent = { FolderIcon() }, modifier = Modifier.animateItem().clickable { at = d.path }, colors = ListItemDefaults.colors(containerColor = Color.Transparent)) }
                 }
             }
         },

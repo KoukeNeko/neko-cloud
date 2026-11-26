@@ -32,6 +32,11 @@ object Motion {
     /** Bars pinned to the bottom: rise from below. */
     val bottomEnter = fadeEnter + slideInVertically(enter()) { it }
     val bottomExit = fadeExit + slideOutVertically(exit()) { it }
+    /** The viewer's bars, shown and hidden by a tap on the photo: slower, so they ease away rather than blink. */
+    val chromeTopEnter = fadeIn(enter(LONG)) + slideInVertically(enter(LONG)) { -it / 3 }
+    val chromeTopExit = fadeOut(exit(MEDIUM)) + slideOutVertically(exit(MEDIUM)) { -it / 3 }
+    val chromeBottomEnter = fadeIn(enter(LONG)) + slideInVertically(enter(LONG)) { it }
+    val chromeBottomExit = fadeOut(exit(MEDIUM)) + slideOutVertically(exit(MEDIUM)) { it }
     /** Rows that open inside a column (banners). */
     val expandEnter = fadeEnter + expandVertically(enter())
     val expandExit = fadeExit + shrinkVertically(exit())

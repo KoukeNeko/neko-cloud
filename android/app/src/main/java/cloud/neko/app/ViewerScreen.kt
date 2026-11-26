@@ -85,7 +85,7 @@ fun ViewerScreen(nav: NavHostController) {
         }
         if (motion && a.motion) MotionClip(a) { motion = false }
         // Its own glass bar: the viewer is a layer above the app's shared bars.
-        Appear(chrome, Modifier.align(Alignment.TopCenter), Motion.topEnter, Motion.topExit) { Column(Modifier.fillMaxWidth().glass(photo = true).padding(top = statusBarTop())) {
+        Appear(chrome, Modifier.align(Alignment.TopCenter), Motion.chromeTopEnter, Motion.chromeTopExit) { Column(Modifier.fillMaxWidth().glass(photo = true).padding(top = statusBarTop())) {
             Row(Modifier.fillMaxWidth().height(TopBarHeight).padding(horizontal = BarEdge), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { Viewer.open = false }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回", tint = white) }
                 Column(Modifier.weight(1f).padding(start = 4.dp)) {
@@ -106,7 +106,7 @@ fun ViewerScreen(nav: NavHostController) {
             }
         } }
         // Material 3 Expressive floating toolbar; drops away with the rest of the chrome on a tap.
-        Appear(chrome, Modifier.align(Alignment.BottomCenter).padding(bottom = barBottom()), Motion.bottomEnter, Motion.bottomExit) {
+        Appear(chrome, Modifier.align(Alignment.BottomCenter).padding(bottom = barBottom()), Motion.chromeBottomEnter, Motion.chromeBottomExit) {
             HorizontalFloatingToolbar(expanded = true, Modifier.glass(photo = true, shape = androidx.compose.foundation.shape.CircleShape),
                 colors = FloatingToolbarDefaults.standardFloatingToolbarColors(toolbarContainerColor = Color.Transparent, toolbarContentColor = white),
                 shape = androidx.compose.foundation.shape.CircleShape, expandedShadowElevation = 0.dp) {

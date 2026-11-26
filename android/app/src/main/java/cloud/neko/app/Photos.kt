@@ -164,7 +164,7 @@ fun PhotosScreen(nav: NavHostController) {
         }
         Appear(selected.isNotEmpty(), enter = Motion.topEnter, exit = Motion.topExit) { SelectionBar(selected, list, onClear = { selected = emptySet() }) }
         Appear(selected.isEmpty()) {
-            GlassTopBar(below = {
+            GlassTopBar(bar = {
                 Row(Modifier.padding(horizontal = 16.dp, vertical = 6.dp).fillMaxWidth().height(52.dp).clip(RoundedCornerShape(26.dp))
                     .background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Filled.Search, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -172,6 +172,7 @@ fun PhotosScreen(nav: NavHostController) {
                         .then(Modifier.clickableNoRipple { nav.navigate("search") }))
                     Avatar(Auth.session.value?.username.orEmpty(), progress = progress?.fraction, onClick = { nav.navigate("account") })
                 }
+            }, below = {
                 FilterChips(Home.filter) { Home.filter = it }
                 Appear(feed.offline, enter = Motion.expandEnter, exit = Motion.expandExit) { OfflineBanner(feed.error) { scope.launch { feed.reload() } } }
             })
@@ -394,7 +395,7 @@ fun SearchScreen(nav: NavHostController) {
                 }
             })
         Appear(selected.isNotEmpty(), enter = Motion.topEnter, exit = Motion.topExit) { SelectionBar(selected, list, onClear = { selected = emptySet() }) }
-        Appear(selected.isEmpty()) { GlassTopBar(below = {
+        Appear(selected.isEmpty()) { GlassTopBar(bar = {
             Row(Modifier.padding(horizontal = 16.dp, vertical = 6.dp).fillMaxWidth().height(52.dp).clip(RoundedCornerShape(26.dp))
                 .background(MaterialTheme.colorScheme.surfaceContainerHighest), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { nav.popBackStack() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") }
@@ -404,6 +405,7 @@ fun SearchScreen(nav: NavHostController) {
                     decorationBox = { inner -> if (q.isEmpty()) Text(if (people?.enabled == true) "搜尋人物、地點或相片內容" else "搜尋相片、地點和資料夾", color = MaterialTheme.colorScheme.outline); inner() })
                 if (q.isNotEmpty()) IconButton(onClick = { q = "" }) { Icon(Icons.Filled.Close, "清除") }
             }
+        }, below = {
             FilterChips(filter) { filter = it }
         }) }
     }

@@ -176,15 +176,24 @@ fun BarContent(slot: BarSlot, photo: Boolean = false, hidden: Boolean = false, c
     DisposableEffect(slot) { slot.entries += entry; onDispose { slot.entries -= entry } }
 }
 
-/** Fills the shared glass app bar under the status bar. Put extra rows (chips, crumbs) in [below]. */
+/**
+ * Fills the shared glass app bar: one [TopBarHeight] row, the same on every page, so it never resizes
+ * between pages. [bar] replaces the title row (a search field). Extra rows (chips, crumbs) in [below] belong
+ * to the page: a glass strip under the bar, drawn here, that slides in and out with the page.
+ */
 @Composable
 fun GlassTopBar(
     title: String? = null,
     navIcon: ImageVector? = null,
     onNav: () -> Unit = {},
     actions: @Composable RowScope.() -> Unit = {},
-    below: @Composable ColumnScope.() -> Unit = {},
-) = BarContent(LocalTopBar.current) { TopBarContent(title, navIcon, onNav, actions, below) }
+    bar: (@Composable RowScope.() -> Unit)? = null,
+    below: (@Composable ColumnScope.() -> Unit)? = null,
+) {
+    BarContent(LocalTopBar.current) { TopBarContent(title, navIcon, onNav, actions, bar) }
+    // Runs up behind the shared bar to the screen top, so only its lower edge shows; the bar covers the rest.
+    if (below != null) Column(Modifier.fillMaxWidth().glass().padding(top = statusBarTop() + TopBarHeight), content = below)
+}
 
 /** Pages that draw their own top controls instead of the shared app bar. */
 val topBarlessRoutes = setOf("onboard", "story", "edit", "album/{id}", "places")
@@ -207,16 +216,18 @@ fun SharedBar(slot: BarSlot, owner: androidx.navigation.NavBackStackEntry?, top:
     if (!shown) routeHid[0] = true else if (!hidden) SideEffect { routeHid[0] = false }
     Appear(shown && !hidden && last != null, modifier, enter, exit) {
         Column(Modifier.fillMaxWidth().glass(photo = last?.photo == true).then(if (top) Modifier.padding(top = statusBarTop()) else Modifier)) {
-            androidx.compose.animation.AnimatedContent(last, transitionSpec = {
+            // The app bar is one fixed row; the bottom bar may differ (nav bar vs viewer actions) and resizes smoothly.
+            androidx.compose.animation.AnimatedContent(last, if (top) Modifier.height(TopBarHeight) else Modifier, transitionSpec = {
                 (Motion.fadeEnter togetherWith Motion.fadeExit).using(androidx.compose.animation.SizeTransform(clip = false) { _, _ -> Motion.enter() })
             }, label = "bar") { e -> Column(Modifier.fillMaxWidth()) { e?.content?.invoke(this) } }
         }
     }
 }
 @Composable
-private fun TopBarContent(title: String?, navIcon: ImageVector?, onNav: () -> Unit, actions: @Composable RowScope.() -> Unit, below: @Composable ColumnScope.() -> Unit) {
+private fun TopBarContent(title: String?, navIcon: ImageVector?, onNav: () -> Unit, actions: @Composable RowScope.() -> Unit, bar: (@Composable RowScope.() -> Unit)?) {
     Column(Modifier.fillMaxWidth()) {
-        if (title != null || navIcon != null) {
+        if (bar != null) Row(Modifier.height(TopBarHeight).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, content = bar)
+        else if (title != null || navIcon != null) {
             Row(Modifier.height(TopBarHeight).fillMaxWidth().padding(start = if (navIcon != null) 4.dp else 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (navIcon != null) IconButton(onClick = onNav) { Icon(navIcon, null) }
                 if (title != null) Text(title, style = MaterialTheme.typography.titleLarge.copy(fontSize = 22.sp), maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -224,7 +235,6 @@ private fun TopBarContent(title: String?, navIcon: ImageVector?, onNav: () -> Un
                 Row(verticalAlignment = Alignment.CenterVertically, content = actions)
             }
         }
-        below()
     }
 }
 

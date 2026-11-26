@@ -72,7 +72,8 @@ object PageMotion {
         when (between()) {
             "tab" -> { val d = tabDir(); slideInHorizontally(slide()) { it * d } }
             "viewer" -> fadeIn(slide())
-            else -> slideInHorizontally(slide()) { -it / 4 }
+            // Edge to edge with the page leaving: on Back the page returning is drawn above it, so any overlap would hide it.
+            else -> slideInHorizontally(slide()) { -it }
         }
     }
     val popExit: AnimatedContentTransitionScope<NavBackStackEntry>.() -> ExitTransition = {

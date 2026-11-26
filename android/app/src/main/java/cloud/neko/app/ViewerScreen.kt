@@ -173,11 +173,14 @@ private fun Filmstrip(list: List<Asset>, pager: androidx.compose.foundation.page
         info.visibleItemsInfo.firstOrNull { c in it.offset until it.offset + it.size }?.index
     } }
     LaunchedEffect(Unit) { snapshotFlow { middle }.collect { i -> if (leading && i != null && i != pager.currentPage) pager.scrollToPage(i) } }
+    var dragEnded by remember { mutableStateOf(false) }
     LaunchedEffect(pager.currentPage, leading) {
-        if (leading) { grow.animateTo(0f, Motion.exit()); return@LaunchedEffect }
+        if (leading) { dragEnded = true; grow.animateTo(0f, Motion.exit()); return@LaunchedEffect }
         val i = pager.currentPage.coerceIn(0, list.lastIndex)
         // Index-anchored scrolling (item i, offset half its width) keeps it centred however the widths change.
-        if (i != openIdx) { grow.animateTo(0f, Motion.exit()) { strip.requestScrollToItem(openIdx, half(openIdx)) }; openIdx = i }
+        // After a drag the old thumb already narrowed and the strip sits on the new one: don't steer back to the old.
+        if (dragEnded) { dragEnded = false; grow.snapTo(0f); openIdx = i }
+        else if (i != openIdx) { grow.animateTo(0f, Motion.exit()) { strip.requestScrollToItem(openIdx, half(openIdx)) }; openIdx = i }
         strip.animateScrollToItem(i, half(i))
         grow.animateTo(1f, androidx.compose.animation.core.spring(dampingRatio = 0.5f, stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow)) {
             strip.requestScrollToItem(i, half(i))

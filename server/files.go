@@ -19,6 +19,8 @@ type Library struct {
 	Name   string `json:"name"`
 	Path   string `json:"path"`
 	Photos bool   `json:"photos"`
+	Total  uint64 `json:"total,omitempty"` // size of the disk the library lives on
+	Free   uint64 `json:"free,omitempty"`
 }
 
 const trashDir = ".neko-trash"
@@ -63,6 +65,7 @@ func (s *Server) listLibraries(w http.ResponseWriter, r *http.Request) error {
 	for rows.Next() {
 		var l Library
 		rows.Scan(&l.ID, &l.Name, &l.Path, &l.Photos)
+		l.Total, l.Free, _ = diskUsage(l.Path)
 		if !userOf(r).IsAdmin {
 			l.Path = "" // host paths are admin-only detail
 		}

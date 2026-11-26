@@ -30,7 +30,7 @@ import java.time.ZoneId
 import java.util.concurrent.TimeUnit
 
 @Serializable data class Session(val server: String, val token: String, val username: String)
-@Serializable data class Library(val id: String, val name: String, val photos: Boolean = false)
+@Serializable data class Library(val id: String, val name: String, val photos: Boolean = false, val total: Long = 0, val free: Long = 0) // total/free: the disk it lives on
 @Serializable data class Entry(val name: String, val path: String, val dir: Boolean, val size: Long, val mtime: String)
 @Serializable data class Listing(val path: String = "", val entries: List<Entry>)
 @Serializable data class Asset(

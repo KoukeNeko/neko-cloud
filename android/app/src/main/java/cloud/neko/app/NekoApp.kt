@@ -19,6 +19,7 @@ class NekoApp : Application(), SingletonImageLoader.Factory {
         super.onCreate()
         Auth.init(this)
         Backup.init(this)
+        FileShelf.init(this)
     }
 
     // Thumbnails go through the same OkHttp client, so they carry the session token.

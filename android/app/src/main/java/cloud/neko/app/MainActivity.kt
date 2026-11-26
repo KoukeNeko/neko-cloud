@@ -87,7 +87,8 @@ fun Root() {
                     page("onboard") { BackupOnboarding(onDone = { nav.navigate("photos") { popUpTo("onboard") { inclusive = true } } }) }
                     page("photos") { PhotosScreen(nav) }
                     page("albums") { AlbumsScreen(nav) }
-                    page("files") { FilesScreen() }
+                    page("files") { FilesScreen(nav) }
+                    page("drive?lib={lib}&dir={dir}") { DriveScreen(nav, it.arguments?.getString("lib").orEmpty(), it.arguments?.getString("dir").orEmpty()) }
                     page("backup") { BackupScreen(nav) }
                     page("backup-target") { BackupTargetScreen(nav) }
                     page("search") { SearchScreen(nav) }

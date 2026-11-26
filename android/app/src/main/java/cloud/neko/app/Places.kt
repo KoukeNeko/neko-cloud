@@ -3,17 +3,6 @@ package cloud.neko.app
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.calculateCentroid
-import androidx.compose.foundation.gestures.calculatePan
-import androidx.compose.foundation.gestures.calculateZoom
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.isSpecified
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.positionChanged
-import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -30,70 +19,80 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.navigation.NavHostController
 import coil3.compose.AsyncImage
 import com.kyant.backdrop.backdrops.layerBackdrop
-import kotlin.math.*
+import org.maplibre.android.MapLibre
+import org.maplibre.android.camera.CameraUpdateFactory
+import org.maplibre.android.geometry.LatLng
+import org.maplibre.android.geometry.LatLngBounds
+import org.maplibre.android.maps.MapLibreMap
+import org.maplibre.android.maps.MapLibreMapOptions
+import org.maplibre.android.maps.MapView
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
-private const val TILE_DP = 192f
-
-/** Web Mercator, normalised to 0..1. */
-fun mercX(lon: Double) = (lon + 180) / 360
-fun mercY(lat: Double): Double { val r = Math.toRadians(lat.coerceIn(-85.0, 85.0)); return (1 - ln(tan(r) + 1 / cos(r)) / PI) / 2 }
+/** Credit the vector map needs wherever it is shown. */
+const val MapCredit = "© OpenFreeMap © OpenMapTiles © OpenStreetMap 貢獻者"
 
 /**
- * OpenStreetMap tiles around a normalised centre. The tiles are fetched from tile.openstreetmap.org
- * (with our User-Agent, cached by Coil), so the phone asks OSM for the areas it shows; photos never leave the NAS.
+ * A MapLibre map with OpenFreeMap's vector styles (no API key; the phone fetches map data for the area shown,
+ * photos never leave the NAS). It renders into a TextureView so the glass bars can blur it.
  */
 @Composable
-fun Tiles(cx: Double, cy: Double, zoom: Int, size: IntSize, modifier: Modifier = Modifier, fill: Boolean = true) {
-    val tilePx = with(LocalDensity.current) { TILE_DP.dp.toPx() }
-    val n = 1 shl zoom
-    val worldX = cx * n * tilePx
-    val worldY = cy * n * tilePx
-    val left = worldX - size.width / 2
-    val top = worldY - size.height / 2
-    val tx0 = floor(left / tilePx).toInt(); val tx1 = floor((left + size.width) / tilePx).toInt()
-    val ty0 = floor(top / tilePx).toInt().coerceAtLeast(0); val ty1 = floor((top + size.height) / tilePx).toInt().coerceAtMost(n - 1)
-    val tileDp = TILE_DP.dp
-    Box(modifier.clipToBounds().then(if (fill) Modifier.background(mapBackground()) else Modifier)) {
-        for (ty in ty0..ty1) for (tx in tx0..tx1) {
-            val wx = ((tx % n) + n) % n
-            AsyncImage("https://tile.openstreetmap.org/$zoom/$wx/$ty.png", null, contentScale = ContentScale.FillBounds,
-                // Dark theme: invert and recolour the light OSM tiles so the map sits in the dark UI.
-                colorFilter = if (LocalDark.current) darkMapFilter else null,                modifier = Modifier.offset { IntOffset((tx * tilePx - left).roundToInt(), (ty * tilePx - top).roundToInt()) }.size(tileDp))
+fun NekoMap(modifier: Modifier = Modifier, interactive: Boolean = true, onReady: (MapLibreMap) -> Unit) {
+    val ctx = LocalContext.current
+    val dark = LocalDark.current
+    val view = remember {
+        MapLibre.getInstance(ctx)
+        MapView(ctx, MapLibreMapOptions.createFromAttributes(ctx).textureMode(true).logoEnabled(false).attributionEnabled(false).compassEnabled(false))
+            .apply { onCreate(null) }
+    }
+    val owner = LocalLifecycleOwner.current
+    DisposableEffect(owner) {
+        val watch = LifecycleEventObserver { _, e ->
+            when (e) {
+                Lifecycle.Event.ON_START -> view.onStart()
+                Lifecycle.Event.ON_RESUME -> view.onResume()
+                Lifecycle.Event.ON_PAUSE -> view.onPause()
+                Lifecycle.Event.ON_STOP -> view.onStop()
+                else -> {}
+            }
+        }
+        owner.lifecycle.addObserver(watch)
+        onDispose { owner.lifecycle.removeObserver(watch); view.onPause(); view.onStop(); view.onDestroy() }
+    }
+    LaunchedEffect(view, dark) {
+        view.getMapAsync { map ->
+            map.uiSettings.apply {
+                isRotateGesturesEnabled = false; isTiltGesturesEnabled = false // keep north up so pins and the grid read the same way
+                if (!interactive) setAllGesturesEnabled(false)
+            }
+            map.setStyle("https://tiles.openfreemap.org/styles/" + if (dark) "dark" else "liberty")
+            onReady(map)
         }
     }
+    AndroidView({ view }, modifier)
 }
 
+/** A still map centred on one spot, for the photo info sheet. */
 @Composable
-private fun mapBackground() = if (LocalDark.current) Color(0xFF17222C) else Color(0xFFCFE3EF)
-
-private val darkMapFilter = androidx.compose.ui.graphics.ColorFilter.colorMatrix(androidx.compose.ui.graphics.ColorMatrix(floatArrayOf(
-    -0.55f, 0f, 0f, 0f, 170f,
-    0f, -0.5f, 0f, 0f, 175f,
-    0f, 0f, -0.45f, 0f, 180f,
-    0f, 0f, 0f, 1f, 0f,
-)))
-
-@Composable
-fun TileMap(lat: Double, lon: Double, zoom: Int, modifier: Modifier) {
-    var size by remember { mutableStateOf(IntSize.Zero) }
-    Box(modifier.onSizeChanged { size = it }) { if (size.width > 0) Tiles(mercX(lon), mercY(lat), zoom, size, Modifier.fillMaxSize()) }
-}
+fun TileMap(lat: Double, lon: Double, zoom: Int, modifier: Modifier) =
+    NekoMap(modifier, interactive = false) { it.moveCamera(CameraUpdateFactory.newLatLngZoom(LatLng(lat, lon), zoom - 1.0)) }
 
 private class Cluster(val items: MutableList<Asset>, var x: Float, var y: Float)
 
@@ -101,101 +100,42 @@ private class Cluster(val items: MutableList<Asset>, var x: Float, var y: Float)
 fun PlacesScreen(nav: NavHostController) {
     var all by remember { mutableStateOf<List<Asset>?>(null) }
     LaunchedEffect(Unit) { attempt { all = Api.places().filter { it.lat != null && it.lon != null && it.id !in Marks.deleted } } }
-    var size by remember { mutableStateOf(IntSize.Zero) }
-    var cx by remember { mutableDoubleStateOf(0.5) }
-    var cy by remember { mutableDoubleStateOf(0.5) }
-    var zoom by remember { mutableIntStateOf(2) }
-    // Tiles come in whole zoom levels; scale is the live in-between factor while pinching or easing.
-    var scale by remember { mutableFloatStateOf(1f) }
-    val scope = rememberCoroutineScope()
-    var easing by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
-    // The last settled level stays underneath (its tiles are cached) until the new level's tiles have had time to load.
-    var under by remember { mutableIntStateOf(2) }
-    fun easeHome() { easing?.cancel(); easing = scope.launch { androidx.compose.animation.core.animate(scale, 1f, animationSpec = Motion.enter()) { v, _ -> scale = v }; kotlinx.coroutines.delay(2000); under = zoom } }
-    fun zoomBy(d: Int) {
-        val to = (zoom + d).coerceIn(2, 18)
-        if (to == zoom) return
-        scale *= 2f.pow(zoom - to); zoom = to; easeHome()
-    }
+    var map by remember { mutableStateOf<MapLibreMap?>(null) }
+    // Bumped on every camera frame so the Compose pins follow the map.
+    var moved by remember { mutableIntStateOf(0) }
     var picked by remember { mutableStateOf<List<Asset>?>(null) }
     val density = LocalDensity.current
-    val tilePx = with(density) { TILE_DP.dp.toPx() }
     val pts = all.orEmpty()
 
-    fun fit() {
-        if (pts.isEmpty() || size.width == 0) return
-        val xs = pts.map { mercX(it.lon!!) }; val ys = pts.map { mercY(it.lat!!) }
-        cx = (xs.min() + xs.max()) / 2; cy = (ys.min() + ys.max()) / 2
-        val span = max(xs.max() - xs.min(), (ys.max() - ys.min()) * size.width / size.height.coerceAtLeast(1)).coerceAtLeast(1e-6)
-        easing?.cancel(); scale = 1f
-        zoom = floor(log2(size.width * 0.7 / (span * tilePx))).toInt().coerceIn(2, 16); under = zoom
+    fun fit(animate: Boolean) {
+        val m = map ?: return
+        if (pts.isEmpty()) return
+        val update = if (pts.size == 1 || pts.all { it.lat == pts[0].lat && it.lon == pts[0].lon }) CameraUpdateFactory.newLatLngZoom(LatLng(pts[0].lat!!, pts[0].lon!!), 12.0)
+        else CameraUpdateFactory.newLatLngBounds(LatLngBounds.Builder().includes(pts.map { LatLng(it.lat!!, it.lon!!) }).build(), with(density) { 72.dp.roundToPx() })
+        if (animate) m.animateCamera(update, 600) else m.moveCamera(update)
     }
-    LaunchedEffect(all, size) { if (picked == null) fit() }
+    LaunchedEffect(all, map) { if (picked == null) fit(animate = false) }
 
     // Merge pins closer than 64dp on screen.
-    val clusters = remember(pts, cx, cy, zoom, size) {
-        val n = (1 shl zoom) * tilePx
+    val clusters = remember(pts, map, moved) {
+        val m = map ?: return@remember emptyList()
         val r = with(density) { 64.dp.toPx() }
         val out = mutableListOf<Cluster>()
         for (a in pts) {
-            val x = ((mercX(a.lon!!) - cx) * n + size.width / 2).toFloat()
-            val y = ((mercY(a.lat!!) - cy) * n + size.height / 2).toFloat()
-            val c = out.firstOrNull { abs(it.x - x) < r && abs(it.y - y) < r }
-            if (c != null) c.items += a else out += Cluster(mutableListOf(a), x, y)
+            val p = m.projection.toScreenLocation(LatLng(a.lat!!, a.lon!!))
+            val c = out.firstOrNull { abs(it.x - p.x) < r && abs(it.y - p.y) < r }
+            if (c != null) c.items += a else out += Cluster(mutableListOf(a), p.x, p.y)
         }
         out
     }
 
-    Box(Modifier.fillMaxSize().onSizeChanged { size = it }) {
-        Box(Modifier.fillMaxSize().background(mapBackground()).layerBackdrop(LocalBackdrop.current)
-            .pointerInput(Unit) {
-                // One finger pans, two pinch around their midpoint; lifting snaps to the nearest tile level.
-                var lastTap = 0L
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    easing?.cancel()
-                    var moving = false
-                    var travel = Offset.Zero
-                    var upAt = down.uptimeMillis
-                    do {
-                        val e = awaitPointerEvent()
-                        upAt = e.changes.first().uptimeMillis
-                        val z = e.calculateZoom()
-                        val p = e.calculatePan()
-                        travel += p
-                        if (!moving && (z != 1f || travel.getDistance() > viewConfiguration.touchSlop)) moving = true
-                        if (moving) {
-                            val n = (1 shl zoom) * tilePx * scale
-                            cx -= p.x / n; cy = (cy - p.y / n).coerceIn(0.0, 1.0)
-                            val c = e.calculateCentroid()
-                            if (z != 1f && c.isSpecified) {
-                                val k = 1 - 1 / z // keep the point between the fingers under them
-                                cx += (c.x - size.width / 2) / n * k; cy = (cy + (c.y - size.height / 2) / n * k).coerceIn(0.0, 1.0)
-                            }
-                            scale = (scale * z).coerceIn(if (zoom <= 2) 1f else 0.25f, if (zoom >= 18) 1f else 4f)
-                            while (scale >= 2f && zoom < 18) { zoom++; scale /= 2f }
-                            while (scale <= 0.5f && zoom > 2) { zoom--; scale *= 2f }
-                            e.changes.forEach { if (it.positionChanged()) it.consume() }
-                        }
-                    } while (e.changes.any { it.pressed })
-                    if (!moving) { // a tap: two in quick succession zoom in
-                        if (down.uptimeMillis - lastTap < viewConfiguration.doubleTapTimeoutMillis) { lastTap = 0; zoomBy(1); return@awaitEachGesture }
-                        lastTap = upAt
-                    }
-                    if (scale > 1.41f && zoom < 18) { zoom++; scale /= 2f } else if (scale < 0.71f && zoom > 2) { zoom--; scale *= 2f }
-                    easeHome()
-                }
+    Box(Modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxSize().layerBackdrop(LocalBackdrop.current)) {
+            NekoMap(Modifier.fillMaxSize()) { m ->
+                m.addOnCameraMoveListener { moved++ }
+                m.addOnCameraIdleListener { moved++ }
+                map = m
             }
-            .graphicsLayer { scaleX = scale; scaleY = scale }) {
-            // While zoomed out mid-gesture the layer shrinks, so lay tiles over a larger area to keep the edges filled.
-            val cover = (ceil(max(1f, 1f / scale) * 4) / 4).coerceAtMost(2f)
-            val big = IntSize((size.width * cover).roundToInt(), (size.height * cover).roundToInt())
-            if (size.width > 0 && under != zoom && abs(under - zoom) <= 2) {
-                val f = 2f.pow(zoom - under) // the old level drawn at the new level's scale
-                val s = IntSize((big.width * min(1f, 1 / f)).roundToInt(), (big.height * min(1f, 1 / f)).roundToInt())
-                Tiles(cx, cy, under, s, with(density) { Modifier.align(Alignment.Center).requiredSize(s.width.toDp(), s.height.toDp()).graphicsLayer { scaleX = f; scaleY = f } }, fill = false)
-            }
-            if (size.width > 0) Tiles(cx, cy, zoom, big, with(density) { Modifier.align(Alignment.Center).requiredSize(big.width.toDp(), big.height.toDp()) }, fill = false)
             clusters.forEach { c ->
                 val on = picked?.firstOrNull()?.id == c.items.first().id
                 val s by androidx.compose.animation.core.animateDpAsState(if (on) 64.dp else 56.dp, Motion.enter(), label = "pin")
@@ -220,13 +160,13 @@ fun PlacesScreen(nav: NavHostController) {
             Text("${pts.size} 項有位置", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(end = 16.dp))
         }
         Column(Modifier.align(Alignment.CenterEnd).padding(end = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            MapButton(Icons.Filled.Add, "放大") { zoomBy(1) }
-            MapButton(Icons.Filled.Remove, "縮小") { zoomBy(-1) }
-            MapButton(Icons.Filled.FitScreen, "顯示全部") { picked = null; fit() }
+            MapButton(Icons.Filled.Add, "放大") { map?.animateCamera(CameraUpdateFactory.zoomIn(), 300) }
+            MapButton(Icons.Filled.Remove, "縮小") { map?.animateCamera(CameraUpdateFactory.zoomOut(), 300) }
+            MapButton(Icons.Filled.FitScreen, "顯示全部") { picked = null; fit(animate = true) }
         }
         // The credit rides up with the photo panel instead of jumping.
         val creditLift by androidx.compose.animation.core.animateDpAsState(if (picked != null) 252.dp + 16.dp else 0.dp, Motion.enter(), label = "credit")
-        Text("© OpenStreetMap 貢獻者", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        Text(MapCredit, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.align(Alignment.BottomStart).padding(start = 10.dp, bottom = contentBottom(creditLift)))
         if (all != null && pts.isEmpty()) Column(Modifier.align(Alignment.Center).padding(32.dp).glass(strong = true, shape = RoundedCornerShape(20.dp))) {
             EmptyState(Icons.Outlined.LocationOff, "沒有含位置的相片", "相片的 EXIF 有 GPS 才會出現在地圖上。")

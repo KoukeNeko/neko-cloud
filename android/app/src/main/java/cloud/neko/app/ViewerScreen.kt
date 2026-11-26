@@ -213,7 +213,7 @@ private fun InfoSheet(a: Asset) {
                 Icon(androidx.compose.material.icons.Icons.Filled.Place, null, tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.align(Alignment.Center).offset(y = (-14).dp).size(32.dp))
             }
-            Text("© OpenStreetMap 貢獻者", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline, modifier = Modifier.padding(start = 20.dp, top = 2.dp))
+            Text(MapCredit, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline, modifier = Modifier.padding(start = 20.dp, top = 2.dp))
         }
     }
 }

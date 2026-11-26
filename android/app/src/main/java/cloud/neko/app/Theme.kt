@@ -38,9 +38,6 @@ import com.kyant.backdrop.backdrops.LayerBackdrop
 import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.blur
 import com.kyant.backdrop.effects.lens
-import com.kyant.backdrop.effects.vibrancy
-import com.kyant.backdrop.highlight.Highlight
-import com.kyant.backdrop.shadow.Shadow
 
 /** Same tokens as design/android/index.html (th-dark / th-light). */
 private val Dark = darkColorScheme(
@@ -83,19 +80,19 @@ fun NekoTheme(content: @Composable () -> Unit) {
 }
 
 /**
- * Liquid glass for anything that floats over content (Kyant Backdrop). Content behind must be marked
+ * Refractive frosted glass for anything that floats over content (Kyant Backdrop). Content behind must be marked
  * with Modifier.layerBackdrop(LocalBackdrop.current), and the glass must not sit inside that content.
  *
  * Only the material changes; layouts stay as they are. Fully frosted: every piece blurs what is behind
- * it, bends it near its edge (lens, with a colour fringe) and has a thin rim highlight. Pass the piece's
- * [shape] when it is rounded: those get a deep lens and a soft shadow; full-width bars only a thin band.
+ * it and bends it near its edge (lens). No colour fringe, rim highlight, shadow or saturation boost.
+ * Pass the piece's [shape] when it is rounded: those get a deep lens; full-width bars only a thin band.
  * [strong] is for panels holding text or lists (sheets, cards): more tint so they stay readable.
  * Below Android 12 there is no blur or lens, so the tint goes nearly opaque.
  */
 @Composable
 fun Modifier.glass(strong: Boolean = false, photo: Boolean = false, shape: Shape = RectangleShape): Modifier {
     if (shape is CornerBasedShape) return glassSurface(strong, photo, shape)
-    // Bars: the sides that touch a screen edge run 48dp past it, so their rim and refraction are off
+    // Bars: the sides that touch a screen edge run 48dp past it, so their refraction is off
     // screen; only the side facing content shows a glass edge. Which sides is known after first layout.
     var touches by remember { mutableIntStateOf(0) }
     fun out(bit: Int) = if (touches and bit != 0) 48.dp else 0.dp
@@ -126,7 +123,7 @@ private fun Modifier.glassSurface(strong: Boolean, photo: Boolean, shape: Shape)
         dark -> Color(0xFF1A1D21)
         else -> Color.White
     }
-    // Light tint: the frost carries readability; the edge and rim make it glass.
+    // Light tint: the frost carries readability; the bent edge makes it glass.
     val alpha = when {
         Build.VERSION.SDK_INT < 31 -> 0.94f
         strong -> if (dark) 0.5f else 0.55f
@@ -148,20 +145,19 @@ private fun Modifier.glassSurface(strong: Boolean, photo: Boolean, shape: Shape)
         backdrop = LocalBackdrop.current,
         shape = { lensShape },
         effects = {
-            vibrancy()
             // Not Clamp: other modes also sample a radius of content around the glass, so its edges blur fully.
             blur(blur.toPx(), TileMode.Mirror)
             if (rounded) {
                 val edge = size.minDimension
                 lens(refractionHeight = (edge * 0.4f).coerceAtMost(28.dp.toPx()), refractionAmount = (edge * 0.8f).coerceAtMost(64.dp.toPx()),
-                    depthEffect = true, chromaticAberration = true)
+                    depthEffect = true)
             } else {
                 // Bars hold text across their whole width: bend only a thin band at the content edge, no depth warp.
-                lens(refractionHeight = 12.dp.toPx(), refractionAmount = 24.dp.toPx(), chromaticAberration = true)
+                lens(refractionHeight = 12.dp.toPx(), refractionAmount = 24.dp.toPx())
             }
         },
-        highlight = { Highlight.Default.copy(width = 1.dp, alpha = if (dark) 0.8f else 1f) },
-        shadow = if (rounded) ({ Shadow(radius = 16.dp, color = Color.Black.copy(alpha = if (dark) 0.3f else 0.12f)) }) else null,
+        highlight = null,
+        shadow = null,
         onDrawSurface = { drawRect(tint.copy(alpha = alpha)) },
     ).then(if (rounded) Modifier.clip(shape) else Modifier) // content (ripples, children) stays inside the glass
 }

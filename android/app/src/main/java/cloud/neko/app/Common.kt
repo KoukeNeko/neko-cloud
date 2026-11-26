@@ -1,5 +1,6 @@
 package cloud.neko.app
 
+import androidx.compose.material.icons.outlined.Place
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.fadeIn
@@ -200,7 +201,7 @@ fun GlassTopBar(
 }
 
 /** Pages that draw their own top controls instead of the shared app bar. */
-val topBarlessRoutes = setOf("onboard", "story", "edit", "album/{id}", "places")
+val topBarlessRoutes = setOf("onboard", "story", "edit", "album/{id}", "places", "photos")
 
 /**
  * Root's shared bar. [shown] says whether the current page has one; [fixed] is content Root owns (the nav bar).
@@ -273,23 +274,35 @@ fun Thumb(a: Asset, modifier: Modifier = Modifier, dim: Boolean = false) {
     }
 }
 
-/** A grid item: either a day header or a photo. */
-sealed interface Cell { data class Header(val day: LocalDate?, val place: String, val ids: List<String>) : Cell; data class Photo(val a: Asset, val index: Int) : Cell }
+/** How the timeline groups photos under headers. */
+const val GROUP_YEAR = 0
+const val GROUP_MONTH = 1
+const val GROUP_DAY = 2
 
-fun cells(assets: List<Asset>, byDay: Boolean): List<Cell> {
+/** A grid item: a group header, a photo, or a day's lead block (one big photo with smaller ones beside it). */
+sealed interface Cell {
+    data class Header(val day: LocalDate?, val place: String, val ids: List<String>, val group: Int = GROUP_DAY) : Cell
+    data class Photo(val a: Asset, val index: Int) : Cell
+    data class Lead(val photos: List<Photo>) : Cell
+}
+
+/** [lead] > 0 puts each group's first [lead] photos in one [Cell.Lead] (groups smaller than that stay plain). */
+fun cells(assets: List<Asset>, byDay: Boolean, lead: Int = 0, group: Int = GROUP_DAY): List<Cell> {
     if (!byDay) return assets.mapIndexed { i, a -> Cell.Photo(a, i) }
+    fun key(a: Asset) = a.day?.let { when (group) { GROUP_YEAR -> it.withDayOfYear(1); GROUP_MONTH -> it.withDayOfMonth(1); else -> it } }
     val out = ArrayList<Cell>(assets.size + 64)
     var i = 0
     while (i < assets.size) {
-        val d = assets[i].day
+        val d = key(assets[i])
         var j = i
-        while (j < assets.size && assets[j].day == d) j++
+        while (j < assets.size && key(assets[j]) == d) j++
         val run = assets.subList(i, j)
-        // Name the day after the town most photos were taken in, else the folder most of them sit in.
+        // Name the group after the town most photos were taken in, else the folder most of them sit in.
         val place = (run.mapNotNull { it.place }.ifEmpty { null } ?: run.map { it.folder.substringAfterLast('/') })
             .groupingBy { it }.eachCount().maxByOrNull { it.value }?.key.orEmpty()
-        out += Cell.Header(d, place, run.map { it.id })
-        run.forEachIndexed { k, a -> out += Cell.Photo(a, i + k) }
+        out += Cell.Header(d, place, run.map { it.id }, group)
+        val photos = run.mapIndexed { k, a -> Cell.Photo(a, i + k) }
+        if (lead > 0 && photos.size >= lead) { out += Cell.Lead(photos.take(lead)); out += photos.drop(lead) } else out += photos
         i = j
     }
     return out
@@ -316,8 +329,11 @@ fun PhotoGrid(
     onNearEnd: () -> Unit = {},
     onPinch: ((Int) -> Unit)? = null, // +1 = pinch in (more columns), -1 = spread (fewer)
     header: (@Composable () -> Unit)? = null,
+    lead: Int = 0, // see cells()
+    group: Int = GROUP_DAY,
+    bigHeaders: Boolean = false, // the timeline's large-number date headers
 ) {
-    val list = remember(assets, byDay) { cells(assets, byDay) }
+    val list = remember(assets, byDay, lead, group) { cells(assets, byDay, lead, group) }
     val selecting = selected.isNotEmpty()
     // Back clears the selection first instead of leaving the page.
     androidx.activity.compose.BackHandler(selecting) { onSelect(emptySet()) }
@@ -345,14 +361,18 @@ fun PhotoGrid(
         horizontalArrangement = Arrangement.spacedBy(2.dp), verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         if (header != null) item(span = { GridItemSpan(maxLineSpan) }) { header() }
-        items(list, key = { c -> when (c) { is Cell.Header -> "h" + c.day + c.ids.first(); is Cell.Photo -> c.a.id } },
-            span = { c -> GridItemSpan(if (c is Cell.Header) maxLineSpan else 1) }) { c ->
+        items(list, key = { c -> when (c) { is Cell.Header -> "h${c.group}" + c.day + c.ids.first(); is Cell.Photo -> c.a.id; is Cell.Lead -> "l" + c.photos.first().a.id } },
+            span = { c -> GridItemSpan(if (c is Cell.Photo) 1 else maxLineSpan) }) { c ->
             when (c) {
-                is Cell.Header -> Row(Modifier.animateItem().fillMaxWidth().padding(start = 16.dp, end = 12.dp, top = 16.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(dayLabel(c.day), style = MaterialTheme.typography.titleSmall)
-                    Spacer(Modifier.width(8.dp))
-                    Text(listOfNotNull(c.day?.let { if (it >= LocalDate.now().minusDays(1)) "${it.monthValue}月${it.dayOfMonth}日 ${weekday(it)}" else weekday(it) }, c.place.ifEmpty { null }).joinToString(" · "),
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                is Cell.Header -> Row(Modifier.animateItem().fillMaxWidth().padding(start = 16.dp, end = 12.dp, top = if (bigHeaders) 20.dp else 16.dp, bottom = if (bigHeaders) 10.dp else 6.dp),
+                    verticalAlignment = if (bigHeaders) Alignment.Bottom else Alignment.CenterVertically) {
+                    if (bigHeaders) BigHeader(c, Modifier.weight(1f))
+                    else {
+                        Text(dayLabel(c.day), style = MaterialTheme.typography.titleSmall)
+                        Spacer(Modifier.width(8.dp))
+                        Text(listOfNotNull(c.day?.let { if (it >= LocalDate.now().minusDays(1)) "${it.monthValue}月${it.dayOfMonth}日 ${weekday(it)}" else weekday(it) }, c.place.ifEmpty { null }).joinToString(" · "),
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                    }
                     if (selecting) {
                         val all = c.ids.all { it in selected }
                         IconButton(onClick = { onSelect(if (all) selected - c.ids.toSet() else selected + c.ids) }, modifier = Modifier.size(32.dp)) {
@@ -360,23 +380,63 @@ fun PhotoGrid(
                         }
                     }
                 }
-                is Cell.Photo -> {
-                    val picked = c.a.id in selected
-                    val anim by androidx.compose.animation.core.animateFloatAsState(if (picked) 0.86f else 1f, label = "pick")
-                    Box(Modifier.animateItem().aspectRatio(1f).combinedClickable(
-                        onClick = { if (selecting) onSelect(if (picked) selected - c.a.id else selected + c.a.id) else onOpen(c.index) },
-                        onLongClick = { onSelect(selected + c.a.id) },
-                    )) {
-                        Thumb(c.a, Modifier.fillMaxSize().scale(anim).clip(RoundedCornerShape(if (picked) 12.dp else 0.dp)), dim = dimmed(c.a))
-                        Appear(selecting, enter = Motion.popEnter, exit = Motion.popExit) { Box(Modifier.padding(6.dp).size(22.dp).clip(CircleShape)
-                            .then(if (picked) Modifier.background(MaterialTheme.colorScheme.primary) else Modifier.background(Color(0x33000000)).border(2.dp, Color(0xDDFFFFFF), CircleShape)),
-                            contentAlignment = Alignment.Center) {
-                            Appear(picked, enter = Motion.popEnter, exit = Motion.popExit) { Icon(Icons.Filled.Check, null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(16.dp)) }
+                is Cell.Photo -> GridPhoto(c, selected, onSelect, onOpen, dimmed, Modifier.animateItem().aspectRatio(1f))
+                // One photo across two columns and two rows, the rest of the block filling the columns beside it.
+                is Cell.Lead -> Row(Modifier.animateItem().fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    GridPhoto(c.photos[0], selected, onSelect, onOpen, dimmed, Modifier.weight(2f).aspectRatio(1f))
+                    val side = columns - 2
+                    Column(Modifier.weight(side.toFloat()), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        c.photos.drop(1).chunked(side).forEach { row -> Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                            row.forEach { GridPhoto(it, selected, onSelect, onOpen, dimmed, Modifier.weight(1f).aspectRatio(1f)) }
                         } }
                     }
                 }
             }
         }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun GridPhoto(c: Cell.Photo, selected: Set<String>, onSelect: (Set<String>) -> Unit, onOpen: (Int) -> Unit, dimmed: (Asset) -> Boolean, modifier: Modifier) {
+    val selecting = selected.isNotEmpty()
+    val picked = c.a.id in selected
+    val anim by androidx.compose.animation.core.animateFloatAsState(if (picked) 0.86f else 1f, label = "pick")
+    Box(modifier.combinedClickable(
+        onClick = { if (selecting) onSelect(if (picked) selected - c.a.id else selected + c.a.id) else onOpen(c.index) },
+        onLongClick = { onSelect(selected + c.a.id) },
+    )) {
+        Thumb(c.a, Modifier.fillMaxSize().scale(anim).clip(RoundedCornerShape(if (picked) 12.dp else 0.dp)), dim = dimmed(c.a))
+        Appear(selecting, enter = Motion.popEnter, exit = Motion.popExit) { Box(Modifier.padding(6.dp).size(22.dp).clip(CircleShape)
+            .then(if (picked) Modifier.background(MaterialTheme.colorScheme.primary) else Modifier.background(Color(0x33000000)).border(2.dp, Color(0xDDFFFFFF), CircleShape)),
+            contentAlignment = Alignment.Center) {
+            Appear(picked, enter = Motion.popEnter, exit = Motion.popExit) { Icon(Icons.Filled.Check, null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(16.dp)) }
+        } }
+    }
+}
+
+/** The timeline's group header: a big day number (or the month / year) with the place on the right. */
+@Composable
+private fun BigHeader(c: Cell.Header, modifier: Modifier) = Row(modifier, verticalAlignment = Alignment.Bottom) {
+    val d = c.day; val today = LocalDate.now()
+    when (c.group) {
+        GROUP_YEAR -> Text(d?.let { "${it.year}年" } ?: "日期不明", fontSize = 28.sp, fontWeight = FontWeight.Bold)
+        GROUP_MONTH -> Text(d?.let { if (it.year == today.year) "${it.monthValue}月" else "${it.year}年${it.monthValue}月" } ?: "日期不明", fontSize = 26.sp, fontWeight = FontWeight.Bold)
+        else -> {
+            Text(d?.dayOfMonth?.toString() ?: "?", fontSize = 34.sp, lineHeight = 34.sp, fontWeight = FontWeight.Black)
+            Spacer(Modifier.width(10.dp))
+            val recent = d != null && d >= today.minusDays(1)
+            Column {
+                Text(if (d == null || recent) dayLabel(d) else weekday(d), fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                if (d != null) Text((if (d.year != today.year) "${d.year}年" else "") + "${d.monthValue}月" + (if (recent) " · ${weekday(d)}" else ""),
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+    Spacer(Modifier.weight(1f))
+    if (c.place.isNotEmpty()) Row(Modifier.padding(start = 8.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(Icons.Outlined.Place, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(c.place, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 

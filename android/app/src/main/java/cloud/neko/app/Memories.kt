@@ -1,5 +1,7 @@
 package cloud.neko.app
 
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
@@ -44,22 +46,39 @@ object Memories {
     }
 }
 
-/** Cover cards above the timeline: "1 年前的今天", trips. */
+/** The timeline's cover: one big memory card at a time ("1 年前的今天", trips), swiped sideways, the next one peeking in. */
 @Composable
 fun MemoriesRow(nav: NavHostController) {
     val list = Memories.list
     if (list.isEmpty()) return
-    LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 8.dp, bottom = 4.dp)) {
-        itemsIndexed(list, key = { i, m -> m.kind + m.title + i }) { i, m ->
-            val cover = m.assets.firstOrNull { !it.isVideo } ?: m.assets.first()
-            Box(Modifier.size(width = 112.dp, height = 168.dp).clip(RoundedCornerShape(18.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                .clickable { Memories.open = i; nav.navigate("story") }) {
-                AsyncImage(Api.thumbUrl(cover.id), null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.45f to Color.Transparent, 1f to Color(0xCC000000))))
-                Column(Modifier.align(Alignment.BottomStart).padding(10.dp)) {
-                    Text(m.title, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, lineHeight = 19.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Text(m.subtitle, color = Color.White.copy(alpha = .8f), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    val pager = androidx.compose.foundation.pager.rememberPagerState { list.size }
+    Column(Modifier.padding(top = 4.dp)) {
+        androidx.compose.foundation.layout.BoxWithConstraints {
+            androidx.compose.foundation.pager.HorizontalPager(pager, contentPadding = PaddingValues(horizontal = 16.dp), pageSpacing = 10.dp,
+                pageSize = androidx.compose.foundation.pager.PageSize.Fixed(maxWidth - 60.dp), key = { i -> list[i].kind + list[i].title + i }) { i ->
+                val m = list[i]
+                val cover = m.assets.firstOrNull { !it.isVideo } ?: m.assets.first()
+                Box(Modifier.fillMaxWidth().height(232.dp).clip(RoundedCornerShape(22.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                    .clickable { Memories.open = i; nav.navigate("story") }) {
+                    AsyncImage(Api.thumbUrl(cover.id), null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.4f to Color.Transparent, 1f to Color(0xB8000000))))
+                    Column(Modifier.align(Alignment.BottomStart).padding(start = 18.dp, end = 72.dp, bottom = 16.dp)) {
+                        Text("回憶", color = Color.White.copy(alpha = .8f), fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.Medium)
+                        Text(m.title, color = Color.White, fontWeight = FontWeight.Black, fontSize = 30.sp, lineHeight = 36.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("${m.subtitle} · ${m.assets.size} 張", color = Color.White.copy(alpha = .85f), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    Box(Modifier.align(Alignment.BottomEnd).padding(14.dp).size(44.dp).clip(CircleShape).background(Color.White.copy(alpha = .22f)), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Filled.PlayArrow, "播放回憶", tint = Color.White)
+                    }
                 }
+            }
+        }
+        // Which card is showing: the current dot stretches into a bar.
+        if (list.size > 1) Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.Center) {
+            repeat(list.size) { i ->
+                val w by androidx.compose.animation.core.animateDpAsState(if (i == pager.currentPage) 18.dp else 6.dp, Motion.enter(), label = "dot")
+                val c by androidx.compose.animation.animateColorAsState(if (i == pager.currentPage) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.outlineVariant, Motion.enter(), label = "dot")
+                Box(Modifier.padding(horizontal = 3.dp).size(w, 6.dp).clip(CircleShape).background(c))
             }
         }
     }

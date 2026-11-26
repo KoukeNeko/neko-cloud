@@ -1,5 +1,11 @@
 package cloud.neko.app
 
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.filled.Check
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
@@ -102,6 +108,7 @@ fun openViewer(nav: NavHostController, list: List<Asset>, index: Int, albumId: S
 object Home {
     var filter by mutableIntStateOf(0)
     var columns by mutableIntStateOf(4) // pinch changes it: 2 (large) … 7 (dense)
+    var zoom by mutableIntStateOf(GROUP_DAY) // 年 / 月 / 日 group the timeline; ZOOM_ALL drops the headers
     var months by mutableStateOf(listOf<Month>())
     val feeds = arrayOfNulls<Feed>(4)
     fun feed(ctx: Context): Feed = feeds[filter] ?: when (filter) {
@@ -113,6 +120,8 @@ object Home {
 }
 
 private val filters = listOf("全部", "相片", "影片", "我的最愛")
+private const val ZOOM_ALL = 3
+private val zooms = listOf("年", "月", "日", "全部")
 
 @Composable
 fun PhotosScreen(nav: NavHostController) {
@@ -130,19 +139,25 @@ fun PhotosScreen(nav: NavHostController) {
     val list = feed.visible
     val progress by Backup.progress.collectAsState()
     val showMemories = Home.filter == 0 && Memories.list.isNotEmpty()
-    val cellList = remember(list) { cells(list, true) }
+    // 年 and 月 pack the grid tighter; 日 leads each day with one big photo.
+    val zoom = Home.zoom
+    val columns = when (zoom) { GROUP_YEAR -> (Home.columns + 3).coerceAtMost(8); GROUP_MONTH -> (Home.columns + 2).coerceAtMost(7); else -> Home.columns }
+    val byDay = zoom != ZOOM_ALL
+    val group = if (byDay) zoom else GROUP_DAY
+    val lead = if (zoom == GROUP_DAY && columns >= 4) 1 + (columns - 2) * 2 else 0
+    val cellList = remember(list, byDay, lead, group) { cells(list, byDay, lead, group) }
     val headerOffset = if (showMemories) 1 else 0
     val currentMonth by remember(cellList, headerOffset) {
         derivedStateOf {
             val c = cellList.getOrNull((grid.firstVisibleItemIndex - headerOffset).coerceAtLeast(0))
-            val d = when (c) { is Cell.Header -> c.day; is Cell.Photo -> c.a.day; null -> null }
+            val d = when (c) { is Cell.Header -> c.day; is Cell.Photo -> c.a.day; is Cell.Lead -> c.photos.first().a.day; null -> null }
             d?.let { "%04d-%02d".format(it.year, it.monthValue) }
         }
     }
 
     Box(Modifier.fillMaxSize()) {
         val banner by androidx.compose.animation.core.animateDpAsState(if (feed.offline) 72.dp else 0.dp, if (feed.offline) Motion.enter() else Motion.exit(), label = "banner")
-        val topH = contentTop(48.dp) + banner
+        val topH = statusBarTop() + TopBarHeight + banner
         if (list.isEmpty() && !feed.loading) {
             Box(Modifier.fillMaxSize().padding(top = topH), contentAlignment = Alignment.Center) {
                 if (feed.error != null && !feed.offline) EmptyState(Icons.Outlined.ErrorOutline, "無法載入相片", feed.error!!)
@@ -150,34 +165,63 @@ fun PhotosScreen(nav: NavHostController) {
             }
         }
         val bottomH = contentBottom(NavBarHeight)
-        PhotoGrid(list, selected, { selected = it }, { openViewer(nav, list, it) }, top = topH, bottom = bottomH,
-            columns = Home.columns, state = grid, onNearEnd = { scope.launch { feed.more() } },
+        PhotoGrid(list, selected, { selected = it }, { openViewer(nav, list, it) }, top = topH, bottom = bottomH + 60.dp, // room to scroll past the zoom switch
+            columns = columns, state = grid, onNearEnd = { scope.launch { feed.more() } },
             onPinch = { d -> Home.columns = (Home.columns + d).coerceIn(2, 7) },
-            header = if (showMemories) ({ MemoriesRow(nav) }) else null)
+            header = if (showMemories) ({ MemoriesRow(nav) }) else null,
+            byDay = byDay, lead = lead, group = group, bigHeaders = true)
         if (Home.filter == 0) FastScroller(Home.months, currentMonth, grid, top = topH, bottom = bottomH, modifier = Modifier.align(Alignment.TopEnd)) { m ->
             scope.launch {
                 val i = feed.loadUntil(m.month)
                 if (i < 0) return@launch
                 val id = feed.visible.getOrNull(i)?.id ?: return@launch
-                val cl = cells(feed.visible, true)
-                val ci = cl.indexOfFirst { it is Cell.Header && id in it.ids }.takeIf { it >= 0 } ?: cl.indexOfFirst { it is Cell.Photo && it.a.id == id }
+                val cl = cells(feed.visible, byDay, lead, group)
+                val ci = cl.indexOfFirst { it is Cell.Header && id in it.ids }.takeIf { it >= 0 }
+                    ?: cl.indexOfFirst { (it is Cell.Photo && it.a.id == id) || (it is Cell.Lead && it.photos.any { p -> p.a.id == id }) }
                 if (ci >= 0) grid.scrollToItem(ci + headerOffset)
             }
         }
         Appear(selected.isNotEmpty(), enter = Motion.topEnter, exit = Motion.topExit) { SelectionBar(selected, list, onClear = { selected = emptySet() }) }
+        // No bar: the photos run to the top under a fade, the title and round glass buttons float over them.
         Appear(selected.isEmpty()) {
-            GlassTopBar(bar = {
-                Row(Modifier.padding(vertical = 6.dp).weight(1f).height(52.dp).clip(RoundedCornerShape(26.dp))
-                    .background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Filled.Search, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text("搜尋相片和資料夾", color = MaterialTheme.colorScheme.outline, modifier = Modifier.weight(1f).padding(start = 12.dp)
-                        .then(Modifier.clickableNoRipple { nav.navigate("search") }))
+            val bg = MaterialTheme.colorScheme.background
+            Column(Modifier.fillMaxWidth().background(Brush.verticalGradient(0f to bg, 0.6f to bg.copy(alpha = .9f), 1f to Color.Transparent)).padding(bottom = 24.dp)) { // the fade runs past the title so it never sits on bare photo
+                Row(Modifier.padding(top = statusBarTop()).height(TopBarHeight).fillMaxWidth().padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("相片", fontSize = 28.sp, fontWeight = FontWeight.Bold)
+                    // The filter in use, next to the title, so a narrowed timeline is never mistaken for everything.
+                    var lastFilter by remember { mutableIntStateOf(Home.filter) }
+                    if (Home.filter != 0) lastFilter = Home.filter
+                    Appear(Home.filter != 0, enter = Motion.widthEnter, exit = Motion.widthExit) {
+                        Text(filters[lastFilter], color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(start = 10.dp, top = 6.dp))
+                    }
+                    Spacer(Modifier.weight(1f))
+                    GlassRound(Icons.Filled.Search, "搜尋") { nav.navigate("search") }
+                    Box {
+                        var menu by remember { mutableStateOf(false) }
+                        GlassRound(Icons.Outlined.Tune, "篩選") { menu = true }
+                        DropdownMenu(menu, onDismissRequest = { menu = false }) {
+                            filters.forEachIndexed { i, label ->
+                                DropdownMenuItem(text = { Text(label) }, onClick = { Home.filter = i; menu = false },
+                                    trailingIcon = if (i == Home.filter) ({ Icon(Icons.Filled.Check, null) }) else null)
+                            }
+                        }
+                    }
+                    BarAvatar(progress?.fraction) { nav.navigate("account") }
                 }
-                BarAvatar(progress?.fraction) { nav.navigate("account") }
-            }, below = {
-                FilterChips(Home.filter) { Home.filter = it }
                 Appear(feed.offline, enter = Motion.expandEnter, exit = Motion.expandExit) { OfflineBanner(feed.error) { scope.launch { feed.reload() } } }
-            })
+            }
+        }
+        // 年／月／日／全部: zooms the whole timeline, floating over it above the nav bar.
+        Appear(selected.isEmpty(), Modifier.align(Alignment.BottomCenter).padding(bottom = bottomH + 12.dp), Motion.bottomEnter, Motion.bottomExit) {
+            Row(Modifier.glass(photo = true, shape = RoundedCornerShape(22.dp)).padding(4.dp)) {
+                zooms.forEachIndexed { i, label ->
+                    val on = i == zoom
+                    val pill by androidx.compose.animation.animateColorAsState(if (on) Color.White.copy(alpha = .16f) else Color.Transparent, Motion.enter(), label = "zoom")
+                    val ink by androidx.compose.animation.animateColorAsState(if (on) Color.White else Color.White.copy(alpha = .7f), Motion.enter(), label = "zoom")
+                    Text(label, color = ink, fontSize = 14.sp, fontWeight = if (on) FontWeight.Medium else FontWeight.Normal,
+                        modifier = Modifier.clip(RoundedCornerShape(18.dp)).background(pill).clickable { Home.zoom = i }.padding(horizontal = 16.dp, vertical = 7.dp))
+                }
+            }
         }
     }
 }

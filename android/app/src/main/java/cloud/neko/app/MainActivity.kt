@@ -62,9 +62,8 @@ fun Root() {
     val bg = MaterialTheme.colorScheme.background
     val backdrop = rememberLayerBackdrop { drawRect(bg); drawContent() }
     val overlays = remember { mutableStateListOf<Overlay>() }
-    val topBar = remember { BarSlot() }
     val bottomBar = remember { BarSlot() }
-    CompositionLocalProvider(LocalBackdrop provides backdrop, LocalOverlays provides overlays, LocalTopBar provides topBar, LocalBottomBar provides bottomBar) {
+    CompositionLocalProvider(LocalBackdrop provides backdrop, LocalOverlays provides overlays, LocalBottomBar provides bottomBar) {
         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
             // Signing in or out cross-fades between the login page and the app.
             androidx.compose.animation.Crossfade(session == null, animationSpec = Motion.enter(Motion.LONG), label = "session") { out -> Box(Modifier.fillMaxSize()) {
@@ -104,8 +103,7 @@ fun Root() {
                     page("duplicates") { DuplicatesScreen(nav) }
                     page("edit") { EditorScreen(nav) }
                 }
-                SharedBar(topBar, entry, top = true, shown = route !in topBarlessRoutes)
-                SharedBar(bottomBar, entry, top = false, shown = onTab, Modifier.align(Alignment.BottomCenter), fixed = if (onTab) navBar else null)
+                SharedBar(bottomBar, entry, shown = onTab, Modifier.align(Alignment.BottomCenter), fixed = if (onTab) navBar else null)
                 // The photo viewer lies over the page it was opened from, which stays as it was underneath.
                 // It steps aside while the editor (a page) is open and comes back after.
                 androidx.compose.animation.AnimatedVisibility(Viewer.open && route != "edit", enter = fadeIn(Motion.enter(Motion.LONG)), exit = fadeOut(Motion.enter(Motion.LONG))) {

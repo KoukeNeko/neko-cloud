@@ -160,7 +160,7 @@ suspend fun attempt(block: suspend () -> Unit) {
 @Composable fun navBarBottom(): Dp = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
 /**
- * A bar Root draws once (the app bar on top, the nav bar or viewer actions at the bottom). Pages fill it
+ * A bar Root draws once (the nav bar or a page's actions at the bottom). Pages fill it
  * instead of drawing their own, so the glass stays put while pages change and only the contents swap.
  */
 class BarSlot {
@@ -171,7 +171,6 @@ class BarSlot {
     }
     val entries = mutableStateListOf<Entry>()
 }
-val LocalTopBar = staticCompositionLocalOf<BarSlot> { error("LocalTopBar not provided") }
 val LocalBottomBar = staticCompositionLocalOf<BarSlot> { error("LocalBottomBar not provided") }
 
 /** Puts [content] in a shared bar while this page is current. [photo] tints it dark; [hidden] slides it away. */
@@ -184,9 +183,8 @@ fun BarContent(slot: BarSlot, photo: Boolean = false, hidden: Boolean = false, c
 }
 
 /**
- * Fills the shared glass app bar: one [TopBarHeight] row, the same on every page, so it never resizes
- * between pages. [bar] replaces the title row (a search field). Extra rows (chips, crumbs) in [below] belong
- * to the page: a glass strip under the bar, drawn here, that slides in and out with the page.
+ * The app bar: one [TopBarHeight] row, the same on every page. [bar] replaces the title row (a search field).
+ * Extra rows (chips, crumbs) go in [below], under the same fade.
  */
 @Composable
 fun GlassTopBar(
@@ -197,9 +195,11 @@ fun GlassTopBar(
     bar: (@Composable RowScope.() -> Unit)? = null,
     below: (@Composable ColumnScope.() -> Unit)? = null,
 ) {
-    BarContent(LocalTopBar.current) { TopBarContent(title, navIcon, onNav, actions, bar) }
-    // Runs up behind the shared bar to the screen top, so the fade under the bar ends below these rows instead.
-    if (below != null) Column(Modifier.fillMaxWidth().background(barScrim()).padding(top = statusBarTop() + TopBarHeight, bottom = BarFade), content = below)
+    // Drawn by the page itself (last in its Box), so the bar slides in and out with the page.
+    Column(Modifier.fillMaxWidth().appBarBacking()) {
+        TopBarContent(title, navIcon, onNav, actions, bar)
+        below?.invoke(this)
+    }
 }
 
 /** How far the fade under the app bar runs past its row, so titles never sit on bare photo. */
@@ -235,29 +235,26 @@ fun BarButton(icon: ImageVector, label: String, tint: Color = androidx.compose.m
         Icon(icon, label, tint = tint)
     }
 
-/** Pages that draw their own top controls instead of the shared app bar. */
-val topBarlessRoutes = setOf("onboard", "story", "edit", "album/{id}", "places")
-
 /**
- * Root's shared bar. [shown] says whether the current page has one; [fixed] is content Root owns (the nav bar).
+ * Root's shared bottom bar. [shown] says whether the current page has one; [fixed] is content Root owns (the nav bar).
  * Contents cross-fade between pages and it resizes smoothly. When a page without the bar comes in, the bar
- * drifts away with the page beneath; when a page hides it (viewer chrome), it slides off its edge.
+ * drifts away with the page beneath; when a page hides it, it slides off its edge.
  */
 @Composable
-fun SharedBar(slot: BarSlot, owner: androidx.navigation.NavBackStackEntry?, top: Boolean, shown: Boolean, modifier: Modifier = Modifier, fixed: BarSlot.Entry? = null) {
+fun SharedBar(slot: BarSlot, owner: androidx.navigation.NavBackStackEntry?, shown: Boolean, modifier: Modifier = Modifier, fixed: BarSlot.Entry? = null) {
     val current = fixed ?: slot.entries.lastOrNull { it.owner == owner }
     var last by remember { mutableStateOf(current) }
     if (current != null) last = current
     val hidden = shown && current?.hidden == true
     val routeHid = remember { booleanArrayOf(false) } // whether the bar last left because of a page change
     val drift = Motion.enter<androidx.compose.ui.unit.IntOffset>(Motion.LONG)
-    val enter = if (routeHid[0]) fadeIn(Motion.enter(Motion.LONG)) + slideInHorizontally(drift) { -it / 4 } else if (top) Motion.topEnter else Motion.bottomEnter
-    val exit = if (!shown) fadeOut(Motion.exit()) + slideOutHorizontally(drift) { -it / 4 } else if (top) Motion.topExit else Motion.bottomExit
+    val enter = if (routeHid[0]) fadeIn(Motion.enter(Motion.LONG)) + slideInHorizontally(drift) { -it / 4 } else Motion.bottomEnter
+    val exit = if (!shown) fadeOut(Motion.exit()) + slideOutHorizontally(drift) { -it / 4 } else Motion.bottomExit
     if (!shown) routeHid[0] = true else if (!hidden) SideEffect { routeHid[0] = false }
     Appear(shown && !hidden && last != null, modifier, enter, exit) {
-        Column(Modifier.fillMaxWidth().then(if (top) Modifier.appBarBacking() else Modifier.glass(photo = last?.photo == true))) {
-            // The app bar is one fixed row; the bottom bar may differ (nav bar vs viewer actions) and resizes smoothly.
-            androidx.compose.animation.AnimatedContent(last, if (top) Modifier.height(TopBarHeight) else Modifier, transitionSpec = {
+        Column(Modifier.fillMaxWidth().glass(photo = last?.photo == true)) {
+            // The bar may differ between pages (nav bar vs page actions) and resizes smoothly.
+            androidx.compose.animation.AnimatedContent(last, transitionSpec = {
                 (Motion.fadeEnter togetherWith Motion.fadeExit).using(androidx.compose.animation.SizeTransform(clip = false) { _, _ -> Motion.enter() })
             }, label = "bar") { e -> Column(Modifier.fillMaxWidth()) { e?.content?.invoke(this) } }
         }

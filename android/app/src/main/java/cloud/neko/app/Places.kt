@@ -10,6 +10,16 @@ import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.activity.compose.BackHandler
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.unit.Dp
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.LocationOff
 import androidx.compose.material3.*
@@ -55,9 +65,11 @@ const val MapCredit = "© OpenFreeMap © OpenMapTiles © OpenStreetMap 貢獻者
 fun NekoMap(modifier: Modifier = Modifier, interactive: Boolean = true, onReady: (MapLibreMap) -> Unit) {
     val ctx = LocalContext.current
     val dark = LocalDark.current
+    val bg = MaterialTheme.colorScheme.background.toArgb()
     val view = remember {
         MapLibre.getInstance(ctx)
-        MapView(ctx, MapLibreMapOptions.createFromAttributes(ctx).textureMode(true).logoEnabled(false).attributionEnabled(false).compassEnabled(false))
+        // The page colour while tiles load, instead of MapLibre's grey flash.
+        MapView(ctx, MapLibreMapOptions.createFromAttributes(ctx).textureMode(true).foregroundLoadColor(bg).logoEnabled(false).attributionEnabled(false).compassEnabled(false))
             .apply { onCreate(null) }
     }
     val owner = LocalLifecycleOwner.current
@@ -100,16 +112,31 @@ private suspend fun tilesReachable() = kotlinx.coroutines.withContext(kotlinx.co
     runCatching { probe.newCall(okhttp3.Request.Builder().url("https://tiles.openfreemap.org/styles/dark").head().build()).execute().close() }.isSuccess
 }
 
+private val SHEET_START = 252.dp
+private val SHEET_MIN = 96.dp
+private val SHEET_CLOSE = 160.dp
+
+// shortcut: process-memory copy so coming back from the viewer redraws pins and the open place at once; fine for one map page.
+private var placesCache: List<Asset>? = null
+
+/** Keeps the open place across a trip to the viewer (the page is rebuilt on return), so its photo can fly back into the panel. */
+private val pickedSaver = Saver<List<Asset>?, ArrayList<String>>(
+    save = { it?.mapTo(ArrayList()) { a -> a.id } },
+    restore = { ids -> placesCache?.filter { it.id in ids }?.sortedByDescending { it.takenAt }?.ifEmpty { null } })
+private val dpSaver = Saver<Dp, Float>(save = { it.value }, restore = { it.dp })
+
 private class Cluster(val items: MutableList<Asset>, var x: Float, var y: Float)
 
 @Composable
 fun PlacesScreen(nav: NavHostController) {
-    var all by remember { mutableStateOf<List<Asset>?>(null) }
-    LaunchedEffect(Unit) { attempt { all = Api.places().filter { it.lat != null && it.lon != null && it.id !in Marks.deleted } } }
+    var all by remember { mutableStateOf(placesCache) }
+    LaunchedEffect(Unit) { attempt { all = Api.places().filter { it.lat != null && it.lon != null && it.id !in Marks.deleted }; placesCache = all } }
     var map by remember { mutableStateOf<MapLibreMap?>(null) }
     // Bumped on every camera frame so the Compose pins follow the map.
     var moved by remember { mutableIntStateOf(0) }
-    var picked by remember { mutableStateOf<List<Asset>?>(null) }
+    var picked by rememberSaveable(stateSaver = pickedSaver) { mutableStateOf(null) }
+    // Where the map was looking (lat, lon, zoom), so returning from a photo doesn't jump back to the overview.
+    var camera by rememberSaveable { mutableStateOf<DoubleArray?>(null) }
     // Re-checked each time the map settles, so the hint leaves once tiles can load again.
     var settled by remember { mutableIntStateOf(0) }
     var offline by remember { mutableStateOf(false) }
@@ -124,7 +151,11 @@ fun PlacesScreen(nav: NavHostController) {
         else CameraUpdateFactory.newLatLngBounds(LatLngBounds.Builder().includes(pts.map { LatLng(it.lat!!, it.lon!!) }).build(), with(density) { 72.dp.roundToPx() })
         if (animate) m.animateCamera(update, 600) else m.moveCamera(update)
     }
-    LaunchedEffect(all, map) { if (picked == null) fit(animate = false) }
+    val restore = remember { camera } // only a position saved before this page was rebuilt
+    LaunchedEffect(all, map) {
+        val c = restore
+        if (c != null) map?.moveCamera(CameraUpdateFactory.newLatLngZoom(LatLng(c[0], c[1]), c[2])) else fit(animate = false)
+    }
 
     // Merge pins closer than 64dp on screen.
     val clusters = remember(pts, map, moved) {
@@ -139,11 +170,21 @@ fun PlacesScreen(nav: NavHostController) {
         out
     }
 
+    // Photo panel height: dragged freely between SHEET_MIN and 3/4 of the screen, reset on each new open.
+    var sheetH by rememberSaveable(stateSaver = dpSaver) { mutableStateOf(SHEET_START) }
+    val sheetMax = LocalConfiguration.current.screenHeightDp.dp * 0.75f
+    val sheetDrag = rememberDraggableState { d -> sheetH = (sheetH - with(density) { d.toDp() }).coerceIn(SHEET_MIN, sheetMax) }
+    BackHandler(picked != null) { picked = null }
+
     Box(Modifier.fillMaxSize()) {
-        Box(Modifier.fillMaxSize().layerBackdrop(LocalBackdrop.current)) {
+        Box(Modifier.fillMaxSize().pageBackdrop()) {
             NekoMap(Modifier.fillMaxSize()) { m ->
+                m.addOnMapClickListener { if (picked != null) { picked = null; true } else false }
                 m.addOnCameraMoveListener { moved++ }
-                m.addOnCameraIdleListener { moved++; settled++ }
+                m.addOnCameraIdleListener {
+                    moved++; settled++
+                    m.cameraPosition.target?.let { t -> camera = doubleArrayOf(t.latitude, t.longitude, m.cameraPosition.zoom) }
+                }
                 map = m
             }
             clusters.forEach { c ->
@@ -154,7 +195,7 @@ fun PlacesScreen(nav: NavHostController) {
                     AsyncImage(Api.thumbUrl(c.items.first().id), null, contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize().shadow(8.dp, RoundedCornerShape(14.dp)).clip(RoundedCornerShape(14.dp))
                             .border(3.dp, if (on) MaterialTheme.colorScheme.primary else Color.White, RoundedCornerShape(14.dp))
-                            .clickable { picked = c.items.sortedByDescending { it.takenAt } })
+                            .clickable { if (picked == null) sheetH = SHEET_START; picked = c.items.sortedByDescending { it.takenAt } })
                     if (c.items.size > 1) Box(Modifier.align(Alignment.TopEnd).offset(10.dp, (-10).dp).heightIn(min = 24.dp).widthIn(min = 24.dp)
                         .clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.primary).padding(horizontal = 6.dp), contentAlignment = Alignment.Center) {
                         Text("${c.items.size}", color = MaterialTheme.colorScheme.onPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
@@ -175,10 +216,10 @@ fun PlacesScreen(nav: NavHostController) {
                 Text("離線中，只顯示看過的地圖區域", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(start = 8.dp))
             }
         }
-        // The credit rides up with the photo panel instead of jumping.
-        val creditLift by androidx.compose.animation.core.animateDpAsState(if (picked != null) 252.dp + 16.dp else 0.dp, Motion.enter(), label = "credit")
+        // The credit rides up with the photo panel (and follows it while dragged) instead of jumping.
+        val shown = smooth(if (picked != null) 1f else 0f)
         Text(MapCredit, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.align(Alignment.BottomStart).padding(start = 10.dp, bottom = contentBottom(creditLift)))
+            modifier = Modifier.align(Alignment.BottomStart).padding(start = 10.dp, bottom = contentBottom((sheetH + 16.dp) * shown)))
         if (all != null && pts.isEmpty()) Column(Modifier.align(Alignment.Center).padding(32.dp).glass(strong = true, shape = RoundedCornerShape(20.dp))) {
             EmptyState(Icons.Outlined.LocationOff, "沒有含位置的相片", "相片的 EXIF 有 GPS 才會出現在地圖上。")
         }
@@ -186,15 +227,19 @@ fun PlacesScreen(nav: NavHostController) {
         var last by remember { mutableStateOf(picked) }
         if (picked != null) last = picked
         Appear(picked != null, Modifier.align(Alignment.BottomCenter), Motion.bottomEnter, Motion.bottomExit) { Swap(last.orEmpty()) { items ->
-            Column(Modifier.align(Alignment.BottomCenter).padding(start = 8.dp, end = 8.dp, bottom = contentBottom()).fillMaxWidth().height(252.dp)
+            Column(Modifier.align(Alignment.BottomCenter).padding(start = 8.dp, end = 8.dp, bottom = contentBottom()).fillMaxWidth().height(sheetH)
                 .glass(strong = true, shape = RoundedCornerShape(28.dp))) {
-                Box(Modifier.align(Alignment.CenterHorizontally).padding(top = 10.dp, bottom = 10.dp).size(32.dp, 4.dp).clip(RoundedCornerShape(2.dp)).background(MaterialTheme.colorScheme.outline))
-                val days = items.mapNotNull { it.day }
-                Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.Bottom) {
-                    Text(items.groupingBy { it.folder.substringAfterLast('/') }.eachCount().maxByOrNull { it.value }?.key?.ifEmpty { null } ?: "這裡", style = MaterialTheme.typography.titleLarge)
-                    Spacer(Modifier.width(8.dp))
-                    Text(listOfNotNull(if (days.isNotEmpty()) dateRange(days.min(), days.max()) else null, "${items.size} 項").joinToString(" · "), color = MaterialTheme.colorScheme.outline,
-                        modifier = Modifier.padding(bottom = 2.dp))
+                // Drag the handle and title to resize; pulling it low closes the panel.
+                Column(Modifier.fillMaxWidth().draggable(sheetDrag, Orientation.Vertical, onDragStopped = { if (sheetH < SHEET_CLOSE) picked = null })) {
+                    Box(Modifier.align(Alignment.CenterHorizontally).padding(top = 10.dp, bottom = 10.dp).size(32.dp, 4.dp).clip(RoundedCornerShape(2.dp)).background(MaterialTheme.colorScheme.outline))
+                    val days = items.mapNotNull { it.day }
+                    Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.Bottom) {
+                        Text(items.groupingBy { it.folder.substringAfterLast('/') }.eachCount().maxByOrNull { it.value }?.key?.ifEmpty { null } ?: "這裡", style = MaterialTheme.typography.titleLarge)
+                        Spacer(Modifier.width(8.dp))
+                        Text(listOfNotNull(if (days.isNotEmpty()) dateRange(days.min(), days.max()) else null, "${items.size} 項").joinToString(" · "), color = MaterialTheme.colorScheme.outline,
+                            modifier = Modifier.padding(bottom = 2.dp).weight(1f))
+                        IconButton(onClick = { picked = null }, Modifier.size(32.dp)) { Icon(Icons.Filled.Close, "關閉", Modifier.size(20.dp)) }
+                    }
                 }
                 LazyVerticalGrid(GridCells.Fixed(4), contentPadding = PaddingValues(12.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     itemsIndexed(items, key = { _, a -> a.id }) { i, a ->

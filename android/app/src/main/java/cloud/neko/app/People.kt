@@ -58,7 +58,7 @@ fun PeopleScreen(nav: NavHostController) {
     LaunchedEffect(Unit) { attempt { data = Api.people() } }
     val list = data?.people.orEmpty().filter { it.hidden == showHidden }
     Box(Modifier.fillMaxSize()) {
-        LazyVerticalGrid(GridCells.Adaptive(96.dp), Modifier.fillMaxSize().layerBackdrop(LocalBackdrop.current),
+        LazyVerticalGrid(GridCells.Adaptive(96.dp), Modifier.fillMaxSize().pageBackdrop(),
             contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = contentTop(), bottom = contentBottom()),
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
             items(list, key = { it.id }) { p ->

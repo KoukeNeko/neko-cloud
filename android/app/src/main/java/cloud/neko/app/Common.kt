@@ -263,7 +263,7 @@ fun Avatar(name: String, size: Dp = 32.dp, progress: Float? = null, onClick: (()
 @Composable
 fun Thumb(a: Asset, modifier: Modifier = Modifier, dim: Boolean = false) {
     Box(modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
-        AsyncImage(model = Api.thumbUrl(a.id), contentDescription = a.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(), alpha = if (dim) 0.3f else 1f)
+        AsyncImage(model = Api.thumbUrl(a.id), contentDescription = a.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().sharedPhoto(a.id), alpha = if (dim) 0.3f else 1f)
         if (a.isVideo) Row(Modifier.align(Alignment.TopEnd).padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Filled.PlayArrow, null, tint = Color.White, modifier = Modifier.size(14.dp))
             Text(fmtDuration(a.durationMs), color = Color.White, style = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.Medium, shadow = Shadow(Color(0xAA000000), blurRadius = 4f)))
@@ -338,7 +338,7 @@ fun PhotoGrid(
     }
     LazyVerticalGrid(
         GridCells.Fixed(columns), state = state,
-        modifier = modifier.fillMaxSize().then(pinch).layerBackdrop(LocalBackdrop.current),
+        modifier = modifier.fillMaxSize().then(pinch).pageBackdrop(),
         contentPadding = PaddingValues(top = top, bottom = bottom),
         horizontalArrangement = Arrangement.spacedBy(2.dp), verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {

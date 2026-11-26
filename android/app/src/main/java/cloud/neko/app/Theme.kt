@@ -36,6 +36,8 @@ import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import com.kyant.backdrop.backdrops.LayerBackdrop
 import com.kyant.backdrop.drawBackdrop
+import com.kyant.backdrop.backdrops.layerBackdrop
+import androidx.compose.runtime.collectAsState
 import com.kyant.backdrop.effects.blur
 import com.kyant.backdrop.effects.lens
 
@@ -66,8 +68,33 @@ private val Light = lightColorScheme(
 )
 
 val LocalDark = compositionLocalOf { true }
-/** What glass refracts: each screen marks its scrolling content with Modifier.layerBackdrop(LocalBackdrop.current). */
+/** What glass refracts: each screen marks its scrolling content with Modifier.pageBackdrop(). */
 val LocalBackdrop = staticCompositionLocalOf<LayerBackdrop> { error("LocalBackdrop not provided") }
+
+/** Set around the NavHost and each page so a photo can fly between pages (grid thumb ↔ viewer). */
+@OptIn(androidx.compose.animation.ExperimentalSharedTransitionApi::class)
+val LocalShared = staticCompositionLocalOf<androidx.compose.animation.SharedTransitionScope?> { null }
+val LocalPage = compositionLocalOf<androidx.compose.animation.AnimatedVisibilityScope?> { null }
+
+/** The same photo on two pages morphs from one to the other, like Photos on iOS. */
+@OptIn(androidx.compose.animation.ExperimentalSharedTransitionApi::class)
+@Composable
+fun Modifier.sharedPhoto(id: String): Modifier {
+    val shared = LocalShared.current ?: return this
+    val page = LocalPage.current ?: return this
+    return with(shared) { this@sharedPhoto.sharedElement(rememberSharedContentState("photo-$id"), page) }
+}
+
+/**
+ * Marks a page's content as what the glass refracts, but only while the page is the resumed one. Pages share one
+ * backdrop layer, so during a transition the page arriving would take it over and the page leaving would draw that
+ * instead of itself (Back looked like a cut instead of a slide).
+ */
+@Composable
+fun Modifier.pageBackdrop(): Modifier {
+    val state by androidx.compose.ui.platform.LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
+    return if (state.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) then(Modifier.layerBackdrop(LocalBackdrop.current)) else this
+}
 
 @Composable
 fun NekoTheme(content: @Composable () -> Unit) {
@@ -81,7 +108,7 @@ fun NekoTheme(content: @Composable () -> Unit) {
 
 /**
  * Refractive frosted glass for anything that floats over content (Kyant Backdrop). Content behind must be marked
- * with Modifier.layerBackdrop(LocalBackdrop.current), and the glass must not sit inside that content.
+ * with Modifier.pageBackdrop(), and the glass must not sit inside that content.
  *
  * Only the material changes; layouts stay as they are. Fully frosted: every piece blurs what is behind
  * it and bends it near its edge (lens). No colour fringe, rim highlight, shadow or saturation boost.

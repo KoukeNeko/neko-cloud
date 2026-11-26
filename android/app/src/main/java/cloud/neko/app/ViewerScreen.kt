@@ -75,10 +75,10 @@ fun ViewerScreen(nav: NavHostController) {
     LaunchedEffect(a.id) { motion = false }
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
-        HorizontalPager(pager, Modifier.fillMaxSize().layerBackdrop(LocalBackdrop.current), key = { list[it].id }, beyondViewportPageCount = 1) { page ->
+        HorizontalPager(pager, Modifier.fillMaxSize().pageBackdrop(), key = { list[it].id }, beyondViewportPageCount = 1) { page ->
             val item = list[page]
             if (item.isVideo) VideoPage(item, active = page == pager.currentPage) { chrome = !chrome }
-            else ZoomImage(item) { chrome = !chrome }
+            else ZoomImage(item, active = page == pager.currentPage) { chrome = !chrome }
         }
         if (motion && a.motion) MotionClip(a) { motion = false }
         BarContent(LocalTopBar.current, photo = true, hidden = !chrome) {
@@ -142,7 +142,7 @@ private fun ChromeButton(icon: androidx.compose.ui.graphics.vector.ImageVector, 
 }
 
 @Composable
-private fun ZoomImage(a: Asset, onTap: () -> Unit) {
+private fun ZoomImage(a: Asset, active: Boolean, onTap: () -> Unit) {
     var scale by remember { mutableFloatStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
     val state = rememberTransformableState { zoom, pan, _ ->
@@ -154,10 +154,15 @@ private fun ZoomImage(a: Asset, onTap: () -> Unit) {
     val req = remember(a.id) { ImageRequest.Builder(pc).data(Api.originalUrl(a.id)).crossfade(true).build() }
     Box(Modifier.fillMaxSize()
         .pointerInput(a.id) { detectTapGestures(onTap = { onTap() }, onDoubleTap = { if (scale > 1f) { scale = 1f; offset = Offset.Zero } else scale = 2.5f }) }
-        .transformable(state, canPan = { scale > 1f })) {
-        AsyncImage(Api.thumbUrl(a.id), null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
-        AsyncImage(req, a.name, contentScale = ContentScale.Fit,
-            modifier = Modifier.fillMaxSize().graphicsLayer { scaleX = scale; scaleY = scale; translationX = offset.x; translationY = offset.y })
+        .transformable(state, canPan = { scale > 1f }), contentAlignment = Alignment.Center) {
+        // A box the photo's own shape, so the square grid thumb can grow into it (and shrink back) as one piece.
+        val ratio = if (a.width != null && a.height != null && a.width > 0 && a.height > 0) a.width.toFloat() / a.height else null
+        Box(if (ratio != null) Modifier.aspectRatio(ratio).then(if (active) Modifier.sharedPhoto(a.id) else Modifier) else Modifier.fillMaxSize()) {
+            val fit = if (ratio != null) ContentScale.Crop else ContentScale.Fit // the box already has the photo's shape; Crop only matters mid-morph
+            AsyncImage(Api.thumbUrl(a.id), null, contentScale = fit, modifier = Modifier.fillMaxSize())
+            AsyncImage(req, a.name, contentScale = fit,
+                modifier = Modifier.fillMaxSize().graphicsLayer { scaleX = scale; scaleY = scale; translationX = offset.x; translationY = offset.y })
+        }
     }
 }
 

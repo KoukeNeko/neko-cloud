@@ -73,30 +73,33 @@ fun Root() {
                 val route = entry?.destination?.route
                 val navBar = remember { BarSlot.Entry(null).apply { content = { NavBar(nav) } } }
                 val onTab = tabs.any { it.route == route }
+                @OptIn(androidx.compose.animation.ExperimentalSharedTransitionApi::class)
+                androidx.compose.animation.SharedTransitionLayout { CompositionLocalProvider(LocalShared provides this) {
                 NavHost(nav, startDestination = if (Backup.asked) "photos" else "onboard", modifier = Modifier.fillMaxSize(),
                     enterTransition = PageMotion.enter, exitTransition = PageMotion.exit, popEnterTransition = PageMotion.popEnter, popExitTransition = PageMotion.popExit) {
-                    composable("onboard") { BackupOnboarding(onDone = { nav.navigate("photos") { popUpTo("onboard") { inclusive = true } } }) }
-                    composable("photos") { PhotosScreen(nav) }
-                    composable("albums") { AlbumsScreen(nav) }
-                    composable("files") { FilesScreen() }
-                    composable("backup") { BackupScreen(nav) }
-                    composable("backup-target") { BackupTargetScreen(nav) }
-                    composable("search") { SearchScreen(nav) }
-                    composable("viewer") { ViewerScreen(nav) }
-                    composable("album/{id}") { AlbumScreen(nav, it.arguments?.getString("id").orEmpty()) }
-                    composable("collection/{kind}") { CollectionScreen(nav, it.arguments?.getString("kind").orEmpty()) }
-                    composable("folder/{lib}?dir={dir}") { FolderScreen(nav, it.arguments?.getString("lib").orEmpty(), it.arguments?.getString("dir").orEmpty()) }
-                    composable("places") { PlacesScreen(nav) }
-                    composable("deleted") { DeletedScreen(nav) }
-                    composable("account") { AccountScreen(nav) }
-                    composable("story") { StoryScreen(nav) }
-                    composable("people") { PeopleScreen(nav) }
-                    composable("person/{id}") { PersonScreen(nav, it.arguments?.getString("id").orEmpty()) }
-                    composable("place/{name}") { PlaceScreen(nav, it.arguments?.getString("name").orEmpty()) }
-                    composable("shares") { SharesScreen(nav) }
-                    composable("duplicates") { DuplicatesScreen(nav) }
-                    composable("edit") { EditorScreen(nav) }
+                    page("onboard") { BackupOnboarding(onDone = { nav.navigate("photos") { popUpTo("onboard") { inclusive = true } } }) }
+                    page("photos") { PhotosScreen(nav) }
+                    page("albums") { AlbumsScreen(nav) }
+                    page("files") { FilesScreen() }
+                    page("backup") { BackupScreen(nav) }
+                    page("backup-target") { BackupTargetScreen(nav) }
+                    page("search") { SearchScreen(nav) }
+                    page("viewer") { ViewerScreen(nav) }
+                    page("album/{id}") { AlbumScreen(nav, it.arguments?.getString("id").orEmpty()) }
+                    page("collection/{kind}") { CollectionScreen(nav, it.arguments?.getString("kind").orEmpty()) }
+                    page("folder/{lib}?dir={dir}") { FolderScreen(nav, it.arguments?.getString("lib").orEmpty(), it.arguments?.getString("dir").orEmpty()) }
+                    page("places") { PlacesScreen(nav) }
+                    page("deleted") { DeletedScreen(nav) }
+                    page("account") { AccountScreen(nav) }
+                    page("story") { StoryScreen(nav) }
+                    page("people") { PeopleScreen(nav) }
+                    page("person/{id}") { PersonScreen(nav, it.arguments?.getString("id").orEmpty()) }
+                    page("place/{name}") { PlaceScreen(nav, it.arguments?.getString("name").orEmpty()) }
+                    page("shares") { SharesScreen(nav) }
+                    page("duplicates") { DuplicatesScreen(nav) }
+                    page("edit") { EditorScreen(nav) }
                 }
+                } }
                 SharedBar(topBar, entry, top = true, shown = route !in topBarlessRoutes)
                 SharedBar(bottomBar, entry, top = false, shown = onTab || route in bottomBarRoutes, Modifier.align(Alignment.BottomCenter), fixed = if (onTab) navBar else null)
             }
@@ -109,6 +112,10 @@ fun Root() {
         }
     }
 }
+
+/** A NavHost page that hands its transition to [LocalPage], so photos can fly between pages. */
+private fun androidx.navigation.NavGraphBuilder.page(route: String, content: @Composable (androidx.navigation.NavBackStackEntry) -> Unit) =
+    composable(route) { CompositionLocalProvider(LocalPage provides this) { content(it) } }
 
 /** Pages that put their own actions in the shared bottom bar; tabs show the nav bar there. */
 private val bottomBarRoutes = setOf("viewer")

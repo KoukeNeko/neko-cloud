@@ -149,7 +149,7 @@ fun BackupScreen(nav: NavHostController) {
     val doneCount = total - pending.size
     val done = smooth(if (total == 0) 0f else doneCount.toFloat() / total)
     Box(Modifier.fillMaxSize()) {
-        Column(Modifier.fillMaxSize().layerBackdrop(LocalBackdrop.current).verticalScroll(rememberScrollState())
+        Column(Modifier.fillMaxSize().pageBackdrop().verticalScroll(rememberScrollState())
             .padding(top = contentTop(), bottom = contentBottom(NavBarHeight))) {
             Card(Modifier.padding(horizontal = 16.dp).fillMaxWidth(), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
                 Column(Modifier.padding(20.dp)) {
@@ -252,7 +252,7 @@ fun BackupTargetScreen(nav: NavHostController) {
     fun save(change: () -> Unit) { change(); scope.launch { attempt { Backup.syncDevice() } } }
     key(tick) {
         Box(Modifier.fillMaxSize()) {
-            Column(Modifier.fillMaxSize().layerBackdrop(LocalBackdrop.current).verticalScroll(rememberScrollState())
+            Column(Modifier.fillMaxSize().pageBackdrop().verticalScroll(rememberScrollState())
                 .padding(top = contentTop(), bottom = contentBottom())) {
                 Card(Modifier.padding(horizontal = 16.dp).fillMaxWidth(), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
                     Row(Modifier.padding(20.dp), verticalAlignment = Alignment.Top) {
@@ -375,7 +375,7 @@ fun AccountScreen(nav: NavHostController) {
         }
     }
     Box(Modifier.fillMaxSize()) {
-        Column(Modifier.fillMaxSize().layerBackdrop(LocalBackdrop.current).verticalScroll(rememberScrollState()).padding(top = contentTop(), bottom = contentBottom())) {
+        Column(Modifier.fillMaxSize().pageBackdrop().verticalScroll(rememberScrollState()).padding(top = contentTop(), bottom = contentBottom())) {
             Row(Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Avatar(s.username, size = 64.dp)
                 Column(Modifier.padding(start = 12.dp)) {

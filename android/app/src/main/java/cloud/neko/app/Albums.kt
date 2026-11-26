@@ -41,7 +41,7 @@ fun AlbumsScreen(nav: NavHostController) {
     val progress by Backup.progress.collectAsState()
     LaunchedEffect(Unit) { attempt { albums = Api.albums(); libs = Api.libraries().filter { it.photos } } }
     Box(Modifier.fillMaxSize()) {
-        LazyVerticalGrid(GridCells.Fixed(2), Modifier.fillMaxSize().layerBackdrop(LocalBackdrop.current),
+        LazyVerticalGrid(GridCells.Fixed(2), Modifier.fillMaxSize().pageBackdrop(),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = contentTop(), bottom = contentBottom(NavBarHeight)),
             horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             item(span = { GridItemSpan(2) }) {

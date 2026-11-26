@@ -252,7 +252,8 @@ fun Avatar(name: String, size: Dp = 32.dp, progress: Float? = null, onClick: (()
     val ring = MaterialTheme.colorScheme.primary
     val track = MaterialTheme.colorScheme.outlineVariant
     Box(Modifier.size(size + 10.dp).then(if (onClick != null) Modifier.clip(CircleShape).combinedClickable(onClick = onClick) else Modifier), contentAlignment = Alignment.Center) {
-        Appear(progress != null) { CircularProgressIndicator(progress = { progress ?: 1f }, modifier = Modifier.size(size + 8.dp), strokeWidth = 2.5.dp, color = ring, trackColor = track) }
+        val eased = smooth(progress ?: 1f)
+        Appear(progress != null) { CircularProgressIndicator(progress = { eased }, modifier = Modifier.size(size + 8.dp), strokeWidth = 2.5.dp, color = ring, trackColor = track) }
         Box(Modifier.size(size).clip(CircleShape).background(Color(0xFF3D6B86)), contentAlignment = Alignment.Center) {
             Text(name.take(1).uppercase(), color = Color.White, fontWeight = FontWeight.Medium, fontSize = (size.value * 0.44f).sp)
         }

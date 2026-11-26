@@ -168,7 +168,11 @@ fun FilesScreen() {
     val chipsH = 48.dp; val crumbsH = 30.dp
     val top = contentTop(chipsH + crumbsH)
     Box(Modifier.fillMaxSize()) {
-        LazyColumn(Modifier.fillMaxSize().layerBackdrop(LocalBackdrop.current), contentPadding = PaddingValues(top = top, bottom = contentBottom(NavBarHeight + FloatingBarHeight))) {
+        val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+        // Upload rows sit at the top; glide there when one starts so its progress is in view.
+        val uploading = Uploads.list.count { it.lib == lib && it.dir == path }
+        LaunchedEffect(uploading) { if (uploading > 0) listState.animateScrollToItem(0) }
+        LazyColumn(Modifier.fillMaxSize().layerBackdrop(LocalBackdrop.current), state = listState, contentPadding = PaddingValues(top = top, bottom = contentBottom(NavBarHeight + FloatingBarHeight))) {
             items(Uploads.list.filter { it.lib == lib && it.dir == path }, key = { "up" + it.hashCode() }) { u ->
                 ListItem(headlineContent = { Text(u.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     supportingContent = {

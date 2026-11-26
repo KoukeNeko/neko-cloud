@@ -234,7 +234,7 @@ fun FilesScreen() {
             modifier = Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = navBarBottom() + NavBarHeight + 16.dp))
     }
 
-    if (adding) ModalBottomSheet(onDismissRequest = { adding = false }, containerColor = Color.Transparent, dragHandle = null) {
+    if (adding) ModalBottomSheet(onDismissRequest = { adding = false }, containerColor = Color.Transparent, dragHandle = null, contentWindowInsets = { WindowInsets(0) }) {
         Column(Modifier.glass(strong = true, shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)).padding(bottom = navBarBottom() + 12.dp)) {
             BottomSheetDefaults.DragHandle(Modifier.align(Alignment.CenterHorizontally))
             Text("新增到「${if (path == ".") libs?.firstOrNull { it.id == lib }?.name.orEmpty() else path.substringAfterLast('/')}」", style = MaterialTheme.typography.bodySmall,
@@ -251,7 +251,7 @@ fun FilesScreen() {
     }
 
     sheetFor?.let { e ->
-        if (dialog == null) ModalBottomSheet(onDismissRequest = { sheetFor = null }, containerColor = Color.Transparent, dragHandle = null) {
+        if (dialog == null) ModalBottomSheet(onDismissRequest = { sheetFor = null }, containerColor = Color.Transparent, dragHandle = null, contentWindowInsets = { WindowInsets(0) }) {
             val kept = keptFile(ctx, lib, e.path)
             Column(Modifier.glass(strong = true, shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)).padding(bottom = navBarBottom() + 12.dp)) {
                 BottomSheetDefaults.DragHandle(Modifier.align(Alignment.CenterHorizontally))

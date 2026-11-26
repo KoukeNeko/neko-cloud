@@ -116,8 +116,8 @@ fun ViewerScreen(nav: NavHostController) {
             }
         }
     }
-    if (info) ModalBottomSheet(onDismissRequest = { info = false }, containerColor = Color.Transparent, dragHandle = null) {
-        Column(Modifier.glass(strong = true, shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))) {
+    if (info) ModalBottomSheet(onDismissRequest = { info = false }, containerColor = Color.Transparent, dragHandle = null, contentWindowInsets = { WindowInsets(0) }) {
+        Column(Modifier.glass(strong = true, shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)).padding(bottom = navBarBottom())) {
             BottomSheetDefaults.DragHandle(Modifier.align(Alignment.CenterHorizontally))
             InfoSheet(a)
         }

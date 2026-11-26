@@ -11,6 +11,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.geometry.Size
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.findRootCoordinates
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -88,6 +94,29 @@ fun NekoTheme(content: @Composable () -> Unit) {
  */
 @Composable
 fun Modifier.glass(strong: Boolean = false, photo: Boolean = false, shape: Shape = RectangleShape): Modifier {
+    if (shape is CornerBasedShape) return glassSurface(strong, photo, shape)
+    // Bars: the sides that touch a screen edge run 48dp past it, so their rim and refraction are off
+    // screen; only the side facing content shows a glass edge. Which sides is known after first layout.
+    var touches by remember { mutableIntStateOf(0) }
+    fun out(bit: Int) = if (touches and bit != 0) 48.dp else 0.dp
+    val l = out(1); val t = out(2); val r = out(4); val b = out(8)
+    return this.onGloballyPositioned { c ->
+        val box = c.boundsInWindow(); val root = c.findRootCoordinates().size
+        touches = (if (box.left <= 0f) 1 else 0) or (if (box.top <= 0f) 2 else 0) or
+            (if (box.right >= root.width) 4 else 0) or (if (box.bottom >= root.height) 8 else 0)
+    }.bleed(l, t, r, b).glassSurface(strong, photo, shape).bleed(-l, -t, -r, -b)
+}
+
+/** Grows (negative values shrink) the measured box on each side without moving what is inside. */
+private fun Modifier.bleed(l: Dp, t: Dp, r: Dp, b: Dp) = layout { m, c ->
+    val dx = (l + r).roundToPx(); val dy = (t + b).roundToPx()
+    fun grow(v: Int, d: Int) = if (v == Constraints.Infinity) v else (v + d).coerceAtLeast(0)
+    val p = m.measure(Constraints(grow(c.minWidth, dx), grow(c.maxWidth, dx), grow(c.minHeight, dy), grow(c.maxHeight, dy)))
+    layout(p.width - dx, p.height - dy) { p.place(-l.roundToPx(), -t.roundToPx()) }
+}
+
+@Composable
+private fun Modifier.glassSurface(strong: Boolean, photo: Boolean, shape: Shape): Modifier {
     val dark = LocalDark.current || photo
     val rounded = shape is CornerBasedShape
     val lensShape = shape as? CornerBasedShape ?: SquareShape // lens needs corner radii; a square has 0

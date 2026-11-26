@@ -13,6 +13,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.FitScreen
 import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.LocationOff
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -94,6 +95,14 @@ fun NekoMap(modifier: Modifier = Modifier, interactive: Boolean = true, onReady:
 fun TileMap(lat: Double, lon: Double, zoom: Int, modifier: Modifier) =
     NekoMap(modifier, interactive = false) { it.moveCamera(CameraUpdateFactory.newLatLngZoom(LatLng(lat, lon), zoom - 1.0)) }
 
+// A fresh connection each time: a pooled socket can outlive the network going away.
+private val probe by lazy { okhttp3.OkHttpClient.Builder().callTimeout(4, java.util.concurrent.TimeUnit.SECONDS).connectionPool(okhttp3.ConnectionPool(0, 1, java.util.concurrent.TimeUnit.SECONDS)).build() }
+
+/** Whether the tile server answers; MapLibre itself just leaves missing tiles blank. */
+private suspend fun tilesReachable() = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+    runCatching { probe.newCall(okhttp3.Request.Builder().url("https://tiles.openfreemap.org/styles/dark").head().build()).execute().close() }.isSuccess
+}
+
 private class Cluster(val items: MutableList<Asset>, var x: Float, var y: Float)
 
 @Composable
@@ -104,6 +113,10 @@ fun PlacesScreen(nav: NavHostController) {
     // Bumped on every camera frame so the Compose pins follow the map.
     var moved by remember { mutableIntStateOf(0) }
     var picked by remember { mutableStateOf<List<Asset>?>(null) }
+    // Re-checked each time the map settles, so the hint leaves once tiles can load again.
+    var settled by remember { mutableIntStateOf(0) }
+    var offline by remember { mutableStateOf(false) }
+    LaunchedEffect(settled) { offline = !tilesReachable() }
     val density = LocalDensity.current
     val pts = all.orEmpty()
 
@@ -133,7 +146,7 @@ fun PlacesScreen(nav: NavHostController) {
         Box(Modifier.fillMaxSize().layerBackdrop(LocalBackdrop.current)) {
             NekoMap(Modifier.fillMaxSize()) { m ->
                 m.addOnCameraMoveListener { moved++ }
-                m.addOnCameraIdleListener { moved++ }
+                m.addOnCameraIdleListener { moved++; settled++ }
                 map = m
             }
             clusters.forEach { c ->
@@ -158,6 +171,12 @@ fun PlacesScreen(nav: NavHostController) {
             IconButton(onClick = { nav.popBackStack() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") }
             Text("地點", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
             Text("${pts.size} 項有位置", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(end = 16.dp))
+        }
+        Appear(offline, Modifier.align(Alignment.TopCenter).padding(top = statusBarTop() + 66.dp), Motion.topEnter, Motion.topExit) {
+            Row(Modifier.glass(shape = RoundedCornerShape(20.dp)).padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Outlined.CloudOff, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.error)
+                Text("離線中，只顯示看過的地圖區域", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(start = 8.dp))
+            }
         }
         Column(Modifier.align(Alignment.CenterEnd).padding(end = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             MapButton(Icons.Filled.Add, "放大") { map?.animateCamera(CameraUpdateFactory.zoomIn(), 300) }

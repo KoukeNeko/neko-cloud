@@ -60,7 +60,8 @@ import java.util.concurrent.TimeUnit
 @Serializable data class Album(val id: String, val name: String, val count: Long = 0, val coverId: String? = null, val owner: String = "", val mine: Boolean = true, val shared: Boolean = false,
                                val updatedAt: String = "", val from: String? = null, val to: String? = null, val members: List<String> = emptyList())
 /** A smart collection on the Albums tab: how many, a cover, and for places and people a few names or faces. */
-@Serializable data class SmartCollection(val count: Long = 0, val coverId: String? = null, val names: List<String> = emptyList(), val faces: List<String> = emptyList())
+@Serializable data class SmartCollection(val count: Long = 0, val coverId: String? = null, val names: List<String> = emptyList(), val faces: List<String> = emptyList(),
+                                         val spots: List<List<Double>> = emptyList()) // places: [lat, lon, photos] per map cell
 @Serializable data class Collections(val favorites: SmartCollection = SmartCollection(), val videos: SmartCollection = SmartCollection(),
                                      val places: SmartCollection = SmartCollection(), val people: SmartCollection = SmartCollection())
 @Serializable data class AlbumDetail(val id: String, val name: String, val assets: List<Asset>, val owner: String = "", val mine: Boolean = true, val members: List<String> = emptyList())

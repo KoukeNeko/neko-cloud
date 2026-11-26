@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 var mediaKinds = map[string]string{
@@ -281,10 +283,11 @@ func (s *Server) setFavorite(w http.ResponseWriter, r *http.Request) error {
 // collections sums up the Albums tab's smart collections in one reply: how many, and a cover for each.
 func (s *Server) collections(w http.ResponseWriter, r *http.Request) error {
 	type collection struct {
-		Count int      `json:"count"`
-		Cover *string  `json:"coverId,omitempty"`
-		Names []string `json:"names,omitempty"` // places: the most photographed
-		Faces []string `json:"faces,omitempty"` // people: the first few, as person ids
+		Count int          `json:"count"`
+		Cover *string      `json:"coverId,omitempty"`
+		Names []string     `json:"names,omitempty"` // places: the most photographed
+		Faces []string     `json:"faces,omitempty"` // people: the first few, as person ids
+		Spots [][3]float64 `json:"spots,omitempty"` // places: [lat, lon, photos] per 0.1° cell, drawn as dots
 	}
 	var fav, vid, places, people collection
 	const live = `NOT a.missing AND NOT a.hidden AND a.deleted_at IS NULL`
@@ -297,11 +300,22 @@ func (s *Server) collections(w http.ResponseWriter, r *http.Request) error {
 		(SELECT a.id::text FROM assets a WHERE `+live+` AND a.thumb_ready AND a.kind = 'video'`+newest+`),
 		(SELECT count(DISTINCT a.place) FROM assets a WHERE `+live+` AND a.place <> ''),
 		array(SELECT a.place FROM assets a WHERE `+live+` AND a.place <> '' GROUP BY a.place ORDER BY count(*) DESC LIMIT 2),
-		(SELECT a.id::text FROM assets a WHERE `+live+` AND a.thumb_ready AND a.place <> ''`+newest+`),
 		(SELECT count(*) FROM (`+peopleSQL+`) p WHERE NOT p.hidden),
 		array(SELECT p.id::text FROM (`+peopleSQL+`) p WHERE NOT p.hidden LIMIT 3)`, userOf(r).ID).
-		Scan(&fav.Count, &fav.Cover, &vid.Count, &vid.Cover, &places.Count, &places.Names, &places.Cover, &people.Count, &people.Faces)
+		Scan(&fav.Count, &fav.Cover, &vid.Count, &vid.Cover, &places.Count, &places.Names, &people.Count, &people.Faces)
 	if err != nil {
+		return err
+	}
+	// Cells, not photos: a few hundred points show the same spread as every geotagged photo, at a fraction of the reply.
+	rows, err := s.db.Query(r.Context(), `SELECT round(a.lat::numeric, 1)::float8, round(a.lon::numeric, 1)::float8, count(*)::float8
+		FROM assets a WHERE `+live+` AND a.lat IS NOT NULL GROUP BY 1, 2 ORDER BY 3 DESC LIMIT 500`)
+	if err != nil {
+		return err
+	}
+	if places.Spots, err = pgx.CollectRows(rows, func(r pgx.CollectableRow) ([3]float64, error) {
+		var c [3]float64
+		return c, r.Scan(&c[0], &c[1], &c[2])
+	}); err != nil {
 		return err
 	}
 	writeJSON(w, 200, map[string]collection{"favorites": fav, "videos": vid, "places": places, "people": people})

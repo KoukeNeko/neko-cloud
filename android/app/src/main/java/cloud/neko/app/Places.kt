@@ -51,6 +51,17 @@ import org.maplibre.android.geometry.LatLngBounds
 import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.maps.MapLibreMapOptions
 import org.maplibre.android.maps.MapView
+import org.maplibre.android.style.expressions.Expression
+import org.maplibre.android.style.layers.CircleLayer
+import org.maplibre.android.style.layers.PropertyFactory.circleColor
+import org.maplibre.android.style.layers.PropertyFactory.circleOpacity
+import org.maplibre.android.style.layers.PropertyFactory.circleRadius
+import org.maplibre.android.style.layers.PropertyFactory.circleStrokeColor
+import org.maplibre.android.style.layers.PropertyFactory.circleStrokeWidth
+import org.maplibre.android.style.sources.GeoJsonSource
+import org.maplibre.geojson.Feature
+import org.maplibre.geojson.FeatureCollection
+import org.maplibre.geojson.Point
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -103,6 +114,23 @@ fun NekoMap(modifier: Modifier = Modifier, interactive: Boolean = true, onReady:
 @Composable
 fun TileMap(lat: Double, lon: Double, zoom: Int, modifier: Modifier) =
     NekoMap(modifier, interactive = false) { it.moveCamera(CameraUpdateFactory.newLatLngZoom(LatLng(lat, lon), zoom - 1.0)) }
+
+/** A still map framing [spots] ([lat, lon, photos] each) as dots sized by photo count: where the photos were taken. */
+@Composable
+fun SpotMap(spots: List<List<Double>>, modifier: Modifier) = NekoMap(modifier, interactive = false) { map ->
+    map.getStyle { style ->
+        val most = spots.maxOf { it[2] }
+        style.addSource(GeoJsonSource("spots", FeatureCollection.fromFeatures(spots.map { (lat, lon, n) ->
+            Feature.fromGeometry(Point.fromLngLat(lon, lat)).apply { addNumberProperty("r", 4 + 8 * kotlin.math.sqrt(n / most)) } // area grows with photos
+        })))
+        style.addLayer(CircleLayer("spots", "spots").withProperties(circleRadius(Expression.get("r")), circleColor("#81C995"), // the places badge's green
+            circleOpacity(.85f), circleStrokeColor(android.graphics.Color.WHITE), circleStrokeWidth(1.5f)))
+    }
+    val points = spots.map { LatLng(it[0], it[1]) }
+    // One cell can't make bounds; show it at city scale instead.
+    if (points.size == 1) map.moveCamera(CameraUpdateFactory.newLatLngZoom(points[0], 9.0))
+    else map.moveCamera(CameraUpdateFactory.newLatLngBounds(LatLngBounds.Builder().includes(points).build(), 48))
+}
 
 // A fresh connection each time: a pooled socket can outlive the network going away.
 private val probe by lazy { okhttp3.OkHttpClient.Builder().callTimeout(4, java.util.concurrent.TimeUnit.SECONDS).connectionPool(okhttp3.ConnectionPool(0, 1, java.util.concurrent.TimeUnit.SECONDS)).build() }

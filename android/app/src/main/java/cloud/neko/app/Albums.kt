@@ -143,9 +143,9 @@ private fun CoverPager(covers: List<Album>, onOpen: (Album) -> Unit) {
 private fun SmartTiles(c: Collections, nav: NavHostController) {
     Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.height(232.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            PhotoTile("我的最愛", "${c.favorites.count} 張", c.favorites.coverId, Icons.Filled.Star, Color(0xFFFFB74D), MaterialShapes.Cookie9Sided, Modifier.weight(1f).fillMaxHeight()) { nav.navigate("collection/fav") }
+            PhotoTile("我的最愛", "${c.favorites.count} 張", photo(c.favorites.coverId), Icons.Filled.Star, Color(0xFFFFB74D), MaterialShapes.Cookie9Sided, Modifier.weight(1f).fillMaxHeight()) { nav.navigate("collection/fav") }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                PhotoTile("影片", "${c.videos.count} 部", c.videos.coverId, Icons.Filled.PlayArrow, Color(0xFFC58AF9), MaterialShapes.Clover4Leaf, Modifier.weight(1f).fillMaxWidth()) { nav.navigate("collection/video") }
+                PhotoTile("影片", "${c.videos.count} 部", photo(c.videos.coverId), Icons.Filled.PlayArrow, Color(0xFFC58AF9), MaterialShapes.Clover4Leaf, Modifier.weight(1f).fillMaxWidth()) { nav.navigate("collection/video") }
                 Box(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(MaterialTheme.colorScheme.surfaceContainer).clickable { nav.navigate("people") }) {
                     Row(Modifier.align(Alignment.TopEnd).padding(14.dp), horizontalArrangement = Arrangement.spacedBy((-10).dp)) {
                         c.people.faces.forEach { id -> AsyncImage(Api.faceUrl(id), null, contentScale = ContentScale.Crop, modifier = Modifier.size(34.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainerHigh)) }
@@ -155,7 +155,13 @@ private fun SmartTiles(c: Collections, nav: NavHostController) {
             }
         }
         val where = c.places.names.joinToString("、").let { if (c.places.count > c.places.names.size) "$it 和另外 ${c.places.count - c.places.names.size} 個地點" else it }
-        PhotoTile("地點", where.ifEmpty { "還沒有帶位置的相片" }, c.places.coverId, Icons.Filled.LocationOn, Color(0xFF81C995), MaterialShapes.Cookie9Sided, Modifier.fillMaxWidth().height(96.dp), inline = true) { nav.navigate("places") }
+        PhotoTile("地點", where.ifEmpty { "還沒有帶位置的相片" }, c.places.spots.takeIf { it.isNotEmpty() }?.let { spots -> {
+                Box(Modifier.fillMaxSize()) {
+                    SpotMap(spots, Modifier.fillMaxSize())
+                    Text(MapCredit, fontSize = 8.sp, color = Color.White.copy(alpha = .6f), modifier = Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 6.dp))
+                }
+            } },
+            Icons.Filled.LocationOn, Color(0xFF81C995), MaterialShapes.Cookie9Sided, Modifier.fillMaxWidth().height(128.dp), inline = true) { nav.navigate("places") }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             ToolChip(Icons.Outlined.Link, "分享連結", Modifier.weight(1f)) { nav.navigate("shares") }
             ToolChip(Icons.Outlined.ContentCopy, "重複項目", Modifier.weight(1f)) { nav.navigate("duplicates") }
@@ -164,17 +170,19 @@ private fun SmartTiles(c: Collections, nav: NavHostController) {
     }
 }
 
-/** A tile with a photo behind (dimmed so the label reads), a shaped badge, and its name. [inline] puts the text beside the badge. */
+/** A photo filling a tile, or nothing when there is none. */
+private fun photo(id: String?): (@Composable () -> Unit)? = id?.let { { AsyncImage(Api.thumbUrl(it), null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) } }
+
+/** A tile with [backdrop] behind (dimmed so the label reads), a shaped badge, and its name. [inline] puts the text beside the badge. */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun PhotoTile(title: String, sub: String, cover: String?, icon: ImageVector, tint: Color, shape: androidx.graphics.shapes.RoundedPolygon, modifier: Modifier, inline: Boolean = false, onClick: () -> Unit) {
-    Box(modifier.clip(RoundedCornerShape(28.dp)).background(MaterialTheme.colorScheme.surfaceContainer).clickable(onClick = onClick)) {
-        if (cover != null) {
-            AsyncImage(Api.thumbUrl(cover), null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .3f)))
-        }
+private fun PhotoTile(title: String, sub: String, backdrop: (@Composable () -> Unit)?, icon: ImageVector, tint: Color, shape: androidx.graphics.shapes.RoundedPolygon, modifier: Modifier, inline: Boolean = false, onClick: () -> Unit) {
+    Box(modifier.clip(RoundedCornerShape(28.dp)).background(MaterialTheme.colorScheme.surfaceContainer)) {
+        backdrop?.invoke()
+        // Takes the tap above the backdrop: a map view would otherwise keep it.
+        Box(Modifier.matchParentSize().background(if (backdrop != null) Color.Black.copy(alpha = .3f) else Color.Transparent).clickable(onClick = onClick))
         val badge = Modifier.padding(14.dp).size(42.dp).clip(shape.toShape()).background(tint)
-        val ink = if (cover != null) Color.White.copy(alpha = .85f) else MaterialTheme.colorScheme.onSurfaceVariant
+        val ink = if (backdrop != null) Color.White.copy(alpha = .85f) else MaterialTheme.colorScheme.onSurfaceVariant
         if (inline) Row(Modifier.align(Alignment.CenterStart), verticalAlignment = Alignment.CenterVertically) {
             Box(badge, contentAlignment = Alignment.Center) { Icon(icon, null, Modifier.size(21.dp), tint = Color.Black.copy(alpha = .75f)) }
             TileText(title, sub, Modifier, ink, pad = false)

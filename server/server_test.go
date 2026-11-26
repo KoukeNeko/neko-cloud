@@ -362,6 +362,9 @@ func TestEndToEnd(t *testing.T) {
 	if len(pl) != 1 || math.Abs(pl[0].(map[string]any)["lat"].(float64)-34.9858) > 1e-3 || math.Abs(pl[0].(map[string]any)["lon"].(float64)-135.7588) > 1e-3 {
 		t.Fatalf("places: %v", pl)
 	}
+	if h := fmt.Sprint(c.do("GET", "/api/photos/collections", nil, 200)["places"].(map[string]any)["spots"]); h != "[[35 135.8 1]]" {
+		t.Fatalf("collections spots: %s", h)
+	}
 	s.db.Exec(ctx, `UPDATE assets SET lat=NULL, lon=NULL, geo_checked=false`)
 	if len(places()) != 0 {
 		t.Fatal("places should be empty after clearing locations")

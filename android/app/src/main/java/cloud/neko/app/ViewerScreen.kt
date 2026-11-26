@@ -5,6 +5,8 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.transformable
@@ -105,8 +107,10 @@ fun ViewerScreen(nav: NavHostController) {
                 }
             }
         } }
-        // Material 3 Expressive floating toolbar; drops away with the rest of the chrome on a tap.
+        // Thumbnail strip for quick scrubbing, then the Material 3 Expressive floating toolbar; both fade with the chrome on a tap.
         Appear(chrome, Modifier.align(Alignment.BottomCenter).padding(bottom = barBottom()), Motion.chromeEnter, Motion.chromeExit) {
+            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+            if (list.size > 1) { Filmstrip(list, pager); Spacer(Modifier.height(12.dp)) }
             HorizontalFloatingToolbar(expanded = true, Modifier.glass(photo = true, shape = androidx.compose.foundation.shape.CircleShape),
                 colors = FloatingToolbarDefaults.standardFloatingToolbarColors(toolbarContainerColor = Color.Transparent, toolbarContentColor = white),
                 shape = androidx.compose.foundation.shape.CircleShape, expandedShadowElevation = 0.dp) {
@@ -120,6 +124,7 @@ fun ViewerScreen(nav: NavHostController) {
                     ChromeButton(Icons.Outlined.Info, "資訊") { info = true }
                     ChromeButton(Icons.Outlined.Delete, "刪除") { confirm = true }
                 }
+            }
             }
         }
     }
@@ -138,6 +143,59 @@ fun ViewerScreen(nav: NavHostController) {
         dismissButton = { TextButton(onClick = { confirm = false }) { Text("取消") } })
 }
 
+
+private val STRIP_H = 52.dp
+private val STRIP_W = 34.dp
+
+/**
+ * iOS-style thumbnail strip: drag it to scrub through the photos (the big photo follows the thumb in the middle),
+ * tap one to jump there. While it moves every thumb is a narrow sliver; once it settles the middle one springs
+ * open to the photo's own shape, pushing its neighbours aside.
+ */
+@Composable
+private fun Filmstrip(list: List<Asset>, pager: androidx.compose.foundation.pager.PagerState) {
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    fun ratio(a: Asset) = if (a.width != null && a.height != null && a.width > 0 && a.height > 0) a.width.toFloat() / a.height else 1f
+    fun openW(a: Asset) = (STRIP_H * ratio(a)).coerceIn(STRIP_W, STRIP_H * 2)
+    var openIdx by remember { mutableIntStateOf(pager.currentPage) }
+    val grow = remember { androidx.compose.animation.core.Animatable(1f) } // 0 = sliver, 1 = open
+    fun width(i: Int) = if (i == openIdx) STRIP_W + (openW(list[i]) - STRIP_W) * grow.value else STRIP_W
+    fun half(i: Int) = with(density) { width(i).roundToPx() } / 2
+    val strip = androidx.compose.foundation.lazy.rememberLazyListState(pager.currentPage, half(pager.currentPage))
+    val scope = rememberCoroutineScope()
+    val dragged by strip.interactionSource.collectIsDraggedAsState()
+    // True from a finger on the strip until its fling settles: the strip leads the pager. Otherwise the pager leads.
+    var leading by remember { mutableStateOf(false) }
+    if (dragged) leading = true
+    LaunchedEffect(strip.isScrollInProgress) { if (!strip.isScrollInProgress) leading = false }
+    val middle by remember { derivedStateOf {
+        val info = strip.layoutInfo; val c = (info.viewportStartOffset + info.viewportEndOffset) / 2
+        info.visibleItemsInfo.firstOrNull { c in it.offset until it.offset + it.size }?.index
+    } }
+    LaunchedEffect(Unit) { snapshotFlow { middle }.collect { i -> if (leading && i != null && i != pager.currentPage) pager.scrollToPage(i) } }
+    LaunchedEffect(pager.currentPage, leading) {
+        if (leading) { grow.animateTo(0f, Motion.exit()); return@LaunchedEffect }
+        val i = pager.currentPage.coerceIn(0, list.lastIndex)
+        // Index-anchored scrolling (item i, offset half its width) keeps it centred however the widths change.
+        if (i != openIdx) { grow.animateTo(0f, Motion.exit()) { strip.requestScrollToItem(openIdx, half(openIdx)) }; openIdx = i }
+        strip.animateScrollToItem(i, half(i))
+        grow.animateTo(1f, androidx.compose.animation.core.spring(dampingRatio = 0.5f, stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow)) {
+            strip.requestScrollToItem(i, half(i))
+        }
+    }
+    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
+        androidx.compose.foundation.lazy.LazyRow(Modifier.fillMaxWidth().height(STRIP_H), strip,
+            contentPadding = PaddingValues(horizontal = maxWidth / 2),
+            horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
+            flingBehavior = androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior(strip, androidx.compose.foundation.gestures.snapping.SnapPosition.Center)) {
+            items(list.size, key = { list[it].id }) { i ->
+                AsyncImage(Api.thumbUrl(list[i].id), null, contentScale = ContentScale.Crop,
+                    modifier = Modifier.width(width(i)).fillMaxHeight().clip(RoundedCornerShape(4.dp))
+                        .clickable { scope.launch { pager.animateScrollToPage(i) } })
+            }
+        }
+    }
+}
 
 @Composable
 private fun ChromeButton(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {

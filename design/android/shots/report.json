@@ -1,0 +1,31 @@
+[
+  {
+    "file": "dark.png",
+    "state": "dark",
+    "size": "1920x900",
+    "zoom": 1,
+    "animationWaitMs": 0,
+    "issues": [],
+    "lint": []
+  },
+  {
+    "file": "light.png",
+    "state": "light",
+    "size": "1920x900",
+    "zoom": 1,
+    "animationWaitMs": 0,
+    "issues": [],
+    "lint": [
+      {
+        "rule": "contrastLow",
+        "label": "文字对比度不达标（14px 以下的小字和占位文字低于 4.5:1，其他文字低于 3:1，大字低于 2.5:1）",
+        "count": 13,
+        "examples": [
+          "small「京都旅行」（4.36:1）",
+          "div.sb.on-photo「9:41 wifi signal_cellula」（1.07:1）",
+          "span.ms.f「wifi」（1.07:1）"
+        ]
+      }
+    ]
+  }
+]

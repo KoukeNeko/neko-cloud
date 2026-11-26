@@ -52,7 +52,8 @@ fun Root() {
     val bg = MaterialTheme.colorScheme.background
     val backdrop = rememberLayerBackdrop { drawRect(bg); drawContent() }
     val overlays = remember { mutableStateListOf<Overlay>() }
-    CompositionLocalProvider(LocalBackdrop provides backdrop, LocalOverlays provides overlays) {
+    val bar = remember { TopBarSlot() }
+    CompositionLocalProvider(LocalBackdrop provides backdrop, LocalOverlays provides overlays, LocalTopBar provides bar) {
         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
             if (session == null) {
                 LoginScreen()
@@ -83,6 +84,7 @@ fun Root() {
                     composable("duplicates") { DuplicatesScreen(nav) }
                     composable("edit") { EditorScreen(nav) }
                 }
+                SharedTopBar(bar, nav.currentBackStackEntryAsState().value)
                 Appear(tabs.any { it.route == route }, Modifier.align(Alignment.BottomCenter), Motion.bottomEnter, Motion.bottomExit) { NavBar(nav, route) }
             }
             SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).padding(bottom = contentBottom(NavBarHeight), start = 12.dp, end = 12.dp))

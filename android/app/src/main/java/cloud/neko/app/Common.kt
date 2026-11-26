@@ -1,6 +1,7 @@
 package cloud.neko.app
 
 import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -147,17 +148,52 @@ suspend fun attempt(block: suspend () -> Unit) {
 @Composable fun statusBarTop(): Dp = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
 @Composable fun navBarBottom(): Dp = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
-/** Glass top app bar that sits under the status bar. Put extra rows (chips, crumbs) in [below]. */
+/** The one app bar Root draws. Each screen's GlassTopBar fills it; the newest one on the current page shows. */
+class TopBarSlot {
+    class Entry(val owner: Any?) { var content by mutableStateOf<@Composable ColumnScope.() -> Unit>({}) }
+    val entries = mutableStateListOf<Entry>()
+}
+val LocalTopBar = staticCompositionLocalOf<TopBarSlot> { error("LocalTopBar not provided") }
+
+/**
+ * Fills the shared glass app bar under the status bar; it draws nothing in place, so the bar
+ * stays still while pages change and only its contents swap. Put extra rows (chips, crumbs) in [below].
+ */
 @Composable
 fun GlassTopBar(
-    modifier: Modifier = Modifier,
     title: String? = null,
     navIcon: ImageVector? = null,
     onNav: () -> Unit = {},
     actions: @Composable RowScope.() -> Unit = {},
     below: @Composable ColumnScope.() -> Unit = {},
 ) {
-    Column(modifier.fillMaxWidth().glass().padding(top = statusBarTop())) {
+    val slot = LocalTopBar.current
+    val owner = androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner.current // the page's back stack entry
+    val entry = remember { TopBarSlot.Entry(owner) }
+    SideEffect { entry.content = { TopBarContent(title, navIcon, onNav, actions, below) } }
+    DisposableEffect(slot) { slot.entries += entry; onDispose { slot.entries -= entry } }
+}
+
+/** Root's shared app bar: fixed glass, contents cross-fade between pages and it resizes smoothly. */
+@Composable
+fun SharedTopBar(slot: TopBarSlot, owner: Any?) {
+    val current = slot.entries.lastOrNull { it.owner == owner }
+    var last by remember { mutableStateOf(current) }
+    if (current != null) last = current
+    // The next page registers its bar a frame after it becomes current: don't hide for that frame.
+    val visible by produceState(true, current) { if (current != null) value = true else { kotlinx.coroutines.delay(120); value = false } }
+    Appear(visible && last != null, enter = Motion.topEnter, exit = Motion.topExit) {
+        Column(Modifier.fillMaxWidth().glass().padding(top = statusBarTop())) {
+            androidx.compose.animation.AnimatedContent(last, transitionSpec = {
+                (Motion.fadeEnter togetherWith Motion.fadeExit).using(androidx.compose.animation.SizeTransform(clip = false) { _, _ -> Motion.enter() })
+            }, label = "bar") { e -> Column(Modifier.fillMaxWidth()) { e?.content?.invoke(this) } }
+        }
+    }
+}
+
+@Composable
+private fun TopBarContent(title: String?, navIcon: ImageVector?, onNav: () -> Unit, actions: @Composable RowScope.() -> Unit, below: @Composable ColumnScope.() -> Unit) {
+    Column(Modifier.fillMaxWidth()) {
         if (title != null || navIcon != null) {
             Row(Modifier.height(TopBarHeight).fillMaxWidth().padding(start = if (navIcon != null) 4.dp else 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (navIcon != null) IconButton(onClick = onNav) { Icon(navIcon, null) }

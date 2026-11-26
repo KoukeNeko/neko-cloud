@@ -156,8 +156,10 @@ fun PlacesScreen(nav: NavHostController) {
             MapButton(Icons.Filled.Remove, "縮小") { zoom = (zoom - 1).coerceAtLeast(2) }
             MapButton(Icons.Filled.FitScreen, "顯示全部") { picked = null; fit() }
         }
+        // The credit rides up with the photo panel instead of jumping.
+        val creditLift by androidx.compose.animation.core.animateDpAsState(if (picked != null) 252.dp + 16.dp else 0.dp, Motion.enter(), label = "credit")
         Text("© OpenStreetMap 貢獻者", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.align(Alignment.BottomStart).padding(start = 10.dp, bottom = contentBottom(if (picked != null) 252.dp + 16.dp else 0.dp)))
+            modifier = Modifier.align(Alignment.BottomStart).padding(start = 10.dp, bottom = contentBottom(creditLift)))
         if (all != null && pts.isEmpty()) Column(Modifier.align(Alignment.Center).padding(32.dp).glass(strong = true, shape = RoundedCornerShape(20.dp))) {
             EmptyState(Icons.Outlined.LocationOff, "沒有含位置的相片", "相片的 EXIF 有 GPS 才會出現在地圖上。")
         }

@@ -134,12 +134,13 @@ fun EditorScreen(nav: NavHostController) {
         }
         Box(Modifier.weight(1f).fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
             val b = base
-            Swap(when { error != null -> 0; b == null -> 1; else -> 2 }, Modifier.fillMaxSize()) { s ->
+            // Keyed on the bitmap too, so a rotate or flip cross-fades instead of jumping.
+            Swap(error ?: b ?: Unit, Modifier.fillMaxSize()) { s ->
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    when {
-                        s == 0 -> Text(error.orEmpty(), color = Color.White)
-                        s == 1 || b == null -> CircularProgressIndicator()
-                        else -> CropView(b, crop, ratio, adj, cropping = tab == 0) { crop = it }
+                    when (s) {
+                        is String -> Text(s, color = Color.White)
+                        is Bitmap -> CropView(s, crop, ratio, adj, cropping = tab == 0) { crop = it }
+                        else -> CircularProgressIndicator()
                     }
                 }
             }

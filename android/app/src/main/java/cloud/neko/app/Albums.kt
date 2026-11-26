@@ -42,7 +42,7 @@ fun AlbumsScreen(nav: NavHostController) {
     LaunchedEffect(Unit) { attempt { albums = Api.albums(); libs = Api.libraries().filter { it.photos } } }
     Box(Modifier.fillMaxSize()) {
         LazyVerticalGrid(GridCells.Fixed(2), Modifier.fillMaxSize().layerBackdrop(LocalBackdrop.current),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = statusBarTop() + 64.dp, bottom = navBarBottom() + NavBarHeight + 16.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = contentTop(), bottom = navBarBottom() + NavBarHeight + 16.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             item(span = { GridItemSpan(2) }) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -204,7 +204,7 @@ fun CollectionScreen(nav: NavHostController, kind: String) {
     LaunchedEffect(feed) { feed.more() }
     val list = feed.visible.let { l -> if (kind == "fav") l.filter { it.id in Marks.favs || !Marks.favsLoaded } else l }
     Box(Modifier.fillMaxSize()) {
-        PhotoGrid(list, selected, { selected = it }, { openViewer(nav, list, it) }, top = statusBarTop() + 64.dp, bottom = navBarBottom() + 16.dp,
+        PhotoGrid(list, selected, { selected = it }, { openViewer(nav, list, it) }, top = contentTop(), bottom = navBarBottom() + 16.dp,
             onNearEnd = { scope.launch { feed.more() } })
         if (list.isEmpty() && !feed.loading) EmptyState(if (kind == "fav") Icons.Outlined.StarOutline else Icons.Outlined.PlayCircle,
             if (kind == "fav") "還沒有我的最愛" else "沒有影片", if (kind == "fav") "在相片上點星號，就會出現在這裡。" else "NAS 上的影片會出現在這裡。", Modifier.align(Alignment.Center))
@@ -230,7 +230,7 @@ fun FolderScreen(nav: NavHostController, lib: String, dir: String) {
     }
     val list = feed.visible
     Box(Modifier.fillMaxSize()) {
-        PhotoGrid(list, selected, { selected = it }, { openViewer(nav, list, it) }, top = statusBarTop() + 64.dp, bottom = navBarBottom() + 16.dp, columns = 3,
+        PhotoGrid(list, selected, { selected = it }, { openViewer(nav, list, it) }, top = contentTop(), bottom = navBarBottom() + 16.dp, columns = 3,
             onNearEnd = { scope.launch { feed.more() } },
             header = {
                 Column {
@@ -261,7 +261,7 @@ fun DeletedScreen(nav: NavHostController) {
         // Group by deletion day: reuse the day grid by presenting deletedAt as the date.
         val byDeleted = remember(list) { list.sortedByDescending { it.deletedAt }.map { it.copy(takenAt = it.deletedAt ?: it.takenAt) } }
         PhotoGrid(byDeleted, selected, { selected = it }, { i -> openViewer(nav, list.sortedByDescending { it.deletedAt }, i, deleted = true) },
-            top = statusBarTop() + 64.dp, bottom = navBarBottom() + 88.dp, columns = 3,
+            top = contentTop(), bottom = navBarBottom() + 88.dp, columns = 3,
             header = { Text("項目不會自動清除。永久刪除後就無法復原。", color = MaterialTheme.colorScheme.outline, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) })
         if (items != null && list.isEmpty()) EmptyState(Icons.Outlined.Delete, "沒有最近刪除的項目", "刪除的相片會先放在這裡，可以還原。", Modifier.align(Alignment.Center))
         GlassTopBar(title = if (selected.isEmpty()) "最近刪除" else "已選取 ${selected.size} 項",

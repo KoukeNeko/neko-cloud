@@ -166,9 +166,9 @@ fun FilesScreen() {
     }
 
     val chipsH = 48.dp; val crumbsH = 30.dp
-    val top = statusBarTop() + 64.dp + chipsH + crumbsH
+    val top = contentTop(chipsH + crumbsH)
     Box(Modifier.fillMaxSize()) {
-        LazyColumn(Modifier.fillMaxSize().layerBackdrop(LocalBackdrop.current), contentPadding = PaddingValues(top = top + 4.dp, bottom = navBarBottom() + NavBarHeight + 88.dp)) {
+        LazyColumn(Modifier.fillMaxSize().layerBackdrop(LocalBackdrop.current), contentPadding = PaddingValues(top = top, bottom = navBarBottom() + NavBarHeight + 88.dp)) {
             items(Uploads.list.filter { it.lib == lib && it.dir == path }, key = { "up" + it.hashCode() }) { u ->
                 ListItem(headlineContent = { Text(u.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     supportingContent = {

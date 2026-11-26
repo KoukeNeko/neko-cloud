@@ -139,7 +139,7 @@ fun PhotosScreen(nav: NavHostController) {
     }
 
     Box(Modifier.fillMaxSize()) {
-        val topH = statusBarTop() + 64.dp + 48.dp + (if (feed.offline) 72.dp else 0.dp)
+        val topH = contentTop(48.dp) + (if (feed.offline) 72.dp else 0.dp)
         if (list.isEmpty() && !feed.loading) {
             Box(Modifier.fillMaxSize().padding(top = topH), contentAlignment = Alignment.Center) {
                 if (feed.error != null && !feed.offline) EmptyState(Icons.Outlined.ErrorOutline, "無法載入相片", feed.error!!)
@@ -350,7 +350,7 @@ fun SearchScreen(nav: NavHostController) {
     val list = (found?.assets ?: feed?.visible).orEmpty().filter { it.id !in Marks.deleted }
     val matchedPeople = people?.people.orEmpty().filter { q.isNotBlank() && it.name.isNotEmpty() && it.name.contains(q.trim(), ignoreCase = true) }
     Box(Modifier.fillMaxSize()) {
-        val topH = statusBarTop() + 64.dp + 48.dp
+        val topH = contentTop(48.dp)
         PhotoGrid(list, selected, { selected = it }, { openViewer(nav, list, it) }, top = topH, bottom = navBarBottom() + 16.dp, columns = 3, byDay = false,
             onNearEnd = { scope.launch { feed?.more() } },
             header = {
@@ -416,7 +416,7 @@ fun PlaceScreen(nav: NavHostController, place: String) {
     LaunchedEffect(feed) { feed.more() }
     val list = feed.visible
     Box(Modifier.fillMaxSize()) {
-        PhotoGrid(list, selected, { selected = it }, { openViewer(nav, list, it) }, top = statusBarTop() + 64.dp, bottom = navBarBottom() + 16.dp,
+        PhotoGrid(list, selected, { selected = it }, { openViewer(nav, list, it) }, top = contentTop(), bottom = navBarBottom() + 16.dp,
             onNearEnd = { scope.launch { feed.more() } })
         if (selected.isNotEmpty()) SelectionBar(selected, list, onClear = { selected = emptySet() })
         else GlassTopBar(title = place, navIcon = Icons.AutoMirrored.Filled.ArrowBack, onNav = { nav.popBackStack() })

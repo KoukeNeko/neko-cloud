@@ -59,7 +59,7 @@ fun PeopleScreen(nav: NavHostController) {
     val list = data?.people.orEmpty().filter { it.hidden == showHidden }
     Box(Modifier.fillMaxSize()) {
         LazyVerticalGrid(GridCells.Adaptive(96.dp), Modifier.fillMaxSize().layerBackdrop(LocalBackdrop.current),
-            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = statusBarTop() + 64.dp, bottom = navBarBottom() + 16.dp),
+            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = contentTop(), bottom = navBarBottom() + 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
             items(list, key = { it.id }) { p ->
                 Column(Modifier.clickable { nav.navigate("person/${p.id}") }.padding(4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -96,7 +96,7 @@ fun PersonScreen(nav: NavHostController, id: String) {
     LaunchedEffect(id) { feed.more(); loadPerson() }
     val list = feed.visible
     Box(Modifier.fillMaxSize()) {
-        PhotoGrid(list, selected, { selected = it }, { openViewer(nav, list, it) }, top = statusBarTop() + 64.dp, bottom = navBarBottom() + 16.dp,
+        PhotoGrid(list, selected, { selected = it }, { openViewer(nav, list, it) }, top = contentTop(), bottom = navBarBottom() + 16.dp,
             onNearEnd = { scope.launch { feed.more() } },
             header = {
                 Column(Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -154,7 +154,7 @@ fun DuplicatesScreen(nav: NavHostController) {
     val list = groups.orEmpty().map { g -> g.filter { it.id !in Marks.deleted } }.filter { it.size > 1 }
     val extra = list.sumOf { it.size - 1 }
     Box(Modifier.fillMaxSize()) {
-        androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = statusBarTop() + 64.dp, bottom = navBarBottom() + 96.dp)) {
+        androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = contentTop(), bottom = navBarBottom() + 96.dp)) {
             item {
                 Text("內容完全相同的檔案。每組保留一份，其餘會移到「最近刪除」。", color = MaterialTheme.colorScheme.outline,
                     style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))

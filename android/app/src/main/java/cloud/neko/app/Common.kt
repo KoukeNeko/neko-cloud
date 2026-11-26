@@ -46,6 +46,13 @@ import java.time.LocalDate
 /** Height of the floating bottom navigation bar, not counting the gesture inset. */
 val NavBarHeight = 80.dp
 
+/** Height of GlassTopBar's title row (or a home screen's search row), below the status bar. */
+val TopBarHeight = 64.dp
+
+/** Where scrolling content starts under GlassTopBar, one gap below it; [below] is the bar's extra rows (chips, crumbs). */
+@Composable
+fun contentTop(below: Dp = 0.dp) = statusBarTop() + TopBarHeight + below + 12.dp
+
 /** Alerts on screen; Root draws them above everything in the activity window. */
 val LocalOverlays = staticCompositionLocalOf<MutableList<@Composable () -> Unit>> { error("LocalOverlays not provided") }
 
@@ -125,7 +132,7 @@ fun GlassTopBar(
 ) {
     Column(modifier.fillMaxWidth().glass().padding(top = statusBarTop())) {
         if (title != null || navIcon != null) {
-            Row(Modifier.height(64.dp).fillMaxWidth().padding(start = if (navIcon != null) 4.dp else 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.height(TopBarHeight).fillMaxWidth().padding(start = if (navIcon != null) 4.dp else 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (navIcon != null) IconButton(onClick = onNav) { Icon(navIcon, null) }
                 if (title != null) Text(title, style = MaterialTheme.typography.titleLarge.copy(fontSize = 22.sp), maxLines = 1, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f).padding(start = if (navIcon != null) 4.dp else 0.dp))

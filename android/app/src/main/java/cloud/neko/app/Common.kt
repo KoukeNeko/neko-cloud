@@ -46,7 +46,13 @@ import java.time.LocalDate
 /** Height of the floating bottom navigation bar, not counting the gesture inset. */
 val NavBarHeight = 80.dp
 
-/** Material's AlertDialog, same layout, on liquid glass instead of a solid surface. */
+/** Alerts on screen; Root draws them above everything in the activity window. */
+val LocalOverlays = staticCompositionLocalOf<MutableList<@Composable () -> Unit>> { error("LocalOverlays not provided") }
+
+/**
+ * Material's AlertDialog layout on liquid glass. It is drawn in the activity window, not a Dialog
+ * window: glass in another window cannot see the screen, so it would just show it through, unblurred.
+ */
 @Composable
 fun GlassAlert(
     onDismissRequest: () -> Unit,
@@ -56,8 +62,29 @@ fun GlassAlert(
     title: (@Composable () -> Unit)? = null,
     text: (@Composable () -> Unit)? = null,
 ) {
-    AlertDialog(onDismissRequest = onDismissRequest, confirmButton = confirmButton, dismissButton = dismissButton, icon = icon, title = title, text = text,
-        modifier = Modifier.glass(strong = true, shape = AlertDialogDefaults.shape), containerColor = Color.Transparent, tonalElevation = 0.dp)
+    val body by rememberUpdatedState<@Composable () -> Unit> {
+        androidx.activity.compose.BackHandler(onBack = onDismissRequest)
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.32f)).clickableNoRipple(onDismissRequest).imePadding().padding(24.dp),
+            contentAlignment = Alignment.Center) {
+            Column(Modifier.widthIn(280.dp, 560.dp).glass(strong = true, shape = AlertDialogDefaults.shape)
+                .pointerInput(Unit) { awaitEachGesture { awaitPointerEvent().changes.forEach { it.consume() } } } // taps on the card don't dismiss
+                .padding(24.dp)) {
+                icon?.let { CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.secondary) {
+                    Box(Modifier.align(Alignment.CenterHorizontally).padding(bottom = 16.dp)) { it() } } }
+                title?.let { ProvideTextStyle(MaterialTheme.typography.headlineSmall) {
+                    Box(Modifier.padding(bottom = 16.dp).align(if (icon == null) Alignment.Start else Alignment.CenterHorizontally)) { it() } } }
+                text?.let { CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurfaceVariant) {
+                    ProvideTextStyle(MaterialTheme.typography.bodyMedium) { Box(Modifier.weight(1f, fill = false).padding(bottom = 24.dp)) { it() } } } }
+                Row(Modifier.align(Alignment.End), horizontalArrangement = Arrangement.spacedBy(8.dp)) { dismissButton?.invoke(); confirmButton() }
+            }
+        }
+    }
+    val overlays = LocalOverlays.current
+    DisposableEffect(overlays) {
+        val entry: @Composable () -> Unit = { body() }
+        overlays += entry
+        onDispose { overlays -= entry }
+    }
 }
 
 /** One-line messages shown in the shared snackbar. */

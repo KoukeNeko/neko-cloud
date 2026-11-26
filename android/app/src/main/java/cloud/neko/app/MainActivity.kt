@@ -51,7 +51,8 @@ fun Root() {
     LaunchedEffect(Unit) { Toast.flow.collect { snack.showSnackbar(it) } }
     val bg = MaterialTheme.colorScheme.background
     val backdrop = rememberLayerBackdrop { drawRect(bg); drawContent() }
-    CompositionLocalProvider(LocalBackdrop provides backdrop) {
+    val overlays = remember { mutableStateListOf<@Composable () -> Unit>() }
+    CompositionLocalProvider(LocalBackdrop provides backdrop, LocalOverlays provides overlays) {
         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
             if (session == null) {
                 LoginScreen()
@@ -84,6 +85,7 @@ fun Root() {
                 if (tabs.any { it.route == route }) NavBar(nav, route, Modifier.align(Alignment.BottomCenter))
             }
             SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).padding(bottom = navBarBottom() + NavBarHeight + 8.dp, start = 12.dp, end = 12.dp))
+            overlays.forEach { key(it) { it() } }
         }
     }
 }

@@ -96,13 +96,13 @@ fun Modifier.glass(strong: Boolean = false, photo: Boolean = false, shape: Shape
     // Mostly clear: the look comes from the bending edge and rim, not from a tint over the content.
     val alpha = when {
         Build.VERSION.SDK_INT < 31 -> 0.94f
-        strong -> if (dark) 0.42f else 0.5f
+        strong -> if (dark) 0.5f else 0.55f
         rounded -> if (photo) 0.12f else if (dark) 0.2f else 0.22f
         photo -> 0.18f
         else -> if (dark) 0.3f else 0.32f
     }
     val blur = when {
-        strong -> 12.dp
+        strong -> 32.dp // panels hold text: what is behind should read as colour, not detail
         rounded -> 2.dp
         else -> 6.dp
     }

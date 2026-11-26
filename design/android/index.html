@@ -1,0 +1,564 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Neko Cloud Android</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&family=Roboto:wght@400;500;700&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@20..24,400,0..1,0&display=block">
+<style>
+/* One app on Android: photos, albums, files, backup. Same surfaces and accent as Windows layout B. */
+:root {
+  --bg: #0b0c0d;          /* presentation board */
+  --surface: #121416;     /* app background */
+  --s1: #1b1e21;          /* surface container */
+  --s2: #24282c;          /* surface container high */
+  --s3: #2e3338;          /* highest: chips, fields */
+  --ink: #e6e8eb;
+  --ink2: #b4bbc3;
+  --ink3: #8e969f;
+  --line: #ffffff14;
+  --accent: #60cdff;      /* from the Windows apps */
+  --accent-soft: #60cdff26;
+  --on-accent: #00283a;
+  --bad: #ff8a80;
+  --ok: #7ad7a0;
+  --r-sm: 8px; --r-md: 16px; --r-lg: 28px;
+  --edge: 16px;           /* Material compact screen margin */
+  --sans: "Roboto", "Noto Sans TC", system-ui, sans-serif;
+}
+* { box-sizing: border-box; margin: 0; }
+body { background: var(--bg); color: var(--ink); font: 14px/20px var(--sans); padding: 48px 40px 80px; }
+.ms { font-family: "Material Symbols Rounded"; font-weight: normal; font-style: normal; font-size: 24px; line-height: 1;
+  display: inline-block; white-space: nowrap; direction: ltr; -webkit-font-smoothing: antialiased; font-variation-settings: "FILL" 0, "opsz" 24; }
+.ms.f { font-variation-settings: "FILL" 1, "opsz" 24; }
+.ms.s { font-size: 20px; font-variation-settings: "FILL" 0, "opsz" 20; }
+
+/* board */
+.board-head { max-width: 1840px; margin: 0 auto 40px; display: flex; align-items: baseline; gap: 16px; flex-wrap: wrap; }
+.board-head h1 { font: 500 28px/36px var(--sans); }
+.board-head p { color: var(--ink3); }
+.group { max-width: 1840px; margin: 0 auto 56px; }
+.group > h2 { font: 500 13px/20px var(--sans); letter-spacing: .1em; color: var(--ink3); margin-bottom: 20px; }
+.row { display: flex; flex-wrap: wrap; gap: 40px 32px; }
+.shot { width: 360px; }
+.shot h3 { font: 500 15px/22px var(--sans); margin-bottom: 4px; }
+.shot h3 b { color: var(--ink3); font-weight: 500; margin-right: 8px; }
+.shot .cap { color: var(--ink3); font-size: 13px; line-height: 20px; min-height: 40px; margin-bottom: 12px; }
+
+/* phone: 360 x 780 dp */
+.phone { width: 360px; height: 780px; border-radius: 36px; background: var(--surface); position: relative; overflow: hidden;
+  box-shadow: 0 0 0 8px #1d1f22, 0 0 0 9px #33373c, 0 30px 60px -20px #000; display: flex; flex-direction: column; }
+.sb { height: 32px; flex: none; display: flex; align-items: center; justify-content: space-between; padding: 0 22px 0 24px; font: 500 13px var(--sans); }
+.sb .ic { display: flex; gap: 4px; } .sb .ms { font-size: 16px; }
+.gn { height: 20px; flex: none; display: grid; place-items: center; }
+.gn::before { content: ""; width: 108px; height: 4px; border-radius: 2px; background: var(--ink2); opacity: .7; }
+.body { flex: 1; min-height: 0; overflow: hidden; position: relative; display: flex; flex-direction: column; }
+.scroll { flex: 1; min-height: 0; overflow: hidden; }
+
+/* top app bars */
+.tab { height: 64px; flex: none; display: flex; align-items: center; gap: 4px; padding: 0 4px 0 var(--edge); }
+.tab h2 { font: 400 22px/28px var(--sans); flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tab.back { padding-left: 4px; } .tab.back h2 { margin-left: 4px; }
+.ib { width: 48px; height: 48px; display: grid; place-items: center; border-radius: 50%; color: var(--ink2); flex: none; position: relative; }
+.ib.on { color: var(--accent); }
+.searchbar { height: 56px; margin: 8px var(--edge) 4px; border-radius: 28px; background: var(--s2); display: flex; align-items: center; gap: 12px; padding: 0 6px 0 16px; color: var(--ink2); flex: none; }
+.searchbar span.t { flex: 1; font-size: 16px; color: var(--ink3); }
+.searchbar span.t.v { color: var(--ink); }
+.avatar { width: 36px; height: 36px; border-radius: 50%; background: #3d6b86; color: #fff; display: grid; place-items: center; font: 500 15px var(--sans); position: relative; flex: none; }
+/* backup ring around the avatar, like Google Photos */
+.avatar.ring::after { content: ""; position: absolute; inset: -4px; border-radius: 50%;
+  background: conic-gradient(var(--accent) var(--p, 70%), #ffffff26 0); -webkit-mask: radial-gradient(farthest-side, #0000 calc(100% - 3px), #000 calc(100% - 2.5px)); }
+.avatar.big { width: 64px; height: 64px; font-size: 26px; }
+
+/* bottom navigation bar */
+.nav { height: 80px; flex: none; background: var(--s1); display: grid; grid-template-columns: repeat(4, 1fr); padding-top: 12px; }
+.nav a { display: flex; flex-direction: column; align-items: center; gap: 4px; color: var(--ink2); font: 500 12px/16px var(--sans); text-decoration: none; }
+.nav a i { width: 64px; height: 32px; border-radius: 16px; display: grid; place-items: center; }
+.nav a.on { color: var(--ink); } .nav a.on i { background: var(--accent-soft); color: var(--accent); }
+.nav a .ms { font-size: 24px; }
+.nav a.on .ms { font-variation-settings: "FILL" 1, "opsz" 24; }
+
+/* photo grid */
+.day { display: flex; align-items: baseline; gap: 8px; padding: 16px var(--edge) 8px; }
+.day b { font: 500 14px/20px var(--sans); }
+.day span { color: var(--ink3); font-size: 12px; }
+.day .sel { margin-left: auto; color: var(--ink3); }
+.grid { display: grid; grid-template-columns: repeat(var(--cols, 4), 1fr); gap: 2px; }
+.grid .t { aspect-ratio: 1; background: var(--s2) center/cover; position: relative; }
+.t .dur { position: absolute; right: 4px; top: 4px; font: 500 11px/1 var(--sans); color: #fff; display: flex; align-items: center; gap: 2px; text-shadow: 0 1px 2px #000a; }
+.t .dur .ms { font-size: 14px; }
+.t .st { position: absolute; left: 4px; bottom: 4px; color: #fff; font-size: 16px; text-shadow: 0 1px 2px #000a; }
+.t .chk { position: absolute; left: 6px; top: 6px; width: 22px; height: 22px; border-radius: 50%; border: 2px solid #fffd; background: #0003; }
+.t.picked { transform: scale(.86); border-radius: 12px; }
+.t.picked .chk { border: 0; background: var(--accent); display: grid; place-items: center; }
+.t.picked .chk::before { content: "check"; font: 18px "Material Symbols Rounded"; color: var(--on-accent); }
+.t.dim { opacity: .28; }
+.scrub { position: absolute; right: 0; top: 180px; display: flex; align-items: center; gap: 6px; }
+.scrub span { background: var(--s3); color: var(--ink); font: 500 13px var(--sans); padding: 8px 14px; border-radius: 20px 0 0 20px; }
+.scrub i { width: 4px; height: 40px; background: var(--accent); border-radius: 2px; margin-right: 4px; }
+
+/* lists */
+.li { display: flex; align-items: center; gap: 16px; min-height: 56px; padding: 8px var(--edge); }
+.li .lead { width: 40px; height: 40px; border-radius: 10px; background: var(--s2); display: grid; place-items: center; color: var(--ink2); flex: none; background-size: cover; background-position: center; }
+.li .lead.folder { color: var(--accent); background: var(--accent-soft); }
+.li .tx { flex: 1; min-width: 0; }
+.li .tx b { display: block; font: 400 16px/24px var(--sans); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.li .tx small { display: block; color: var(--ink3); font-size: 13px; line-height: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.li .trail { color: var(--ink3); display: flex; align-items: center; gap: 4px; font-size: 13px; }
+.li .trail .ms { font-size: 20px; }
+.li .trail .ok { color: var(--accent); }
+.sec { font: 500 14px/20px var(--sans); color: var(--ink2); padding: 20px var(--edge) 8px; display: flex; justify-content: space-between; }
+.sec a { color: var(--accent); text-decoration: none; font-weight: 500; }
+
+/* chips, buttons, fields */
+.chips { display: flex; gap: 8px; padding: 4px var(--edge) 8px; overflow: hidden; flex: none; }
+.chip { height: 32px; padding: 0 16px; border-radius: 8px; border: 1px solid #ffffff2e; display: flex; align-items: center; gap: 6px; color: var(--ink2); font: 500 14px var(--sans); white-space: nowrap; }
+.chip.on { background: var(--accent-soft); border-color: transparent; color: var(--accent); }
+.chip .ms { font-size: 18px; }
+.btn { height: 40px; padding: 0 24px; border-radius: 20px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; font: 500 14px var(--sans); color: var(--accent); }
+.btn.fill { background: var(--accent); color: var(--on-accent); }
+.btn.tonal { background: var(--s3); color: var(--ink); }
+.btn.wide { width: 100%; height: 48px; border-radius: 24px; font-size: 15px; }
+.btn .ms { font-size: 18px; }
+.field { position: relative; border: 1px solid #ffffff3d; border-radius: 6px; height: 56px; display: flex; align-items: center; padding: 0 16px; font-size: 16px; gap: 12px; }
+.field label { position: absolute; top: -9px; left: 12px; background: var(--surface); padding: 0 4px; font-size: 12px; color: var(--ink2); line-height: 16px; }
+.field.focus { border: 2px solid var(--accent); } .field.focus label { color: var(--accent); }
+.field .ms { color: var(--ink3); margin-left: auto; }
+.sw { width: 52px; height: 32px; border-radius: 16px; background: var(--s3); border: 2px solid #ffffff4d; position: relative; flex: none; }
+.sw::after { content: ""; position: absolute; left: 6px; top: 6px; width: 16px; height: 16px; border-radius: 50%; background: #ffffff8a; }
+.sw.on { background: var(--accent); border-color: var(--accent); }
+.sw.on::after { left: 22px; top: 2px; width: 24px; height: 24px; background: var(--on-accent); }
+.cb { width: 18px; height: 18px; border-radius: 3px; border: 2px solid var(--ink2); flex: none; }
+.cb.on { background: var(--accent); border-color: var(--accent); display: grid; place-items: center; }
+.cb.on::before { content: "check"; font: 700 16px "Material Symbols Rounded"; color: var(--on-accent); }
+.fab { position: absolute; right: 16px; bottom: 96px; height: 56px; padding: 0 20px 0 16px; border-radius: 16px; background: var(--accent); color: var(--on-accent);
+  display: flex; align-items: center; gap: 12px; font: 500 15px var(--sans); box-shadow: 0 4px 10px #0007; }
+.fab.round { width: 56px; padding: 0; justify-content: center; }
+
+/* sheets, banners, snackbars */
+.scrim { position: absolute; inset: 0; background: #000a; }
+.sheet { position: absolute; left: 0; right: 0; bottom: 0; background: var(--s1); border-radius: 28px 28px 0 0; padding: 8px 0 28px; }
+.sheet .handle { width: 32px; height: 4px; border-radius: 2px; background: var(--ink3); margin: 14px auto 18px; }
+.sheet .sh { display: flex; align-items: center; gap: 16px; padding: 0 var(--edge) 12px; }
+.sheet .act { display: flex; align-items: center; gap: 20px; height: 56px; padding: 0 24px; font-size: 16px; }
+.sheet .act .ms { color: var(--ink2); }
+.sheet .act.bad, .sheet .act.bad .ms { color: var(--bad); }
+.banner { margin: 4px var(--edge) 8px; padding: 12px 8px 12px 16px; border-radius: 16px; background: var(--s2); display: flex; align-items: center; gap: 12px; flex: none; }
+.banner .ms { color: var(--bad); }
+.banner p { flex: 1; font-size: 14px; line-height: 20px; } .banner p small { display: block; color: var(--ink3); font-size: 12px; line-height: 16px; }
+.snack { position: absolute; left: 12px; right: 12px; bottom: 92px; background: #e6e8eb; color: #1b1e21; border-radius: 6px; padding: 0 8px 0 16px; height: 56px;
+  display: flex; align-items: center; gap: 12px; box-shadow: 0 4px 10px #0008; }
+.snack p { flex: 1; font-size: 14px; } .snack .btn { color: #00628a; padding: 0 12px; }
+.bar { height: 4px; border-radius: 2px; background: #ffffff26; overflow: hidden; }
+.bar i { display: block; height: 100%; background: var(--accent); border-radius: 2px; }
+.card { background: var(--s1); border-radius: var(--r-md); margin: 0 var(--edge); }
+.muted { color: var(--ink3); }
+.crumbs { display: flex; align-items: center; gap: 2px; padding: 0 var(--edge) 8px; color: var(--ink3); font-size: 14px; flex: none; white-space: nowrap; overflow: hidden; }
+.crumbs b { color: var(--ink); font-weight: 500; } .crumbs .ms { font-size: 18px; }
+
+/* map */
+.map { position: absolute; inset: 0; background: #1a2733; overflow: hidden; }
+.map svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.pin { position: absolute; width: 56px; height: 56px; border-radius: 14px; border: 3px solid #fff; background: center/cover; box-shadow: 0 4px 10px #0009; transform: translate(-50%, -50%); }
+.pin.on { border-color: var(--accent); width: 64px; height: 64px; }
+.pin em { position: absolute; right: -10px; top: -10px; min-width: 24px; height: 24px; border-radius: 12px; padding: 0 6px; background: var(--accent); color: var(--on-accent); font: 700 12px/24px var(--sans); font-style: normal; text-align: center; }
+.mapbtn { position: absolute; right: 16px; width: 48px; height: 48px; border-radius: 14px; background: var(--s2); display: grid; place-items: center; color: var(--ink); box-shadow: 0 2px 6px #0007; }
+.attr { position: absolute; left: 8px; font-size: 11px; color: #ffffffa0; }
+</style>
+</head>
+<body>
+
+<header class="board-head">
+  <h1>Neko Cloud for Android</h1>
+  <p>一個 app 涵蓋相片、相簿、檔案和自動備份 · 360 × 780 dp · 深色主題</p>
+</header>
+
+<!-- ============ 開始使用 ============ -->
+<section class="group"><h2>開始使用</h2><div class="row">
+
+<div class="shot"><h3><b>01</b>登入</h3><p class="cap">在同一個 Wi-Fi 下自動找到 NAS，只要輸入帳號密碼。</p>
+<div class="phone"><div class="sb">9:41<span class="ic"><span class="ms f">wifi</span><span class="ms f">signal_cellular_alt</span><span class="ms f">battery_full</span></span></div>
+<div class="body" style="padding:48px 24px 0">
+  <div style="width:56px;height:56px;border-radius:16px;background:var(--accent-soft);display:grid;place-items:center;color:var(--accent);margin-bottom:24px"><span class="ms f" style="font-size:32px">cloud</span></div>
+  <h2 style="font:400 28px/36px var(--sans);margin-bottom:8px">連線到你的 NAS</h2>
+  <p class="muted" style="margin-bottom:32px">用 Neko Cloud 的帳號登入，就能看全家的相片、開啟 NAS 上的檔案。</p>
+  <div style="display:grid;gap:36px 0">
+    <div class="field"><label>NAS 位址</label>nas.local:8080<span class="ms s" style="color:var(--ok)">check_circle</span><small style="position:absolute;left:16px;top:60px;font-size:12px;line-height:16px;color:var(--ink3)">在這個 Wi-Fi 上找到 nas.local</small></div>
+    <div class="field focus"><label>帳號</label>mei</div>
+    <div class="field"><label>密碼</label>••••••••••<span class="ms">visibility</span></div>
+  </div>
+  <div style="height:40px"></div>
+  <span class="btn fill wide">登入</span>
+</div><div class="gn"></div></div></div>
+
+<div class="shot"><h3><b>02</b>開啟自動備份</h3><p class="cap">登入後只問一次。預設只備份相機，影片等到充電時再傳。</p>
+<div class="phone"><div class="sb">9:41<span class="ic"><span class="ms f">wifi</span><span class="ms f">signal_cellular_alt</span><span class="ms f">battery_full</span></span></div>
+<div class="body">
+  <div style="padding:32px 24px 8px">
+    <span class="ms" style="font-size:32px;color:var(--accent)">cloud_upload</span>
+    <h2 style="font:400 24px/32px var(--sans);margin:16px 0 8px">把手機的相片備份到 NAS？</h2>
+    <p class="muted">新拍的相片會自動傳到 NAS。手機上的檔案不會被刪除。</p>
+  </div>
+  <div class="sec">備份這些資料夾</div>
+  <div class="li"><span class="cb on"></span><div class="tx"><b>相機</b><small>2,431 張相片 · 186 部影片</small></div></div>
+  <div class="li"><span class="cb"></span><div class="tx"><b>螢幕截圖</b><small>318 張</small></div></div>
+  <div class="li"><span class="cb"></span><div class="tx"><b>LINE</b><small>1,052 張相片 · 44 部影片</small></div></div>
+  <div class="sec">備份到</div>
+  <div class="li"><span class="lead folder"><span class="ms f">folder</span></span><div class="tx"><b>家庭相片 › 手機備份 › Pixel 9</b><small>可以之後在「備份」裡更改</small></div><span class="ms muted">chevron_right</span></div>
+  <div class="li"><div class="tx"><b>只在連上 Wi-Fi 時備份</b></div><span class="sw on"></span></div>
+  <div style="margin-top:auto;padding:16px 24px 8px;display:flex;justify-content:flex-end;gap:8px"><span class="btn">稍後再說</span><span class="btn fill">開始備份</span></div>
+</div><div class="gn"></div></div></div>
+
+</div></section>
+
+<!-- ============ 相片 ============ -->
+<section class="group"><h2>相片</h2><div class="row">
+
+<div class="shot"><h3><b>03</b>相片（首頁）</h3><p class="cap">所有儲存空間的相片依日期排列。頭像外圈是備份進度。</p>
+<div class="phone"><div class="sb">9:41<span class="ic"><span class="ms f">wifi</span><span class="ms f">signal_cellular_alt</span><span class="ms f">battery_full</span></span></div>
+<div class="body">
+  <div class="searchbar"><span class="ms">search</span><span class="t">搜尋相片和資料夾</span><span class="avatar ring" style="--p:82%">M</span></div>
+  <div class="chips"><span class="chip on">全部</span><span class="chip">相片</span><span class="chip">影片</span><span class="chip"><span class="ms">star</span>我的最愛</span></div>
+  <div class="scroll">
+    <div class="day"><b>今天</b><span>11月26日 星期四 · 京都</span></div>
+    <div class="grid" data-photos="0,7"></div>
+    <div class="day"><b>昨天</b><span>11月25日 星期三 · 京都</span></div>
+    <div class="grid" data-photos="7,12"></div>
+    <div class="day"><b>11月24日</b><span>星期二 · 大阪</span></div>
+    <div class="grid" data-photos="19,8"></div>
+  </div>
+  <div class="scrub"><span>2026年11月</span><i></i></div>
+  <nav class="nav"><a class="on"><i><span class="ms">photo_library</span></i>相片</a><a><i><span class="ms">collections_bookmark</span></i>相簿</a><a><i><span class="ms">folder</span></i>檔案</a><a><i><span class="ms">cloud_upload</span></i>備份</a></nav>
+</div><div class="gn"></div></div></div>
+
+<div class="shot"><h3><b>04</b>搜尋</h3><p class="cap">比對檔名和資料夾，相符的資料夾排在最前面。</p>
+<div class="phone"><div class="sb">9:41<span class="ic"><span class="ms f">wifi</span><span class="ms f">signal_cellular_alt</span><span class="ms f">battery_full</span></span></div>
+<div class="body">
+  <div class="searchbar" style="background:var(--s3)"><span class="ms" style="color:var(--ink)">arrow_back</span><span class="t v">京都</span><span class="ms" style="padding:0 10px">close</span></div>
+  <div class="chips"><span class="chip on">全部</span><span class="chip">相片</span><span class="chip">影片</span><span class="chip"><span class="ms">star</span>我的最愛</span></div>
+  <div class="sec">資料夾</div>
+  <div class="li"><span class="lead folder"><span class="ms f">folder</span></span><div class="tx"><b>京都旅行</b><small>家庭相片 › 2026 · 214 項</small></div></div>
+  <div class="li"><span class="lead folder"><span class="ms f">folder</span></span><div class="tx"><b>京都 2019</b><small>外接硬碟 USB › Lightroom 匯出 · 86 項</small></div></div>
+  <div class="sec">相片 · 300 項</div>
+  <div class="grid" style="--cols:3" data-photos="3,12"></div>
+</div><div class="gn"></div></div></div>
+
+<div class="shot"><h3><b>05</b>選取多張</h3><p class="cap">長按進入選取。可以加到相簿、分享，或刪除到最近刪除。</p>
+<div class="phone"><div class="sb">9:41<span class="ic"><span class="ms f">wifi</span><span class="ms f">signal_cellular_alt</span><span class="ms f">battery_full</span></span></div>
+<div class="body">
+  <div class="tab back" style="background:var(--s1)"><span class="ib" style="color:var(--ink)"><span class="ms">close</span></span><h2>已選取 4 項</h2><span class="ib"><span class="ms">share</span></span><span class="ib"><span class="ms">library_add</span></span><span class="ib"><span class="ms">delete</span></span></div>
+  <div class="scroll">
+    <div class="day"><b>今天</b><span>11月26日 星期四</span><span class="sel ms s">check_circle</span></div>
+    <div class="grid" data-photos="0,7" data-pick="1,2,4"></div>
+    <div class="day"><b>昨天</b><span>11月25日 星期三</span><span class="sel ms s">radio_button_unchecked</span></div>
+    <div class="grid" data-photos="7,12" data-pick="3"></div>
+    <div class="day"><b>11月24日</b><span>星期二</span><span class="sel ms s">radio_button_unchecked</span></div>
+    <div class="grid" data-photos="19,8" data-pick=""></div>
+  </div>
+</div><div class="gn"></div></div></div>
+
+<div class="shot"><h3><b>06</b>檢視相片</h3><p class="cap">滑動切換上一張和下一張，往上滑看資訊。影片在這裡直接播放。</p>
+<div class="phone" style="background:#000"><div class="sb">9:41<span class="ic"><span class="ms f">wifi</span><span class="ms f">signal_cellular_alt</span><span class="ms f">battery_full</span></span></div>
+<div class="body">
+  <div class="tab back"><span class="ib" style="color:#fff"><span class="ms">arrow_back</span></span><h2 style="font-size:16px;line-height:20px">11月25日 10:12<small style="display:block;color:#ffffffa0;font-size:12px">京都旅行</small></h2><span class="ib" style="color:#fff"><span class="ms">star</span></span><span class="ib" style="color:#fff"><span class="ms">more_vert</span></span></div>
+  <div style="flex:1;display:grid;place-items:center"><img data-photo="1" style="width:100%;aspect-ratio:3/2;object-fit:cover" alt=""></div>
+  <div style="display:grid;grid-template-columns:repeat(4,1fr);padding:8px 8px 20px;color:#fff">
+    <span style="display:grid;justify-items:center;gap:6px;font-size:12px"><span class="ms">share</span>分享</span>
+    <span style="display:grid;justify-items:center;gap:6px;font-size:12px"><span class="ms">library_add</span>加入相簿</span>
+    <span style="display:grid;justify-items:center;gap:6px;font-size:12px"><span class="ms">info</span>資訊</span>
+    <span style="display:grid;justify-items:center;gap:6px;font-size:12px"><span class="ms">delete</span>刪除</span>
+  </div>
+</div><div class="gn"></div></div></div>
+
+<div class="shot"><h3><b>07</b>相片資訊</h3><p class="cap">從檢視器往上滑。顯示 NAS 上的位置、檔案大小和拍攝地點。</p>
+<div class="phone" style="background:#000"><div class="sb">9:41<span class="ic"><span class="ms f">wifi</span><span class="ms f">signal_cellular_alt</span><span class="ms f">battery_full</span></span></div>
+<div class="body">
+  <img data-photo="1" style="width:100%;height:260px;object-fit:cover" alt="">
+  <div class="sheet" style="top:230px;padding-bottom:0">
+    <div class="handle"></div>
+    <div style="padding:0 var(--edge)"><h3 style="font:400 22px/28px var(--sans)">2026年11月25日 星期三</h3><p class="muted">上午 10:12</p></div>
+    <div class="li" style="margin-top:8px"><span class="ms muted">image</span><div class="tx"><b>kyoto_01.jpg</b><small>4032 × 3024 · 3.2 MB</small></div></div>
+    <div class="li"><span class="ms muted">folder</span><div class="tx"><b>家庭相片 › 2026 › 京都旅行</b><small>在 NAS 上的位置</small></div><span class="ms muted">open_in_new</span></div>
+    <div class="li"><span class="ms muted">photo_camera</span><div class="tx"><b>Pixel 9</b><small>f/1.7 · 1/250 · ISO 100 · 25 mm</small></div></div>
+    <div class="li"><span class="ms muted">location_on</span><div class="tx"><b>京都市東山區</b><small>35.0036, 135.7785</small></div></div>
+    <div style="margin:4px var(--edge) 0;height:120px;border-radius:16px;overflow:hidden;position:relative" class="minimap"></div>
+  </div>
+</div><div class="gn"></div></div></div>
+
+<div class="shot"><h3><b>08</b>連不上 NAS</h3><p class="cap">離開家裡的 Wi-Fi 時，只顯示已經存在手機上的相片，其他的變淡。</p>
+<div class="phone"><div class="sb">18:20<span class="ic"><span class="ms f">signal_cellular_alt</span><span class="ms f">battery_5_bar</span></span></div>
+<div class="body">
+  <div class="searchbar"><span class="ms">search</span><span class="t">搜尋相片和資料夾</span><span class="avatar">M</span></div>
+  <div class="banner"><span class="ms">cloud_off</span><p>連不上 nas.local<small>只顯示手機上的 214 張相片</small></p><span class="btn">重試</span></div>
+  <div class="scroll">
+    <div class="day"><b>今天</b><span>11月26日 星期四</span></div>
+    <div class="grid" data-photos="0,7" data-dim="2,4,5"></div>
+    <div class="day"><b>昨天</b><span>11月25日 星期三</span></div>
+    <div class="grid" data-photos="7,12" data-dim="0,1,2,5,6,8,9,10,11"></div>
+  </div>
+  <nav class="nav"><a class="on"><i><span class="ms">photo_library</span></i>相片</a><a><i><span class="ms">collections_bookmark</span></i>相簿</a><a><i><span class="ms">folder</span></i>檔案</a><a><i><span class="ms">cloud_upload</span></i>備份</a></nav>
+</div><div class="gn"></div></div></div>
+
+</div></section>
+
+<!-- ============ 相簿 ============ -->
+<section class="group"><h2>相簿</h2><div class="row">
+
+<div class="shot"><h3><b>09</b>相簿</h3><p class="cap">我的最愛、地點、影片和最近刪除放在最上面，下面是自己建的相簿和 NAS 的資料夾。</p>
+<div class="phone"><div class="sb">9:41<span class="ic"><span class="ms f">wifi</span><span class="ms f">signal_cellular_alt</span><span class="ms f">battery_full</span></span></div>
+<div class="body">
+  <div class="tab"><h2>相簿</h2><span class="ib"><span class="ms">add</span></span><span class="ib"><span class="avatar ring" style="--p:82%;width:32px;height:32px;font-size:14px">M</span></span></div>
+  <div class="scroll">
+    <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px;padding:0 var(--edge) 4px">
+      <span style="display:grid;justify-items:center;gap:8px;font-size:13px"><i style="width:100%;aspect-ratio:1;border-radius:16px;background:var(--s2);display:grid;place-items:center"><span class="ms" style="color:var(--accent)">star</span></i>我的最愛</span>
+      <span style="display:grid;justify-items:center;gap:8px;font-size:13px"><i style="width:100%;aspect-ratio:1;border-radius:16px;background:var(--s2);display:grid;place-items:center"><span class="ms" style="color:var(--accent)">location_on</span></i>地點</span>
+      <span style="display:grid;justify-items:center;gap:8px;font-size:13px"><i style="width:100%;aspect-ratio:1;border-radius:16px;background:var(--s2);display:grid;place-items:center"><span class="ms" style="color:var(--accent)">play_circle</span></i>影片</span>
+      <span style="display:grid;justify-items:center;gap:8px;font-size:13px"><i style="width:100%;aspect-ratio:1;border-radius:16px;background:var(--s2);display:grid;place-items:center"><span class="ms" style="color:var(--accent)">delete</span></i>最近刪除</span>
+    </div>
+    <div class="sec">我的相簿<a>全部</a></div>
+    <div class="albums" style="display:grid;grid-template-columns:1fr 1fr;gap:16px 12px;padding:0 var(--edge)"></div>
+    <div class="sec">NAS 上的資料夾</div>
+    <div class="li"><span class="lead folder"><span class="ms f">folder</span></span><div class="tx"><b>家庭相片</b><small>18,342 張相片 · 1,206 部影片</small></div><span class="ms muted">chevron_right</span></div>
+  </div>
+  <nav class="nav"><a><i><span class="ms">photo_library</span></i>相片</a><a class="on"><i><span class="ms">collections_bookmark</span></i>相簿</a><a><i><span class="ms">folder</span></i>檔案</a><a><i><span class="ms">cloud_upload</span></i>備份</a></nav>
+</div><div class="gn"></div></div></div>
+
+<div class="shot"><h3><b>10</b>相簿內容</h3><p class="cap">封面加日期範圍。右上角加入更多相片，或改名、刪除相簿。</p>
+<div class="phone"><div class="sb" style="position:absolute;left:0;right:0;z-index:2">9:41<span class="ic"><span class="ms f">wifi</span><span class="ms f">signal_cellular_alt</span><span class="ms f">battery_full</span></span></div>
+<div class="body">
+  <div style="height:300px;position:relative;flex:none"><img data-photo="0" style="width:100%;height:100%;object-fit:cover" alt="">
+    <div style="position:absolute;inset:0;background:linear-gradient(#0008,#0000 30%,#0000 50%,var(--surface))"></div>
+    <div style="position:absolute;top:32px;left:4px;right:4px;display:flex"><span class="ib" style="color:#fff"><span class="ms">arrow_back</span></span><span style="flex:1"></span><span class="ib" style="color:#fff"><span class="ms">add_photo_alternate</span></span><span class="ib" style="color:#fff"><span class="ms">more_vert</span></span></div>
+    <div style="position:absolute;left:var(--edge);bottom:12px"><h2 style="font:400 28px/36px var(--sans)">京都 2026 秋</h2><p class="muted">11月24日 – 26日 · 214 項</p></div>
+  </div>
+  <div class="grid" style="--cols:3" data-photos="2,18"></div>
+</div><div class="gn"></div></div></div>
+
+<div class="shot"><h3><b>11</b>地點</h3><p class="cap">附近的相片合成一個圖釘。點圖釘，下面列出那裡的相片。</p>
+<div class="phone"><div class="sb" style="position:absolute;left:0;right:0;z-index:3">9:41<span class="ic"><span class="ms f">wifi</span><span class="ms f">signal_cellular_alt</span><span class="ms f">battery_full</span></span></div>
+<div class="body">
+  <div class="map" id="bigmap"></div>
+  <div class="searchbar" style="position:absolute;top:36px;left:0;right:0;z-index:2;box-shadow:0 2px 8px #0007"><span class="ms" style="color:var(--ink)">arrow_back</span><span class="t v">地點</span><span class="muted" style="font-size:13px;padding-right:10px">24 項有位置</span></div>
+  <span class="mapbtn" style="top:330px"><span class="ms">add</span></span><span class="mapbtn" style="top:386px"><span class="ms">remove</span></span><span class="mapbtn" style="top:442px"><span class="ms">fit_screen</span></span>
+  <span class="attr" style="bottom:262px">© OpenStreetMap 貢獻者</span>
+  <div class="sheet" style="padding-bottom:16px">
+    <div class="handle" style="margin:6px auto 14px"></div>
+    <div style="padding:0 var(--edge) 12px;display:flex;align-items:baseline;gap:8px"><h3 style="font:400 22px/28px var(--sans)">京都旅行</h3><span class="muted">11月24–26日 · 11 項</span></div>
+    <div class="grid" style="--cols:4;padding:0 var(--edge);gap:4px" data-photos="0,8" data-round></div>
+  </div>
+</div><div class="gn"></div></div></div>
+
+<div class="shot"><h3><b>12</b>最近刪除</h3><p class="cap">刪除的相片在 NAS 的 .neko-trash 裡，可以還原到原來的位置。</p>
+<div class="phone"><div class="sb">9:41<span class="ic"><span class="ms f">wifi</span><span class="ms f">signal_cellular_alt</span><span class="ms f">battery_full</span></span></div>
+<div class="body">
+  <div class="tab back" style="background:var(--s1)"><span class="ib" style="color:var(--ink)"><span class="ms">close</span></span><h2>已選取 1 項</h2></div>
+  <p class="muted" style="padding:0 var(--edge) 8px">項目不會自動清除。永久刪除後就無法復原。</p>
+  <div class="day"><b>11月26日刪除</b><span>3 項</span></div>
+  <div class="grid" style="--cols:3" data-photos="22,3" data-pick="0"></div>
+  <div class="day"><b>11月20日刪除</b><span>5 項</span></div>
+  <div class="grid" style="--cols:3" data-photos="30,5"></div>
+  <div style="position:absolute;left:0;right:0;bottom:0;background:var(--s1);display:flex;justify-content:space-between;padding:12px var(--edge) 16px;align-items:center">
+    <span style="display:flex;gap:8px;margin-left:auto"><span class="btn" style="color:var(--bad)">永久刪除</span><span class="btn fill"><span class="ms">restore</span>還原</span></span>
+  </div>
+</div><div class="gn"></div></div></div>
+
+</div></section>
+
+<!-- ============ 檔案 ============ -->
+<section class="group"><h2>檔案</h2><div class="row">
+
+<div class="shot"><h3><b>13</b>檔案</h3><p class="cap">瀏覽 NAS 的儲存空間。檔案在打開時才下載；勾號代表已經存在手機上。</p>
+<div class="phone"><div class="sb">9:41<span class="ic"><span class="ms f">wifi</span><span class="ms f">signal_cellular_alt</span><span class="ms f">battery_full</span></span></div>
+<div class="body">
+  <div class="tab"><h2>檔案</h2><span class="ib"><span class="ms">search</span></span><span class="ib"><span class="ms">sort</span></span><span class="ib"><span class="avatar" style="width:32px;height:32px;font-size:14px">M</span></span></div>
+  <div class="chips"><span class="chip on"><span class="ms">folder</span>家庭相片</span><span class="chip"><span class="ms">usb</span>外接硬碟 USB</span></div>
+  <div class="crumbs"><span>家庭相片</span><span class="ms">chevron_right</span><span>2026</span><span class="ms">chevron_right</span><b>京都旅行</b></div>
+  <div class="scroll">
+    <div class="li"><span class="lead folder"><span class="ms f">folder</span></span><div class="tx"><b>原始檔 RAW</b><small>42 項 · 11月26日</small></div></div>
+    <div class="li"><span class="lead folder"><span class="ms f">folder</span></span><div class="tx"><b>影片</b><small>12 項 · 11月25日</small></div></div>
+    <div class="li"><span class="lead" style="color:#ff8a80"><span class="ms f">picture_as_pdf</span></span><div class="tx"><b>京都行程表.pdf</b><small>2.4 MB · 11月20日</small></div><span class="trail"><span class="ms f ok">check_circle</span></span></div>
+    <div class="li"><span class="lead" style="color:#7ad7a0"><span class="ms f">table_chart</span></span><div class="tx"><b>旅費分攤.xlsx</b><small>48 KB · 11月27日</small></div><span class="trail"><span class="ms">cloud</span></span></div>
+    <div class="li"><span class="lead" data-bg="1"></span><div class="tx"><b>kyoto_01.jpg</b><small>3.2 MB · 11月25日</small></div><span class="trail"><span class="ms">cloud</span></span></div>
+    <div class="li"><span class="lead" data-bg="2"></span><div class="tx"><b>kyoto_02.jpg</b><small>2.9 MB · 11月25日</small></div><span class="trail"><span class="ms">cloud</span></span></div>
+    <div class="li"><span class="lead" data-bg="5"></span><div class="tx"><b>kyoto_03.jpg</b><small>3.4 MB · 11月25日</small></div><span class="trail"><span class="ms">cloud</span></span></div>  </div>
+  <span class="fab"><span class="ms">add</span>新增</span>
+  <nav class="nav"><a><i><span class="ms">photo_library</span></i>相片</a><a><i><span class="ms">collections_bookmark</span></i>相簿</a><a class="on"><i><span class="ms">folder</span></i>檔案</a><a><i><span class="ms">cloud_upload</span></i>備份</a></nav>
+</div><div class="gn"></div></div></div>
+
+<div class="shot"><h3><b>14</b>檔案動作</h3><p class="cap">點右側或長按。「保留在手機上」讓檔案離線也能開。</p>
+<div class="phone"><div class="sb">9:41<span class="ic"><span class="ms f">wifi</span><span class="ms f">signal_cellular_alt</span><span class="ms f">battery_full</span></span></div>
+<div class="body">
+  <div class="tab"><h2>檔案</h2><span class="ib"><span class="ms">search</span></span><span class="ib"><span class="ms">sort</span></span><span class="ib"><span class="avatar" style="width:32px;height:32px;font-size:14px">M</span></span></div>
+  <div class="chips"><span class="chip on"><span class="ms">folder</span>家庭相片</span><span class="chip"><span class="ms">usb</span>外接硬碟 USB</span></div>
+  <div class="crumbs"><span>家庭相片</span><span class="ms">chevron_right</span><span>2026</span><span class="ms">chevron_right</span><b>京都旅行</b></div>
+  <div class="li"><span class="lead folder"><span class="ms f">folder</span></span><div class="tx"><b>原始檔 RAW</b><small>42 項</small></div></div>
+  <div class="li"><span class="lead folder"><span class="ms f">folder</span></span><div class="tx"><b>影片</b><small>12 項</small></div></div>
+  <div class="scrim"></div>
+  <div class="sheet">
+    <div class="handle"></div>
+    <div class="sh"><span class="lead" style="width:40px;height:40px;border-radius:10px;background:var(--s2);display:grid;place-items:center;color:#7ad7a0"><span class="ms f">table_chart</span></span><div><b style="font:500 16px/24px var(--sans);display:block">旅費分攤.xlsx</b><small class="muted">48 KB · 只在 NAS 上</small></div></div>
+    <div class="act"><span class="ms">open_in_new</span>開啟</div>
+    <div class="act"><span class="ms">offline_pin</span>保留在手機上</div>
+    <div class="act"><span class="ms">share</span>分享</div>
+    <div class="act"><span class="ms">drive_file_rename_outline</span>重新命名</div>
+    <div class="act"><span class="ms">drive_file_move</span>移動</div>
+    <div class="act bad"><span class="ms">delete</span>刪除</div>
+  </div>
+</div><div class="gn"></div></div></div>
+
+<div class="shot"><h3><b>15</b>新增與上傳</h3><p class="cap">從手機選檔案上傳到目前的資料夾。上傳進度顯示在下方。</p>
+<div class="phone"><div class="sb">9:41<span class="ic"><span class="ms f">wifi</span><span class="ms f">signal_cellular_alt</span><span class="ms f">battery_full</span></span></div>
+<div class="body">
+  <div class="tab"><h2>檔案</h2><span class="ib"><span class="ms">search</span></span><span class="ib"><span class="ms">sort</span></span><span class="ib"><span class="avatar" style="width:32px;height:32px;font-size:14px">M</span></span></div>
+  <div class="chips"><span class="chip on"><span class="ms">folder</span>家庭相片</span><span class="chip"><span class="ms">usb</span>外接硬碟 USB</span></div>
+  <div class="crumbs"><span>家庭相片</span><span class="ms">chevron_right</span><span>2026</span><span class="ms">chevron_right</span><b>京都旅行</b></div>
+  <div class="li"><span class="lead folder"><span class="ms f">folder</span></span><div class="tx"><b>原始檔 RAW</b><small>42 項</small></div></div>
+  <div class="li"><span class="lead folder"><span class="ms f">folder</span></span><div class="tx"><b>影片</b><small>12 項</small></div></div>
+  <div class="li"><span class="lead" style="color:#ff8a80"><span class="ms f">picture_as_pdf</span></span><div class="tx"><b>京都行程表.pdf</b><small>2.4 MB</small></div></div>
+  <div class="scrim"></div>
+  <div class="sheet">
+    <div class="handle"></div>
+    <p class="muted" style="padding:0 24px 8px;font-size:13px">新增到「京都旅行」</p>
+    <div class="act"><span class="ms">upload_file</span>上傳檔案</div>
+    <div class="act"><span class="ms">add_photo_alternate</span>上傳相片和影片</div>
+    <div class="act"><span class="ms">photo_camera</span>拍照上傳</div>
+    <div class="act"><span class="ms">create_new_folder</span>新資料夾</div>
+  </div>
+</div><div class="gn"></div></div></div>
+
+<div class="shot"><h3><b>16</b>上傳中</h3><p class="cap">上傳在背景進行，切到其他 app 也會繼續；通知列同步顯示進度。</p>
+<div class="phone"><div class="sb">9:41<span class="ic"><span class="ms f">wifi</span><span class="ms f">signal_cellular_alt</span><span class="ms f">battery_full</span></span></div>
+<div class="body">
+  <div class="tab"><h2>檔案</h2><span class="ib"><span class="ms">search</span></span><span class="ib"><span class="ms">sort</span></span><span class="ib"><span class="avatar" style="width:32px;height:32px;font-size:14px">M</span></span></div>
+  <div class="chips"><span class="chip on"><span class="ms">folder</span>家庭相片</span><span class="chip"><span class="ms">usb</span>外接硬碟 USB</span></div>
+  <div class="crumbs"><span>家庭相片</span><span class="ms">chevron_right</span><span>2026</span><span class="ms">chevron_right</span><b>京都旅行</b></div>
+  <div class="li"><span class="lead folder"><span class="ms f">folder</span></span><div class="tx"><b>原始檔 RAW</b><small>42 項</small></div></div>
+  <div class="li"><span class="lead folder"><span class="ms f">folder</span></span><div class="tx"><b>影片</b><small>12 項</small></div></div>
+  <div class="li"><span class="lead" data-bg="9"></span><div class="tx"><b>伏見稻荷.jpg</b><div class="bar" style="margin:8px 0 4px"><i style="width:64%"></i></div><small>2.1 / 3.3 MB</small></div><span class="ib"><span class="ms">close</span></span></div>
+  <div class="li"><span class="lead" data-bg="10"></span><div class="tx"><b>清水寺夜景.jpg</b><small>等待上傳</small></div><span class="ib"><span class="ms">close</span></span></div>
+  <div class="li"><span class="lead" style="color:#ff8a80"><span class="ms f">picture_as_pdf</span></span><div class="tx"><b>京都行程表.pdf</b><small>2.4 MB · 11月20日</small></div><span class="trail"><span class="ms f ok">check_circle</span></span></div>
+  <div class="snack"><p>正在上傳 2 個檔案</p><span class="btn">取消</span></div>
+  <nav class="nav" style="position:absolute;left:0;right:0;bottom:0"><a><i><span class="ms">photo_library</span></i>相片</a><a><i><span class="ms">collections_bookmark</span></i>相簿</a><a class="on"><i><span class="ms">folder</span></i>檔案</a><a><i><span class="ms">cloud_upload</span></i>備份</a></nav>
+</div><div class="gn"></div></div></div>
+
+</div></section>
+
+<!-- ============ 備份與帳號 ============ -->
+<section class="group"><h2>備份與帳號</h2><div class="row">
+
+<div class="shot"><h3><b>17</b>備份</h3><p class="cap">目前在傳什麼、還剩多少、為什麼暫停。設定都在這一頁。</p>
+<div class="phone"><div class="sb">9:41<span class="ic"><span class="ms f">wifi</span><span class="ms f">signal_cellular_alt</span><span class="ms f">battery_full</span></span></div>
+<div class="body">
+  <div class="tab"><h2>備份</h2><span class="ib"><span class="avatar" style="width:32px;height:32px;font-size:14px">M</span></span></div>
+  <div class="scroll">
+    <div class="card" style="padding:20px">
+      <div style="display:flex;align-items:center;gap:16px">
+        <span style="width:56px;height:56px;border-radius:50%;background:conic-gradient(var(--accent) 82%,#ffffff26 0);display:grid;place-items:center;flex:none"><span style="width:46px;height:46px;border-radius:50%;background:var(--s1);display:grid;place-items:center"><span class="ms" style="color:var(--accent)">cloud_upload</span></span></span>
+        <div style="flex:1"><b style="font:500 18px/24px var(--sans)">正在備份 · 剩 438 項</b><p class="muted" style="font-size:13px">透過 Wi-Fi · 約 12 分鐘</p></div>
+      </div>
+      <div class="bar" style="margin:16px 0 8px"><i style="width:82%"></i></div>
+      <div style="display:flex;justify-content:space-between;align-items:center"><span class="muted" style="font-size:13px">2,179 / 2,617 項已在 NAS 上</span><span class="btn tonal" style="height:36px;padding:0 16px"><span class="ms">pause</span>暫停</span></div>
+    </div>
+    <div class="sec">正在上傳</div>
+    <div class="li"><span class="lead" data-bg="12"></span><div class="tx"><b>PXL_20261126_093015.jpg</b><div class="bar" style="margin:8px 0 0"><i style="width:40%"></i></div></div></div>
+    <div class="li"><span class="lead" data-bg="14"></span><div class="tx"><b>PXL_20261126_101244.mp4</b><small>等到充電時再上傳</small></div><span class="trail"><span class="ms">bolt</span></span></div>
+    <div class="sec">設定</div>
+    <div class="li"><div class="tx"><b>備份的資料夾</b><small>相機</small></div><span class="ms muted">chevron_right</span></div>
+    <div class="li"><div class="tx"><b>只在連上 Wi-Fi 時備份</b></div><span class="sw on"></span></div>
+    <div class="li"><div class="tx"><b>影片等到充電時再傳</b></div><span class="sw on"></span></div>
+  </div>
+  <nav class="nav"><a><i><span class="ms">photo_library</span></i>相片</a><a><i><span class="ms">collections_bookmark</span></i>相簿</a><a><i><span class="ms">folder</span></i>檔案</a><a class="on"><i><span class="ms">cloud_upload</span></i>備份</a></nav>
+</div><div class="gn"></div></div></div>
+
+<div class="shot"><h3><b>18</b>備份完成</h3><p class="cap">全部傳完後的樣子。可以清掉手機上已經備份的相片來騰出空間。</p>
+<div class="phone"><div class="sb">9:41<span class="ic"><span class="ms f">wifi</span><span class="ms f">signal_cellular_alt</span><span class="ms f">battery_full</span></span></div>
+<div class="body">
+  <div class="tab"><h2>備份</h2><span class="ib"><span class="avatar" style="width:32px;height:32px;font-size:14px">M</span></span></div>
+  <div class="scroll">
+    <div class="card" style="padding:20px">
+      <div style="display:flex;align-items:center;gap:16px">
+        <span style="width:56px;height:56px;border-radius:50%;background:var(--accent-soft);display:grid;place-items:center;flex:none"><span class="ms f" style="color:var(--accent)">cloud_done</span></span>
+        <div style="flex:1"><b style="font:500 18px/24px var(--sans)">已全部備份</b><p class="muted" style="font-size:13px">2,617 項 · 最後一次 9:38</p></div>
+      </div>
+    </div>
+    <div class="card" style="padding:20px;margin-top:12px">
+      <b style="font:500 16px/24px var(--sans)">騰出 6.2 GB 的手機空間</b>
+      <p class="muted" style="margin:4px 0 16px;font-size:13px">刪除手機上 1,940 張已經在 NAS 上的相片。NAS 上的不受影響，隨時可以在「相片」看到。</p>
+      <span class="btn tonal">檢視後刪除</span>
+    </div>
+    <div class="sec">設定</div>
+    <div class="li"><div class="tx"><b>備份的資料夾</b><small>相機</small></div><span class="ms muted">chevron_right</span></div>
+    <div class="li"><div class="tx"><b>備份到</b><small>家庭相片 › 手機備份 › Pixel 9</small></div><span class="ms muted">chevron_right</span></div>
+    <div class="li"><div class="tx"><b>只在連上 Wi-Fi 時備份</b></div><span class="sw on"></span></div>
+    <div class="li"><div class="tx"><b>影片等到充電時再傳</b></div><span class="sw on"></span></div>
+  </div>
+  <nav class="nav"><a><i><span class="ms">photo_library</span></i>相片</a><a><i><span class="ms">collections_bookmark</span></i>相簿</a><a><i><span class="ms">folder</span></i>檔案</a><a class="on"><i><span class="ms">cloud_upload</span></i>備份</a></nav>
+</div><div class="gn"></div></div></div>
+
+<div class="shot"><h3><b>19</b>帳號</h3><p class="cap">點右上角頭像打開。連線狀態、NAS 空間和手機上的快取。</p>
+<div class="phone"><div class="sb">9:41<span class="ic"><span class="ms f">wifi</span><span class="ms f">signal_cellular_alt</span><span class="ms f">battery_full</span></span></div>
+<div class="body">
+  <div class="tab back"><span class="ib" style="color:var(--ink)"><span class="ms">close</span></span><h2>帳號</h2></div>
+  <div class="scroll">
+    <div style="display:flex;align-items:center;gap:16px;padding:8px var(--edge) 20px"><span class="avatar big">M</span><div><b style="font:400 22px/28px var(--sans);display:block">mei</b><span class="muted" style="display:flex;align-items:center;gap:6px"><i style="width:8px;height:8px;border-radius:50%;background:var(--ok)"></i>已連線 nas.local:8080</span></div></div>
+    <div class="sec" style="padding-top:4px">NAS 空間</div>
+    <div class="li"><span class="lead folder"><span class="ms f">folder</span></span><div class="tx"><b>家庭相片</b><div class="bar" style="margin:8px 0 4px"><i style="width:67%"></i></div><small>490 GB / 730 GB</small></div></div>
+    <div class="li"><span class="lead"><span class="ms">usb</span></span><div class="tx"><b>外接硬碟 USB</b><small style="color:var(--bad)">無法存取，請確認磁碟已接上 NAS</small></div></div>
+    <div class="sec">這支手機</div>
+    <div class="li"><span class="ms muted">offline_pin</span><div class="tx"><b>保留在手機上的檔案</b><small>12 個檔案 · 1.2 GB</small></div><span class="ms muted">chevron_right</span></div>
+    <div class="li"><span class="ms muted">photo_size_select_large</span><div class="tx"><b>縮圖快取</b><small>380 MB</small></div><span class="btn" style="padding:0 8px">清除</span></div>
+    <div class="li"><span class="ms muted">info</span><div class="tx"><b>關於 Neko Cloud</b><small>版本 0.1.0</small></div></div>
+    <div class="li" style="color:var(--bad)"><span class="ms">logout</span><div class="tx"><b>登出</b><small style="color:var(--ink3)">會停止自動備份</small></div></div>
+  </div>
+</div><div class="gn"></div></div></div>
+
+</div></section>
+
+<script src="../photos/data.js"></script>
+<script>
+const P = window.NEKO.PHOTOS;
+const src = (i) => P[i % P.length].src;
+// photo grids: data-photos="start,count"; optional data-pick / data-dim (indexes within the grid)
+document.querySelectorAll("[data-photos]").forEach((g) => {
+  const [s, n] = g.dataset.photos.split(",").map(Number);
+  const pick = (g.dataset.pick || "").split(",").filter(Boolean).map(Number);
+  const dim = (g.dataset.dim || "").split(",").filter(Boolean).map(Number);
+  const sel = g.dataset.pick !== undefined;
+  for (let k = 0; k < n; k++) {
+    const p = P[(s + k) % P.length];
+    const t = document.createElement("div");
+    t.className = "t" + (pick.includes(k) ? " picked" : "") + (dim.includes(k) ? " dim" : "");
+    t.style.backgroundImage = `url("${p.src}")`;
+    if (g.dataset.round !== undefined) t.style.borderRadius = "8px";
+    if (p.kind === "video") t.innerHTML = `<span class="dur"><span class="ms f">play_arrow</span>${p.dur}</span>`;
+    if (sel) t.innerHTML += `<span class="chk"></span>`;
+    if (dim.includes(k)) t.innerHTML += `<span class="st ms">cloud</span>`;
+    g.appendChild(t);
+  }
+});
+document.querySelectorAll("[data-photo]").forEach((im) => (im.src = src(+im.dataset.photo)));
+document.querySelectorAll("[data-bg]").forEach((e) => (e.style.backgroundImage = `url("${src(+e.dataset.bg)}")`));
+document.querySelectorAll(".albums").forEach((box) => {
+  box.innerHTML = window.NEKO.ALBUMS.map((a) => `<div><div style="aspect-ratio:1;border-radius:16px;background:url('${a.cover}') center/cover"></div>
+    <b style="display:block;font:500 14px/20px var(--sans);margin-top:8px">${a.name}</b><small class="muted" style="font-size:12px">${a.n} 項</small></div>`).join("");
+});
+
+// Map: a stylised coastline (not real geography) with clustered photo pins, matching the Windows Places page.
+const land = `<path d="M260 -20 C 250 60 300 120 290 190 C 282 250 240 290 250 360 C 258 420 300 450 290 520 L 400 520 L 400 -20 Z" fill="#26323c"/>
+  <path d="M -20 300 C 40 290 90 330 120 380 C 150 430 120 470 160 520 L -20 520 Z" fill="#26323c"/>
+  <path d="M 150 120 C 190 110 220 140 214 180 C 208 220 170 230 150 205 C 132 182 128 135 150 120 Z" fill="#26323c"/>
+  <g stroke="#ffffff10" stroke-width="1" fill="none"><path d="M270 40 L 340 120 L 330 260"/><path d="M262 300 L 360 330"/><path d="M40 330 L 110 420"/></g>`;
+const bm = document.getElementById("bigmap");
+bm.innerHTML = `<svg viewBox="0 0 360 520" preserveAspectRatio="xMidYMid slice">${land}</svg>
+  <span class="pin on" style="left:262px;top:236px;background-image:url('${src(0)}')"><em>11</em></span>
+  <span class="pin" style="left:96px;top:410px;background-image:url('${src(7)}')"><em>13</em></span>
+  <span class="pin" style="left:186px;top:166px;background-image:url('${src(30)}')"><em>3</em></span>`;
+document.querySelectorAll(".minimap").forEach((m) => {
+  m.innerHTML = `<div class="map"><svg viewBox="0 0 360 120" preserveAspectRatio="xMidYMid slice"><path d="M140 -10 C 130 40 170 70 160 130 L 380 130 L 380 -10 Z" fill="#26323c"/><g stroke="#ffffff12"><path d="M150 20 L 300 60"/><path d="M170 90 L 360 80"/></g></svg>
+    <span style="position:absolute;left:210px;top:56px;transform:translate(-50%,-100%);color:var(--accent)" class="ms f">location_on</span></div>`;
+});
+</script>
+</body>
+</html>

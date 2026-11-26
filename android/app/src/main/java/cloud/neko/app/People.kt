@@ -27,7 +27,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavHostController
 import coil3.compose.AsyncImage
-import dev.chrisbanes.haze.hazeSource
+import com.kyant.backdrop.backdrops.layerBackdrop
 import kotlinx.coroutines.launch
 
 @Composable
@@ -58,7 +58,7 @@ fun PeopleScreen(nav: NavHostController) {
     LaunchedEffect(Unit) { attempt { data = Api.people() } }
     val list = data?.people.orEmpty().filter { it.hidden == showHidden }
     Box(Modifier.fillMaxSize()) {
-        LazyVerticalGrid(GridCells.Adaptive(96.dp), Modifier.fillMaxSize().hazeSource(LocalHaze.current),
+        LazyVerticalGrid(GridCells.Adaptive(96.dp), Modifier.fillMaxSize().layerBackdrop(LocalBackdrop.current),
             contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = statusBarTop() + 64.dp, bottom = navBarBottom() + 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
             items(list, key = { it.id }) { p ->

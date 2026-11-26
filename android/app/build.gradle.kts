@@ -52,7 +52,6 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:5.5.1")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
-    implementation("dev.chrisbanes.haze:haze:2.1.0")
-    implementation("dev.chrisbanes.haze:haze-blur:2.1.0")
+    implementation("io.github.kyant0:backdrop:2.0.1") // liquid glass: lens refraction, rim highlight
     debugImplementation("androidx.compose.ui:ui-tooling")
 }

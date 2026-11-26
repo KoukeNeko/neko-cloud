@@ -29,7 +29,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.navigation.NavHostController
 import coil3.compose.AsyncImage
-import dev.chrisbanes.haze.hazeSource
+import com.kyant.backdrop.backdrops.layerBackdrop
 import kotlinx.coroutines.launch
 
 @Composable
@@ -41,7 +41,7 @@ fun AlbumsScreen(nav: NavHostController) {
     val progress by Backup.progress.collectAsState()
     LaunchedEffect(Unit) { attempt { albums = Api.albums(); libs = Api.libraries().filter { it.photos } } }
     Box(Modifier.fillMaxSize()) {
-        LazyVerticalGrid(GridCells.Fixed(2), Modifier.fillMaxSize().hazeSource(LocalHaze.current),
+        LazyVerticalGrid(GridCells.Fixed(2), Modifier.fillMaxSize().layerBackdrop(LocalBackdrop.current),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = statusBarTop() + 64.dp, bottom = navBarBottom() + NavBarHeight + 16.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             item(span = { GridItemSpan(2) }) {
@@ -70,7 +70,7 @@ fun AlbumsScreen(nav: NavHostController) {
                     Box(Modifier.aspectRatio(1f).clip(RoundedCornerShape(18.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh), contentAlignment = Alignment.Center) {
                         if (a.coverId != null) AsyncImage(Api.thumbUrl(a.coverId), null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                         else Icon(Icons.Outlined.PhotoAlbum, null, tint = MaterialTheme.colorScheme.outline)
-                        if (a.shared || !a.mine) Box(Modifier.align(Alignment.TopEnd).padding(8.dp).size(28.dp).clip(CircleShape).glass(photo = true), contentAlignment = Alignment.Center) {
+                        if (a.shared || !a.mine) Box(Modifier.align(Alignment.TopEnd).padding(8.dp).size(28.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.45f)), contentAlignment = Alignment.Center) {
                             Icon(Icons.Outlined.Group, "共享相簿", tint = Color.White, modifier = Modifier.size(16.dp))
                         }
                     }
@@ -190,7 +190,7 @@ fun dateRange(a: java.time.LocalDate, b: java.time.LocalDate) = when {
 
 @Composable
 fun GlassRound(icon: ImageVector, label: String, onClick: () -> Unit) {
-    Box(Modifier.padding(4.dp).size(40.dp).clip(CircleShape).glass(photo = true).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
+    Box(Modifier.padding(4.dp).size(40.dp).glass(photo = true, shape = CircleShape).clip(CircleShape).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
         Icon(icon, label, tint = Color.White)
     }
 }

@@ -40,7 +40,7 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import androidx.navigation.NavHostController
 import coil3.compose.AsyncImage
-import dev.chrisbanes.haze.hazeSource
+import com.kyant.backdrop.backdrops.layerBackdrop
 import coil3.compose.LocalPlatformContext
 import coil3.request.ImageRequest
 import coil3.request.crossfade
@@ -75,7 +75,7 @@ fun ViewerScreen(nav: NavHostController) {
     LaunchedEffect(a.id) { motion = false }
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
-        HorizontalPager(pager, Modifier.fillMaxSize().hazeSource(LocalHaze.current), key = { list[it].id }, beyondViewportPageCount = 1) { page ->
+        HorizontalPager(pager, Modifier.fillMaxSize().layerBackdrop(LocalBackdrop.current), key = { list[it].id }, beyondViewportPageCount = 1) { page ->
             val item = list[page]
             if (item.isVideo) VideoPage(item, active = page == pager.currentPage) { chrome = !chrome }
             else ZoomImage(item) { chrome = !chrome }
@@ -117,7 +117,7 @@ fun ViewerScreen(nav: NavHostController) {
         }
     }
     if (info) ModalBottomSheet(onDismissRequest = { info = false }, containerColor = Color.Transparent, dragHandle = null) {
-        Column(Modifier.clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)).glass(strong = true)) {
+        Column(Modifier.glass(strong = true, shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))) {
             BottomSheetDefaults.DragHandle(Modifier.align(Alignment.CenterHorizontally))
             InfoSheet(a)
         }

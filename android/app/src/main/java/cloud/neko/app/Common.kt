@@ -39,7 +39,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
-import dev.chrisbanes.haze.hazeSource
+import com.kyant.backdrop.backdrops.layerBackdrop
 import kotlinx.coroutines.flow.MutableSharedFlow
 import java.time.LocalDate
 
@@ -171,7 +171,7 @@ fun PhotoGrid(
     }
     LazyVerticalGrid(
         GridCells.Fixed(columns), state = state,
-        modifier = modifier.fillMaxSize().then(pinch).hazeSource(LocalHaze.current),
+        modifier = modifier.fillMaxSize().then(pinch).layerBackdrop(LocalBackdrop.current),
         contentPadding = PaddingValues(top = top, bottom = bottom),
         horizontalArrangement = Arrangement.spacedBy(2.dp), verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {

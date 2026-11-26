@@ -26,7 +26,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
-import dev.chrisbanes.haze.rememberHazeState
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -49,8 +49,9 @@ fun Root() {
     val session by Auth.session.collectAsState()
     val snack = remember { SnackbarHostState() }
     LaunchedEffect(Unit) { Toast.flow.collect { snack.showSnackbar(it) } }
-    val haze = rememberHazeState()
-    CompositionLocalProvider(LocalHaze provides haze) {
+    val bg = MaterialTheme.colorScheme.background
+    val backdrop = rememberLayerBackdrop { drawRect(bg); drawContent() }
+    CompositionLocalProvider(LocalBackdrop provides backdrop) {
         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
             if (session == null) {
                 LoginScreen()

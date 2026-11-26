@@ -10,12 +10,19 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
-import androidx.compose.runtime.remember
-import dev.chrisbanes.haze.HazeInput
-import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.blur.HazeBlurStyle
-import dev.chrisbanes.haze.blur.HazeColorEffect
-import dev.chrisbanes.haze.blur.hazeBlur
+import androidx.compose.runtime.staticCompositionLocalOf
+import android.os.Build
+import androidx.compose.foundation.shape.CornerBasedShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.Shape
+import com.kyant.backdrop.backdrops.LayerBackdrop
+import com.kyant.backdrop.drawBackdrop
+import com.kyant.backdrop.effects.blur
+import com.kyant.backdrop.effects.lens
+import com.kyant.backdrop.effects.vibrancy
+import com.kyant.backdrop.highlight.Highlight
+import com.kyant.backdrop.shadow.Shadow
 
 /** Same tokens as design/android/index.html (th-dark / th-light). */
 private val Dark = darkColorScheme(
@@ -44,7 +51,8 @@ private val Light = lightColorScheme(
 )
 
 val LocalDark = compositionLocalOf { true }
-val LocalHaze = compositionLocalOf { HazeState() }
+/** What glass refracts: each screen marks its scrolling content with Modifier.layerBackdrop(LocalBackdrop.current). */
+val LocalBackdrop = staticCompositionLocalOf<LayerBackdrop> { error("LocalBackdrop not provided") }
 
 @Composable
 fun NekoTheme(content: @Composable () -> Unit) {
@@ -57,30 +65,50 @@ fun NekoTheme(content: @Composable () -> Unit) {
 }
 
 /**
- * Frosted glass for bars that float over scrolling content. Content behind must be marked with
- * Modifier.hazeSource(LocalHaze.current). Static surfaces stay flat (see the design notes).
+ * Liquid glass for anything that floats over content (Kyant Backdrop). Content behind must be marked
+ * with Modifier.layerBackdrop(LocalBackdrop.current), and the glass must not sit inside that content.
+ *
+ * Only the material changes; layouts stay as they are. Every piece refracts what is behind it near
+ * its edge (lens) and has a thin rim highlight. Pass the piece's [shape] when it is rounded, so the
+ * refraction and rim follow its corners; rounded pieces also get a soft shadow.
+ * [strong] is for panels holding text or lists (sheets, cards): more blur and tint so they stay readable.
+ * Below Android 12 there is no blur or lens, so the tint goes nearly opaque.
  */
 @Composable
-fun Modifier.glass(strong: Boolean = false, photo: Boolean = false): Modifier {
+fun Modifier.glass(strong: Boolean = false, photo: Boolean = false, shape: Shape = RectangleShape): Modifier {
     val dark = LocalDark.current || photo
-    val base = when {
+    val rounded = shape is CornerBasedShape
+    val lensShape = shape as? CornerBasedShape ?: SquareShape // lens needs corner radii; a square has 0
+    val tint = when {
         photo -> Color(0xFF101214)
         dark -> Color(0xFF1A1D21)
         else -> Color.White
     }
     val alpha = when {
-        photo -> 0.6f
-        strong -> if (dark) 0.84f else 0.85f
-        else -> if (dark) 0.66f else 0.55f
+        Build.VERSION.SDK_INT < 31 -> 0.94f
+        strong -> if (dark) 0.78f else 0.8f
+        rounded -> if (photo) 0.35f else if (dark) 0.45f else 0.4f
+        photo -> 0.5f
+        else -> if (dark) 0.6f else 0.5f
     }
-    val state = LocalHaze.current
-    val style = remember(base, alpha, dark) {
-        HazeBlurStyle {
-            blurRadius(if (dark) 22.dp else 16.dp)
-            noiseFactor(0f)
-            backgroundColor(base)
-            colorEffects(listOf(HazeColorEffect.tint(base.copy(alpha = alpha))))
-        }
+    val blur = when {
+        strong -> 18.dp
+        rounded -> 4.dp
+        else -> 10.dp
     }
-    return this.hazeBlur(input = HazeInput.Sources(state), style = style)
+    return this.drawBackdrop(
+        backdrop = LocalBackdrop.current,
+        shape = { lensShape },
+        effects = {
+            vibrancy()
+            blur(blur.toPx())
+            val edge = size.minDimension
+            lens(refractionHeight = (edge * 0.25f).coerceAtMost(16.dp.toPx()), refractionAmount = (edge * 0.5f).coerceAtMost(32.dp.toPx()), depthEffect = true)
+        },
+        highlight = { Highlight.Default.copy(alpha = if (dark) 0.5f else 0.85f) },
+        shadow = if (rounded) ({ Shadow(radius = 16.dp, color = Color.Black.copy(alpha = if (dark) 0.3f else 0.12f)) }) else null,
+        onDrawSurface = { drawRect(tint.copy(alpha = alpha)) },
+    )
 }
+
+private val SquareShape = RoundedCornerShape(0.dp)

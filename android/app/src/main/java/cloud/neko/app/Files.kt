@@ -35,7 +35,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import coil3.compose.AsyncImage
-import dev.chrisbanes.haze.hazeSource
+import com.kyant.backdrop.backdrops.layerBackdrop
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -168,7 +168,7 @@ fun FilesScreen() {
     val chipsH = 48.dp; val crumbsH = 30.dp
     val top = statusBarTop() + 64.dp + chipsH + crumbsH
     Box(Modifier.fillMaxSize()) {
-        LazyColumn(Modifier.fillMaxSize().hazeSource(LocalHaze.current), contentPadding = PaddingValues(top = top + 4.dp, bottom = navBarBottom() + NavBarHeight + 88.dp)) {
+        LazyColumn(Modifier.fillMaxSize().layerBackdrop(LocalBackdrop.current), contentPadding = PaddingValues(top = top + 4.dp, bottom = navBarBottom() + NavBarHeight + 88.dp)) {
             items(Uploads.list.filter { it.lib == lib && it.dir == path }, key = { "up" + it.hashCode() }) { u ->
                 ListItem(headlineContent = { Text(u.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     supportingContent = {
@@ -235,7 +235,7 @@ fun FilesScreen() {
     }
 
     if (adding) ModalBottomSheet(onDismissRequest = { adding = false }, containerColor = Color.Transparent, dragHandle = null) {
-        Column(Modifier.clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)).glass(strong = true).padding(bottom = navBarBottom() + 12.dp)) {
+        Column(Modifier.glass(strong = true, shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)).padding(bottom = navBarBottom() + 12.dp)) {
             BottomSheetDefaults.DragHandle(Modifier.align(Alignment.CenterHorizontally))
             Text("新增到「${if (path == ".") libs?.firstOrNull { it.id == lib }?.name.orEmpty() else path.substringAfterLast('/')}」", style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.outline, modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp))
@@ -253,7 +253,7 @@ fun FilesScreen() {
     sheetFor?.let { e ->
         if (dialog == null) ModalBottomSheet(onDismissRequest = { sheetFor = null }, containerColor = Color.Transparent, dragHandle = null) {
             val kept = keptFile(ctx, lib, e.path)
-            Column(Modifier.clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)).glass(strong = true).padding(bottom = navBarBottom() + 12.dp)) {
+            Column(Modifier.glass(strong = true, shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)).padding(bottom = navBarBottom() + 12.dp)) {
                 BottomSheetDefaults.DragHandle(Modifier.align(Alignment.CenterHorizontally))
                 Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (e.dir) FolderIcon() else iconFor(e.name).let { (i, c) -> Lead(i, c) }

@@ -300,12 +300,14 @@ type person struct {
 	Hidden bool   `json:"hidden"`
 }
 
-// listPeople returns people seen in at least two photos (or named), most photos first.
+// peopleSQL selects people seen in at least two photos (or named), named first, then most photos.
+const peopleSQL = `SELECT p.id, p.name, count(DISTINCT f.asset_id) AS n, p.hidden FROM people p
+	JOIN faces f ON f.person_id = p.id JOIN assets a ON a.id = f.asset_id AND NOT a.missing AND a.deleted_at IS NULL
+	GROUP BY p.id HAVING count(DISTINCT f.asset_id) >= 2 OR p.name <> ''
+	ORDER BY p.name = '', count(DISTINCT f.asset_id) DESC, p.created_at`
+
 func (s *Server) listPeople(w http.ResponseWriter, r *http.Request) error {
-	rows, err := s.db.Query(r.Context(), `SELECT p.id, p.name, count(DISTINCT f.asset_id), p.hidden FROM people p
-		JOIN faces f ON f.person_id = p.id JOIN assets a ON a.id = f.asset_id AND NOT a.missing AND a.deleted_at IS NULL
-		GROUP BY p.id HAVING count(DISTINCT f.asset_id) >= 2 OR p.name <> ''
-		ORDER BY p.name = '', count(DISTINCT f.asset_id) DESC, p.created_at`)
+	rows, err := s.db.Query(r.Context(), peopleSQL)
 	if err != nil {
 		return err
 	}

@@ -57,7 +57,12 @@ import java.util.concurrent.TimeUnit
     val time: OffsetDateTime? get() = takenAt?.let { runCatching { OffsetDateTime.parse(it).atZoneSameInstant(ZoneId.systemDefault()).toOffsetDateTime() }.getOrNull() }
 }
 @Serializable data class Timeline(val assets: List<Asset>, val next: String = "")
-@Serializable data class Album(val id: String, val name: String, val count: Long = 0, val coverId: String? = null, val owner: String = "", val mine: Boolean = true, val shared: Boolean = false)
+@Serializable data class Album(val id: String, val name: String, val count: Long = 0, val coverId: String? = null, val owner: String = "", val mine: Boolean = true, val shared: Boolean = false,
+                               val updatedAt: String = "", val from: String? = null, val to: String? = null, val members: List<String> = emptyList())
+/** A smart collection on the Albums tab: how many, a cover, and for places and people a few names or faces. */
+@Serializable data class SmartCollection(val count: Long = 0, val coverId: String? = null, val names: List<String> = emptyList(), val faces: List<String> = emptyList())
+@Serializable data class Collections(val favorites: SmartCollection = SmartCollection(), val videos: SmartCollection = SmartCollection(),
+                                     val places: SmartCollection = SmartCollection(), val people: SmartCollection = SmartCollection())
 @Serializable data class AlbumDetail(val id: String, val name: String, val assets: List<Asset>, val owner: String = "", val mine: Boolean = true, val members: List<String> = emptyList())
 @Serializable data class Share(val token: String, val title: String, val albumId: String? = null, val count: Long = 0, val createdAt: String = "", val expiresAt: String? = null, val path: String)
 @Serializable data class Memory(val kind: String, val title: String, val subtitle: String, val assets: List<Asset>)
@@ -199,6 +204,7 @@ object Api {
     suspend fun deletePhoto(id: String, permanent: Boolean = false) = send("DELETE", "/photos/$id", null, "permanent" to (if (permanent) "1" else null))
     suspend fun restorePhoto(id: String) = send("POST", "/photos/$id/restore")
     suspend fun albums() = get<List<Album>>("/albums")
+    suspend fun collections() = get<Collections>("/photos/collections")
     suspend fun album(id: String) = get<AlbumDetail>("/albums/$id")
     suspend fun createAlbum(name: String): String {
         val r = call(Request.Builder().url(url("/albums")).post(buildJsonObject { put("name", name) }.toString().toRequestBody(JSON)).build())

@@ -293,6 +293,9 @@ func TestEndToEnd(t *testing.T) {
 	if n := len(c.do("GET", "/api/albums/"+album, nil, 200)["assets"].([]any)); n != 1 {
 		t.Fatalf("album lost its photo after move: %d", n)
 	}
+	if al := c.do("GET", "/api/albums", nil, 200)["list"].([]any)[0].(map[string]any); al["from"] == nil || al["updatedAt"] == nil {
+		t.Fatalf("album without dates: %v", al)
+	}
 
 	// Delete goes to trash, not oblivion.
 	c.do("DELETE", "/api/files?lib="+lib+"&path=elsewhere/a.jpg", nil, 204)
@@ -322,6 +325,9 @@ func TestEndToEnd(t *testing.T) {
 	c.do("PUT", "/api/photos/"+bID+"/favorite", nil, 204)
 	if count("?fav=1") != 1 || len(c.do("GET", "/api/photos/favorites", nil, 200)["list"].([]any)) != 1 {
 		t.Fatal("favorite not recorded")
+	}
+	if f := c.do("GET", "/api/photos/collections", nil, 200)["favorites"].(map[string]any); f["count"] != 1.0 || f["coverId"] != bID {
+		t.Fatalf("collections favorites: %v", f)
 	}
 	months := c.do("GET", "/api/photos/months", nil, 200)["list"].([]any)
 	if len(months) != 1 || count("?cursor="+months[0].(map[string]any)["cursor"].(string)) != 1 {
@@ -442,7 +448,7 @@ func TestEndToEnd(t *testing.T) {
 	kid.do("POST", "/api/albums/"+album+"/assets", map[string]any{"ids": []string{gID}}, 204)
 	kid.do("DELETE", "/api/albums/"+album+"/assets/"+gID, nil, 403)
 	kid.do("POST", "/api/albums/"+album+"/members", map[string]string{"username": "admin"}, 403)
-	if l := kid.do("GET", "/api/albums", nil, 200)["list"].([]any); len(l) != 1 || l[0].(map[string]any)["shared"] != true {
+	if l := kid.do("GET", "/api/albums", nil, 200)["list"].([]any); len(l) != 1 || l[0].(map[string]any)["shared"] != true || fmt.Sprint(l[0].(map[string]any)["members"]) != "[kid]" {
 		t.Fatalf("member album list: %v", l)
 	}
 	kid.do("DELETE", "/api/albums/"+album, nil, 204) // leaves, doesn't delete

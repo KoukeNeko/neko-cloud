@@ -117,6 +117,7 @@ func (s *Server) routes() http.Handler {
 	auth("GET /api/photos/favorites", s.listFavorites)
 	auth("GET /api/photos/deleted", s.listDeleted)
 	auth("GET /api/photos/places", s.places)
+	auth("GET /api/photos/collections", s.collections)
 	auth("PUT /api/photos/{id}/favorite", s.setFavorite)
 	auth("DELETE /api/photos/{id}/favorite", s.setFavorite)
 	auth("DELETE /api/photos/{id}", s.deletePhoto)

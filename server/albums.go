@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -11,34 +12,43 @@ import (
 // Albums belong to their owner. Members of a shared album can see it and add photos;
 // only the owner renames, deletes, removes photos and manages members.
 
+// listAlbums lists the albums a user owns or belongs to, most recently changed first.
 func (s *Server) listAlbums(w http.ResponseWriter, r *http.Request) error {
 	rows, err := s.db.Query(r.Context(), `
 		SELECT al.id, al.name, count(aa.asset_id),
 		       (SELECT aa2.asset_id FROM album_assets aa2 JOIN assets a2 ON a2.id = aa2.asset_id
 		        WHERE aa2.album_id = al.id AND a2.deleted_at IS NULL ORDER BY aa2.added_at LIMIT 1),
 		       u.username, al.owner_id = $1,
-		       EXISTS (SELECT 1 FROM album_members m WHERE m.album_id = al.id)
+		       EXISTS (SELECT 1 FROM album_members m WHERE m.album_id = al.id),
+		       greatest(al.created_at, max(aa.added_at)),
+		       min(coalesce(a.taken_at, a.mtime)), max(coalesce(a.taken_at, a.mtime)),
+		       array(SELECT mu.username FROM album_members m JOIN users mu ON mu.id = m.user_id WHERE m.album_id = al.id ORDER BY mu.username)
 		FROM albums al JOIN users u ON u.id = al.owner_id
 		LEFT JOIN album_assets aa ON aa.album_id = al.id
+		LEFT JOIN assets a ON a.id = aa.asset_id AND a.deleted_at IS NULL
 		WHERE al.owner_id = $1 OR EXISTS (SELECT 1 FROM album_members m WHERE m.album_id = al.id AND m.user_id = $1)
-		GROUP BY al.id, u.username ORDER BY al.name`, userOf(r).ID)
+		GROUP BY al.id, u.username ORDER BY 8 DESC, al.name`, userOf(r).ID)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 	type album struct {
-		ID     string  `json:"id"`
-		Name   string  `json:"name"`
-		Count  int     `json:"count"`
-		Cover  *string `json:"coverId"`
-		Owner  string  `json:"owner"`
-		Mine   bool    `json:"mine"`
-		Shared bool    `json:"shared"`
+		ID      string     `json:"id"`
+		Name    string     `json:"name"`
+		Count   int        `json:"count"`
+		Cover   *string    `json:"coverId"`
+		Owner   string     `json:"owner"`
+		Mine    bool       `json:"mine"`
+		Shared  bool       `json:"shared"`
+		Updated time.Time  `json:"updatedAt"` // last photo added, or creation
+		From    *time.Time `json:"from"`      // when its photos were taken
+		To      *time.Time `json:"to"`
+		Members []string   `json:"members"` // besides the owner
 	}
 	out := []album{}
 	for rows.Next() {
 		var a album
-		if err := rows.Scan(&a.ID, &a.Name, &a.Count, &a.Cover, &a.Owner, &a.Mine, &a.Shared); err != nil {
+		if err := rows.Scan(&a.ID, &a.Name, &a.Count, &a.Cover, &a.Owner, &a.Mine, &a.Shared, &a.Updated, &a.From, &a.To, &a.Members); err != nil {
 			return err
 		}
 		out = append(out, a)

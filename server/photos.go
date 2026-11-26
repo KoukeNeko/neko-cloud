@@ -278,6 +278,36 @@ func (s *Server) setFavorite(w http.ResponseWriter, r *http.Request) error {
 	return err
 }
 
+// collections sums up the Albums tab's smart collections in one reply: how many, and a cover for each.
+func (s *Server) collections(w http.ResponseWriter, r *http.Request) error {
+	type collection struct {
+		Count int      `json:"count"`
+		Cover *string  `json:"coverId,omitempty"`
+		Names []string `json:"names,omitempty"` // places: the most photographed
+		Faces []string `json:"faces,omitempty"` // people: the first few, as person ids
+	}
+	var fav, vid, places, people collection
+	const live = `NOT a.missing AND NOT a.hidden AND a.deleted_at IS NULL`
+	const newest = ` ORDER BY coalesce(a.taken_at, a.mtime) DESC LIMIT 1`
+	const isFav = `EXISTS (SELECT 1 FROM favorites f WHERE f.asset_id = a.id AND f.user_id = $1)`
+	err := s.db.QueryRow(r.Context(), `SELECT
+		(SELECT count(*) FROM assets a WHERE `+live+` AND `+isFav+`),
+		(SELECT a.id::text FROM assets a WHERE `+live+` AND a.thumb_ready AND `+isFav+newest+`),
+		(SELECT count(*) FROM assets a WHERE `+live+` AND a.kind = 'video'),
+		(SELECT a.id::text FROM assets a WHERE `+live+` AND a.thumb_ready AND a.kind = 'video'`+newest+`),
+		(SELECT count(DISTINCT a.place) FROM assets a WHERE `+live+` AND a.place <> ''),
+		array(SELECT a.place FROM assets a WHERE `+live+` AND a.place <> '' GROUP BY a.place ORDER BY count(*) DESC LIMIT 2),
+		(SELECT a.id::text FROM assets a WHERE `+live+` AND a.thumb_ready AND a.place <> ''`+newest+`),
+		(SELECT count(*) FROM (`+peopleSQL+`) p WHERE NOT p.hidden),
+		array(SELECT p.id::text FROM (`+peopleSQL+`) p WHERE NOT p.hidden LIMIT 3)`, userOf(r).ID).
+		Scan(&fav.Count, &fav.Cover, &vid.Count, &vid.Cover, &places.Count, &places.Names, &places.Cover, &people.Count, &people.Faces)
+	if err != nil {
+		return err
+	}
+	writeJSON(w, 200, map[string]collection{"favorites": fav, "videos": vid, "places": places, "people": people})
+	return nil
+}
+
 // ---- recently deleted ----
 
 func (s *Server) assetRoot(ctx context.Context, a Asset) (*os.Root, error) {

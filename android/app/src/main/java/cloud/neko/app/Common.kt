@@ -472,3 +472,25 @@ fun EmptyState(icon: ImageVector, title: String, body: String, modifier: Modifie
         Text(body, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.outline)
     }
 }
+
+/** One row of a connected list group: big outer corners on the ends, small ones between, 2dp apart. */
+private fun groupShape(i: Int, n: Int) = when {
+    n == 1 -> RoundedCornerShape(24.dp)
+    i == 0 -> RoundedCornerShape(24.dp, 24.dp, 4.dp, 4.dp)
+    i == n - 1 -> RoundedCornerShape(4.dp, 4.dp, 24.dp, 24.dp)
+    else -> RoundedCornerShape(4.dp)
+}
+
+/** Row [i] of [n] in a connected list group. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun GroupRow(i: Int, n: Int, headline: String, supporting: @Composable () -> Unit, lead: @Composable () -> Unit, trailing: @Composable () -> Unit = {},
+             onLong: (() -> Unit)? = null, onClick: () -> Unit) =
+    ListItem(headlineContent = { Text(headline, maxLines = 1, overflow = TextOverflow.Ellipsis) }, supportingContent = supporting, leadingContent = lead, trailingContent = trailing,
+        colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+        modifier = Modifier.padding(horizontal = 16.dp).padding(top = if (i > 0) 2.dp else 0.dp).clip(groupShape(i, n)).combinedClickable(onLongClick = onLong, onClick = onClick))
+
+/** An icon on a soft wash of its own colour. */
+@Composable
+fun Tinted(icon: ImageVector, tint: Color, shape: androidx.compose.ui.graphics.Shape = RoundedCornerShape(14.dp), size: Dp = 44.dp) =
+    Box(Modifier.size(size).clip(shape).background(tint.copy(alpha = .18f)), contentAlignment = Alignment.Center) { Icon(icon, null, tint = tint) }

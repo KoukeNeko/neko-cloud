@@ -218,25 +218,6 @@ private fun driveRoute(lib: String, dir: String = "") = "drive?lib=${Uri.encode(
 /** Two tones per library, so its card and its folders read as one. */
 private val libTints = listOf(Color(0xFF60CDFF), Color(0xFFFFB74D), Color(0xFF81C995), Color(0xFFC58AF9))
 
-/** One row of a connected list group: big outer corners on the ends, small ones between, 2dp apart. */
-private fun groupShape(i: Int, n: Int) = when {
-    n == 1 -> RoundedCornerShape(24.dp)
-    i == 0 -> RoundedCornerShape(24.dp, 24.dp, 4.dp, 4.dp)
-    i == n - 1 -> RoundedCornerShape(4.dp, 4.dp, 24.dp, 24.dp)
-    else -> RoundedCornerShape(4.dp)
-}
-
-@Composable
-private fun GroupRow(i: Int, n: Int, headline: String, supporting: @Composable () -> Unit, lead: @Composable () -> Unit, trailing: @Composable () -> Unit = {},
-                     onLong: (() -> Unit)? = null, onClick: () -> Unit) =
-    ListItem(headlineContent = { Text(headline, maxLines = 1, overflow = TextOverflow.Ellipsis) }, supportingContent = supporting, leadingContent = lead, trailingContent = trailing,
-        colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-        modifier = Modifier.padding(horizontal = 16.dp).padding(top = if (i > 0) 2.dp else 0.dp).clip(groupShape(i, n)).combinedClickableCompat(onClick, onLong ?: {}))
-
-@Composable
-private fun Tinted(icon: ImageVector, tint: Color, shape: androidx.compose.ui.graphics.Shape = RoundedCornerShape(14.dp), size: androidx.compose.ui.unit.Dp = 44.dp) =
-    Box(Modifier.size(size).clip(shape).background(tint.copy(alpha = .18f)), contentAlignment = Alignment.Center) { Icon(icon, null, tint = tint) }
-
 private data class Hit(val lib: Library, val e: Entry)
 
 /**

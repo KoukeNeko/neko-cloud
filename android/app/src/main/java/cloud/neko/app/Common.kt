@@ -208,17 +208,15 @@ val topBarlessRoutes = setOf("onboard", "story", "edit", "album/{id}", "places")
  * drifts away with the page beneath; when a page hides it (viewer chrome), it slides off its edge.
  */
 @Composable
-fun SharedBar(slot: BarSlot, owner: androidx.navigation.NavBackStackEntry?, top: Boolean, shown: Boolean, modifier: Modifier = Modifier, fixed: BarSlot.Entry? = null, still: Boolean = false) {
+fun SharedBar(slot: BarSlot, owner: androidx.navigation.NavBackStackEntry?, top: Boolean, shown: Boolean, modifier: Modifier = Modifier, fixed: BarSlot.Entry? = null) {
     val current = fixed ?: slot.entries.lastOrNull { it.owner == owner }
     var last by remember { mutableStateOf(current) }
     if (current != null) last = current
     val hidden = shown && current?.hidden == true
-    // [0]: the bar last left because of a page change; [1]: that page doesn't slide ([still], the viewer), so neither does the bar.
-    val routeHid = remember { booleanArrayOf(false, false) }
-    if (!shown) routeHid[1] = still
+    val routeHid = remember { booleanArrayOf(false) } // whether the bar last left because of a page change
     val drift = Motion.enter<androidx.compose.ui.unit.IntOffset>(Motion.LONG)
-    val enter = if (routeHid[0]) fadeIn(Motion.enter(Motion.LONG)) + (if (routeHid[1]) androidx.compose.animation.EnterTransition.None else slideInHorizontally(drift) { -it / 4 }) else if (top) Motion.topEnter else Motion.bottomEnter
-    val exit = if (!shown) fadeOut(Motion.exit()) + (if (still) androidx.compose.animation.ExitTransition.None else slideOutHorizontally(drift) { -it / 4 }) else if (top) Motion.topExit else Motion.bottomExit
+    val enter = if (routeHid[0]) fadeIn(Motion.enter(Motion.LONG)) + slideInHorizontally(drift) { -it / 4 } else if (top) Motion.topEnter else Motion.bottomEnter
+    val exit = if (!shown) fadeOut(Motion.exit()) + slideOutHorizontally(drift) { -it / 4 } else if (top) Motion.topExit else Motion.bottomExit
     if (!shown) routeHid[0] = true else if (!hidden) SideEffect { routeHid[0] = false }
     Appear(shown && !hidden && last != null, modifier, enter, exit) {
         Column(Modifier.fillMaxWidth().glass(photo = last?.photo == true).then(if (top) Modifier.padding(top = statusBarTop()) else Modifier)) {
@@ -267,7 +265,7 @@ fun Thumb(a: Asset, modifier: Modifier = Modifier, dim: Boolean = false) {
     Box(modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
         // A still copy stays in the cell while the shared one flies to or from the viewer, so the cell never shows as an empty box.
         AsyncImage(model = Api.thumbUrl(a.id), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(), alpha = if (dim) 0.3f else 1f)
-        AsyncImage(model = Api.thumbUrl(a.id), contentDescription = a.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().sharedPhoto(a.id), alpha = if (dim) 0.3f else 1f)
+        AsyncImage(model = Api.thumbUrl(a.id), contentDescription = a.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().sharedPhoto(a.id, visible = !Viewer.open), alpha = if (dim) 0.3f else 1f)
         if (a.isVideo) Row(Modifier.align(Alignment.TopEnd).padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Filled.PlayArrow, null, tint = Color.White, modifier = Modifier.size(14.dp))
             Text(fmtDuration(a.durationMs), color = Color.White, style = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.Medium, shadow = Shadow(Color(0xAA000000), blurRadius = 4f)))

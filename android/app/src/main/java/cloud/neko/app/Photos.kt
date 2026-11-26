@@ -86,6 +86,8 @@ class Feed(val kind: String? = null, val fav: Boolean = false, val q: String? = 
 
 /** The list the viewer pages through, set by whoever opens it. */
 object Viewer {
+    /** The viewer is a layer over the current page (not a page of its own), so the page under it stays as it was. */
+    var open by mutableStateOf(false)
     var list by mutableStateOf(listOf<Asset>())
     var start = 0
     var albumId: String? = null
@@ -94,7 +96,7 @@ object Viewer {
 
 fun openViewer(nav: NavHostController, list: List<Asset>, index: Int, albumId: String? = null, deleted: Boolean = false) {
     Viewer.list = list; Viewer.start = index; Viewer.albumId = albumId; Viewer.deleted = deleted
-    nav.navigate("viewer")
+    Viewer.open = true
 }
 
 object Home {

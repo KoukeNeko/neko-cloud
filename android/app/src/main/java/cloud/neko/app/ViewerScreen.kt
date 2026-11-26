@@ -63,8 +63,10 @@ fun ViewerScreen(nav: NavHostController) {
         onDispose { if (was != null) { ic.isAppearanceLightStatusBars = was; ic.isAppearanceLightNavigationBars = was } }
     }
     val list = Viewer.list.filter { it.id !in Marks.deleted || Viewer.deleted }
-    if (list.isEmpty()) { LaunchedEffect(Unit) { nav.popBackStack() }; return }
+    if (list.isEmpty()) { LaunchedEffect(Unit) { Viewer.open = false }; return }
+    androidx.activity.compose.BackHandler { Viewer.open = false }
     val pager = rememberPagerState(initialPage = Viewer.start.coerceIn(0, list.lastIndex)) { list.size }
+    LaunchedEffect(pager.currentPage) { Viewer.start = pager.currentPage } // so it reopens on the same photo after the editor
     var chrome by remember { mutableStateOf(true) }
     var info by remember { mutableStateOf(false) }
     var pickAlbum by remember { mutableStateOf(false) }
@@ -76,15 +78,16 @@ fun ViewerScreen(nav: NavHostController) {
     LaunchedEffect(a.id) { motion = false }
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
-        HorizontalPager(pager, Modifier.fillMaxSize().pageBackdrop(), key = { list[it].id }, beyondViewportPageCount = 1) { page ->
+        HorizontalPager(pager, Modifier.fillMaxSize().layerBackdrop(LocalBackdrop.current), key = { list[it].id }, beyondViewportPageCount = 1) { page ->
             val item = list[page]
             if (item.isVideo) VideoPage(item, active = page == pager.currentPage) { chrome = !chrome }
             else ZoomImage(item, active = page == pager.currentPage) { chrome = !chrome }
         }
         if (motion && a.motion) MotionClip(a) { motion = false }
-        BarContent(LocalTopBar.current, photo = true, hidden = !chrome) {
+        // Its own glass bar: the viewer is a layer above the app's shared bars.
+        Appear(chrome, Modifier.align(Alignment.TopCenter), Motion.topEnter, Motion.topExit) { Column(Modifier.fillMaxWidth().glass(photo = true).padding(top = statusBarTop())) {
             Row(Modifier.fillMaxWidth().height(TopBarHeight).padding(horizontal = BarEdge), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { nav.popBackStack() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回", tint = white) }
+                IconButton(onClick = { Viewer.open = false }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回", tint = white) }
                 Column(Modifier.weight(1f).padding(start = 4.dp)) {
                     Text(a.time?.let { "${it.monthValue}月${it.dayOfMonth}日 %02d:%02d".format(it.hour, it.minute) } ?: a.name, color = white, style = MaterialTheme.typography.titleMedium)
                     Text(a.place ?: a.folder.substringAfterLast('/').ifEmpty { a.name }, color = white.copy(alpha = .85f), style = MaterialTheme.typography.bodySmall, maxLines = 1)
@@ -101,7 +104,7 @@ fun ViewerScreen(nav: NavHostController) {
                     }
                 }
             }
-        }
+        } }
         // Material 3 Expressive floating toolbar; drops away with the rest of the chrome on a tap.
         Appear(chrome, Modifier.align(Alignment.BottomCenter).padding(bottom = barBottom()), Motion.bottomEnter, Motion.bottomExit) {
             HorizontalFloatingToolbar(expanded = true, Modifier.glass(photo = true, shape = androidx.compose.foundation.shape.CircleShape),

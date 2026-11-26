@@ -79,8 +79,10 @@ val LocalPage = compositionLocalOf<androidx.compose.animation.AnimatedVisibility
 /** The same photo on two pages morphs from one to the other, like Photos on iOS. */
 @OptIn(androidx.compose.animation.ExperimentalSharedTransitionApi::class)
 @Composable
-fun Modifier.sharedPhoto(id: String): Modifier {
+fun Modifier.sharedPhoto(id: String, visible: Boolean? = null): Modifier {
     val shared = LocalShared.current ?: return this
+    // Grid thumbs pass [visible]: their page stays put under the viewer layer, so its own transition can't say when they hand over.
+    if (visible != null) return with(shared) { this@sharedPhoto.sharedElementWithCallerManagedVisibility(rememberSharedContentState("photo-$id"), visible) }
     val page = LocalPage.current ?: return this
     return with(shared) { this@sharedPhoto.sharedElement(rememberSharedContentState("photo-$id"), page) }
 }
@@ -93,7 +95,8 @@ fun Modifier.sharedPhoto(id: String): Modifier {
 @Composable
 fun Modifier.pageBackdrop(): Modifier {
     val state by androidx.compose.ui.platform.LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
-    return if (state.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) then(Modifier.layerBackdrop(LocalBackdrop.current)) else this
+    // While the viewer layer is up it is what the glass sees, not the page under it.
+    return if (state.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED) && !Viewer.open) then(Modifier.layerBackdrop(LocalBackdrop.current)) else this
 }
 
 @Composable

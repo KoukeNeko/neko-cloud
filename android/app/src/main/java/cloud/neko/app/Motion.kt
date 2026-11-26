@@ -42,14 +42,13 @@ object Motion {
 
 private val tabRoutes = listOf("photos", "albums", "files", "backup")
 private fun AnimatedContentTransitionScope<NavBackStackEntry>.between(): String? =
-    when { initialState.destination.route in tabRoutes && targetState.destination.route in tabRoutes -> "tab"; "viewer" == initialState.destination.route || "viewer" == targetState.destination.route -> "viewer"; else -> null }
+    when { initialState.destination.route in tabRoutes && targetState.destination.route in tabRoutes -> "tab"; else -> null }
 /** +1 when the target tab is to the right of the current one. */
 private fun AnimatedContentTransitionScope<NavBackStackEntry>.tabDir() =
     if (tabRoutes.indexOf(targetState.destination.route) > tabRoutes.indexOf(initialState.destination.route)) 1 else -1
 
 /**
- * Tabs slide sideways toward the tab picked; the photo viewer fades while the photo itself grows out of
- * its thumbnail (see sharedPhoto); every other page slides in from the right and Back slides it out again.
+ * Tabs slide sideways toward the tab picked; every other page slides in from the right and Back slides it out again.
  * Both pages of a slide share one duration so they move as one strip.
  */
 object PageMotion {
@@ -57,21 +56,18 @@ object PageMotion {
     val enter: AnimatedContentTransitionScope<NavBackStackEntry>.() -> EnterTransition = {
         when (between()) {
             "tab" -> { val d = tabDir(); slideInHorizontally(slide()) { it * d } }
-            "viewer" -> fadeIn(slide())
             else -> slideInHorizontally(slide()) { it }
         }
     }
     val exit: AnimatedContentTransitionScope<NavBackStackEntry>.() -> ExitTransition = {
         when (between()) {
             "tab" -> { val d = tabDir(); slideOutHorizontally(slide()) { -it * d } }
-            "viewer" -> ExitTransition.KeepUntilTransitionsFinished
             else -> slideOutHorizontally(slide()) { -it / 4 }
         }
     }
     val popEnter: AnimatedContentTransitionScope<NavBackStackEntry>.() -> EnterTransition = {
         when (between()) {
             "tab" -> { val d = tabDir(); slideInHorizontally(slide()) { it * d } }
-            "viewer" -> fadeIn(slide())
             // Edge to edge with the page leaving: on Back the page returning is drawn above it, so any overlap would hide it.
             else -> slideInHorizontally(slide()) { -it }
         }
@@ -79,7 +75,6 @@ object PageMotion {
     val popExit: AnimatedContentTransitionScope<NavBackStackEntry>.() -> ExitTransition = {
         when (between()) {
             "tab" -> { val d = tabDir(); slideOutHorizontally(slide()) { -it * d } }
-            "viewer" -> fadeOut(slide())
             else -> slideOutHorizontally(slide()) { it }
         }
     }

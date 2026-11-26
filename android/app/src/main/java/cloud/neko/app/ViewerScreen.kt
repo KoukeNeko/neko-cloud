@@ -178,8 +178,13 @@ private fun VideoPage(a: Asset, active: Boolean, onTap: () -> Unit) {
         }
     }
     DisposableEffect(player) { onDispose { player.release() } }
-    AndroidView({ PlayerView(it).apply { this.player = player; setShowNextButton(false); setShowPreviousButton(false); setOnClickListener { onTap() } } },
-        Modifier.fillMaxSize().padding(bottom = navBarBottom() + 72.dp, top = statusBarTop() + 64.dp))
+    val pad = Modifier.fillMaxSize().padding(bottom = navBarBottom() + 72.dp, top = statusBarTop() + 64.dp)
+    // The poster under the player is what grows out of the grid thumb (a player surface can't fly between pages).
+    val ratio = if (a.width != null && a.height != null && a.width > 0 && a.height > 0) a.width.toFloat() / a.height else null
+    if (ratio != null) Box(pad, contentAlignment = Alignment.Center) {
+        AsyncImage(Api.thumbUrl(a.id), null, contentScale = ContentScale.Crop, modifier = Modifier.aspectRatio(ratio).sharedPhoto(a.id))
+    }
+    AndroidView({ PlayerView(it).apply { this.player = player; setShowNextButton(false); setShowPreviousButton(false); setOnClickListener { onTap() } } }, pad)
 }
 
 /** Plays a motion photo's clip or a Live Photo's video over the still, looping; tap to stop. */

@@ -180,7 +180,7 @@ fun FilesScreen() {
                     },
                     leadingContent = { Lead(Icons.Outlined.Upload, MaterialTheme.colorScheme.primary) },
                     trailingContent = { IconButton(onClick = { u.job?.cancel(); Uploads.list -= u }) { Icon(Icons.Filled.Close, "取消") } },
-                    colors = ListItemDefaults.colors(containerColor = Color.Transparent))
+                    modifier = Modifier.animateItem(), colors = ListItemDefaults.colors(containerColor = Color.Transparent))
             }
             items(entries.orEmpty(), key = { it.path }) { e ->
                 val kept = remember(e.path, keptTick) { keptFile(ctx, lib, e.path).exists() }

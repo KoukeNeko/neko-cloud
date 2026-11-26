@@ -99,12 +99,12 @@ fun PersonScreen(nav: NavHostController, id: String) {
         PhotoGrid(list, selected, { selected = it }, { openViewer(nav, list, it) }, top = contentTop(), bottom = contentBottom(),
             onNearEnd = { scope.launch { feed.more() } },
             header = {
-                Column(Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Swap(person, Modifier.fillMaxWidth()) { person -> Column(Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     person?.let { FaceAvatar(it, 96.dp) }
                     Text(person?.name?.ifEmpty { null } ?: "這是誰？", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(top = 12.dp))
                     if (person?.name.isNullOrEmpty()) TextButton(onClick = { naming = true }) { Text("新增名字") }
                     else Text("${person?.count ?: 0} 項", color = MaterialTheme.colorScheme.outline)
-                }
+                } }
             })
         Appear(selected.isNotEmpty(), enter = Motion.topEnter, exit = Motion.topExit) { SelectionBar(selected, list, onClear = { selected = emptySet() }) }
         Appear(selected.isEmpty()) { GlassTopBar(navIcon = Icons.AutoMirrored.Filled.ArrowBack, onNav = { nav.popBackStack() }, title = "", actions = {

@@ -163,7 +163,7 @@ fun BackupScreen(nav: NavHostController) {
                             Swap(all) { Icon(if (it) Icons.Filled.CloudDone else Icons.Outlined.CloudUpload, null, tint = MaterialTheme.colorScheme.primary) }
                         }
                         Column(Modifier.padding(start = 16.dp).weight(1f).animateContentSize(Motion.enter())) {
-                            Text(when {
+                            Swap(when {
                                 !Backup.enabled -> "自動備份已關閉"
                                 total == 0 -> "沒有要備份的相片"
                                 pending.isEmpty() -> "已全部備份"
@@ -171,7 +171,7 @@ fun BackupScreen(nav: NavHostController) {
                                 state == "waiting-wifi" -> "等待連上 Wi-Fi · 剩 ${pending.size} 項"
                                 state == "paused" -> "已暫停 · 剩 ${pending.size} 項"
                                 else -> "剩 ${pending.size} 項等待備份"
-                            }, style = MaterialTheme.typography.titleMedium)
+                            }) { Text(it, style = MaterialTheme.typography.titleMedium) }
                             Text(when {
                                 Backup.lastError != null && state == "error" -> Backup.lastError!!
                                 pending.isEmpty() && Backup.lastRun > 0 -> "$total 項 · 最後一次 ${java.text.SimpleDateFormat("M/d HH:mm").format(java.util.Date(Backup.lastRun))}"
@@ -209,8 +209,8 @@ fun BackupScreen(nav: NavHostController) {
                 }
             }
             Appear(Backup.enabled && pending.isNotEmpty(), enter = Motion.expandEnter, exit = Motion.expandExit) { Column(Modifier.animateContentSize(Motion.enter())) {
-                SectionTitle(if (state == "running") "正在上傳" else "等待備份")
-                pending.take(3).forEach { it ->
+                Swap(state == "running") { SectionTitle(if (it) "正在上傳" else "等待備份") }
+                Swap(pending.take(3)) { shown -> Column { shown.forEach { it ->
                     val current = progress?.current == it.name && state == "running"
                     ListItem(headlineContent = { Text(it.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         supportingContent = {
@@ -222,7 +222,7 @@ fun BackupScreen(nav: NavHostController) {
                         leadingContent = { coil3.compose.AsyncImage(it.uri, null, contentScale = androidx.compose.ui.layout.ContentScale.Crop, modifier = Modifier.size(40.dp).clip(RoundedCornerShape(10.dp))) },
                         trailingContent = if (it.video && Backup.videosOnCharge && !Backup.charging(ctx)) ({ Icon(Icons.Outlined.Bolt, null) }) else null,
                         colors = ListItemDefaults.colors(containerColor = Color.Transparent))
-                }
+                } } }
             } }
             SectionTitle("設定")
             SettingRow("備份的資料夾", Backup.buckets.joinToString("、") { bucketLabel(it) }.ifEmpty { "未選擇" }) { editBuckets = true }

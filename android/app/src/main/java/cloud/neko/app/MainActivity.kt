@@ -63,7 +63,9 @@ fun Root() {
     val bottomBar = remember { BarSlot() }
     CompositionLocalProvider(LocalBackdrop provides backdrop, LocalOverlays provides overlays, LocalTopBar provides topBar, LocalBottomBar provides bottomBar) {
         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-            if (session == null) {
+            // Signing in or out cross-fades between the login page and the app.
+            androidx.compose.animation.Crossfade(session == null, animationSpec = Motion.enter(Motion.LONG), label = "session") { out -> Box(Modifier.fillMaxSize()) {
+            if (out) {
                 LoginScreen()
             } else {
                 val nav = rememberNavController()
@@ -98,6 +100,7 @@ fun Root() {
                 SharedBar(topBar, entry, top = true, shown = route !in topBarlessRoutes)
                 SharedBar(bottomBar, entry, top = false, shown = onTab || route in bottomBarRoutes, Modifier.align(Alignment.BottomCenter), fixed = if (onTab) navBar else null)
             }
+            } }
             SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).padding(bottom = contentBottom(NavBarHeight), start = 12.dp, end = 12.dp))
             overlays.forEach { o -> key(o) {
                 androidx.compose.animation.AnimatedVisibility(o.shown, enter = Motion.fadeEnter, exit = Motion.fadeExit) { o.content(this) }

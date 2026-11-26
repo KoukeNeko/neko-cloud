@@ -209,7 +209,8 @@ private val BarFade = 24.dp
 @Composable
 private fun barScrim(): androidx.compose.ui.graphics.Brush {
     val bg = MaterialTheme.colorScheme.background
-    return androidx.compose.ui.graphics.Brush.verticalGradient(0f to bg, 0.6f to bg.copy(alpha = .9f), 1f to Color.Transparent)
+    // Dense only behind the status bar, then easing off through the title row, like iOS.
+    return androidx.compose.ui.graphics.Brush.verticalGradient(0f to bg.copy(alpha = .92f), 0.28f to bg.copy(alpha = .78f), 0.55f to bg.copy(alpha = .45f), 0.8f to bg.copy(alpha = .15f), 1f to Color.Transparent)
 }
 
 /** The app bar's title: large on a tab's top page, smaller beside a back or close button. */

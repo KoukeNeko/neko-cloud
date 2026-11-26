@@ -2,6 +2,10 @@ package cloud.neko.app
 
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.togetherWith
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -174,15 +178,21 @@ fun GlassTopBar(
     DisposableEffect(slot) { slot.entries += entry; onDispose { slot.entries -= entry } }
 }
 
+/** Pages that draw their own top controls instead of the shared bar. */
+private val barlessRoutes = setOf("onboard", "viewer", "story", "edit", "album/{id}", "places")
+
 /** Root's shared app bar: fixed glass, contents cross-fade between pages and it resizes smoothly. */
 @Composable
-fun SharedTopBar(slot: TopBarSlot, owner: Any?) {
+fun SharedTopBar(slot: TopBarSlot, owner: androidx.navigation.NavBackStackEntry?) {
     val current = slot.entries.lastOrNull { it.owner == owner }
     var last by remember { mutableStateOf(current) }
     if (current != null) last = current
-    // The next page registers its bar a frame after it becomes current: don't hide for that frame.
-    val visible by produceState(true, current) { if (current != null) value = true else { kotlinx.coroutines.delay(120); value = false } }
-    Appear(visible && last != null, enter = Motion.topEnter, exit = Motion.topExit) {
+    // Known up front, so the bar leaves together with the page under it rather than a frame later.
+    val visible = owner?.destination?.route !in barlessRoutes
+    // Same drift as the page beneath when something slides over it, fading so it doesn't sit on top of the newcomer.
+    Appear(visible && last != null,
+        enter = fadeIn(Motion.enter(Motion.LONG)) + slideInHorizontally(Motion.enter(Motion.LONG)) { -it / 4 },
+        exit = fadeOut(Motion.exit()) + slideOutHorizontally(Motion.enter(Motion.LONG)) { -it / 4 }) {
         Column(Modifier.fillMaxWidth().glass().padding(top = statusBarTop())) {
             androidx.compose.animation.AnimatedContent(last, transitionSpec = {
                 (Motion.fadeEnter togetherWith Motion.fadeExit).using(androidx.compose.animation.SizeTransform(clip = false) { _, _ -> Motion.enter() })

@@ -70,6 +70,7 @@ fun ViewerScreen(nav: NavHostController) {
     val pager = rememberPagerState(initialPage = Viewer.start.coerceIn(0, list.lastIndex)) { list.size }
     LaunchedEffect(pager.currentPage) { Viewer.start = pager.currentPage } // so it reopens on the same photo after the editor
     var chrome by remember { mutableStateOf(true) }
+    var scrubbing by remember { mutableStateOf(false) }
     var info by remember { mutableStateOf(false) }
     var pickAlbum by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf(false) }
@@ -110,7 +111,7 @@ fun ViewerScreen(nav: NavHostController) {
         // Thumbnail strip for quick scrubbing, then the Material 3 Expressive floating toolbar; both fade with the chrome on a tap.
         Appear(chrome, Modifier.align(Alignment.BottomCenter).padding(bottom = barBottom()), Motion.chromeEnter, Motion.chromeExit) {
             Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-            if (list.size > 1) { Filmstrip(list, pager); Spacer(Modifier.height(12.dp)) }
+            if (list.size > 1) { Filmstrip(list, pager) { scrubbing = it }; Spacer(Modifier.height(12.dp)) }
             HorizontalFloatingToolbar(expanded = true, Modifier.glass(photo = true, shape = androidx.compose.foundation.shape.CircleShape),
                 colors = FloatingToolbarDefaults.standardFloatingToolbarColors(toolbarContainerColor = Color.Transparent, toolbarContentColor = white),
                 shape = androidx.compose.foundation.shape.CircleShape, expandedShadowElevation = 0.dp) {
@@ -153,7 +154,7 @@ private val STRIP_W = 34.dp
  * open to the photo's own shape, pushing its neighbours aside.
  */
 @Composable
-private fun Filmstrip(list: List<Asset>, pager: androidx.compose.foundation.pager.PagerState) {
+private fun Filmstrip(list: List<Asset>, pager: androidx.compose.foundation.pager.PagerState, onScrub: (Boolean) -> Unit) {
     val density = androidx.compose.ui.platform.LocalDensity.current
     fun ratio(a: Asset) = if (a.width != null && a.height != null && a.width > 0 && a.height > 0) a.width.toFloat() / a.height else 1f
     fun openW(a: Asset) = (STRIP_H * ratio(a)).coerceIn(STRIP_W, STRIP_H * 2)
@@ -172,7 +173,14 @@ private fun Filmstrip(list: List<Asset>, pager: androidx.compose.foundation.page
         val info = strip.layoutInfo; val c = (info.viewportStartOffset + info.viewportEndOffset) / 2
         info.visibleItemsInfo.firstOrNull { c in it.offset until it.offset + it.size }?.index
     } }
-    LaunchedEffect(Unit) { snapshotFlow { middle }.collect { i -> if (leading && i != null && i != pager.currentPage) pager.scrollToPage(i) } }
+    LaunchedEffect(leading) { onScrub(leading) }
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+    LaunchedEffect(Unit) { snapshotFlow { middle }.collect { i ->
+        if (leading && i != null && i != pager.currentPage) {
+            haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.SegmentFrequentTick) // one tick per photo passed
+            pager.scrollToPage(i)
+        }
+    } }
     var dragEnded by remember { mutableStateOf(false) }
     LaunchedEffect(pager.currentPage, leading) {
         if (leading) { dragEnded = true; grow.animateTo(0f, Motion.exit()); return@LaunchedEffect }
@@ -206,7 +214,7 @@ private fun ChromeButton(icon: androidx.compose.ui.graphics.vector.ImageVector, 
 }
 
 @Composable
-private fun ZoomImage(a: Asset, active: Boolean, onTap: () -> Unit) {
+private fun ZoomImage(a: Asset, active: Boolean, light: Boolean = false, onTap: () -> Unit) {
     var scale by remember { mutableFloatStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
     val state = rememberTransformableState { zoom, pan, _ ->
@@ -224,7 +232,10 @@ private fun ZoomImage(a: Asset, active: Boolean, onTap: () -> Unit) {
         Box(if (ratio != null) Modifier.aspectRatio(ratio).then(if (active) Modifier.sharedPhoto(a.id) else Modifier) else Modifier.fillMaxSize()) {
             val fit = if (ratio != null) ContentScale.Crop else ContentScale.Fit // the box already has the photo's shape; Crop only matters mid-morph
             AsyncImage(Api.thumbUrl(a.id), null, contentScale = fit, modifier = Modifier.fillMaxSize())
-            AsyncImage(req, a.name, contentScale = fit,
+            // [light] holds back the original for pages that come up mid-scrub; one already showing keeps it.
+            var original by remember(a.id) { mutableStateOf(!light) }
+            if (!light) original = true
+            if (original) AsyncImage(req, a.name, contentScale = fit,
                 modifier = Modifier.fillMaxSize().graphicsLayer { scaleX = scale; scaleY = scale; translationX = offset.x; translationY = offset.y })
         }
     }

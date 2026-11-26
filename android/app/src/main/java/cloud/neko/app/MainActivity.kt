@@ -101,7 +101,7 @@ fun Root() {
                 }
                 } }
                 SharedBar(topBar, entry, top = true, shown = route !in topBarlessRoutes)
-                SharedBar(bottomBar, entry, top = false, shown = onTab, Modifier.align(Alignment.BottomCenter), fixed = if (onTab) navBar else null)
+                SharedBar(bottomBar, entry, top = false, shown = onTab, Modifier.align(Alignment.BottomCenter), fixed = if (onTab) navBar else null, still = route == "viewer")
             }
             } }
             SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).padding(bottom = contentBottom(NavBarHeight), start = 12.dp, end = 12.dp))

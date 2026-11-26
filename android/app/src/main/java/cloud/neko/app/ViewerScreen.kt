@@ -104,7 +104,9 @@ fun ViewerScreen(nav: NavHostController) {
         }
         // Material 3 Expressive floating toolbar; drops away with the rest of the chrome on a tap.
         Appear(chrome, Modifier.align(Alignment.BottomCenter).padding(bottom = barBottom()), Motion.bottomEnter, Motion.bottomExit) {
-            HorizontalFloatingToolbar(expanded = true) {
+            HorizontalFloatingToolbar(expanded = true, Modifier.glass(photo = true, shape = androidx.compose.foundation.shape.CircleShape),
+                colors = FloatingToolbarDefaults.standardFloatingToolbarColors(toolbarContainerColor = Color.Transparent, toolbarContentColor = white),
+                shape = androidx.compose.foundation.shape.CircleShape, expandedShadowElevation = 0.dp) {
                 if (Viewer.deleted) {
                     ChromeButton(Icons.Outlined.Restore, "還原") { scope.launch { attempt { Api.restorePhoto(a.id); Marks.deleted -= a.id; Viewer.list = Viewer.list - a; Toast.show("已還原") } } }
                     ChromeButton(Icons.Outlined.DeleteForever, "永久刪除") { confirm = true }

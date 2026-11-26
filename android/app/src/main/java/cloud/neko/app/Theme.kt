@@ -77,9 +77,9 @@ fun NekoTheme(content: @Composable () -> Unit) {
  * Liquid glass for anything that floats over content (Kyant Backdrop). Content behind must be marked
  * with Modifier.layerBackdrop(LocalBackdrop.current), and the glass must not sit inside that content.
  *
- * Only the material changes; layouts stay as they are. Every piece refracts what is behind it near
- * its edge (lens) and has a thin rim highlight. Pass the piece's [shape] when it is rounded, so the
- * refraction and rim follow its corners; rounded pieces also get a soft shadow.
+ * Only the material changes; layouts stay as they are. Mostly clear: every piece bends what is behind
+ * it near its edge (lens, with a colour fringe) and has a thin rim highlight. Pass the piece's [shape]
+ * when it is rounded: those get a deep lens and a soft shadow; full-width bars get only a thin band.
  * [strong] is for panels holding text or lists (sheets, cards): more blur and tint so they stay readable.
  * Below Android 12 there is no blur or lens, so the tint goes nearly opaque.
  */
@@ -93,17 +93,18 @@ fun Modifier.glass(strong: Boolean = false, photo: Boolean = false, shape: Shape
         dark -> Color(0xFF1A1D21)
         else -> Color.White
     }
+    // Mostly clear: the look comes from the bending edge and rim, not from a tint over the content.
     val alpha = when {
         Build.VERSION.SDK_INT < 31 -> 0.94f
-        strong -> if (dark) 0.68f else 0.72f
-        rounded -> if (photo) 0.35f else if (dark) 0.45f else 0.4f
-        photo -> 0.5f
-        else -> if (dark) 0.6f else 0.5f
+        strong -> if (dark) 0.42f else 0.5f
+        rounded -> if (photo) 0.12f else if (dark) 0.2f else 0.22f
+        photo -> 0.18f
+        else -> if (dark) 0.3f else 0.32f
     }
     val blur = when {
-        strong -> 18.dp
-        rounded -> 4.dp
-        else -> 10.dp
+        strong -> 12.dp
+        rounded -> 2.dp
+        else -> 6.dp
     }
     // A dialog is its own window, placed somewhere on screen; the backdrop library measures in window
     // coordinates, so shift by where this window sits (0 for the full-screen activity and sheets).
@@ -115,10 +116,16 @@ fun Modifier.glass(strong: Boolean = false, photo: Boolean = false, shape: Shape
         effects = {
             vibrancy()
             blur(blur.toPx())
-            val edge = size.minDimension
-            lens(refractionHeight = (edge * 0.25f).coerceAtMost(16.dp.toPx()), refractionAmount = (edge * 0.5f).coerceAtMost(32.dp.toPx()), depthEffect = true)
+            if (rounded) {
+                val edge = size.minDimension
+                lens(refractionHeight = (edge * 0.4f).coerceAtMost(28.dp.toPx()), refractionAmount = (edge * 0.8f).coerceAtMost(64.dp.toPx()),
+                    depthEffect = true, chromaticAberration = true)
+            } else {
+                // Bars hold text across their whole width: bend only a thin band at the content edge, no depth warp.
+                lens(refractionHeight = 12.dp.toPx(), refractionAmount = 24.dp.toPx(), chromaticAberration = true)
+            }
         },
-        highlight = { Highlight.Default.copy(alpha = if (dark) 0.5f else 0.85f) },
+        highlight = { Highlight.Default.copy(width = 1.dp, alpha = if (dark) 0.8f else 1f) },
         shadow = if (rounded) ({ Shadow(radius = 16.dp, color = Color.Black.copy(alpha = if (dark) 0.3f else 0.12f)) }) else null,
         onDrawSurface = { drawRect(tint.copy(alpha = alpha)) },
     )

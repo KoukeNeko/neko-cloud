@@ -11,6 +11,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.layout.positionOnScreen
 import android.os.Build
 import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -86,7 +95,7 @@ fun Modifier.glass(strong: Boolean = false, photo: Boolean = false, shape: Shape
     }
     val alpha = when {
         Build.VERSION.SDK_INT < 31 -> 0.94f
-        strong -> if (dark) 0.78f else 0.8f
+        strong -> if (dark) 0.68f else 0.72f
         rounded -> if (photo) 0.35f else if (dark) 0.45f else 0.4f
         photo -> 0.5f
         else -> if (dark) 0.6f else 0.5f
@@ -96,7 +105,11 @@ fun Modifier.glass(strong: Boolean = false, photo: Boolean = false, shape: Shape
         rounded -> 4.dp
         else -> 10.dp
     }
-    return this.drawBackdrop(
+    // A dialog is its own window, placed somewhere on screen; the backdrop library measures in window
+    // coordinates, so shift by where this window sits (0 for the full-screen activity and sheets).
+    var origin by remember { mutableStateOf(Offset.Zero) }
+    return this.onGloballyPositioned { origin = it.positionOnScreen() - it.positionInWindow() }.drawBackdrop(
+        onDrawBackdrop = { draw -> translate(origin.x, origin.y) { draw() } },
         backdrop = LocalBackdrop.current,
         shape = { lensShape },
         effects = {

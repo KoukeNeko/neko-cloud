@@ -187,7 +187,7 @@ fun DuplicatesScreen(nav: NavHostController) {
     }
     confirm?.let { gs ->
         val n = gs.sumOf { it.size - 1 }
-        AlertDialog(onDismissRequest = { confirm = null }, title = { Text("移除 $n 份重複項目？") },
+        GlassAlert(onDismissRequest = { confirm = null }, title = { Text("移除 $n 份重複項目？") },
             text = { Text("每組保留第一份，其餘移到「最近刪除」，之後可以還原。") },
             confirmButton = { TextButton(onClick = { confirm = null; scope.launch { attempt { deleteAll(gs.flatMap { it.drop(1) }.map { it.id }) } } }) { Text("移除") } },
             dismissButton = { TextButton(onClick = { confirm = null }) { Text("取消") } })

@@ -107,7 +107,7 @@ fun BackupOnboarding(onDone: () -> Unit) {
 
 @Composable
 private fun LibraryPicker(libs: List<Library>, onDismiss: () -> Unit, onPick: (Library) -> Unit) {
-    AlertDialog(onDismissRequest = onDismiss, title = { Text("備份到哪個儲存空間？") },
+    GlassAlert(onDismissRequest = onDismiss, title = { Text("備份到哪個儲存空間？") },
         text = {
             Column {
                 Text("檔案會放在「${Backup.target}」資料夾。選有勾「索引相片與影片」的儲存空間，備份的相片才會出現在時間軸。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
@@ -295,7 +295,7 @@ private fun TextDialog(title: String, initial: String, hint: String, path: Boole
     var v by remember { mutableStateOf(initial) }
     // Mirrors nekod's checks; a path may contain / but a device name may not.
     val bad = v.isBlank() || v.trim().startsWith(".") || v.any { it in "\\:*?\"<>|" } || (!path && ('/' in v || v.trim().codePointCount(0, v.trim().length) > 64))
-    AlertDialog(onDismissRequest = onDismiss, title = { Text(title) },
+    GlassAlert(onDismissRequest = onDismiss, title = { Text(title) },
         text = {
             Column {
                 OutlinedTextField(v, { v = it }, singleLine = true, isError = bad && v.isNotEmpty(), modifier = Modifier.fillMaxWidth())
@@ -313,7 +313,7 @@ private fun BucketDialog(onDismiss: () -> Unit) {
     var buckets by remember { mutableStateOf<List<BucketInfo>?>(null) }
     var chosen by remember { mutableStateOf(Backup.buckets) }
     LaunchedEffect(Unit) { buckets = withContext(Dispatchers.IO) { Backup.bucketInfo(ctx) } }
-    AlertDialog(onDismissRequest = onDismiss, title = { Text("備份的資料夾") },
+    GlassAlert(onDismissRequest = onDismiss, title = { Text("備份的資料夾") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 if (buckets == null) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -398,7 +398,7 @@ fun AccountScreen(nav: NavHostController) {
         }
         GlassTopBar(title = "帳號", navIcon = Icons.Filled.Close, onNav = { nav.popBackStack() })
     }
-    if (confirmOut) AlertDialog(onDismissRequest = { confirmOut = false }, title = { Text("登出？") }, text = { Text("自動備份會停止。已經在 NAS 上的相片不受影響。") },
+    if (confirmOut) GlassAlert(onDismissRequest = { confirmOut = false }, title = { Text("登出？") }, text = { Text("自動備份會停止。已經在 NAS 上的相片不受影響。") },
         confirmButton = { TextButton(onClick = {
             confirmOut = false
             scope.launch {

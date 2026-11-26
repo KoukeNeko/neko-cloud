@@ -175,7 +175,7 @@ fun AlbumScreen(nav: NavHostController, id: String) {
         renaming = false
         scope.launch { attempt { Api.renameAlbum(id, name); album = album?.copy(name = name) } }
     }
-    if (confirmDelete) AlertDialog(onDismissRequest = { confirmDelete = false }, title = { Text(if (mine) "刪除「${album?.name}」？" else "離開「${album?.name}」？") },
+    if (confirmDelete) GlassAlert(onDismissRequest = { confirmDelete = false }, title = { Text(if (mine) "刪除「${album?.name}」？" else "離開「${album?.name}」？") },
         text = { Text(if (mine) "只刪除相簿，相片本身會留在 NAS 上。成員也會看不到這本相簿。" else "你不會再看到這本相簿。你加入的相片仍留在相簿裡。") },
         confirmButton = { TextButton(onClick = { confirmDelete = false; scope.launch { attempt { Api.deleteAlbum(id); nav.popBackStack() } } }) { Text(if (mine) "刪除" else "離開", color = MaterialTheme.colorScheme.error) } },
         dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("取消") } })
@@ -276,7 +276,7 @@ fun DeletedScreen(nav: NavHostController) {
             }) { Icon(Icons.Outlined.Restore, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("還原") }
         }
     }
-    if (confirm) AlertDialog(onDismissRequest = { confirm = false }, title = { Text("永久刪除 ${selected.size} 項？") },
+    if (confirm) GlassAlert(onDismissRequest = { confirm = false }, title = { Text("永久刪除 ${selected.size} 項？") },
         text = { Text("檔案會從 NAS 上移除，無法復原。") },
         confirmButton = { TextButton(onClick = {
             confirm = false

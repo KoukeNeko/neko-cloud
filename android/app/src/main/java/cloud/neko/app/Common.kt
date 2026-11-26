@@ -46,6 +46,20 @@ import java.time.LocalDate
 /** Height of the floating bottom navigation bar, not counting the gesture inset. */
 val NavBarHeight = 80.dp
 
+/** Material's AlertDialog, same layout, on liquid glass instead of a solid surface. */
+@Composable
+fun GlassAlert(
+    onDismissRequest: () -> Unit,
+    confirmButton: @Composable () -> Unit,
+    dismissButton: (@Composable () -> Unit)? = null,
+    icon: (@Composable () -> Unit)? = null,
+    title: (@Composable () -> Unit)? = null,
+    text: (@Composable () -> Unit)? = null,
+) {
+    AlertDialog(onDismissRequest = onDismissRequest, confirmButton = confirmButton, dismissButton = dismissButton, icon = icon, title = title, text = text,
+        modifier = Modifier.glass(strong = true, shape = AlertDialogDefaults.shape), containerColor = Color.Transparent, tonalElevation = 0.dp)
+}
+
 /** One-line messages shown in the shared snackbar. */
 object Toast {
     val flow = MutableSharedFlow<String>(extraBufferCapacity = 8)

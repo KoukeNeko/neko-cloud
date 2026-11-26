@@ -230,7 +230,7 @@ fun SelectionBar(selected: Set<String>, list: List<Asset>, onClear: () -> Unit, 
         pickAlbum = false
         scope.launch { attempt { Api.addToAlbum(id, selected); Toast.show("已加入 ${selected.size} 項"); onClear() } }
     }
-    if (confirm) AlertDialog(onDismissRequest = { confirm = false },
+    if (confirm) GlassAlert(onDismissRequest = { confirm = false },
         title = { Text("刪除 ${selected.size} 項？") },
         text = { Text("會移到「最近刪除」，之後可以還原。") },
         confirmButton = { TextButton(onClick = { confirm = false; scope.launch { attempt { deleteAll(selected); onClear() } } }) { Text("刪除", color = MaterialTheme.colorScheme.error) } },
@@ -290,7 +290,7 @@ fun NameDialog(title: String, label: String, initial: String, confirm: String = 
     var text by remember { mutableStateOf(initial) }
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
-    AlertDialog(onDismissRequest = onDismiss, title = { Text(title) },
+    GlassAlert(onDismissRequest = onDismiss, title = { Text(title) },
         text = { OutlinedTextField(text, { text = it }, label = { Text(label) }, singleLine = true, modifier = Modifier.focusRequester(focus),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done), keyboardActions = KeyboardActions(onDone = { if (text.isNotBlank()) onDone(text.trim()) })) },
         confirmButton = { TextButton(onClick = { onDone(text.trim()) }, enabled = text.isNotBlank()) { Text(confirm) } },

@@ -345,7 +345,7 @@ private fun FolderPicker(lib: String, moving: Entry, onDismiss: () -> Unit, onPi
     var at by remember { mutableStateOf(".") }
     var dirs by remember { mutableStateOf(listOf<Entry>()) }
     LaunchedEffect(at) { attempt { dirs = Api.list(lib, at).filter { it.dir && !it.name.startsWith(".neko") && it.path != moving.path } } }
-    AlertDialog(onDismissRequest = onDismiss, title = { Text("移動「${moving.name}」") },
+    GlassAlert(onDismissRequest = onDismiss, title = { Text("移動「${moving.name}」") },
         text = {
             Column {
                 Text(if (at == ".") "根目錄" else at.replace("/", " › "), color = MaterialTheme.colorScheme.outline, style = MaterialTheme.typography.bodySmall)

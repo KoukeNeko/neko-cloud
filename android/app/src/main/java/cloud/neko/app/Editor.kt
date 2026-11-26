@@ -176,7 +176,7 @@ fun EditorScreen(nav: NavHostController) {
             }
         }
     }
-    if (confirmLeave) AlertDialog(onDismissRequest = { confirmLeave = false }, title = { Text("捨棄編輯？") }, text = { Text("還沒儲存的變更會不見。") },
+    if (confirmLeave) GlassAlert(onDismissRequest = { confirmLeave = false }, title = { Text("捨棄編輯？") }, text = { Text("還沒儲存的變更會不見。") },
         confirmButton = { TextButton(onClick = { confirmLeave = false; nav.popBackStack() }) { Text("捨棄", color = MaterialTheme.colorScheme.error) } },
         dismissButton = { TextButton(onClick = { confirmLeave = false }) { Text("繼續編輯") } })
 }

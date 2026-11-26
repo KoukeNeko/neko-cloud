@@ -123,7 +123,7 @@ fun ViewerScreen(nav: NavHostController) {
         }
     }
     if (pickAlbum) AlbumPicker(onDismiss = { pickAlbum = false }) { id -> pickAlbum = false; scope.launch { attempt { Api.addToAlbum(id, listOf(a.id)); Toast.show("已加入相簿") } } }
-    if (confirm) AlertDialog(onDismissRequest = { confirm = false },
+    if (confirm) GlassAlert(onDismissRequest = { confirm = false },
         title = { Text(if (Viewer.deleted) "永久刪除這個項目？" else "刪除這個項目？") },
         text = { Text(if (Viewer.deleted) "檔案會從 NAS 上移除，無法復原。" else "會移到「最近刪除」，之後可以還原。") },
         confirmButton = { TextButton(onClick = {

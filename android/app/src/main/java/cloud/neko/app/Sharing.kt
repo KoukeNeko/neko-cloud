@@ -49,7 +49,7 @@ fun ShareLinkDialog(title: String, onDismiss: () -> Unit, create: suspend (days:
     var days by remember { mutableIntStateOf(0) }
     var url by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
-    AlertDialog(onDismissRequest = onDismiss,
+    GlassAlert(onDismissRequest = onDismiss,
         icon = { Icon(Icons.Outlined.Link, null) },
         title = { Text(if (url == null) "建立分享連結" else "連結已建立") },
         text = {
@@ -154,7 +154,7 @@ fun SharesScreen(nav: NavHostController) {
         GlassTopBar(title = "分享連結", navIcon = Icons.AutoMirrored.Filled.ArrowBack, onNav = { nav.popBackStack() })
     }
     revoke?.let { sh ->
-        AlertDialog(onDismissRequest = { revoke = null }, title = { Text("取消分享「${sh.title}」？") },
+        GlassAlert(onDismissRequest = { revoke = null }, title = { Text("取消分享「${sh.title}」？") },
             text = { Text("連結會立刻失效。相片本身不受影響。") },
             confirmButton = { TextButton(onClick = { revoke = null; scope.launch { attempt { Api.deleteShare(sh.token); load() } } }) { Text("取消分享", color = MaterialTheme.colorScheme.error) } },
             dismissButton = { TextButton(onClick = { revoke = null }) { Text("保留") } })

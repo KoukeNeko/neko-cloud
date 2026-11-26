@@ -9,6 +9,8 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -78,10 +80,10 @@ fun NekoTheme(content: @Composable () -> Unit) {
  * Liquid glass for anything that floats over content (Kyant Backdrop). Content behind must be marked
  * with Modifier.layerBackdrop(LocalBackdrop.current), and the glass must not sit inside that content.
  *
- * Only the material changes; layouts stay as they are. Mostly clear: every piece bends what is behind
- * it near its edge (lens, with a colour fringe) and has a thin rim highlight. Pass the piece's [shape]
- * when it is rounded: those get a deep lens and a soft shadow; full-width bars get only a thin band.
- * [strong] is for panels holding text or lists (sheets, cards): more blur and tint so they stay readable.
+ * Only the material changes; layouts stay as they are. Fully frosted: every piece blurs what is behind
+ * it, bends it near its edge (lens, with a colour fringe) and has a thin rim highlight. Pass the piece's
+ * [shape] when it is rounded: those get a deep lens and a soft shadow; full-width bars only a thin band.
+ * [strong] is for panels holding text or lists (sheets, cards): more tint so they stay readable.
  * Below Android 12 there is no blur or lens, so the tint goes nearly opaque.
  */
 @Composable
@@ -89,6 +91,7 @@ fun Modifier.glass(strong: Boolean = false, photo: Boolean = false, shape: Shape
     val dark = LocalDark.current || photo
     val rounded = shape is CornerBasedShape
     val lensShape = shape as? CornerBasedShape ?: SquareShape // lens needs corner radii; a square has 0
+    val base = MaterialTheme.colorScheme.background
     val tint = when {
         photo -> Color(0xFF101214)
         dark -> Color(0xFF1A1D21)
@@ -107,12 +110,18 @@ fun Modifier.glass(strong: Boolean = false, photo: Boolean = false, shape: Shape
     // coordinates, so shift by where this window sits (0 for the full-screen activity and sheets).
     var origin by remember { mutableStateOf(Offset.Zero) }
     return this.onGloballyPositioned { origin = it.positionOnScreen() - it.positionInWindow() }.drawBackdrop(
-        onDrawBackdrop = { draw -> translate(origin.x, origin.y) { draw() } },
+        onDrawBackdrop = { draw ->
+            // Past the screen there is nothing to sample; blurring that in would turn the glass see-through
+            // near screen edges. An opaque base makes it fade to the background colour instead.
+            drawRect(base, topLeft = Offset(-1e5f, -1e5f), size = Size(2e5f, 2e5f))
+            translate(origin.x, origin.y) { draw() }
+        },
         backdrop = LocalBackdrop.current,
         shape = { lensShape },
         effects = {
             vibrancy()
-            blur(blur.toPx())
+            // Not Clamp: other modes also sample a radius of content around the glass, so its edges blur fully.
+            blur(blur.toPx(), TileMode.Mirror)
             if (rounded) {
                 val edge = size.minDimension
                 lens(refractionHeight = (edge * 0.4f).coerceAtMost(28.dp.toPx()), refractionAmount = (edge * 0.8f).coerceAtMost(64.dp.toPx()),

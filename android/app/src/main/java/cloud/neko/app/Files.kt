@@ -468,6 +468,7 @@ fun DriveScreen(nav: NavHostController, startLib: String, startDir: String) {
     var adding by remember { mutableStateOf(false) }
     var dialog by remember { mutableStateOf<String?>(null) } // "mkdir" | "rename" | "move"
     var keptTick by remember { mutableIntStateOf(0) }
+    var picking by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) { attempt { libs = Api.libraries(); if (lib.isEmpty()) lib = libs!!.firstOrNull()?.id.orEmpty() } }
     suspend fun load() {
@@ -481,8 +482,8 @@ fun DriveScreen(nav: NavHostController, startLib: String, startDir: String) {
     val adder = rememberAdder(lib, path)
     fun open(e: Entry) { scope.launch { attempt { openFile(ctx, lib, e.path, e.name, e.size) } } }
 
-    val chipsH = 48.dp; val crumbsH = 30.dp
-    val top = contentTop(chipsH + crumbsH)
+    val crumbsH = 30.dp
+    val top = contentTop(crumbsH)
     Box(Modifier.fillMaxSize()) {
         val listState = androidx.compose.foundation.lazy.rememberLazyListState()
         // Upload rows sit at the top; glide there when one starts so its progress is in view.
@@ -532,13 +533,9 @@ fun DriveScreen(nav: NavHostController, startLib: String, startDir: String) {
                 EmptyState(if (error != null) Icons.Outlined.ErrorOutline else Icons.Outlined.FolderOpen, if (error != null) "無法開啟這個資料夾" else "這個資料夾是空的", error ?: "按「新增」上傳檔案或建立資料夾。")
             }
         }
-        GlassTopBar(title = "所有檔案", navIcon = Icons.AutoMirrored.Filled.ArrowBack, onNav = { nav.popBackStack() }, below = {
-            Row(Modifier.height(chipsH).horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                libs.orEmpty().forEach { l ->
-                    FilterChip(selected = l.id == lib, onClick = { lib = l.id; path = "." }, label = { Text(l.name) },
-                        leadingIcon = { Icon(if (l.photos) Icons.Outlined.PhotoLibrary else Icons.Outlined.Folder, null, Modifier.size(18.dp)) })
-                }
-            }
+        GlassTopBar(title = "所有檔案", navIcon = Icons.AutoMirrored.Filled.ArrowBack, onNav = { nav.popBackStack() }, actions = {
+            if (libs.orEmpty().size > 1) BarButton(Icons.Outlined.Storage, "切換儲存空間") { picking = true }
+        }, below = {
             Row(Modifier.height(crumbsH).horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 val name = libs?.firstOrNull { it.id == lib }?.name.orEmpty()
                 val parts = if (path == ".") emptyList() else path.split('/')
@@ -551,6 +548,17 @@ fun DriveScreen(nav: NavHostController, startLib: String, startDir: String) {
         })
         ExtendedFloatingActionButton(onClick = { adding = true }, containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary, icon = { Icon(Icons.Filled.Add, null) }, text = { Text("新增") },
             modifier = Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = contentBottom()))
+    }
+
+    if (picking) GlassSheet(onDismissRequest = { picking = false }) {
+        Text("儲存空間", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline, modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp))
+        libs.orEmpty().forEach { l ->
+            Row(Modifier.fillMaxWidth().clickable { picking = false; if (l.id != lib) { lib = l.id; path = "." } }.height(56.dp).padding(horizontal = 24.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(if (l.photos) Icons.Outlined.PhotoLibrary else Icons.Outlined.Folder, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(l.name, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f).padding(start = 20.dp))
+                if (l.id == lib) Icon(Icons.Filled.Check, "目前的儲存空間", tint = MaterialTheme.colorScheme.primary)
+            }
+        }
     }
 
     if (adding) AddSheet(if (path == ".") libs?.firstOrNull { it.id == lib }?.name.orEmpty() else path.substringAfterLast('/'), adder, onDismiss = { adding = false }, onMkdir = { dialog = "mkdir" })

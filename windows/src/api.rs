@@ -273,15 +273,6 @@ impl Session {
             .map_err(|e| e.to_string())?;
         Ok((r.path, r.skipped))
     }
-
-    /// Size of a server file, or None if it does not exist.
-    pub fn remote_size(&self, lib: &str, path: &str) -> R<Option<u64>> {
-        match self.req("GET", "/files/stat", &[("lib", lib), ("path", path)]).call() {
-            Ok(r) => Ok(r.into_json::<Entry>().ok().map(|e| e.size)),
-            Err(ureq::Error::Status(404, _)) => Ok(None),
-            Err(e) => Err(err(e)),
-        }
-    }
 }
 
 /// One 256px OpenStreetMap tile, cached on disk (the OSM tile policy asks clients to cache).

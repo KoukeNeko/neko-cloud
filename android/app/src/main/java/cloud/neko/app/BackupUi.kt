@@ -269,10 +269,10 @@ fun BackupTargetScreen(nav: NavHostController) {
         }
     }
     if (pickLib) LibraryPicker(libs, onDismiss = { pickLib = false }) { l -> pickLib = false; save { Backup.library = l.id; Backup.libraryName = l.name } }
-    if (editName) TextDialog("裝置名稱", Backup.deviceName, "會用在預設資料夾的名稱，方便在 NAS 上分辨是哪支手機。", onDismiss = { editName = false }) { v ->
+    if (editName) TextDialog("裝置名稱", Backup.deviceName, "會用在預設資料夾的名稱，方便在 NAS 上分辨是哪支手機。", path = false, onDismiss = { editName = false }) { v ->
         editName = false; save { Backup.deviceName = v }
     }
-    if (editFolder) TextDialog("自訂資料夾", Backup.folder.ifEmpty { Backup.defaultFolder }, "儲存空間裡的路徑，用 / 分隔，例如 相片/小明。", onDismiss = { editFolder = false }) { v ->
+    if (editFolder) TextDialog("自訂資料夾", Backup.folder.ifEmpty { Backup.defaultFolder }, "儲存空間裡的路徑，用 / 分隔，例如 相片/小明。", path = true, onDismiss = { editFolder = false }) { v ->
         editFolder = false; save { Backup.folder = v.trim().trim('/') }
     }
 }
@@ -291,14 +291,15 @@ private fun ToggleRow(title: String, sub: String, on: Boolean, onChange: (Boolea
 }
 
 @Composable
-private fun TextDialog(title: String, initial: String, hint: String, onDismiss: () -> Unit, onSave: (String) -> Unit) {
+private fun TextDialog(title: String, initial: String, hint: String, path: Boolean, onDismiss: () -> Unit, onSave: (String) -> Unit) {
     var v by remember { mutableStateOf(initial) }
-    val bad = v.isBlank() || v.trim().startsWith(".") || v.any { it in "\\:*?\"<>|" } || (title == "裝置名稱" && '/' in v)
+    // Mirrors nekod's checks; a path may contain / but a device name may not.
+    val bad = v.isBlank() || v.trim().startsWith(".") || v.any { it in "\\:*?\"<>|" } || (!path && ('/' in v || v.trim().codePointCount(0, v.trim().length) > 64))
     AlertDialog(onDismissRequest = onDismiss, title = { Text(title) },
         text = {
             Column {
                 OutlinedTextField(v, { v = it }, singleLine = true, isError = bad && v.isNotEmpty(), modifier = Modifier.fillMaxWidth())
-                Text(if (bad && v.isNotEmpty()) "不能有 \\ : * ? \" < > |，也不能以 . 開頭" else hint, style = MaterialTheme.typography.bodySmall,
+                Text(if (bad && v.isNotEmpty()) if (path) "不能有 \\ : * ? \" < > |，也不能以 . 開頭" else "最多 64 個字，不能有 / \\ : * ? \" < > |，也不能以 . 開頭" else hint, style = MaterialTheme.typography.bodySmall,
                     color = if (bad && v.isNotEmpty()) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.outline, modifier = Modifier.padding(top = 8.dp))
             }
         },

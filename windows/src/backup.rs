@@ -340,13 +340,18 @@ fn relative_name(root: &Path, file: &Path) -> String {
 
 /// Where a file taken now would go (display only; nekod decides the real path).
 fn preview(d: &BackupDevice) -> String {
+    let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
     let mut parts: Vec<String> = d.target().split('/').filter(|x| !x.is_empty()).map(String::from).collect();
     if d.by_month {
-        parts.extend(["2026".to_string(), "11".to_string()]);
+        parts.extend([format!("{:04}", t.wYear), format!("{:02}", t.wMonth)]);
     } else {
         parts.push("子資料夾".into());
     }
-    parts.push(if d.rename { "IMG_20261126_095412.jpg".into() } else { "原檔名.jpg".into() });
+    parts.push(if d.rename {
+        format!("IMG_{:04}{:02}{:02}_{:02}{:02}{:02}.jpg", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond)
+    } else {
+        "原檔名.jpg".into()
+    });
     parts.join(" › ")
 }
 

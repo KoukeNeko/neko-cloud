@@ -12,10 +12,13 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 )
+
+var backupMu sync.Mutex // see backupUpload
 
 // Backup devices: every phone or PC that backs up registers here with its own settings, and
 // uploads through backupUpload, so Android, Windows and any later client store files the same way:
@@ -206,9 +209,11 @@ func (s *Server) putDevice(w http.ResponseWriter, r *http.Request) error {
 
 // deleteDevice forgets a device and its upload history. Its files stay on the NAS.
 func (s *Server) deleteDevice(w http.ResponseWriter, r *http.Request) error {
-	_, err := s.db.Exec(r.Context(), `DELETE FROM backup_devices WHERE id::text=$1 AND user_id=$2`, r.PathValue("id"), userOf(r).ID)
+	if _, err := s.db.Exec(r.Context(), `DELETE FROM backup_devices WHERE id::text=$1 AND user_id=$2`, r.PathValue("id"), userOf(r).ID); err != nil {
+		return err
+	}
 	w.WriteHeader(204)
-	return err
+	return nil
 }
 
 // checkBackup says which files the device has already backed up, so clients skip them without
@@ -306,8 +311,9 @@ func (s *Server) backupUpload(w http.ResponseWriter, r *http.Request) error {
 	// Capture time: the file's own EXIF (wall clock where it was taken), then the client's,
 	// then the file's modification time in the NAS's time zone, then now.
 	taken := time.Now()
-	if ms, err := strconv.ParseInt(r.Header.Get("X-Mtime"), 10, 64); err == nil {
+	if ms, err := strconv.ParseInt(r.Header.Get("X-Mtime"), 10, 64); err == nil && ms > 0 {
 		taken = time.UnixMilli(ms).Local()
+		root.Chtimes(tmp, taken, taken)
 	}
 	if t, err := time.Parse(time.RFC3339, r.Header.Get("X-Taken")); err == nil {
 		taken = t
@@ -317,11 +323,11 @@ func (s *Server) backupUpload(w http.ResponseWriter, r *http.Request) error {
 	if pr.taken != nil && pr.taken.Year() > 1970 {
 		taken = *pr.taken
 	}
-	if ms, err := strconv.ParseInt(r.Header.Get("X-Mtime"), 10, 64); err == nil {
-		t := time.UnixMilli(ms)
-		root.Chtimes(tmp, t, t)
-	}
 
+	// Picking a free name and renaming into it must not interleave, or two uploads to the same
+	// name would both see it free and the second rename would replace the first file.
+	backupMu.Lock()
+	defer backupMu.Unlock()
 	want := backupPath(d, name, taken)
 	if err := root.MkdirAll(path.Dir(want), 0o755); err != nil {
 		return err

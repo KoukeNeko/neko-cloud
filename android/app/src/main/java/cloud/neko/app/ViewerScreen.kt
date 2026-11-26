@@ -87,12 +87,12 @@ fun ViewerScreen(nav: NavHostController) {
             else ZoomImage(item, active = page == pager.currentPage) { chrome = !chrome }
         }
         if (motion && a.motion) MotionClip(a) { motion = false }
-        // Its own glass bar: the viewer is a layer above the app's shared bars.
-        Appear(chrome, Modifier.align(Alignment.TopCenter), Motion.chromeEnter, Motion.chromeExit) { Column(Modifier.fillMaxWidth().glass(photo = true).padding(top = statusBarTop())) {
-            Row(Modifier.fillMaxWidth().height(TopBarHeight).padding(horizontal = BarEdge), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { Viewer.open = false }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回", tint = white) }
-                Column(Modifier.weight(1f).padding(start = 4.dp)) {
-                    Text(a.time?.let { "${it.monthValue}月${it.dayOfMonth}日 %02d:%02d".format(it.hour, it.minute) } ?: a.name, color = white, style = MaterialTheme.typography.titleMedium)
+        // The app bar's own pieces, drawn here because the viewer is a layer above the app's shared bars.
+        Appear(chrome, Modifier.align(Alignment.TopCenter), Motion.chromeEnter, Motion.chromeExit) { ViewerTheme { Column(Modifier.fillMaxWidth().appBarBacking()) {
+            BarRow(nav = true) {
+                BarButton(Icons.AutoMirrored.Filled.ArrowBack, "返回") { Viewer.open = false }
+                Column(Modifier.weight(1f).padding(start = 8.dp)) {
+                    BarTitle(a.time?.let { "${it.monthValue}月${it.dayOfMonth}日 %02d:%02d".format(it.hour, it.minute) } ?: a.name, small = true)
                     Text(a.place ?: a.folder.substringAfterLast('/').ifEmpty { a.name }, color = white.copy(alpha = .85f), style = MaterialTheme.typography.bodySmall, maxLines = 1)
                 }
                 if (a.motion) TextButton(onClick = { motion = !motion }) {
@@ -102,12 +102,12 @@ fun ViewerScreen(nav: NavHostController) {
                 }
                 if (!Viewer.deleted) {
                     val fav = a.id in Marks.favs
-                    IconButton(onClick = { scope.launch { attempt { Api.setFavorite(a.id, !fav); if (fav) Marks.favs -= a.id else Marks.favs += a.id } } }) {
-                        Icon(if (fav) Icons.Filled.Star else Icons.Outlined.StarOutline, if (fav) "取消我的最愛" else "加入我的最愛", tint = if (fav) Color(0xFFFFD54F) else white)
+                    BarButton(if (fav) Icons.Filled.Star else Icons.Outlined.StarOutline, if (fav) "取消我的最愛" else "加入我的最愛", tint = if (fav) Color(0xFFFFD54F) else white) {
+                        scope.launch { attempt { Api.setFavorite(a.id, !fav); if (fav) Marks.favs -= a.id else Marks.favs += a.id } }
                     }
                 }
             }
-        } }
+        } } }
         // Thumbnail strip for quick scrubbing, then the Material 3 Expressive floating toolbar; both fade with the chrome on a tap.
         Appear(chrome, Modifier.align(Alignment.BottomCenter).padding(bottom = barBottom()), Motion.chromeEnter, Motion.chromeExit) {
             Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {

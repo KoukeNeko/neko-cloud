@@ -205,6 +205,15 @@ fun GlassTopBar(
 /** How far the fade under the app bar runs past its row, so titles never sit on bare photo. */
 private val BarFade = 24.dp
 
+/** The app bar's backing: the fade of the page colour from the screen top, with room for the status bar. */
+@Composable
+fun Modifier.appBarBacking(): Modifier = background(barScrim()).padding(top = statusBarTop(), bottom = BarFade)
+
+/** The app bar's one row; [nav] when it starts with a back or close button. */
+@Composable
+fun BarRow(nav: Boolean, content: @Composable RowScope.() -> Unit) =
+    Row(Modifier.height(TopBarHeight).fillMaxWidth().padding(start = if (nav) 8.dp else BarInset, end = 8.dp), verticalAlignment = Alignment.CenterVertically, content = content)
+
 /** The app bar has no panel: content scrolls up under a fade of the page colour. */
 @Composable
 private fun barScrim(): androidx.compose.ui.graphics.Brush {
@@ -220,10 +229,10 @@ fun BarTitle(text: String, modifier: Modifier = Modifier, small: Boolean = false
 
 /** A round glass button in the app bar. */
 @Composable
-fun BarButton(icon: ImageVector, label: String, onClick: () -> Unit) =
+fun BarButton(icon: ImageVector, label: String, tint: Color = androidx.compose.material3.LocalContentColor.current, onClick: () -> Unit) =
     Box(Modifier.padding(4.dp).size(40.dp).glass(shape = CircleShape).clip(CircleShape)
         .background(MaterialTheme.colorScheme.onBackground.copy(alpha = .08f)).clickable(onClick = onClick), contentAlignment = Alignment.Center) { // a faint fill: over the bar's solid fade, glass alone would not show
-        Icon(icon, label)
+        Icon(icon, label, tint = tint)
     }
 
 /** Pages that draw their own top controls instead of the shared app bar. */
@@ -246,7 +255,7 @@ fun SharedBar(slot: BarSlot, owner: androidx.navigation.NavBackStackEntry?, top:
     val exit = if (!shown) fadeOut(Motion.exit()) + slideOutHorizontally(drift) { -it / 4 } else if (top) Motion.topExit else Motion.bottomExit
     if (!shown) routeHid[0] = true else if (!hidden) SideEffect { routeHid[0] = false }
     Appear(shown && !hidden && last != null, modifier, enter, exit) {
-        Column(Modifier.fillMaxWidth().then(if (top) Modifier.background(barScrim()).padding(top = statusBarTop(), bottom = BarFade) else Modifier.glass(photo = last?.photo == true))) {
+        Column(Modifier.fillMaxWidth().then(if (top) Modifier.appBarBacking() else Modifier.glass(photo = last?.photo == true))) {
             // The app bar is one fixed row; the bottom bar may differ (nav bar vs viewer actions) and resizes smoothly.
             androidx.compose.animation.AnimatedContent(last, if (top) Modifier.height(TopBarHeight) else Modifier, transitionSpec = {
                 (Motion.fadeEnter togetherWith Motion.fadeExit).using(androidx.compose.animation.SizeTransform(clip = false) { _, _ -> Motion.enter() })
@@ -259,8 +268,8 @@ private fun TopBarContent(title: String?, navIcon: ImageVector?, onNav: () -> Un
     Column(Modifier.fillMaxWidth()) {
         if (bar != null) Row(Modifier.height(TopBarHeight).fillMaxWidth().padding(start = BarInset, end = BarEdge), verticalAlignment = Alignment.CenterVertically, content = bar)
         else if (title != null || navIcon != null) {
-            Row(Modifier.height(TopBarHeight).fillMaxWidth().padding(start = if (navIcon != null) 8.dp else BarInset, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (navIcon != null) BarButton(navIcon, if (navIcon == Icons.Filled.Close) "關閉" else "返回", onNav)
+            BarRow(nav = navIcon != null) {
+                if (navIcon != null) BarButton(navIcon, if (navIcon == Icons.Filled.Close) "關閉" else "返回", onClick = onNav)
                 if (title != null) BarTitle(title, Modifier.weight(1f).padding(start = if (navIcon != null) 8.dp else 0.dp), small = navIcon != null)
                 Row(verticalAlignment = Alignment.CenterVertically, content = actions)
             }

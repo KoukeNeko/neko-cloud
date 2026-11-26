@@ -104,6 +104,13 @@ fun NekoTheme(content: @Composable () -> Unit) {
     }
 }
 
+/** The app's dark look over black, for the photo viewer, which is dark in either theme. */
+@Composable
+fun ViewerTheme(content: @Composable () -> Unit) = CompositionLocalProvider(LocalDark provides true) {
+    val scheme = Dark.copy(background = Color.Black)
+    MaterialTheme(colorScheme = scheme) { CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides Color.White, content = content) }
+}
+
 /**
  * Refractive frosted glass for anything that floats over content (Kyant Backdrop). Content behind must be marked
  * with Modifier.pageBackdrop(), and the glass must not sit inside that content.

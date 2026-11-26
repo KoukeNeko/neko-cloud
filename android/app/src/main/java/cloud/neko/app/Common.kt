@@ -87,6 +87,18 @@ fun GlassAlert(
     }
 }
 
+/** Material's bottom sheet on liquid glass, running under the gesture bar to the screen edge. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun GlassSheet(onDismissRequest: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    ModalBottomSheet(onDismissRequest = onDismissRequest, containerColor = Color.Transparent, dragHandle = null, contentWindowInsets = { WindowInsets(0) }) {
+        Column(Modifier.glass(strong = true, shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)).padding(bottom = navBarBottom() + 12.dp)) {
+            BottomSheetDefaults.DragHandle(Modifier.align(Alignment.CenterHorizontally))
+            content()
+        }
+    }
+}
+
 /** One-line messages shown in the shared snackbar. */
 object Toast {
     val flow = MutableSharedFlow<String>(extraBufferCapacity = 8)

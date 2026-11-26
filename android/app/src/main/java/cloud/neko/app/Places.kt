@@ -146,7 +146,7 @@ fun PlacesScreen(nav: NavHostController) {
         }
         // Floating glass controls.
         Row(Modifier.padding(top = statusBarTop() + 6.dp, start = 16.dp, end = 16.dp).fillMaxWidth().height(52.dp)
-            .glass(shape = RoundedCornerShape(26.dp)).clip(RoundedCornerShape(26.dp)), verticalAlignment = Alignment.CenterVertically) {
+            .glass(shape = RoundedCornerShape(26.dp)), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = { nav.popBackStack() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") }
             Text("地點", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
             Text("${pts.size} 項有位置", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(end = 16.dp))
@@ -158,12 +158,12 @@ fun PlacesScreen(nav: NavHostController) {
         }
         Text("© OpenStreetMap 貢獻者", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.align(Alignment.BottomStart).padding(start = 10.dp, bottom = navBarBottom() + if (picked != null) 268.dp else 8.dp))
-        if (all != null && pts.isEmpty()) Column(Modifier.align(Alignment.Center).padding(32.dp).glass(strong = true, shape = RoundedCornerShape(20.dp)).clip(RoundedCornerShape(20.dp))) {
+        if (all != null && pts.isEmpty()) Column(Modifier.align(Alignment.Center).padding(32.dp).glass(strong = true, shape = RoundedCornerShape(20.dp))) {
             EmptyState(Icons.Outlined.LocationOff, "沒有含位置的相片", "相片的 EXIF 有 GPS 才會出現在地圖上。")
         }
         picked?.let { items ->
             Column(Modifier.align(Alignment.BottomCenter).padding(start = 8.dp, end = 8.dp, bottom = navBarBottom() + 8.dp).fillMaxWidth().height(252.dp)
-                .glass(strong = true, shape = RoundedCornerShape(28.dp)).clip(RoundedCornerShape(28.dp))) {
+                .glass(strong = true, shape = RoundedCornerShape(28.dp))) {
                 Box(Modifier.align(Alignment.CenterHorizontally).padding(top = 10.dp, bottom = 10.dp).size(32.dp, 4.dp).clip(RoundedCornerShape(2.dp)).background(MaterialTheme.colorScheme.outline))
                 val days = items.mapNotNull { it.day }
                 Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.Bottom) {
@@ -184,7 +184,7 @@ fun PlacesScreen(nav: NavHostController) {
 
 @Composable
 private fun MapButton(icon: ImageVector, label: String, onClick: () -> Unit) {
-    Box(Modifier.size(48.dp).glass(shape = RoundedCornerShape(16.dp)).clip(RoundedCornerShape(16.dp)).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
+    Box(Modifier.size(48.dp).glass(shape = RoundedCornerShape(16.dp)).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
         Icon(icon, label)
     }
 }

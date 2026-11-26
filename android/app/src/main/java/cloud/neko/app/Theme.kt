@@ -8,6 +8,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -128,7 +129,7 @@ fun Modifier.glass(strong: Boolean = false, photo: Boolean = false, shape: Shape
         highlight = { Highlight.Default.copy(width = 1.dp, alpha = if (dark) 0.8f else 1f) },
         shadow = if (rounded) ({ Shadow(radius = 16.dp, color = Color.Black.copy(alpha = if (dark) 0.3f else 0.12f)) }) else null,
         onDrawSurface = { drawRect(tint.copy(alpha = alpha)) },
-    )
+    ).then(if (rounded) Modifier.clip(shape) else Modifier) // content (ripples, children) stays inside the glass
 }
 
 private val SquareShape = RoundedCornerShape(0.dp)

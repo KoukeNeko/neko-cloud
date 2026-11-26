@@ -190,7 +190,7 @@ fun dateRange(a: java.time.LocalDate, b: java.time.LocalDate) = when {
 
 @Composable
 fun GlassRound(icon: ImageVector, label: String, onClick: () -> Unit) {
-    Box(Modifier.padding(4.dp).size(40.dp).glass(photo = true, shape = CircleShape).clip(CircleShape).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
+    Box(Modifier.padding(4.dp).size(40.dp).glass(photo = true, shape = CircleShape).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
         Icon(icon, label, tint = Color.White)
     }
 }

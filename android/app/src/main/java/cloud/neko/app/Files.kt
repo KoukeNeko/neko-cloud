@@ -234,60 +234,54 @@ fun FilesScreen() {
             modifier = Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = navBarBottom() + NavBarHeight + 16.dp))
     }
 
-    if (adding) ModalBottomSheet(onDismissRequest = { adding = false }, containerColor = Color.Transparent, dragHandle = null, contentWindowInsets = { WindowInsets(0) }) {
-        Column(Modifier.glass(strong = true, shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)).padding(bottom = navBarBottom() + 12.dp)) {
-            BottomSheetDefaults.DragHandle(Modifier.align(Alignment.CenterHorizontally))
-            Text("新增到「${if (path == ".") libs?.firstOrNull { it.id == lib }?.name.orEmpty() else path.substringAfterLast('/')}」", style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.outline, modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp))
-            SheetAction(Icons.Outlined.UploadFile, "上傳檔案") { adding = false; pickFiles.launch(arrayOf("*/*")) }
-            SheetAction(Icons.Outlined.AddPhotoAlternate, "上傳相片和影片") { adding = false; pickMedia.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) }
-            SheetAction(Icons.Outlined.PhotoCamera, "拍照上傳") {
-                adding = false
-                val f = ctx.cacheDir.resolve("open/IMG_${System.currentTimeMillis()}.jpg").apply { parentFile?.mkdirs() }
-                shotUri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", f); takePhoto.launch(shotUri!!)
-            }
-            SheetAction(Icons.Outlined.CreateNewFolder, "新資料夾") { adding = false; dialog = "mkdir" }
+    if (adding) GlassSheet(onDismissRequest = { adding = false }) {
+        Text("新增到「${if (path == ".") libs?.firstOrNull { it.id == lib }?.name.orEmpty() else path.substringAfterLast('/')}」", style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.outline, modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp))
+        SheetAction(Icons.Outlined.UploadFile, "上傳檔案") { adding = false; pickFiles.launch(arrayOf("*/*")) }
+        SheetAction(Icons.Outlined.AddPhotoAlternate, "上傳相片和影片") { adding = false; pickMedia.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) }
+        SheetAction(Icons.Outlined.PhotoCamera, "拍照上傳") {
+            adding = false
+            val f = ctx.cacheDir.resolve("open/IMG_${System.currentTimeMillis()}.jpg").apply { parentFile?.mkdirs() }
+            shotUri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", f); takePhoto.launch(shotUri!!)
         }
+        SheetAction(Icons.Outlined.CreateNewFolder, "新資料夾") { adding = false; dialog = "mkdir" }
     }
 
     sheetFor?.let { e ->
-        if (dialog == null) ModalBottomSheet(onDismissRequest = { sheetFor = null }, containerColor = Color.Transparent, dragHandle = null, contentWindowInsets = { WindowInsets(0) }) {
+        if (dialog == null) GlassSheet(onDismissRequest = { sheetFor = null }) {
             val kept = keptFile(ctx, lib, e.path)
-            Column(Modifier.glass(strong = true, shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)).padding(bottom = navBarBottom() + 12.dp)) {
-                BottomSheetDefaults.DragHandle(Modifier.align(Alignment.CenterHorizontally))
-                Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (e.dir) FolderIcon() else iconFor(e.name).let { (i, c) -> Lead(i, c) }
-                    Column(Modifier.padding(start = 16.dp)) {
-                        Text(e.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(if (e.dir) "資料夾" else fmtBytes(e.size) + if (kept.exists()) " · 已保留在手機上" else " · 只在 NAS 上", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
-                    }
+            Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (e.dir) FolderIcon() else iconFor(e.name).let { (i, c) -> Lead(i, c) }
+                Column(Modifier.padding(start = 16.dp)) {
+                    Text(e.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(if (e.dir) "資料夾" else fmtBytes(e.size) + if (kept.exists()) " · 已保留在手機上" else " · 只在 NAS 上", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
                 }
-                Spacer(Modifier.height(8.dp))
-                if (!e.dir) {
-                    SheetAction(Icons.Outlined.OpenInNew, "開啟") { sheetFor = null; open(e) }
-                    SheetAction(if (kept.exists()) Icons.Outlined.CloudOff else Icons.Outlined.OfflinePin, if (kept.exists()) "不再保留在手機上" else "保留在手機上") {
-                        sheetFor = null
-                        scope.launch { attempt {
-                            if (kept.exists()) { kept.delete(); Toast.show("已移除手機上的副本") } else { Api.downloadTo(lib, e.path, kept); Toast.show("${e.name} 已保留在手機上") }
-                            keptTick++
-                        } }
-                    }
-                    SheetAction(Icons.Outlined.Share, "分享") {
-                        sheetFor = null
-                        scope.launch { attempt {
-                            val f = if (kept.exists()) kept else Api.downloadTo(lib, e.path, ctx.cacheDir.resolve("open/${e.name}"))
-                            val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", f)
-                            ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType(MimeTypeMap.getSingleton().getMimeTypeFromExtension(e.name.substringAfterLast('.', "").lowercase()) ?: "*/*")
-                                .putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), null))
-                        } }
-                    }
-                }
-                SheetAction(Icons.Outlined.DriveFileRenameOutline, "重新命名") { dialog = "rename" }
-                SheetAction(Icons.Outlined.DriveFileMove, "移動") { dialog = "move" }
-                if (!e.path.startsWith(".neko-trash") ) SheetAction(Icons.Outlined.Delete, "刪除", bad = true) {
+            }
+            Spacer(Modifier.height(8.dp))
+            if (!e.dir) {
+                SheetAction(Icons.Outlined.OpenInNew, "開啟") { sheetFor = null; open(e) }
+                SheetAction(if (kept.exists()) Icons.Outlined.CloudOff else Icons.Outlined.OfflinePin, if (kept.exists()) "不再保留在手機上" else "保留在手機上") {
                     sheetFor = null
-                    scope.launch { attempt { Api.deleteFile(lib, e.path); keptFile(ctx, lib, e.path).deleteRecursively(); Toast.show("已移到垃圾桶"); load() } }
+                    scope.launch { attempt {
+                        if (kept.exists()) { kept.delete(); Toast.show("已移除手機上的副本") } else { Api.downloadTo(lib, e.path, kept); Toast.show("${e.name} 已保留在手機上") }
+                        keptTick++
+                    } }
                 }
+                SheetAction(Icons.Outlined.Share, "分享") {
+                    sheetFor = null
+                    scope.launch { attempt {
+                        val f = if (kept.exists()) kept else Api.downloadTo(lib, e.path, ctx.cacheDir.resolve("open/${e.name}"))
+                        val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", f)
+                        ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType(MimeTypeMap.getSingleton().getMimeTypeFromExtension(e.name.substringAfterLast('.', "").lowercase()) ?: "*/*")
+                            .putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), null))
+                    } }
+                }
+            }
+            SheetAction(Icons.Outlined.DriveFileRenameOutline, "重新命名") { dialog = "rename" }
+            SheetAction(Icons.Outlined.DriveFileMove, "移動") { dialog = "move" }
+            if (!e.path.startsWith(".neko-trash") ) SheetAction(Icons.Outlined.Delete, "刪除", bad = true) {
+                sheetFor = null
+                scope.launch { attempt { Api.deleteFile(lib, e.path); keptFile(ctx, lib, e.path).deleteRecursively(); Toast.show("已移到垃圾桶"); load() } }
             }
         }
     }

@@ -116,12 +116,7 @@ fun ViewerScreen(nav: NavHostController) {
             }
         }
     }
-    if (info) ModalBottomSheet(onDismissRequest = { info = false }, containerColor = Color.Transparent, dragHandle = null, contentWindowInsets = { WindowInsets(0) }) {
-        Column(Modifier.glass(strong = true, shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)).padding(bottom = navBarBottom())) {
-            BottomSheetDefaults.DragHandle(Modifier.align(Alignment.CenterHorizontally))
-            InfoSheet(a)
-        }
-    }
+    if (info) GlassSheet(onDismissRequest = { info = false }) { InfoSheet(a) }
     if (pickAlbum) AlbumPicker(onDismiss = { pickAlbum = false }) { id -> pickAlbum = false; scope.launch { attempt { Api.addToAlbum(id, listOf(a.id)); Toast.show("已加入相簿") } } }
     if (confirm) GlassAlert(onDismissRequest = { confirm = false },
         title = { Text(if (Viewer.deleted) "永久刪除這個項目？" else "刪除這個項目？") },

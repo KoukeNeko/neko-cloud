@@ -68,7 +68,8 @@ fun LoginScreen() {
         if (error != null) shownError = error!!
         Appear(error != null, enter = Motion.expandEnter, exit = Motion.expandExit) { Text(shownError, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 12.dp, start = 4.dp)) }
         Spacer(Modifier.height(32.dp))
-        Button(onClick = go, enabled = !busy, modifier = Modifier.fillMaxWidth().height(52.dp)) {
+        // Stays enabled while busy (go() ignores repeat taps) so the spinner keeps the button's colors.
+        Button(onClick = go, modifier = Modifier.fillMaxWidth().height(52.dp)) {
             Swap(busy) { if (it) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary) else Text("登入", fontSize = 15.sp) }
         }
     }

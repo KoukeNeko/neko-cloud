@@ -196,7 +196,7 @@ private fun MotionClip(a: Asset, onDone: () -> Unit) {
 
 @Composable
 private fun InfoSheet(a: Asset) {
-    Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = navBarBottom() + 16.dp)) {
+    Column(Modifier.verticalScroll(rememberScrollState())) {
         val t = a.time
         Column(Modifier.padding(horizontal = 16.dp)) {
             Text(t?.let { fullDate(it.toLocalDate()) } ?: "日期不明", style = MaterialTheme.typography.headlineSmall)

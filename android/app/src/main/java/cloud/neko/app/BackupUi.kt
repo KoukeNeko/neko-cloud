@@ -64,7 +64,7 @@ fun BackupOnboarding(onDone: () -> Unit) {
     }
     LaunchedEffect(granted) { if (granted) buckets = withContext(Dispatchers.IO) { Backup.bucketInfo(ctx) } }
     Box(Modifier.fillMaxSize()) {
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = statusBarTop() + 24.dp, bottom = navBarBottom() + 88.dp)) {
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = statusBarTop() + 24.dp, bottom = contentBottom(FloatingBarHeight))) {
             Column(Modifier.padding(horizontal = 24.dp)) {
                 Icon(Icons.Filled.CloudUpload, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(32.dp))
                 Text("把手機的相片備份到 NAS？", fontSize = 24.sp, lineHeight = 32.sp, modifier = Modifier.padding(top = 16.dp, bottom = 8.dp))
@@ -146,7 +146,7 @@ fun BackupScreen(nav: NavHostController) {
     val doneCount = total - pending.size
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().layerBackdrop(LocalBackdrop.current).verticalScroll(rememberScrollState())
-            .padding(top = contentTop(), bottom = navBarBottom() + NavBarHeight + 16.dp)) {
+            .padding(top = contentTop(), bottom = contentBottom(NavBarHeight))) {
             Card(Modifier.padding(horizontal = 16.dp).fillMaxWidth(), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
                 Column(Modifier.padding(20.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -243,7 +243,7 @@ fun BackupTargetScreen(nav: NavHostController) {
     key(tick) {
         Box(Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxSize().layerBackdrop(LocalBackdrop.current).verticalScroll(rememberScrollState())
-                .padding(top = contentTop(), bottom = navBarBottom() + 16.dp)) {
+                .padding(top = contentTop(), bottom = contentBottom())) {
                 Card(Modifier.padding(horizontal = 16.dp).fillMaxWidth(), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
                     Row(Modifier.padding(20.dp), verticalAlignment = Alignment.Top) {
                         FolderIcon()
@@ -365,7 +365,7 @@ fun AccountScreen(nav: NavHostController) {
         }
     }
     Box(Modifier.fillMaxSize()) {
-        Column(Modifier.fillMaxSize().layerBackdrop(LocalBackdrop.current).verticalScroll(rememberScrollState()).padding(top = contentTop(), bottom = navBarBottom() + 16.dp)) {
+        Column(Modifier.fillMaxSize().layerBackdrop(LocalBackdrop.current).verticalScroll(rememberScrollState()).padding(top = contentTop(), bottom = contentBottom())) {
             Row(Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Avatar(s.username, size = 64.dp)
                 Column(Modifier.padding(start = 12.dp)) {

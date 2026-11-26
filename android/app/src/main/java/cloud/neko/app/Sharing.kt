@@ -124,7 +124,7 @@ fun SharesScreen(nav: NavHostController) {
     suspend fun load() { attempt { list = Api.shares() } }
     LaunchedEffect(Unit) { load() }
     Box(Modifier.fillMaxSize()) {
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = contentTop(), bottom = navBarBottom() + 16.dp)) {
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = contentTop(), bottom = contentBottom())) {
             item { Text("知道連結的人不用登入就能查看和下載。取消後連結會立刻失效。", color = MaterialTheme.colorScheme.outline,
                 style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) }
             items(list.orEmpty(), key = { it.token }) { sh ->

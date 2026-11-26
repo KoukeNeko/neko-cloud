@@ -146,7 +146,7 @@ fun PhotosScreen(nav: NavHostController) {
                 else EmptyState(Icons.Outlined.PhotoLibrary, if (Home.filter == 3) "還沒有我的最愛" else "這裡還沒有相片", if (Home.filter == 3) "在相片上點星號，就會出現在這裡。" else "開啟自動備份，或在 NAS 的相片儲存空間放入相片。")
             }
         }
-        val bottomH = navBarBottom() + NavBarHeight + 8.dp
+        val bottomH = contentBottom(NavBarHeight)
         PhotoGrid(list, selected, { selected = it }, { openViewer(nav, list, it) }, top = topH, bottom = bottomH,
             columns = Home.columns, state = grid, onNearEnd = { scope.launch { feed.more() } },
             onPinch = { d -> Home.columns = (Home.columns + d).coerceIn(2, 7) },
@@ -351,7 +351,7 @@ fun SearchScreen(nav: NavHostController) {
     val matchedPeople = people?.people.orEmpty().filter { q.isNotBlank() && it.name.isNotEmpty() && it.name.contains(q.trim(), ignoreCase = true) }
     Box(Modifier.fillMaxSize()) {
         val topH = contentTop(48.dp)
-        PhotoGrid(list, selected, { selected = it }, { openViewer(nav, list, it) }, top = topH, bottom = navBarBottom() + 16.dp, columns = 3, byDay = false,
+        PhotoGrid(list, selected, { selected = it }, { openViewer(nav, list, it) }, top = topH, bottom = contentBottom(), columns = 3, byDay = false,
             onNearEnd = { scope.launch { feed?.more() } },
             header = {
                 Column {
@@ -416,7 +416,7 @@ fun PlaceScreen(nav: NavHostController, place: String) {
     LaunchedEffect(feed) { feed.more() }
     val list = feed.visible
     Box(Modifier.fillMaxSize()) {
-        PhotoGrid(list, selected, { selected = it }, { openViewer(nav, list, it) }, top = contentTop(), bottom = navBarBottom() + 16.dp,
+        PhotoGrid(list, selected, { selected = it }, { openViewer(nav, list, it) }, top = contentTop(), bottom = contentBottom(),
             onNearEnd = { scope.launch { feed.more() } })
         if (selected.isNotEmpty()) SelectionBar(selected, list, onClear = { selected = emptySet() })
         else GlassTopBar(title = place, navIcon = Icons.AutoMirrored.Filled.ArrowBack, onNav = { nav.popBackStack() })

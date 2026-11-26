@@ -53,6 +53,13 @@ val TopBarHeight = 64.dp
 @Composable
 fun contentTop(below: Dp = 0.dp) = statusBarTop() + TopBarHeight + below + 12.dp
 
+/** Room a floating action row (FAB, selection bar, bottom button) takes over the end of a list. */
+val FloatingBarHeight = 72.dp
+
+/** Where scrolling content ends, one gap above the gesture bar and [above] (NavBarHeight, FloatingBarHeight…). */
+@Composable
+fun contentBottom(above: Dp = 0.dp) = navBarBottom() + above + 16.dp
+
 /** Alerts on screen; Root draws them above everything in the activity window. */
 val LocalOverlays = staticCompositionLocalOf<MutableList<@Composable () -> Unit>> { error("LocalOverlays not provided") }
 

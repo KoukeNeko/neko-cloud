@@ -21,6 +21,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavHostController
@@ -62,8 +63,7 @@ fun Root() {
     val bg = MaterialTheme.colorScheme.background
     val backdrop = rememberLayerBackdrop { drawRect(bg); drawContent() }
     val overlays = remember { mutableStateListOf<Overlay>() }
-    val bottomBar = remember { BarSlot() }
-    CompositionLocalProvider(LocalBackdrop provides backdrop, LocalOverlays provides overlays, LocalBottomBar provides bottomBar) {
+    CompositionLocalProvider(LocalBackdrop provides backdrop, LocalOverlays provides overlays) {
         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
             // Signing in or out cross-fades between the login page and the app.
             androidx.compose.animation.Crossfade(session == null, animationSpec = Motion.enter(Motion.LONG), label = "session") { out -> Box(Modifier.fillMaxSize()) {
@@ -73,7 +73,6 @@ fun Root() {
                 val nav = rememberNavController()
                 val entry = nav.currentBackStackEntryAsState().value
                 val route = entry?.destination?.route
-                val navBar = remember { BarSlot.Entry(null).apply { content = { NavBar(nav) } } }
                 val onTab = tabs.any { it.route == route }
                 @OptIn(androidx.compose.animation.ExperimentalSharedTransitionApi::class)
                 androidx.compose.animation.SharedTransitionLayout { CompositionLocalProvider(LocalShared provides this) { Box(Modifier.fillMaxSize()) {
@@ -103,7 +102,7 @@ fun Root() {
                     page("duplicates") { DuplicatesScreen(nav) }
                     page("edit") { EditorScreen(nav) }
                 }
-                SharedBar(bottomBar, entry, shown = onTab, Modifier.align(Alignment.BottomCenter), fixed = if (onTab) navBar else null)
+                TabBar(onTab, Modifier.align(Alignment.BottomCenter)) { NavBar(nav) }
                 // The photo viewer lies over the page it was opened from, which stays as it was underneath.
                 // It steps aside while the editor (a page) is open and comes back after.
                 androidx.compose.animation.AnimatedVisibility(Viewer.open && route != "edit", enter = fadeIn(Motion.enter(Motion.LONG)), exit = fadeOut(Motion.enter(Motion.LONG))) {
@@ -132,21 +131,28 @@ private fun androidx.navigation.NavGraphBuilder.page(route: String, content: @Co
     CompositionLocalProvider(LocalBackdrop provides own) { Box(Modifier.fillMaxSize().background(bg)) { content(e) } }
 }
 
-/** Tab buttons inside the shared bottom bar. */
+/** Bare tab buttons on the tab bar's fade: the open one gets a filled accent icon and a dot under its name. */
 @Composable
 private fun NavBar(nav: NavHostController) {
     val route = nav.currentBackStackEntryAsState().value?.destination?.route
-    // Keep the last tab lit while the bar changes to another page's actions, so its highlight does not jump.
+    // Keep the last tab lit while the bar leaves with a page that has none, so its highlight does not jump.
     var shown by remember { mutableStateOf(route) }
     if (tabs.any { it.route == route }) shown = route
+    val cs = MaterialTheme.colorScheme
     NavigationBar(containerColor = androidx.compose.ui.graphics.Color.Transparent, tonalElevation = 0.dp) {
         tabs.forEach { t ->
             val on = t.route == shown
+            val dot by androidx.compose.animation.core.animateFloatAsState(if (on) 1f else 0f, Motion.enter(), label = "dot")
             NavigationBarItem(
                 selected = on,
                 onClick = { if (!on) nav.navigate(t.route) { popUpTo("photos") { saveState = true }; launchSingleTop = true; restoreState = true } },
                 icon = { Icon(if (on) t.on else t.off, null) },
-                label = { Text(t.label) },
+                label = { Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(t.label, fontWeight = if (on) androidx.compose.ui.text.font.FontWeight.Medium else null)
+                    Box(Modifier.padding(top = 3.dp).size(4.dp).graphicsLayer { alpha = dot; scaleX = dot; scaleY = dot }.background(cs.primary, androidx.compose.foundation.shape.CircleShape))
+                } },
+                colors = NavigationBarItemDefaults.colors(indicatorColor = androidx.compose.ui.graphics.Color.Transparent,
+                    selectedIconColor = cs.primary, selectedTextColor = cs.onBackground, unselectedIconColor = cs.onSurfaceVariant, unselectedTextColor = cs.onSurfaceVariant),
             )
         }
     }

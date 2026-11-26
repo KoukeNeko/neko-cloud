@@ -160,29 +160,6 @@ suspend fun attempt(block: suspend () -> Unit) {
 @Composable fun navBarBottom(): Dp = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
 /**
- * A bar Root draws once (the nav bar or a page's actions at the bottom). Pages fill it
- * instead of drawing their own, so the glass stays put while pages change and only the contents swap.
- */
-class BarSlot {
-    class Entry(val owner: Any?) {
-        var content by mutableStateOf<@Composable ColumnScope.() -> Unit>({})
-        var photo by mutableStateOf(false)
-        var hidden by mutableStateOf(false)
-    }
-    val entries = mutableStateListOf<Entry>()
-}
-val LocalBottomBar = staticCompositionLocalOf<BarSlot> { error("LocalBottomBar not provided") }
-
-/** Puts [content] in a shared bar while this page is current. [photo] tints it dark; [hidden] slides it away. */
-@Composable
-fun BarContent(slot: BarSlot, photo: Boolean = false, hidden: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
-    val owner = androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner.current // the page's back stack entry
-    val entry = remember { BarSlot.Entry(owner) }
-    SideEffect { entry.content = content; entry.photo = photo; entry.hidden = hidden }
-    DisposableEffect(slot) { slot.entries += entry; onDispose { slot.entries -= entry } }
-}
-
-/**
  * The app bar: one [TopBarHeight] row, the same on every page. [bar] replaces the title row (a search field).
  * Extra rows (chips, crumbs) go in [below], under the same fade.
  */
@@ -235,29 +212,20 @@ fun BarButton(icon: ImageVector, label: String, tint: Color = androidx.compose.m
         Icon(icon, label, tint = tint)
     }
 
+/** How far the fade under the tab bar runs above its row, so labels never sit on bare photo. */
+private val TabFade = 56.dp
+
 /**
- * Root's shared bottom bar. [shown] says whether the current page has one; [fixed] is content Root owns (the nav bar).
- * Contents cross-fade between pages and it resizes smoothly. When a page without the bar comes in, the bar
- * drifts away with the page beneath; when a page hides it, it slides off its edge.
+ * The tab bar at the bottom, the app bar's mirror: no panel, only a fade of the page colour under bare tabs.
+ * It stays put between tabs; when a page without it comes in, it drifts away with the page beneath.
  */
 @Composable
-fun SharedBar(slot: BarSlot, owner: androidx.navigation.NavBackStackEntry?, shown: Boolean, modifier: Modifier = Modifier, fixed: BarSlot.Entry? = null) {
-    val current = fixed ?: slot.entries.lastOrNull { it.owner == owner }
-    var last by remember { mutableStateOf(current) }
-    if (current != null) last = current
-    val hidden = shown && current?.hidden == true
-    val routeHid = remember { booleanArrayOf(false) } // whether the bar last left because of a page change
+fun TabBar(shown: Boolean, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     val drift = Motion.enter<androidx.compose.ui.unit.IntOffset>(Motion.LONG)
-    val enter = if (routeHid[0]) fadeIn(Motion.enter(Motion.LONG)) + slideInHorizontally(drift) { -it / 4 } else Motion.bottomEnter
-    val exit = if (!shown) fadeOut(Motion.exit()) + slideOutHorizontally(drift) { -it / 4 } else Motion.bottomExit
-    if (!shown) routeHid[0] = true else if (!hidden) SideEffect { routeHid[0] = false }
-    Appear(shown && !hidden && last != null, modifier, enter, exit) {
-        Column(Modifier.fillMaxWidth().glass(photo = last?.photo == true)) {
-            // The bar may differ between pages (nav bar vs page actions) and resizes smoothly.
-            androidx.compose.animation.AnimatedContent(last, transitionSpec = {
-                (Motion.fadeEnter togetherWith Motion.fadeExit).using(androidx.compose.animation.SizeTransform(clip = false) { _, _ -> Motion.enter() })
-            }, label = "bar") { e -> Column(Modifier.fillMaxWidth()) { e?.content?.invoke(this) } }
-        }
+    val bg = MaterialTheme.colorScheme.background
+    Appear(shown, modifier, fadeIn(Motion.enter(Motion.LONG)) + slideInHorizontally(drift) { -it / 4 }, fadeOut(Motion.exit()) + slideOutHorizontally(drift) { -it / 4 }) {
+        Box(Modifier.fillMaxWidth().background(androidx.compose.ui.graphics.Brush.verticalGradient(
+            0f to Color.Transparent, 0.35f to bg.copy(alpha = .5f), 0.7f to bg.copy(alpha = .85f), 1f to bg.copy(alpha = .95f))).padding(top = TabFade)) { content() }
     }
 }
 @Composable

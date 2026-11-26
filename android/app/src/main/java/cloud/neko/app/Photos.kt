@@ -264,7 +264,7 @@ fun AlbumPicker(onDismiss: () -> Unit, onPick: (String) -> Unit) {
     var newName by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     LaunchedEffect(Unit) { attempt { albums = Api.albums() } }
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    GlassSheet(onDismissRequest = onDismiss) {
         Text("加入相簿", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
         ListItem(headlineContent = { Text("新相簿") }, leadingContent = { Icon(Icons.Filled.Add, null) },
             modifier = Modifier.clickableNoRipple { newName = "" }, colors = ListItemDefaults.colors(containerColor = androidx.compose.ui.graphics.Color.Transparent))
@@ -277,7 +277,6 @@ fun AlbumPicker(onDismiss: () -> Unit, onPick: (String) -> Unit) {
                 },
                 modifier = Modifier.clickableNoRipple { onPick(a.id) }, colors = ListItemDefaults.colors(containerColor = androidx.compose.ui.graphics.Color.Transparent))
         }
-        Spacer(Modifier.height(24.dp))
     }
     if (newName != null) NameDialog("新相簿", "相簿名稱", newName!!, onDismiss = { newName = null }) { name ->
         newName = null

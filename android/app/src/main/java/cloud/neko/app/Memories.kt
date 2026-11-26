@@ -133,7 +133,7 @@ fun StoryScreen(nav: NavHostController) {
                 IconButton(onClick = { nav.popBackStack() }) { Icon(Icons.Filled.Close, "關閉", tint = Color.White) }
             }
         }
-        Column(Modifier.align(Alignment.BottomStart).padding(start = 20.dp, end = 20.dp, bottom = navBarBottom() + 28.dp)) {
+        Column(Modifier.align(Alignment.BottomStart).padding(start = 20.dp, end = 20.dp, bottom = contentBottom())) {
             Text(m.title, color = Color.White, fontSize = 30.sp, lineHeight = 36.sp, fontWeight = FontWeight.SemiBold)
             Text(m.subtitle, color = Color.White.copy(alpha = .85f), style = MaterialTheme.typography.bodyLarge)
         }

@@ -56,9 +56,16 @@ fun contentTop(below: Dp = 0.dp) = statusBarTop() + TopBarHeight + below + 12.dp
 /** Room a floating action row (FAB, selection bar, bottom button) takes over the end of a list. */
 val FloatingBarHeight = 72.dp
 
-/** Where scrolling content ends, one gap above the gesture bar and [above] (NavBarHeight, FloatingBarHeight…). */
+/**
+ * Bottom offset for anything that must clear the gesture bar and [above] (NavBarHeight, FloatingBarHeight…)
+ * by one gap: the end of scrolling content, and floating elements (FAB, snackbar, buttons, map controls).
+ */
 @Composable
 fun contentBottom(above: Dp = 0.dp) = navBarBottom() + above + 16.dp
+
+/** Bottom padding inside a bar pinned to the screen bottom (selection bar, viewer actions, sheets). */
+@Composable
+fun barBottom() = navBarBottom() + 12.dp
 
 /** Alerts on screen; Root draws them above everything in the activity window. */
 val LocalOverlays = staticCompositionLocalOf<MutableList<@Composable () -> Unit>> { error("LocalOverlays not provided") }
@@ -106,7 +113,7 @@ fun GlassAlert(
 @Composable
 fun GlassSheet(onDismissRequest: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
     ModalBottomSheet(onDismissRequest = onDismissRequest, containerColor = Color.Transparent, dragHandle = null, contentWindowInsets = { WindowInsets(0) }) {
-        Column(Modifier.glass(strong = true, shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)).padding(bottom = navBarBottom() + 12.dp)) {
+        Column(Modifier.glass(strong = true, shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)).padding(bottom = barBottom())) {
             BottomSheetDefaults.DragHandle(Modifier.align(Alignment.CenterHorizontally))
             content()
         }

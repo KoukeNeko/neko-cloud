@@ -231,7 +231,7 @@ fun FilesScreen() {
             }
         })
         ExtendedFloatingActionButton(onClick = { adding = true }, containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary, icon = { Icon(Icons.Filled.Add, null) }, text = { Text("新增") },
-            modifier = Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = navBarBottom() + NavBarHeight + 16.dp))
+            modifier = Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = contentBottom(NavBarHeight)))
     }
 
     if (adding) GlassSheet(onDismissRequest = { adding = false }) {

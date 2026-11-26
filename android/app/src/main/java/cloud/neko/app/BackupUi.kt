@@ -88,7 +88,7 @@ fun BackupOnboarding(onDone: () -> Unit) {
                 modifier = Modifier.clickable { pickLib = true }, colors = ListItemDefaults.colors(containerColor = Color.Transparent))
             ListItem(headlineContent = { Text("只在連上 Wi-Fi 時備份") }, trailingContent = { Switch(wifi, { wifi = it }) }, colors = ListItemDefaults.colors(containerColor = Color.Transparent))
         }
-        Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(MaterialTheme.colorScheme.background).padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = navBarBottom() + 12.dp),
+        Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(MaterialTheme.colorScheme.background).padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = barBottom()),
             horizontalArrangement = Arrangement.End) {
             TextButton(onClick = { Backup.asked = true; onDone() }) { Text("稍後再說") }
             Spacer(Modifier.width(8.dp))

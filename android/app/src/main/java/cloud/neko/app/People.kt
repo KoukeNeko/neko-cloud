@@ -125,7 +125,7 @@ fun PersonScreen(nav: NavHostController, id: String) {
         naming = false
         scope.launch { attempt { Api.renamePerson(id, name); loadPerson() } }
     }
-    if (merging) ModalBottomSheet(onDismissRequest = { merging = false }) {
+    if (merging) GlassSheet(onDismissRequest = { merging = false }) {
         Text("和誰是同一個人？", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 24.dp))
         Text("這個人的相片會併到你選的人底下。", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
         LazyVerticalGrid(GridCells.Adaptive(88.dp), contentPadding = PaddingValues(12.dp), modifier = Modifier.heightIn(max = 420.dp)) {
@@ -139,7 +139,6 @@ fun PersonScreen(nav: NavHostController, id: String) {
                 }
             }
         }
-        Spacer(Modifier.height(24.dp))
     }
 }
 
@@ -180,7 +179,7 @@ fun DuplicatesScreen(nav: NavHostController) {
             }
         }
         if (groups != null && list.isEmpty()) EmptyState(Icons.Outlined.ContentCopy, "沒有重複的相片", "內容完全相同的檔案會出現在這裡。", Modifier.align(Alignment.Center))
-        if (list.isNotEmpty()) Button(onClick = { confirm = list }, modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = navBarBottom() + 20.dp)) {
+        if (list.isNotEmpty()) Button(onClick = { confirm = list }, modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = contentBottom())) {
             Text("清理全部 $extra 份重複項目")
         }
         GlassTopBar(title = "重複的相片", navIcon = Icons.AutoMirrored.Filled.ArrowBack, onNav = { nav.popBackStack() })

@@ -88,7 +88,7 @@ fun MembersSheet(album: AlbumDetail, onDismiss: () -> Unit, onChanged: () -> Uni
     val scope = rememberCoroutineScope()
     var users by remember { mutableStateOf<List<String>?>(null) }
     LaunchedEffect(Unit) { attempt { users = Api.users() } }
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    GlassSheet(onDismissRequest = onDismiss) {
         Text("共享相簿", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 24.dp))
         Text("成員可以查看這本相簿，也能加入自己的相片。只有你能移除相片或刪除相簿。", style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
@@ -110,7 +110,6 @@ fun MembersSheet(album: AlbumDetail, onDismiss: () -> Unit, onChanged: () -> Uni
         } else if (users != null && album.members.isEmpty()) {
             Text("NAS 上沒有其他使用者。管理員可以在網頁管理介面新增帳號。", color = MaterialTheme.colorScheme.outline, modifier = Modifier.padding(24.dp))
         }
-        Spacer(Modifier.height(24.dp))
     }
 }
 

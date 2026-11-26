@@ -102,7 +102,7 @@ fun ViewerScreen(nav: NavHostController) {
             }
         }
         AnimatedVisibility(chrome, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.BottomCenter)) {
-            Row(Modifier.fillMaxWidth().glass(photo = true).padding(top = 10.dp, bottom = navBarBottom() + 10.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+            Row(Modifier.fillMaxWidth().glass(photo = true).padding(top = 10.dp, bottom = barBottom()), horizontalArrangement = Arrangement.SpaceEvenly) {
                 if (Viewer.deleted) {
                     ChromeButton(Icons.Outlined.Restore, "還原") { scope.launch { attempt { Api.restorePhoto(a.id); Marks.deleted -= a.id; Viewer.list = Viewer.list - a; Toast.show("已還原") } } }
                     ChromeButton(Icons.Outlined.DeleteForever, "永久刪除") { confirm = true }

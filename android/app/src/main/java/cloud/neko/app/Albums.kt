@@ -267,7 +267,7 @@ fun DeletedScreen(nav: NavHostController) {
         GlassTopBar(title = if (selected.isEmpty()) "最近刪除" else "已選取 ${selected.size} 項",
             navIcon = if (selected.isEmpty()) Icons.AutoMirrored.Filled.ArrowBack else Icons.Filled.Close,
             onNav = { if (selected.isEmpty()) nav.popBackStack() else selected = emptySet() })
-        if (selected.isNotEmpty()) Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().glass().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = navBarBottom() + 8.dp),
+        if (selected.isNotEmpty()) Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().glass().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = barBottom()),
             horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = { confirm = true }) { Text("永久刪除", color = MaterialTheme.colorScheme.error) }
             Spacer(Modifier.width(8.dp))

@@ -84,7 +84,7 @@ fun Root() {
                 }
                 if (tabs.any { it.route == route }) NavBar(nav, route, Modifier.align(Alignment.BottomCenter))
             }
-            SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).padding(bottom = navBarBottom() + NavBarHeight + 8.dp, start = 12.dp, end = 12.dp))
+            SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).padding(bottom = contentBottom(NavBarHeight), start = 12.dp, end = 12.dp))
             overlays.forEach { key(it) { it() } }
         }
     }

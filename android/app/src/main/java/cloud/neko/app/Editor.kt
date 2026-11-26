@@ -141,7 +141,7 @@ fun EditorScreen(nav: NavHostController) {
             }
         }
         val b = base
-        Column(Modifier.fillMaxWidth().padding(bottom = navBarBottom() + 8.dp)) {
+        Column(Modifier.fillMaxWidth().padding(bottom = barBottom())) {
             if (b != null) when (tab) {
                 0 -> Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = { base = rotate(b, -90f); turned = true; crop = Rect(0f, 0f, 1f, 1f); if (ratio != 0f) applyRatio(ratio, base!!) }) { Icon(Icons.Outlined.RotateLeft, "向左旋轉", tint = Color.White) }

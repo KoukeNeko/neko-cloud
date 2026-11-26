@@ -157,12 +157,12 @@ fun PlacesScreen(nav: NavHostController) {
             MapButton(Icons.Filled.FitScreen, "顯示全部") { picked = null; fit() }
         }
         Text("© OpenStreetMap 貢獻者", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.align(Alignment.BottomStart).padding(start = 10.dp, bottom = navBarBottom() + if (picked != null) 268.dp else 8.dp))
+            modifier = Modifier.align(Alignment.BottomStart).padding(start = 10.dp, bottom = contentBottom(if (picked != null) 252.dp + 16.dp else 0.dp)))
         if (all != null && pts.isEmpty()) Column(Modifier.align(Alignment.Center).padding(32.dp).glass(strong = true, shape = RoundedCornerShape(20.dp))) {
             EmptyState(Icons.Outlined.LocationOff, "沒有含位置的相片", "相片的 EXIF 有 GPS 才會出現在地圖上。")
         }
         picked?.let { items ->
-            Column(Modifier.align(Alignment.BottomCenter).padding(start = 8.dp, end = 8.dp, bottom = navBarBottom() + 8.dp).fillMaxWidth().height(252.dp)
+            Column(Modifier.align(Alignment.BottomCenter).padding(start = 8.dp, end = 8.dp, bottom = contentBottom()).fillMaxWidth().height(252.dp)
                 .glass(strong = true, shape = RoundedCornerShape(28.dp))) {
                 Box(Modifier.align(Alignment.CenterHorizontally).padding(top = 10.dp, bottom = 10.dp).size(32.dp, 4.dp).clip(RoundedCornerShape(2.dp)).background(MaterialTheme.colorScheme.outline))
                 val days = items.mapNotNull { it.day }

@@ -56,6 +56,10 @@ val NavBarHeight = 80.dp
 
 /** Height of GlassTopBar's title row (or a home screen's search row), below the status bar. */
 val TopBarHeight = 64.dp
+/** Bar content sits this far from the screen sides, measured to what you see (an icon glyph, a field edge), not to touch targets. */
+val BarInset = 16.dp
+/** Row padding at a bar end that holds a 48dp icon button: its 24dp glyph leaves 12dp, so the glyph lands on [BarInset]. */
+val BarEdge = BarInset - 12.dp
 
 /** Where scrolling content starts under GlassTopBar, one gap below it; [below] is the bar's extra rows (chips, crumbs). */
 @Composable
@@ -226,9 +230,9 @@ fun SharedBar(slot: BarSlot, owner: androidx.navigation.NavBackStackEntry?, top:
 @Composable
 private fun TopBarContent(title: String?, navIcon: ImageVector?, onNav: () -> Unit, actions: @Composable RowScope.() -> Unit, bar: (@Composable RowScope.() -> Unit)?) {
     Column(Modifier.fillMaxWidth()) {
-        if (bar != null) Row(Modifier.height(TopBarHeight).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, content = bar)
+        if (bar != null) Row(Modifier.height(TopBarHeight).fillMaxWidth().padding(start = BarInset, end = BarEdge), verticalAlignment = Alignment.CenterVertically, content = bar)
         else if (title != null || navIcon != null) {
-            Row(Modifier.height(TopBarHeight).fillMaxWidth().padding(start = if (navIcon != null) 4.dp else 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.height(TopBarHeight).fillMaxWidth().padding(start = if (navIcon != null) BarEdge else BarInset, end = BarEdge), verticalAlignment = Alignment.CenterVertically) {
                 if (navIcon != null) IconButton(onClick = onNav) { Icon(navIcon, null) }
                 if (title != null) Text(title, style = MaterialTheme.typography.titleLarge.copy(fontSize = 22.sp), maxLines = 1, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f).padding(start = if (navIcon != null) 4.dp else 0.dp))
@@ -237,6 +241,11 @@ private fun TopBarContent(title: String?, navIcon: ImageVector?, onNav: () -> Un
         }
     }
 }
+
+/** The signed-in user's avatar at the end of an app bar, padded so the circle lands on [BarInset] like an icon glyph. */
+@Composable
+fun BarAvatar(progress: Float? = null, onClick: (() -> Unit)? = null) =
+    Box(Modifier.padding(horizontal = 7.dp)) { Avatar(Auth.session.value?.username.orEmpty(), progress = progress, onClick = onClick) } // 4dp row + 7 + 5dp ring room = 16
 
 @Composable
 fun Avatar(name: String, size: Dp = 32.dp, progress: Float? = null, onClick: (() -> Unit)? = null) {

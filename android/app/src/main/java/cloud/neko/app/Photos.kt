@@ -165,13 +165,13 @@ fun PhotosScreen(nav: NavHostController) {
         Appear(selected.isNotEmpty(), enter = Motion.topEnter, exit = Motion.topExit) { SelectionBar(selected, list, onClear = { selected = emptySet() }) }
         Appear(selected.isEmpty()) {
             GlassTopBar(bar = {
-                Row(Modifier.padding(horizontal = 16.dp, vertical = 6.dp).fillMaxWidth().height(52.dp).clip(RoundedCornerShape(26.dp))
-                    .background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.padding(vertical = 6.dp).weight(1f).height(52.dp).clip(RoundedCornerShape(26.dp))
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Filled.Search, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text("搜尋相片和資料夾", color = MaterialTheme.colorScheme.outline, modifier = Modifier.weight(1f).padding(start = 12.dp)
                         .then(Modifier.clickableNoRipple { nav.navigate("search") }))
-                    Avatar(Auth.session.value?.username.orEmpty(), progress = progress?.fraction, onClick = { nav.navigate("account") })
                 }
+                BarAvatar(progress?.fraction) { nav.navigate("account") }
             }, below = {
                 FilterChips(Home.filter) { Home.filter = it }
                 Appear(feed.offline, enter = Motion.expandEnter, exit = Motion.expandExit) { OfflineBanner(feed.error) { scope.launch { feed.reload() } } }
@@ -396,7 +396,7 @@ fun SearchScreen(nav: NavHostController) {
             })
         Appear(selected.isNotEmpty(), enter = Motion.topEnter, exit = Motion.topExit) { SelectionBar(selected, list, onClear = { selected = emptySet() }) }
         Appear(selected.isEmpty()) { GlassTopBar(bar = {
-            Row(Modifier.padding(horizontal = 16.dp, vertical = 6.dp).fillMaxWidth().height(52.dp).clip(RoundedCornerShape(26.dp))
+            Row(Modifier.padding(end = BarInset - BarEdge, top = 6.dp, bottom = 6.dp).fillMaxWidth().height(52.dp).clip(RoundedCornerShape(26.dp))
                 .background(MaterialTheme.colorScheme.surfaceContainerHighest), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { nav.popBackStack() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") }
                 androidx.compose.foundation.text.BasicTextField(q, { q = it }, singleLine = true, modifier = Modifier.weight(1f).focusRequester(focus),

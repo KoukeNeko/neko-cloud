@@ -212,7 +212,7 @@ fun FilesScreen() {
             }
         }
         GlassTopBar(title = "檔案", actions = {
-            Avatar(Auth.session.value?.username.orEmpty(), onClick = null)
+            BarAvatar()
         }, below = {
             Row(Modifier.height(chipsH).horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 libs.orEmpty().forEach { l ->

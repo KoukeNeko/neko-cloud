@@ -91,7 +91,7 @@ fun AlbumsScreen(nav: NavHostController) {
         }
         GlassTopBar(title = "相簿", actions = {
             IconButton(onClick = { creating = true }) { Icon(Icons.Filled.Add, "新相簿") }
-            Avatar(Auth.session.value?.username.orEmpty(), progress = progress?.fraction, onClick = { nav.navigate("account") })
+            BarAvatar(progress?.fraction) { nav.navigate("account") }
         })
     }
     if (creating) NameDialog("新相簿", "相簿名稱", "", onDismiss = { creating = false }) { name ->

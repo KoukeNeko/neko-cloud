@@ -221,7 +221,7 @@ fun BackupScreen(nav: NavHostController) {
             SwitchRow("影片等到充電時再傳", Backup.videosOnCharge) { Backup.videosOnCharge = it }
             if (Backup.enabled) SettingRow("關閉自動備份", "已上傳的相片會留在 NAS 上") { Backup.enabled = false; Backup.schedule(ctx); Backup.state.value = "idle" }
         }
-        GlassTopBar(title = "備份", actions = { Avatar(Auth.session.value?.username.orEmpty(), onClick = { nav.navigate("account") }) })
+        GlassTopBar(title = "備份", actions = { BarAvatar { nav.navigate("account") } })
     }
     if (editBuckets) BucketDialog(onDismiss = { editBuckets = false })
     if (pickLib) LibraryPicker(libs, onDismiss = { pickLib = false }) { l ->

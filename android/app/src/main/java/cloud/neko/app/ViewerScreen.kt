@@ -82,7 +82,7 @@ fun ViewerScreen(nav: NavHostController) {
         }
         if (motion && a.motion) MotionClip(a) { motion = false }
         BarContent(LocalTopBar.current, photo = true, hidden = !chrome) {
-            Row(Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().height(TopBarHeight).padding(horizontal = BarEdge), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { nav.popBackStack() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回", tint = white) }
                 Column(Modifier.weight(1f).padding(start = 4.dp)) {
                     Text(a.time?.let { "${it.monthValue}月${it.dayOfMonth}日 %02d:%02d".format(it.hour, it.minute) } ?: a.name, color = white, style = MaterialTheme.typography.titleMedium)

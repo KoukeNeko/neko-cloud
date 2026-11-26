@@ -3,8 +3,17 @@ package cloud.neko.app
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.isSpecified
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.positionChanged
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -50,7 +59,7 @@ fun mercY(lat: Double): Double { val r = Math.toRadians(lat.coerceIn(-85.0, 85.0
  * (with our User-Agent, cached by Coil), so the phone asks OSM for the areas it shows; photos never leave the NAS.
  */
 @Composable
-fun Tiles(cx: Double, cy: Double, zoom: Int, size: IntSize, modifier: Modifier = Modifier) {
+fun Tiles(cx: Double, cy: Double, zoom: Int, size: IntSize, modifier: Modifier = Modifier, fill: Boolean = true) {
     val tilePx = with(LocalDensity.current) { TILE_DP.dp.toPx() }
     val n = 1 shl zoom
     val worldX = cx * n * tilePx
@@ -60,7 +69,7 @@ fun Tiles(cx: Double, cy: Double, zoom: Int, size: IntSize, modifier: Modifier =
     val tx0 = floor(left / tilePx).toInt(); val tx1 = floor((left + size.width) / tilePx).toInt()
     val ty0 = floor(top / tilePx).toInt().coerceAtLeast(0); val ty1 = floor((top + size.height) / tilePx).toInt().coerceAtMost(n - 1)
     val tileDp = TILE_DP.dp
-    Box(modifier.clipToBounds().background(if (LocalDark.current) Color(0xFF17222C) else Color(0xFFCFE3EF))) {
+    Box(modifier.clipToBounds().then(if (fill) Modifier.background(mapBackground()) else Modifier)) {
         for (ty in ty0..ty1) for (tx in tx0..tx1) {
             val wx = ((tx % n) + n) % n
             AsyncImage("https://tile.openstreetmap.org/$zoom/$wx/$ty.png", null, contentScale = ContentScale.FillBounds,
@@ -69,6 +78,9 @@ fun Tiles(cx: Double, cy: Double, zoom: Int, size: IntSize, modifier: Modifier =
         }
     }
 }
+
+@Composable
+private fun mapBackground() = if (LocalDark.current) Color(0xFF17222C) else Color(0xFFCFE3EF)
 
 private val darkMapFilter = androidx.compose.ui.graphics.ColorFilter.colorMatrix(androidx.compose.ui.graphics.ColorMatrix(floatArrayOf(
     -0.55f, 0f, 0f, 0f, 170f,
@@ -93,6 +105,18 @@ fun PlacesScreen(nav: NavHostController) {
     var cx by remember { mutableDoubleStateOf(0.5) }
     var cy by remember { mutableDoubleStateOf(0.5) }
     var zoom by remember { mutableIntStateOf(2) }
+    // Tiles come in whole zoom levels; scale is the live in-between factor while pinching or easing.
+    var scale by remember { mutableFloatStateOf(1f) }
+    val scope = rememberCoroutineScope()
+    var easing by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    // The last settled level stays underneath (its tiles are cached) until the new level's tiles have had time to load.
+    var under by remember { mutableIntStateOf(2) }
+    fun easeHome() { easing?.cancel(); easing = scope.launch { androidx.compose.animation.core.animate(scale, 1f, animationSpec = Motion.enter()) { v, _ -> scale = v }; kotlinx.coroutines.delay(2000); under = zoom } }
+    fun zoomBy(d: Int) {
+        val to = (zoom + d).coerceIn(2, 18)
+        if (to == zoom) return
+        scale *= 2f.pow(zoom - to); zoom = to; easeHome()
+    }
     var picked by remember { mutableStateOf<List<Asset>?>(null) }
     val density = LocalDensity.current
     val tilePx = with(density) { TILE_DP.dp.toPx() }
@@ -103,7 +127,8 @@ fun PlacesScreen(nav: NavHostController) {
         val xs = pts.map { mercX(it.lon!!) }; val ys = pts.map { mercY(it.lat!!) }
         cx = (xs.min() + xs.max()) / 2; cy = (ys.min() + ys.max()) / 2
         val span = max(xs.max() - xs.min(), (ys.max() - ys.min()) * size.width / size.height.coerceAtLeast(1)).coerceAtLeast(1e-6)
-        zoom = floor(log2(size.width * 0.7 / (span * tilePx))).toInt().coerceIn(2, 16)
+        easing?.cancel(); scale = 1f
+        zoom = floor(log2(size.width * 0.7 / (span * tilePx))).toInt().coerceIn(2, 16); under = zoom
     }
     LaunchedEffect(all, size) { if (picked == null) fit() }
 
@@ -122,12 +147,49 @@ fun PlacesScreen(nav: NavHostController) {
     }
 
     Box(Modifier.fillMaxSize().onSizeChanged { size = it }) {
-        Box(Modifier.fillMaxSize().layerBackdrop(LocalBackdrop.current)
-            .pointerInput(zoom) {
-                detectDragGestures { ch, d -> ch.consume(); val n = (1 shl zoom) * tilePx; cx -= d.x / n; cy = (cy - d.y / n).coerceIn(0.0, 1.0) }
+        Box(Modifier.fillMaxSize().background(mapBackground()).layerBackdrop(LocalBackdrop.current)
+            .pointerInput(Unit) {
+                // One finger pans, two pinch around their midpoint; lifting snaps to the nearest tile level.
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    easing?.cancel()
+                    var moving = false
+                    var travel = Offset.Zero
+                    do {
+                        val e = awaitPointerEvent()
+                        val z = e.calculateZoom()
+                        val p = e.calculatePan()
+                        travel += p
+                        if (!moving && (z != 1f || travel.getDistance() > viewConfiguration.touchSlop)) moving = true
+                        if (moving) {
+                            val n = (1 shl zoom) * tilePx * scale
+                            cx -= p.x / n; cy = (cy - p.y / n).coerceIn(0.0, 1.0)
+                            val c = e.calculateCentroid()
+                            if (z != 1f && c.isSpecified) {
+                                val k = 1 - 1 / z // keep the point between the fingers under them
+                                cx += (c.x - size.width / 2) / n * k; cy = (cy + (c.y - size.height / 2) / n * k).coerceIn(0.0, 1.0)
+                            }
+                            scale = (scale * z).coerceIn(if (zoom <= 2) 1f else 0.25f, if (zoom >= 18) 1f else 4f)
+                            while (scale >= 2f && zoom < 18) { zoom++; scale /= 2f }
+                            while (scale <= 0.5f && zoom > 2) { zoom--; scale *= 2f }
+                            e.changes.forEach { if (it.positionChanged()) it.consume() }
+                        }
+                    } while (e.changes.any { it.pressed })
+                    if (scale > 1.41f && zoom < 18) { zoom++; scale /= 2f } else if (scale < 0.71f && zoom > 2) { zoom--; scale *= 2f }
+                    easeHome()
+                }
             }
-            .pointerInput(zoom) { detectTapGestures(onDoubleTap = { zoom = (zoom + 1).coerceAtMost(18) }) }) {
-            if (size.width > 0) Tiles(cx, cy, zoom, size, Modifier.fillMaxSize())
+            .pointerInput(Unit) { detectTapGestures(onDoubleTap = { zoomBy(1) }) }
+            .graphicsLayer { scaleX = scale; scaleY = scale }) {
+            // While zoomed out mid-gesture the layer shrinks, so lay tiles over a larger area to keep the edges filled.
+            val cover = (ceil(max(1f, 1f / scale) * 4) / 4).coerceAtMost(2f)
+            val big = IntSize((size.width * cover).roundToInt(), (size.height * cover).roundToInt())
+            if (size.width > 0 && under != zoom && abs(under - zoom) <= 2) {
+                val f = 2f.pow(zoom - under) // the old level drawn at the new level's scale
+                val s = IntSize((big.width * min(1f, 1 / f)).roundToInt(), (big.height * min(1f, 1 / f)).roundToInt())
+                Tiles(cx, cy, under, s, with(density) { Modifier.align(Alignment.Center).requiredSize(s.width.toDp(), s.height.toDp()).graphicsLayer { scaleX = f; scaleY = f } }, fill = false)
+            }
+            if (size.width > 0) Tiles(cx, cy, zoom, big, with(density) { Modifier.align(Alignment.Center).requiredSize(big.width.toDp(), big.height.toDp()) }, fill = false)
             clusters.forEach { c ->
                 val on = picked?.firstOrNull()?.id == c.items.first().id
                 val s by androidx.compose.animation.core.animateDpAsState(if (on) 64.dp else 56.dp, Motion.enter(), label = "pin")
@@ -152,8 +214,8 @@ fun PlacesScreen(nav: NavHostController) {
             Text("${pts.size} 項有位置", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(end = 16.dp))
         }
         Column(Modifier.align(Alignment.CenterEnd).padding(end = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            MapButton(Icons.Filled.Add, "放大") { zoom = (zoom + 1).coerceAtMost(18) }
-            MapButton(Icons.Filled.Remove, "縮小") { zoom = (zoom - 1).coerceAtLeast(2) }
+            MapButton(Icons.Filled.Add, "放大") { zoomBy(1) }
+            MapButton(Icons.Filled.Remove, "縮小") { zoomBy(-1) }
             MapButton(Icons.Filled.FitScreen, "顯示全部") { picked = null; fit() }
         }
         // The credit rides up with the photo panel instead of jumping.

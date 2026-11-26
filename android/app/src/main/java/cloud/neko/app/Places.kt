@@ -10,9 +10,6 @@ import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.FitScreen
-import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.LocationOff
 import androidx.compose.material3.*
@@ -178,11 +175,6 @@ fun PlacesScreen(nav: NavHostController) {
                 Text("離線中，只顯示看過的地圖區域", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(start = 8.dp))
             }
         }
-        Column(Modifier.align(Alignment.CenterEnd).padding(end = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            MapButton(Icons.Filled.Add, "放大") { map?.animateCamera(CameraUpdateFactory.zoomIn(), 300) }
-            MapButton(Icons.Filled.Remove, "縮小") { map?.animateCamera(CameraUpdateFactory.zoomOut(), 300) }
-            MapButton(Icons.Filled.FitScreen, "顯示全部") { picked = null; fit(animate = true) }
-        }
         // The credit rides up with the photo panel instead of jumping.
         val creditLift by androidx.compose.animation.core.animateDpAsState(if (picked != null) 252.dp + 16.dp else 0.dp, Motion.enter(), label = "credit")
         Text(MapCredit, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -211,12 +203,5 @@ fun PlacesScreen(nav: NavHostController) {
                 }
             }
         } }
-    }
-}
-
-@Composable
-private fun MapButton(icon: ImageVector, label: String, onClick: () -> Unit) {
-    Box(Modifier.size(48.dp).glass(shape = RoundedCornerShape(16.dp)).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
-        Icon(icon, label)
     }
 }

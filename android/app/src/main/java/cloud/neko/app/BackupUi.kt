@@ -326,7 +326,7 @@ private fun BucketDialog(onDismiss: () -> Unit) {
     GlassAlert(onDismissRequest = onDismiss, title = { Text("備份的資料夾") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                if (buckets == null) LinearProgressIndicator(Modifier.fillMaxWidth())
+                Appear(buckets == null, enter = Motion.expandEnter, exit = Motion.expandExit) { LinearProgressIndicator(Modifier.fillMaxWidth()) }
                 buckets?.forEach { b ->
                     val on = b.name in chosen
                     Row(Modifier.fillMaxWidth().clickable { chosen = if (on) chosen - b.name else chosen + b.name }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {

@@ -252,7 +252,7 @@ fun Avatar(name: String, size: Dp = 32.dp, progress: Float? = null, onClick: (()
     val ring = MaterialTheme.colorScheme.primary
     val track = MaterialTheme.colorScheme.outlineVariant
     Box(Modifier.size(size + 10.dp).then(if (onClick != null) Modifier.clip(CircleShape).combinedClickable(onClick = onClick) else Modifier), contentAlignment = Alignment.Center) {
-        if (progress != null) CircularProgressIndicator(progress = { progress }, modifier = Modifier.size(size + 8.dp), strokeWidth = 2.5.dp, color = ring, trackColor = track)
+        Appear(progress != null) { CircularProgressIndicator(progress = { progress ?: 1f }, modifier = Modifier.size(size + 8.dp), strokeWidth = 2.5.dp, color = ring, trackColor = track) }
         Box(Modifier.size(size).clip(CircleShape).background(Color(0xFF3D6B86)), contentAlignment = Alignment.Center) {
             Text(name.take(1).uppercase(), color = Color.White, fontWeight = FontWeight.Medium, fontSize = (size.value * 0.44f).sp)
         }
@@ -316,6 +316,8 @@ fun PhotoGrid(
 ) {
     val list = remember(assets, byDay) { cells(assets, byDay) }
     val selecting = selected.isNotEmpty()
+    // Back clears the selection first instead of leaving the page.
+    androidx.activity.compose.BackHandler(selecting) { onSelect(emptySet()) }
     LaunchedEffect(state, list.size) {
         snapshotFlow { state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }.collect { if (it > list.size - 60) onNearEnd() }
     }
@@ -363,11 +365,11 @@ fun PhotoGrid(
                         onLongClick = { onSelect(selected + c.a.id) },
                     )) {
                         Thumb(c.a, Modifier.fillMaxSize().scale(anim).clip(RoundedCornerShape(if (picked) 12.dp else 0.dp)), dim = dimmed(c.a))
-                        if (selecting) Box(Modifier.padding(6.dp).size(22.dp).clip(CircleShape)
+                        Appear(selecting, enter = Motion.popEnter, exit = Motion.popExit) { Box(Modifier.padding(6.dp).size(22.dp).clip(CircleShape)
                             .then(if (picked) Modifier.background(MaterialTheme.colorScheme.primary) else Modifier.background(Color(0x33000000)).border(2.dp, Color(0xDDFFFFFF), CircleShape)),
                             contentAlignment = Alignment.Center) {
-                            if (picked) Icon(Icons.Filled.Check, null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(16.dp))
-                        }
+                            Appear(picked, enter = Motion.popEnter, exit = Motion.popExit) { Icon(Icons.Filled.Check, null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(16.dp)) }
+                        } }
                     }
                 }
             }

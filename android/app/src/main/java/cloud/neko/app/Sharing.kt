@@ -68,17 +68,17 @@ fun ShareLinkDialog(title: String, onDismiss: () -> Unit, create: suspend (days:
                 }
             } }
         },
-        confirmButton = {
-            if (url == null) TextButton(enabled = !busy, onClick = {
+        confirmButton = { Swap(url == null) { new ->
+            if (new) TextButton(enabled = !busy, onClick = {
                 busy = true
                 scope.launch { attempt { url = create(days) }; busy = false }
             }) { Swap(busy) { Text(if (it) "建立中…" else "建立連結") } }
-            else TextButton(onClick = { shareText(ctx, title, url!!); onDismiss() }) { Text("分享") }
-        },
-        dismissButton = {
-            if (url == null) TextButton(onClick = onDismiss) { Text("取消") }
-            else TextButton(onClick = { copyText(ctx, url!!); Toast.show("已複製連結") }) { Text("複製") }
-        })
+            else TextButton(onClick = { url?.let { shareText(ctx, title, it) }; onDismiss() }) { Text("分享") }
+        } },
+        dismissButton = { Swap(url == null) { new ->
+            if (new) TextButton(onClick = onDismiss) { Text("取消") }
+            else TextButton(onClick = { url?.let { copyText(ctx, it) }; Toast.show("已複製連結") }) { Text("複製") }
+        } })
 }
 
 /** Owner's view of a shared album's members: add people from the NAS user list, remove them. */

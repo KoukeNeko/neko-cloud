@@ -59,11 +59,15 @@ fun FastScroller(months: List<Month>, current: String?, grid: LazyGridState, top
         AnimatedVisibility(shown, enter = fadeIn(), exit = fadeOut()) {
             val y = (frac * (height - thumbH)).roundToInt()
             Box(Modifier.fillMaxSize()) {
-                if (drag != null) Text(monthLabel(pick(drag!!).month), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onPrimary,
-                    modifier = Modifier.align(Alignment.TopEnd).wrapContentWidth(unbounded = true, align = Alignment.End)
-                        .offset { IntOffset(-36.dp.roundToPx(), y + 10.dp.roundToPx()) }
-                        .shadow(4.dp, RoundedCornerShape(16.dp)).clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.primary)
-                        .padding(horizontal = 12.dp, vertical = 6.dp))
+                // Keep the last month while the bubble fades out after the finger lifts.
+                var label by remember { mutableStateOf("") }
+                drag?.let { label = monthLabel(pick(it).month) }
+                Appear(drag != null, Modifier.align(Alignment.TopEnd).wrapContentWidth(unbounded = true, align = Alignment.End)
+                    .offset { IntOffset(-36.dp.roundToPx(), y + 10.dp.roundToPx()) }) {
+                    Text(label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.shadow(4.dp, RoundedCornerShape(16.dp)).clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.primary)
+                            .padding(horizontal = 12.dp, vertical = 6.dp))
+                }
                 Box(Modifier.align(Alignment.TopEnd).offset { IntOffset(-4.dp.roundToPx(), y) }.size(width = 8.dp, height = 48.dp)
                     .shadow(2.dp, RoundedCornerShape(4.dp)).clip(RoundedCornerShape(4.dp))
                     .background(if (drag != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant))

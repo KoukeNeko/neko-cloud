@@ -49,6 +49,7 @@ import kotlinx.coroutines.launch
 private val white = Color.White
 
 @kotlin.OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun ViewerScreen(nav: NavHostController) {
     val ctx = LocalContext.current
@@ -101,8 +102,9 @@ fun ViewerScreen(nav: NavHostController) {
                 }
             }
         }
-        BarContent(LocalBottomBar.current, photo = true, hidden = !chrome) {
-            Row(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = barBottom()), horizontalArrangement = Arrangement.SpaceEvenly) {
+        // Material 3 Expressive floating toolbar; drops away with the rest of the chrome on a tap.
+        Appear(chrome, Modifier.align(Alignment.BottomCenter).padding(bottom = barBottom()), Motion.bottomEnter, Motion.bottomExit) {
+            HorizontalFloatingToolbar(expanded = true) {
                 if (Viewer.deleted) {
                     ChromeButton(Icons.Outlined.Restore, "還原") { scope.launch { attempt { Api.restorePhoto(a.id); Marks.deleted -= a.id; Viewer.list = Viewer.list - a; Toast.show("已還原") } } }
                     ChromeButton(Icons.Outlined.DeleteForever, "永久刪除") { confirm = true }
@@ -134,11 +136,7 @@ fun ViewerScreen(nav: NavHostController) {
 
 @Composable
 private fun ChromeButton(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
-    Column(Modifier.clip(RoundedCornerShape(12.dp)).clickableNoRipple(onClick).padding(horizontal = 12.dp, vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Icon(icon, null, tint = white)
-        Spacer(Modifier.height(6.dp))
-        Text(label, color = white, style = MaterialTheme.typography.labelSmall)
-    }
+    IconButton(onClick = onClick) { Icon(icon, label) }
 }
 
 @Composable

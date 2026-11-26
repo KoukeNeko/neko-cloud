@@ -101,7 +101,7 @@ fun Root() {
                 }
                 } }
                 SharedBar(topBar, entry, top = true, shown = route !in topBarlessRoutes)
-                SharedBar(bottomBar, entry, top = false, shown = onTab || route in bottomBarRoutes, Modifier.align(Alignment.BottomCenter), fixed = if (onTab) navBar else null)
+                SharedBar(bottomBar, entry, top = false, shown = onTab, Modifier.align(Alignment.BottomCenter), fixed = if (onTab) navBar else null)
             }
             } }
             SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).padding(bottom = contentBottom(NavBarHeight), start = 12.dp, end = 12.dp))
@@ -117,8 +117,6 @@ fun Root() {
 private fun androidx.navigation.NavGraphBuilder.page(route: String, content: @Composable (androidx.navigation.NavBackStackEntry) -> Unit) =
     composable(route) { CompositionLocalProvider(LocalPage provides this) { content(it) } }
 
-/** Pages that put their own actions in the shared bottom bar; tabs show the nav bar there. */
-private val bottomBarRoutes = setOf("viewer")
 
 /** Tab buttons inside the shared bottom bar. */
 @Composable

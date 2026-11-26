@@ -8,8 +8,13 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.rememberTransformableState
-import androidx.compose.foundation.gestures.transformable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.ui.input.pointer.positionChanged
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -219,18 +224,40 @@ private fun ChromeButton(icon: androidx.compose.ui.graphics.vector.ImageVector, 
 private fun ZoomImage(a: Asset, active: Boolean, light: Boolean = false, onTap: () -> Unit) {
     var scale by remember { mutableFloatStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
-    val state = rememberTransformableState { zoom, pan, _ ->
-        scale = (scale * zoom).coerceIn(1f, 6f)
-        offset = if (scale == 1f) Offset.Zero else offset + pan // pan is in screen pixels, the same space as the layer's translation
+    var box by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
+    val ratio = if (a.width != null && a.height != null && a.width > 0 && a.height > 0) a.width.toFloat() / a.height else null
+    // Zooms by [z] about [c] (so the spot under the fingers stays put), moves by [pan], and keeps the photo's edges on screen.
+    fun zoomAt(c: Offset, z: Float, pan: Offset = Offset.Zero) {
+        val s = (scale * z).coerceIn(1f, 6f)
+        val w = box.width.toFloat(); val h = box.height.toFloat()
+        val mid = Offset(w / 2, h / 2)
+        val o = c - mid - (c - mid - offset) * (s / scale) + pan
+        val (iw, ih) = if (ratio == null) w to h else if (w / h > ratio) h * ratio to h else w to w / ratio
+        val mx = ((iw * s - w) / 2).coerceAtLeast(0f); val my = ((ih * s - h) / 2).coerceAtLeast(0f)
+        scale = s; offset = Offset(o.x.coerceIn(-mx, mx), o.y.coerceIn(-my, my))
     }
     val pc = LocalPlatformContext.current
     // Show the cached thumbnail at once, then swap in the original.
     val req = remember(a.id) { ImageRequest.Builder(pc).data(Api.originalUrl(a.id)).crossfade(true).build() }
-    Box(Modifier.fillMaxSize()
-        .pointerInput(a.id) { detectTapGestures(onTap = { onTap() }, onDoubleTap = { if (scale > 1f) { scale = 1f; offset = Offset.Zero } else scale = 2.5f }) }
-        .transformable(state, canPan = { scale > 1f }), contentAlignment = Alignment.Center) {
+    Box(Modifier.fillMaxSize().onSizeChanged { box = it }
+        .pointerInput(a.id) { detectTapGestures(onTap = { onTap() }, onDoubleTap = { if (scale > 1f) { scale = 1f; offset = Offset.Zero } else zoomAt(it, 2.5f) }) }
+        .pointerInput(a.id) {
+            // Pinch anywhere; drag only once zoomed, so an unzoomed swipe still turns the page.
+            awaitEachGesture {
+                awaitFirstDown(requireUnconsumed = false)
+                do {
+                    val e = awaitPointerEvent()
+                    if (e.changes.count { it.pressed } > 1 || scale > 1f) {
+                        val z = e.calculateZoom(); val pan = e.calculatePan()
+                        if (z != 1f || pan != Offset.Zero) {
+                            zoomAt(e.calculateCentroid(useCurrent = false), z, pan)
+                            e.changes.forEach { if (it.positionChanged()) it.consume() }
+                        }
+                    }
+                } while (e.changes.any { it.pressed })
+            }
+        }, contentAlignment = Alignment.Center) {
         // A box the photo's own shape, so the square grid thumb can grow into it (and shrink back) as one piece.
-        val ratio = if (a.width != null && a.height != null && a.width > 0 && a.height > 0) a.width.toFloat() / a.height else null
         Box(if (ratio != null) Modifier.aspectRatio(ratio).then(if (active) Modifier.sharedPhoto(a.id) else Modifier) else Modifier.fillMaxSize()) {
             val fit = if (ratio != null) ContentScale.Crop else ContentScale.Fit // the box already has the photo's shape; Crop only matters mid-morph
             AsyncImage(Api.thumbUrl(a.id), null, contentScale = fit, modifier = Modifier.fillMaxSize())

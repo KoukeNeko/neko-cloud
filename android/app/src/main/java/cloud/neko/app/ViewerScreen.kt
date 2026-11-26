@@ -147,6 +147,7 @@ fun ViewerScreen(nav: NavHostController) {
 
 private val STRIP_H = 52.dp
 private val STRIP_W = 34.dp
+private val STRIP_OPEN_GAP = 8.dp
 
 /**
  * iOS-style thumbnail strip: drag it to scrub through the photos (the big photo follows the thumb in the middle),
@@ -161,7 +162,8 @@ private fun Filmstrip(list: List<Asset>, pager: androidx.compose.foundation.page
     var openIdx by remember { mutableIntStateOf(pager.currentPage) }
     val grow = remember { androidx.compose.animation.core.Animatable(1f) } // 0 = sliver, 1 = open
     fun width(i: Int) = if (i == openIdx) STRIP_W + (openW(list[i]) - STRIP_W) * grow.value else STRIP_W
-    fun half(i: Int) = with(density) { width(i).roundToPx() } / 2
+    fun side(i: Int) = if (i == openIdx) STRIP_OPEN_GAP * grow.value else 0.dp // extra room either side of the open thumb
+    fun half(i: Int) = with(density) { (width(i) + side(i) * 2).roundToPx() } / 2
     val strip = androidx.compose.foundation.lazy.rememberLazyListState(pager.currentPage, half(pager.currentPage))
     val scope = rememberCoroutineScope()
     val dragged by strip.interactionSource.collectIsDraggedAsState()
@@ -201,7 +203,7 @@ private fun Filmstrip(list: List<Asset>, pager: androidx.compose.foundation.page
             flingBehavior = androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior(strip, androidx.compose.foundation.gestures.snapping.SnapPosition.Center)) {
             items(list.size, key = { list[it].id }) { i ->
                 AsyncImage(Api.thumbUrl(list[i].id), null, contentScale = ContentScale.Crop,
-                    modifier = Modifier.width(width(i)).fillMaxHeight().clip(RoundedCornerShape(4.dp))
+                    modifier = Modifier.padding(horizontal = side(i)).width(width(i)).fillMaxHeight().clip(RoundedCornerShape(4.dp))
                         .clickable { scope.launch { pager.animateScrollToPage(i) } })
             }
         }

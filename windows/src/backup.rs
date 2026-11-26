@@ -1,19 +1,22 @@
-//! Backup: copy a local folder to the NAS. Files already there with the same size are skipped;
-//! a same-named file of a different size is never overwritten.
+//! Backup: copy a local folder to the NAS. nekod places each file by this PC's device settings
+//! (the same rule as the Android app) and remembers what was sent, so files already backed up are
+//! skipped without uploading, and nothing on the NAS is ever overwritten.
 
-use crate::api::{self, Library, R, Session};
+use crate::api::{self, BackupDevice, Library, R, Session};
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use windows_reactor::*;
 
 const CHUNK: usize = 4;
+const CHECK_BATCH: usize = 1000;
 
 pub struct BackupPage {
     s: Session,
     folder: String,
     libs: Vec<Library>,
     lib_idx: Option<usize>,
-    target: String,
+    device: BackupDevice,
+    custom: bool, // custom folder chosen (its text may still be empty while typing)
     running: bool,
     root: PathBuf,
     queue: VecDeque<PathBuf>,
@@ -31,9 +34,13 @@ pub enum Msg {
     Drop(DroppedData),
     Libs(R<Vec<Library>>),
     PickLib(Option<usize>),
-    Target(String),
+    Name(String),
+    FolderMode(Option<usize>),
+    CustomFolder(String),
+    ByMonth(bool),
+    Rename(bool),
     Start,
-    Scanned(R<Vec<PathBuf>>),
+    Scanned(R<(Vec<PathBuf>, usize)>),
     Step(Vec<Outcome>),
     Stop,
 }
@@ -45,6 +52,27 @@ pub enum Outcome {
     Failed(String),
 }
 
+/// This PC's saved device, or a new one. Setups from before devices keep their folder.
+fn load_device(st: &api::Settings) -> BackupDevice {
+    st.backup_device.clone().unwrap_or_else(|| BackupDevice {
+        id: api::new_uuid(),
+        name: std::env::var("COMPUTERNAME").unwrap_or_else(|_| "PC".into()),
+        folder: st.backup_target.clone(),
+        by_month: false, // a PC backs up folder trees; keep them as they are unless asked
+        rename: false,
+    })
+}
+
+/// Same check as nekod's validDeviceName, so the user hears about it before starting.
+fn name_problem(n: &str) -> Option<&'static str> {
+    let n = n.trim();
+    if n.is_empty() || n.chars().count() > 64 || n.starts_with('.') || n.contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|']) {
+        Some("電腦名稱需為 1 到 64 個字，不能有 / \\ : * ? \" < > | 或以 . 開頭。")
+    } else {
+        None
+    }
+}
+
 impl Component for BackupPage {
     type Input = Session;
     type Message = Msg;
@@ -53,13 +81,14 @@ impl Component for BackupPage {
         let st = api::load_settings();
         let s2 = s.clone();
         cx.spawn_background(move |_| Msg::Libs(s2.get("/libraries", &[])));
-        let host = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "PC".into());
+        let device = load_device(&st);
         BackupPage {
             s: s.clone(),
             folder: st.backup_folder,
             libs: vec![],
             lib_idx: None,
-            target: if st.backup_target.is_empty() { format!("Backup/{host}") } else { st.backup_target },
+            custom: !device.folder.is_empty(),
+            device,
             running: false,
             root: PathBuf::new(),
             queue: VecDeque::new(),
@@ -94,7 +123,19 @@ impl Component for BackupPage {
                 Err(e) => self.error = Some(e),
             },
             Msg::PickLib(i) => self.lib_idx = i,
-            Msg::Target(v) => self.target = v,
+            Msg::Name(v) => self.device.name = v,
+            Msg::FolderMode(_) if self.running => {} // RadioButtons can't be disabled; ignore changes mid-backup
+            Msg::FolderMode(i) => {
+                self.custom = i == Some(1);
+                if !self.custom {
+                    self.device.folder.clear();
+                } else if self.device.folder.is_empty() {
+                    self.device.folder = self.device.default_folder();
+                }
+            }
+            Msg::CustomFolder(v) => self.device.folder = v,
+            Msg::ByMonth(v) => self.device.by_month = v,
+            Msg::Rename(v) => self.device.rename = v,
             Msg::Start => {
                 let root = PathBuf::from(self.folder.trim());
                 if !root.is_dir() {
@@ -105,32 +146,41 @@ impl Component for BackupPage {
                     self.error = Some("請選擇要備份到哪個儲存空間。".into());
                     return;
                 };
-                let target = self.target.trim().trim_matches('/').replace('\\', "/");
+                if let Some(p) = name_problem(&self.device.name) {
+                    self.error = Some(p.into());
+                    return;
+                }
+                self.device.name = self.device.name.trim().to_string();
+                self.device.folder = if self.custom { self.device.folder.trim().trim_matches(['/', '\\']).replace('\\', "/") } else { String::new() };
+                self.custom = !self.device.folder.is_empty();
+                let device = self.device.clone();
                 api::update_settings(|st| {
                     st.backup_folder = self.folder.trim().to_string();
                     st.backup_library = lib.id.clone();
-                    st.backup_target = target.clone();
+                    st.backup_device = Some(device.clone());
                 });
-                self.target = target;
                 self.root = root.clone();
                 self.error = None;
                 self.running = true;
                 self.status = Some("正在列出要備份的檔案…".into());
                 (self.total, self.uploaded, self.skipped) = (0, 0, 0);
                 self.failed.clear();
-                cx.spawn_background(move |_| Msg::Scanned(list_files(&root)));
+                let s = self.s.clone();
+                cx.spawn_background(move |_| Msg::Scanned(prepare(&s, &device, &lib.id, &root)));
             }
             Msg::Scanned(r) => match r {
-                Ok(files) => {
+                Ok((files, already)) => {
                     if !self.running {
                         return;
                     }
-                    self.total = files.len();
+                    self.total = files.len() + already;
+                    self.skipped = already;
                     self.queue = files.into();
                     self.next_chunk(cx);
                 }
                 Err(e) => {
                     self.running = false;
+                    self.status = None;
                     self.error = Some(e);
                 }
             },
@@ -155,14 +205,20 @@ impl Component for BackupPage {
     fn view(&self, _: &Session, cx: &mut ViewContext<Self>) -> View {
         let done = self.uploaded + self.skipped + self.failed.len();
         let summary = if self.total > 0 {
-            format!("{done} / {} 個檔案 · 新上傳 {} · 已存在 {} · 失敗 {}", self.total, self.uploaded, self.skipped, self.failed.len())
+            format!("{done} / {} 個檔案 · 新上傳 {} · 已在 NAS 上 {} · 失敗 {}", self.total, self.uploaded, self.skipped, self.failed.len())
         } else {
             String::new()
         };
+        let idle = !self.running;
+        let lib_name = self.lib_idx.and_then(|i| self.libs.get(i)).map(|l| l.name.clone()).unwrap_or_else(|| "（未選擇）".into());
         let form = StackPanel::new().spacing(16.0).max_width(640.0).horizontal_alignment(HorizontalAlignment::Left).children((
             crate::login::labeled(
                 "要備份的資料夾（也可以把資料夾拖進這個視窗）",
-                TextBox::new().text(self.folder.clone()).placeholder_text(r"C:\Users\你\Pictures").is_enabled(!self.running).on_text_changed(cx.callback(Msg::Folder)),
+                TextBox::new().text(self.folder.clone()).placeholder_text(r"C:\Users\你\Pictures").is_enabled(idle).on_text_changed(cx.callback(Msg::Folder)),
+            ),
+            crate::login::labeled(
+                "這台電腦的名稱（用在預設資料夾，方便在 NAS 上分辨是哪台裝置）",
+                TextBox::new().text(self.device.name.clone()).width(320.0).horizontal_alignment(HorizontalAlignment::Left).is_enabled(idle).on_text_changed(cx.callback(Msg::Name)),
             ),
             crate::login::labeled(
                 "備份到儲存空間",
@@ -171,17 +227,45 @@ impl Component for BackupPage {
                     .placeholder_text(if self.libs.is_empty() { "沒有可用的儲存空間" } else { "選擇儲存空間" })
                     .items_source(self.libs.iter().map(|l| l.name.clone()))
                     .selected_index(self.lib_idx)
-                    .is_enabled(!self.running)
+                    .is_enabled(idle)
                     .on_selection_changed(cx.callback(Msg::PickLib)),
             ),
-            crate::login::labeled("儲存空間裡的資料夾", TextBox::new().text(self.target.clone()).is_enabled(!self.running).on_text_changed(cx.callback(Msg::Target))),
-            StackPanel::new().orientation(Orientation::Horizontal).spacing(8.0).children((
-                if self.running {
-                    Button::new().on_click(cx.message(Msg::Stop)).content("停止")
-                } else {
-                    Button::new().style(ButtonStyle::Accent).is_enabled(!self.folder.trim().is_empty() && self.lib_idx.is_some()).on_click(cx.message(Msg::Start)).content("開始備份")
-                },
-            )),
+            crate::login::labeled(
+                "儲存空間裡的資料夾",
+                StackPanel::new().spacing(8.0).children((
+                    RadioButtons::new()
+                        .items_source([format!("預設：{}", self.device.default_folder()), "自訂".to_string()])
+                        .selected_index(Some(if self.custom { 1 } else { 0 }))
+                        .on_selection_changed(cx.callback(Msg::FolderMode)),
+                    if self.custom {
+                        TextBox::new().text(self.device.folder.clone()).placeholder_text("例如 相片/工作室電腦").is_enabled(idle).on_text_changed(cx.callback(Msg::CustomFolder)).into()
+                    } else {
+                        View::from(StackPanel::new())
+                    },
+                )),
+            ),
+            // The header slot (not a TextBlock above) is what gives the switch its accessible name.
+            ToggleSwitch::new()
+                .is_on(self.device.by_month)
+                .is_enabled(idle)
+                .on_toggled(cx.callback(Msg::ByMonth))
+                .slots([SlotView::new(ToggleSwitchSlot::Header, TextBlock::new().text("自動建立年／月資料夾（依拍攝日期，取代原本的子資料夾）"))]),
+            ToggleSwitch::new()
+                .is_on(self.device.rename)
+                .is_enabled(idle)
+                .on_toggled(cx.callback(Msg::Rename))
+                .slots([SlotView::new(ToggleSwitchSlot::Header, TextBlock::new().text("相片和影片依拍攝日期改名，例如 IMG_20261126_095412.jpg"))]),
+            InfoBar::new()
+                .is_open(true)
+                .severity(InfoBarSeverity::Informational)
+                .title("新檔案會存到")
+                .message(format!("{lib_name} › {}。更改只影響之後備份的檔案；Android 版也用相同的規則。", preview(&self.device)))
+                .is_closable(false),
+            StackPanel::new().orientation(Orientation::Horizontal).spacing(8.0).children((if self.running {
+                Button::new().on_click(cx.message(Msg::Stop)).content("停止")
+            } else {
+                Button::new().style(ButtonStyle::Accent).is_enabled(!self.folder.trim().is_empty() && self.lib_idx.is_some()).on_click(cx.message(Msg::Start)).content("開始備份")
+            },)),
             InfoBar::new().is_open(self.error.is_some()).severity(InfoBarSeverity::Error).title("無法備份").message(self.error.clone().unwrap_or_default()).is_closable(false),
             ProgressBar::new()
                 .minimum(0.0)
@@ -199,7 +283,7 @@ impl Component for BackupPage {
         let page = StackPanel::new().spacing(crate::ui::GAP).margin(crate::ui::band(crate::ui::TOP, crate::ui::BOTTOM)).children((
             TextBlock::new().text("備份").font_size(28.0).font_weight(FontWeight::SEMI_BOLD),
             TextBlock::new()
-                .text("把這台電腦的資料夾複製到 NAS。已經在 NAS 上、大小相同的檔案會略過；同名但不同的檔案不會被覆寫。")
+                .text("把這台電腦的資料夾複製到 NAS。已經備份過的檔案會略過；NAS 上的檔案不會被覆寫，同名的新檔案會加上 _1、_2。")
                 .text_wrapping(TextWrapping::Wrap)
                 .margin(Thickness::new(0.0, 0.0, 0.0, crate::ui::GAP)),
             form,
@@ -224,33 +308,54 @@ impl BackupPage {
         }
         let chunk: Vec<PathBuf> = self.queue.drain(..self.queue.len().min(CHUNK)).collect();
         self.status = chunk.first().map(|p| format!("正在處理 {}", p.display()));
-        let (s, root, target) = (self.s.clone(), self.root.clone(), self.target.clone());
-        let lib = self.lib_idx.and_then(|i| self.libs.get(i)).map(|l| l.id.clone()).unwrap_or_default();
-        cx.spawn_background(move |_| Msg::Step(chunk.iter().map(|p| backup_one(&s, &lib, &root, &target, p)).collect()));
+        let (s, root, id) = (self.s.clone(), self.root.clone(), self.device.id.clone());
+        cx.spawn_background(move |_| Msg::Step(chunk.iter().map(|p| backup_one(&s, &id, &root, p)).collect()));
     }
 }
 
-fn remote_path(root: &Path, target: &str, file: &Path) -> String {
-    let rel = file.strip_prefix(root).unwrap_or(file).to_string_lossy().replace('\\', "/");
-    if target.is_empty() { rel } else { format!("{target}/{rel}") }
+/// Registers the device, lists the folder and drops files the NAS already has from this PC.
+fn prepare(s: &Session, d: &BackupDevice, lib: &str, root: &Path) -> R<(Vec<PathBuf>, usize)> {
+    s.put_device(d, lib)?;
+    let files = list_files(root)?;
+    let mut todo = Vec::with_capacity(files.len());
+    for batch in files.chunks(CHECK_BATCH) {
+        let keys: Vec<(String, u64)> = batch.iter().map(|p| (source_key(p), std::fs::metadata(p).map(|m| m.len()).unwrap_or(0))).collect();
+        let done = s.backup_check(&d.id, &keys)?;
+        todo.extend(batch.iter().zip(done).filter(|(_, d)| !d).map(|(p, _)| p.clone()));
+    }
+    let already = files.len() - todo.len();
+    Ok((todo, already))
 }
 
-fn backup_one(s: &Session, lib: &str, root: &Path, target: &str, file: &Path) -> Outcome {
-    let remote = remote_path(root, target, file);
-    let local_size = match std::fs::metadata(file) {
-        Ok(m) => m.len(),
-        Err(e) => return Outcome::Failed(format!("{}：{e}", file.display())),
-    };
-    match s.remote_size(lib, &remote) {
-        Ok(Some(n)) if n == local_size => return Outcome::Skipped,
-        Ok(Some(_)) => return Outcome::Failed(format!("{remote}：NAS 上已有同名但不同的檔案，未覆寫")),
-        Ok(None) => {}
-        Err(e) => return Outcome::Failed(format!("{remote}：{e}")),
+/// Identifies a local file to the NAS's backup history: its full path, so the same relative
+/// path under two different backed-up folders isn't mistaken for one file.
+fn source_key(file: &Path) -> String {
+    file.to_string_lossy().replace('\\', "/")
+}
+
+/// The path inside the backed-up folder, which the NAS keeps unless year/month folders replace it.
+fn relative_name(root: &Path, file: &Path) -> String {
+    file.strip_prefix(root).unwrap_or(file).to_string_lossy().replace('\\', "/")
+}
+
+/// Where a file taken now would go (display only; nekod decides the real path).
+fn preview(d: &BackupDevice) -> String {
+    let mut parts: Vec<String> = d.target().split('/').filter(|x| !x.is_empty()).map(String::from).collect();
+    if d.by_month {
+        parts.extend(["2026".to_string(), "11".to_string()]);
+    } else {
+        parts.push("子資料夾".into());
     }
-    match s.upload(lib, &remote, file) {
-        Ok(true) => Outcome::Uploaded,
-        Ok(false) => Outcome::Skipped,
-        Err(e) => Outcome::Failed(format!("{remote}：{e}")),
+    parts.push(if d.rename { "IMG_20261126_095412.jpg".into() } else { "原檔名.jpg".into() });
+    parts.join(" › ")
+}
+
+fn backup_one(s: &Session, device: &str, root: &Path, file: &Path) -> Outcome {
+    let name = relative_name(root, file);
+    match s.backup_upload(device, &source_key(file), &name, file) {
+        Ok((_, false)) => Outcome::Uploaded,
+        Ok((_, true)) => Outcome::Skipped,
+        Err(e) => Outcome::Failed(format!("{name}：{e}")),
     }
 }
 
@@ -284,10 +389,26 @@ fn list_files(root: &Path) -> R<Vec<PathBuf>> {
 mod tests {
     use super::*;
     #[test]
-    fn remote_paths_use_forward_slashes() {
+    fn relative_names_use_forward_slashes() {
         let root = Path::new(r"C:\Pics");
-        assert_eq!(remote_path(root, "Backup/PC", Path::new(r"C:\Pics\2026\a.jpg")), "Backup/PC/2026/a.jpg");
-        assert_eq!(remote_path(root, "", Path::new(r"C:\Pics\a.jpg")), "a.jpg");
+        assert_eq!(relative_name(root, Path::new(r"C:\Pics\2026\a.jpg")), "2026/a.jpg");
+        assert_eq!(source_key(Path::new(r"C:\Pics\2026\a.jpg")), "C:/Pics/2026/a.jpg");
+    }
+    #[test]
+    fn old_setups_keep_their_folder() {
+        let st = api::Settings { backup_target: "Backup/DESK".into(), ..Default::default() };
+        let d = load_device(&st);
+        assert_eq!(d.target(), "Backup/DESK");
+        assert!(!d.by_month && !d.rename && d.id.len() == 36);
+        let fresh = load_device(&api::Settings::default());
+        assert!(fresh.target().starts_with("電腦備份/"));
+    }
+    #[test]
+    fn device_names_match_the_server_rule() {
+        assert!(name_problem("DESK-01").is_none());
+        assert!(name_problem("a/b").is_some());
+        assert!(name_problem(".hidden").is_some());
+        assert!(name_problem(" ").is_some());
     }
     #[test]
     fn lists_files_skipping_hidden() {
@@ -298,7 +419,7 @@ mod tests {
         std::fs::write(d.join("Thumbs.db"), b"x").unwrap();
         std::fs::create_dir_all(d.join(".git")).unwrap();
         std::fs::write(d.join(".git").join("c"), b"3").unwrap();
-        let got: Vec<String> = list_files(&d).unwrap().iter().map(|p| remote_path(&d, "", p)).collect();
+        let got: Vec<String> = list_files(&d).unwrap().iter().map(|p| relative_name(&d, p)).collect();
         assert_eq!(got, vec!["a.jpg", "sub/b.mp4"]);
         std::fs::remove_dir_all(d).unwrap();
     }

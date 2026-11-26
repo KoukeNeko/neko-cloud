@@ -14,8 +14,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Logout
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudUpload
@@ -213,7 +216,7 @@ fun BackupScreen(nav: NavHostController) {
             }
             SectionTitle("設定")
             SettingRow("備份的資料夾", Backup.buckets.joinToString("、") { bucketLabel(it) }.ifEmpty { "未選擇" }) { editBuckets = true }
-            SettingRow("備份到", "${Backup.libraryName.ifEmpty { "未選擇" }} › ${Backup.target.replace("/", " › ")}") { pickLib = true }
+            SettingRow("備份位置", "${Backup.libraryName.ifEmpty { "未選擇" }} › ${Backup.target.replace("/", " › ")}") { nav.navigate("backup-target") }
             SwitchRow("只在連上 Wi-Fi 時備份", Backup.wifiOnly) { Backup.wifiOnly = it; Backup.schedule(ctx) }
             SwitchRow("影片等到充電時再傳", Backup.videosOnCharge) { Backup.videosOnCharge = it }
             if (Backup.enabled) SettingRow("關閉自動備份", "已上傳的相片會留在 NAS 上") { Backup.enabled = false; Backup.schedule(ctx); Backup.state.value = "idle" }
@@ -224,6 +227,83 @@ fun BackupScreen(nav: NavHostController) {
     if (pickLib) LibraryPicker(libs, onDismiss = { pickLib = false }) { l ->
         pickLib = false; Backup.library = l.id; Backup.libraryName = l.name; Backup.enabled = true; Backup.schedule(ctx)
     }
+}
+
+/** Where backups go: device name, library, folder and how files are organised. Same options as the Windows app. */
+@Composable
+fun BackupTargetScreen(nav: NavHostController) {
+    val tick by Backup.tick.collectAsState() // Backup's settings are prefs; this re-reads them after each change
+    val scope = rememberCoroutineScope()
+    var libs by remember { mutableStateOf(listOf<Library>()) }
+    var pickLib by remember { mutableStateOf(false) }
+    var editName by remember { mutableStateOf(false) }
+    var editFolder by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { attempt { libs = Api.libraries() } }
+    fun save(change: () -> Unit) { change(); scope.launch { attempt { Backup.syncDevice() } } }
+    key(tick) {
+        Box(Modifier.fillMaxSize()) {
+            Column(Modifier.fillMaxSize().hazeSource(LocalHaze.current).verticalScroll(rememberScrollState())
+                .padding(top = statusBarTop() + 64.dp + 4.dp, bottom = navBarBottom() + 16.dp)) {
+                Card(Modifier.padding(horizontal = 16.dp).fillMaxWidth(), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
+                    Row(Modifier.padding(20.dp), verticalAlignment = Alignment.Top) {
+                        FolderIcon()
+                        Column(Modifier.padding(start = 16.dp).weight(1f)) {
+                            Text("新相片會存到", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.outline)
+                            Text(Backup.preview(), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(top = 4.dp))
+                        }
+                    }
+                }
+                SectionTitle("這支手機")
+                SettingRow("裝置名稱", Backup.deviceName) { editName = true }
+                SectionTitle("備份到")
+                SettingRow("儲存空間", Backup.libraryName.ifEmpty { "未選擇" }) { pickLib = true }
+                ChoiceRow("預設資料夾", Backup.defaultFolder, Backup.folder.isEmpty()) { save { Backup.folder = "" } }
+                ChoiceRow("自訂", Backup.folder.ifEmpty { "選擇儲存空間裡的資料夾" }, Backup.folder.isNotEmpty()) { editFolder = true }
+                SectionTitle("整理方式")
+                ToggleRow("自動建立年／月資料夾", "依拍攝日期放進 2026 › 11 這樣的資料夾", Backup.byMonth) { v -> save { Backup.byMonth = v } }
+                ToggleRow("依拍攝日期改名", "例如 IMG_20261126_095412.jpg，同一秒的會加上 _1、_2", Backup.rename) { v -> save { Backup.rename = v } }
+                Text("更改只影響之後備份的檔案，已經在 NAS 上的不會搬動。Windows 版的備份也用相同的規則。", style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.outline, modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
+            }
+            GlassTopBar(title = "備份位置", navIcon = Icons.AutoMirrored.Filled.ArrowBack, onNav = { nav.popBackStack() })
+        }
+    }
+    if (pickLib) LibraryPicker(libs, onDismiss = { pickLib = false }) { l -> pickLib = false; save { Backup.library = l.id; Backup.libraryName = l.name } }
+    if (editName) TextDialog("裝置名稱", Backup.deviceName, "會用在預設資料夾的名稱，方便在 NAS 上分辨是哪支手機。", onDismiss = { editName = false }) { v ->
+        editName = false; save { Backup.deviceName = v }
+    }
+    if (editFolder) TextDialog("自訂資料夾", Backup.folder.ifEmpty { Backup.defaultFolder }, "儲存空間裡的路徑，用 / 分隔，例如 相片/小明。", onDismiss = { editFolder = false }) { v ->
+        editFolder = false; save { Backup.folder = v.trim().trim('/') }
+    }
+}
+
+@Composable
+private fun ChoiceRow(title: String, sub: String, selected: Boolean, onClick: () -> Unit) {
+    ListItem(headlineContent = { Text(title) }, supportingContent = { Text(sub, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+        trailingContent = if (selected) ({ Icon(Icons.Filled.Check, "已選擇", tint = MaterialTheme.colorScheme.primary) }) else null,
+        modifier = Modifier.selectable(selected, onClick = onClick, role = androidx.compose.ui.semantics.Role.RadioButton), colors = ListItemDefaults.colors(containerColor = Color.Transparent))
+}
+
+@Composable
+private fun ToggleRow(title: String, sub: String, on: Boolean, onChange: (Boolean) -> Unit) {
+    ListItem(headlineContent = { Text(title) }, supportingContent = { Text(sub) }, trailingContent = { Switch(on, onChange) },
+        modifier = Modifier.clickable { onChange(!on) }, colors = ListItemDefaults.colors(containerColor = Color.Transparent))
+}
+
+@Composable
+private fun TextDialog(title: String, initial: String, hint: String, onDismiss: () -> Unit, onSave: (String) -> Unit) {
+    var v by remember { mutableStateOf(initial) }
+    val bad = v.isBlank() || v.trim().startsWith(".") || v.any { it in "\\:*?\"<>|" } || (title == "裝置名稱" && '/' in v)
+    AlertDialog(onDismissRequest = onDismiss, title = { Text(title) },
+        text = {
+            Column {
+                OutlinedTextField(v, { v = it }, singleLine = true, isError = bad && v.isNotEmpty(), modifier = Modifier.fillMaxWidth())
+                Text(if (bad && v.isNotEmpty()) "不能有 \\ : * ? \" < > |，也不能以 . 開頭" else hint, style = MaterialTheme.typography.bodySmall,
+                    color = if (bad && v.isNotEmpty()) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.outline, modifier = Modifier.padding(top = 8.dp))
+            }
+        },
+        confirmButton = { TextButton(onClick = { onSave(v.trim()) }, enabled = !bad) { Text("儲存") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } })
 }
 
 @Composable

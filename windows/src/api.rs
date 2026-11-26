@@ -231,6 +231,49 @@ impl Session {
         }
     }
 
+    /// Registers this PC as a backup device or updates its settings.
+    pub fn put_device(&self, d: &BackupDevice, library: &str) -> R<()> {
+        self.send(
+            "PUT",
+            &format!("/backup/devices/{}", d.id),
+            &[],
+            Some(serde_json::json!({ "name": d.name, "platform": "windows", "library": library, "folder": d.folder, "byMonth": d.by_month, "rename": d.rename })),
+        )
+    }
+
+    /// Which (source, size) files the NAS already has from this device.
+    pub fn backup_check(&self, device: &str, items: &[(String, u64)]) -> R<Vec<bool>> {
+        #[derive(Deserialize)]
+        struct Done {
+            done: Vec<bool>,
+        }
+        let body = serde_json::json!({ "items": items.iter().map(|(s, n)| serde_json::json!({ "source": s, "size": n })).collect::<Vec<_>>() });
+        let r: Done = self.req("POST", &format!("/backup/devices/{device}/check"), &[]).send_json(body).map_err(err)?.into_json().map_err(|e| e.to_string())?;
+        Ok(r.done)
+    }
+
+    /// Uploads one file; the NAS picks its path by the device's rule. Returns where it went and
+    /// whether the NAS already had it.
+    pub fn backup_upload(&self, device: &str, source: &str, name: &str, local: &Path) -> R<(String, bool)> {
+        #[derive(Deserialize)]
+        struct Placed {
+            path: String,
+            skipped: bool,
+        }
+        let meta = std::fs::metadata(local).map_err(|e| e.to_string())?;
+        let mtime = meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_millis()).unwrap_or(0);
+        let f = std::fs::File::open(local).map_err(|e| e.to_string())?;
+        let r: Placed = self
+            .req("PUT", &format!("/backup/devices/{device}/upload"), &[("source", source), ("name", name)])
+            .set("Content-Length", &meta.len().to_string())
+            .set("X-Mtime", &mtime.to_string())
+            .send(f)
+            .map_err(err)?
+            .into_json()
+            .map_err(|e| e.to_string())?;
+        Ok((r.path, r.skipped))
+    }
+
     /// Size of a server file, or None if it does not exist.
     pub fn remote_size(&self, lib: &str, path: &str) -> R<Option<u64>> {
         match self.req("GET", "/files/stat", &[("lib", lib), ("path", path)]).call() {
@@ -280,12 +323,48 @@ pub fn start_drive() {
 // ---- local settings (%APPDATA%\NekoCloud\settings.json) ----
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)] // settings files from older versions lack the newer fields
 pub struct Settings {
     pub session: Option<Session>,
     pub last_server: String,
     pub backup_folder: String,
     pub backup_library: String,
+    /// Before backup devices: the folder inside the library. Now only read once to keep old setups in place.
     pub backup_target: String,
+    pub backup_device: Option<BackupDevice>,
+}
+
+/// This PC's backup settings. nekod applies them to every upload, the same rule the Android app uses:
+/// <library>/<folder or 電腦備份/<name>>/[yyyy/MM/]<relative path, or IMG_yyyyMMdd_HHmmss.ext with rename>
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct BackupDevice {
+    pub id: String,
+    pub name: String,
+    pub folder: String, // "" = default
+    pub by_month: bool,
+    pub rename: bool,
+}
+
+impl BackupDevice {
+    pub fn default_folder(&self) -> String {
+        format!("電腦備份/{}", self.name)
+    }
+    pub fn target(&self) -> String {
+        if self.folder.is_empty() { self.default_folder() } else { self.folder.clone() }
+    }
+}
+
+/// A random version-4 UUID for the device ID, from the OS RNG (no extra crate).
+pub fn new_uuid() -> String {
+    let mut b = [0u8; 16];
+    unsafe {
+        let _ = windows::Win32::Security::Cryptography::BCryptGenRandom(None, &mut b, windows::Win32::Security::Cryptography::BCRYPT_USE_SYSTEM_PREFERRED_RNG);
+    }
+    b[6] = (b[6] & 0x0f) | 0x40;
+    b[8] = (b[8] & 0x3f) | 0x80;
+    let h: String = b.iter().map(|x| format!("{x:02x}")).collect();
+    format!("{}-{}-{}-{}-{}", &h[0..8], &h[8..12], &h[12..16], &h[16..20], &h[20..32])
 }
 
 fn settings_path() -> PathBuf {

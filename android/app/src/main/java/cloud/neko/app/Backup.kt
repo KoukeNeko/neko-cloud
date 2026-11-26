@@ -21,6 +21,8 @@ import java.util.concurrent.TimeUnit
 /** A photo or video in the phone's MediaStore. */
 data class LocalItem(val id: Long, val uri: Uri, val name: String, val size: Long, val taken: Long, val video: Boolean, val bucket: String) {
     val key get() = "$id:$size"
+    /** Identifies the file to the NAS's backup history. */
+    val source get() = "ms:$id"
 }
 
 data class BucketInfo(val name: String, val photos: Int, val videos: Int)
@@ -31,7 +33,7 @@ data class Progress(val done: Int, val total: Int, val current: String?, val sen
 
 /**
  * Automatic backup of chosen phone folders to a NAS library, like Google Photos backup.
- * Files go to <library>/<target>/<file name>; the server keeps them even if they are deleted on the phone.
+ * nekod places each file by this phone's device settings; it keeps them even if they are deleted on the phone.
  */
 object Backup {
     private lateinit var ctx: Context
@@ -47,7 +49,37 @@ object Backup {
     var buckets: Set<String> get() = prefs.getStringSet("buckets", setOf("Camera")) ?: setOf("Camera"); set(v) { prefs.edit().putStringSet("buckets", v).apply(); bump() }
     var library: String get() = prefs.getString("library", "") ?: ""; set(v) { prefs.edit().putString("library", v).apply(); bump() }
     var libraryName: String get() = prefs.getString("libraryName", "") ?: ""; set(v) = prefs.edit().putString("libraryName", v).apply()
-    var target: String get() = prefs.getString("target", "手機備份/${Build.MODEL}") ?: ""; set(v) { prefs.edit().putString("target", v).apply(); bump() }
+
+    // Where files go is decided by nekod from these device settings, the same rule the Windows app uses:
+    // <library>/<folder or 手機備份/<device name>>/[yyyy/MM/]<name or IMG_yyyyMMdd_HHmmss.ext>
+    val deviceId: String get() = prefs.getString("deviceId", null) ?: java.util.UUID.randomUUID().toString().also { prefs.edit().putString("deviceId", it).apply() }
+    /** Installs from before device settings kept their flat 手機備份/<model>/ folder; new ones get year/month folders like Synology. */
+    private val legacy get() = prefs.getBoolean("asked", false) && !prefs.contains("deviceName")
+    var deviceName: String get() = prefs.getString("deviceName", null) ?: (if (legacy) Build.MODEL else systemDeviceName()); set(v) { prefs.edit().putString("deviceName", v).apply(); bump() }
+    var folder: String get() = prefs.getString("folder", "") ?: ""; set(v) { prefs.edit().putString("folder", v).apply(); bump() } // "" = default
+    var byMonth: Boolean get() = prefs.getBoolean("byMonth", !legacy); set(v) { prefs.edit().putBoolean("byMonth", v).apply(); bump() }
+    var rename: Boolean get() = prefs.getBoolean("rename", false); set(v) { prefs.edit().putBoolean("rename", v).apply(); bump() }
+    val defaultFolder get() = "手機備份/$deviceName"
+    val target get() = folder.ifEmpty { defaultFolder }
+
+    private fun systemDeviceName(): String =
+        runCatching { android.provider.Settings.Global.getString(ctx.contentResolver, android.provider.Settings.Global.DEVICE_NAME) }.getOrNull()
+            ?.replace(Regex("""[/\\:*?"<>|]"""), " ")?.trim()?.takeIf { it.isNotEmpty() && !it.startsWith(".") } ?: Build.MODEL
+
+    /** Sends this phone's settings to nekod; every upload is placed by them. */
+    suspend fun syncDevice() {
+        if (!prefs.contains("deviceName")) prefs.edit().putString("deviceName", deviceName).putBoolean("byMonth", byMonth).apply() // pin the defaults
+        Api.putDevice(deviceId, deviceName, library, folder, byMonth, rename)
+    }
+
+    /** Example of where the next photo goes, for the settings screen. */
+    fun preview(): String {
+        val now = java.time.LocalDateTime.now()
+        val parts = mutableListOf(libraryName.ifEmpty { "（未選擇）" }); parts += target.split('/').filter { it.isNotEmpty() }
+        if (byMonth) { parts += "%04d".format(now.year); parts += "%02d".format(now.monthValue) }
+        parts += if (rename) "IMG_%04d%02d%02d_%02d%02d%02d.jpg".format(now.year, now.monthValue, now.dayOfMonth, now.hour, now.minute, now.second) else "PXL_20261126_095412.jpg"
+        return parts.joinToString(" › ")
+    }
     var wifiOnly: Boolean get() = prefs.getBoolean("wifiOnly", true); set(v) { prefs.edit().putBoolean("wifiOnly", v).apply(); bump() }
     var videosOnCharge: Boolean get() = prefs.getBoolean("videosOnCharge", true); set(v) { prefs.edit().putBoolean("videosOnCharge", v).apply(); bump() }
     var lastRun: Long get() = prefs.getLong("lastRun", 0); set(v) = prefs.edit().putLong("lastRun", v).apply()
@@ -136,6 +168,12 @@ class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
         if (!Backup.enabled || Backup.library.isEmpty() || Auth.session.value == null) return Result.success()
         // The content-URI trigger fires once; re-arm it for the next new photo.
         if (triggeredContentUris.isNotEmpty() || triggeredContentAuthorities.isNotEmpty()) Backup.armTrigger(c, ExistingWorkPolicy.APPEND_OR_REPLACE)
+        try { Backup.syncDevice() } catch (e: ApiException) { Backup.lastError = e.message; Backup.state.value = "error"; return if (e.code == 0) Result.retry() else Result.failure() }
+        // The NAS remembers what this phone sent, so a reinstall doesn't upload everything again.
+        Backup.pending(c).chunked(1000).forEach { batch ->
+            runCatching { Api.backupCheck(Backup.deviceId, batch.map { it.source to it.size }) }.getOrNull()
+                ?.forEachIndexed { i, done -> if (done) Backup.markUploaded(batch[i].key) }
+        }
         val all = Backup.pending(c)
         val charging = Backup.charging(c)
         val todo = all.filter { !(it.video && Backup.videosOnCharge && !charging) }
@@ -158,8 +196,7 @@ class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
                 val src = runCatching { c.contentResolver.openInputStream(uri)?.close(); uri }.getOrDefault(item.uri)
                 val type = (if (item.video) "video/*" else "image/*").toMediaTypeOrNull()
                 val body = progressBody(c, src, item.size, type) { Backup.progress.value = Progress(done, total, item.name, it, item.size, waitingCharge) }
-                val path = Backup.target.trim('/').let { if (it.isEmpty()) item.name else "$it/${item.name}" }
-                Api.upload(Backup.library, path, body, item.taken) // false = already on the NAS, which counts as backed up
+                Api.backupUpload(Backup.deviceId, item.source, item.name, body, item.taken) // the NAS picks the path and skips files it already has
                 Backup.markUploaded(item.key)
                 done++
                 if (i % 5 == 0) runCatching { setForeground(foreground(c, "正在備份到 NAS", i + 1, todo.size)) }

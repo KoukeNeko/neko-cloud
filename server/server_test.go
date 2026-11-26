@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"fmt"
 	"image"
 	"image/color"
 	"image/jpeg"
@@ -15,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestCleanRel(t *testing.T) {
@@ -87,6 +89,29 @@ func withGPS(jpg []byte, lat, lon float64) []byte {
 	app1 = append(app1, tiff...)
 	be.PutUint16(app1[2:], uint16(len(app1)-2))
 	return append(append(append([]byte{}, jpg[:2]...), app1...), jpg[2:]...)
+}
+
+func TestBackupPath(t *testing.T) {
+	taken := time.Date(2026, 3, 5, 7, 8, 9, 0, time.FixedZone("", 8*3600))
+	pc := BackupDevice{Name: "DESK", Platform: "windows", DefaultFolder: defaultBackupFolder("windows", "DESK")}
+	for _, c := range []struct {
+		d    BackupDevice
+		name string
+		want string
+	}{
+		{pc, `Trips\Kyoto\a.JPG`, "電腦備份/DESK/Trips/Kyoto/a.JPG"}, // keeps the PC's folder tree
+		{func() BackupDevice { d := pc; d.ByMonth = true; return d }(), "Trips/a.jpg", "電腦備份/DESK/2026/03/a.jpg"},
+		{func() BackupDevice { d := pc; d.Rename = true; return d }(), "Docs/report.pdf", "電腦備份/DESK/Docs/report.pdf"}, // only media is renamed
+		{func() BackupDevice { d := pc; d.Rename = true; return d }(), "clip.MOV", "電腦備份/DESK/IMG_20260305_070809.mov"},
+		{func() BackupDevice { d := pc; d.Folder = "x/y"; return d }(), "../../etc/passwd", "x/y/etc/passwd"},
+	} {
+		if got := backupPath(c.d, c.name, taken); got != c.want {
+			t.Errorf("backupPath(%q) = %q, want %q", c.name, got, c.want)
+		}
+	}
+	if withSuffix("a/b.jpg", 2) != "a/b_2.jpg" {
+		t.Error("withSuffix")
+	}
 }
 
 func TestMotionOffset(t *testing.T) {
@@ -423,6 +448,64 @@ func TestEndToEnd(t *testing.T) {
 	kid.do("DELETE", "/api/albums/"+album, nil, 204) // leaves, doesn't delete
 	kid.do("GET", "/api/albums/"+album, nil, 404)
 	c.do("GET", "/api/albums/"+album, nil, 200)
+
+	// Backup devices: the server applies the device's path rule and remembers what was sent.
+	dev := "/api/backup/devices/6f1c2a52-6a43-4c63-9a52-2f4a0d1b7c11"
+	c.do("PUT", dev, map[string]any{"name": "a/b", "platform": "android"}, 400)
+	d := c.do("PUT", dev, map[string]any{"name": "小明的 Pixel", "platform": "android", "library": lib, "byMonth": true, "rename": true}, 200)
+	if d["defaultFolder"] != "手機備份/小明的 Pixel" {
+		t.Fatalf("device: %v", d)
+	}
+	kid.do("GET", dev, nil, 404)
+	kid.do("PUT", dev, map[string]any{"name": "steal"}, 403)
+	up := func(source, name string, body []byte, want int) map[string]any {
+		t.Helper()
+		req, _ := http.NewRequest("PUT", c.base+dev+"/upload?source="+source+"&name="+name, bytes.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+c.token)
+		req.Header.Set("X-Taken", "2026-11-26T09:54:12+08:00")
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		var out map[string]any
+		json.NewDecoder(res.Body).Decode(&out)
+		if res.StatusCode != want {
+			t.Fatalf("backup upload %s: %d %v", name, res.StatusCode, out)
+		}
+		return out
+	}
+	p1, p2 := jpegBytes(t, color.RGBA{1, 2, 3, 255}), jpegBytes(t, color.RGBA{200, 100, 50, 255})
+	if r := up("ms:1", "PXL_1.jpg", p1, 201); r["path"] != "手機備份/小明的 Pixel/2026/11/IMG_20261126_095412.jpg" {
+		t.Fatalf("backup path: %v", r)
+	}
+	if r := up("ms:2", "PXL_2.jpg", p2, 201); r["path"] != "手機備份/小明的 Pixel/2026/11/IMG_20261126_095412_1.jpg" {
+		t.Fatalf("same second, different file: %v", r)
+	}
+	if r := up("ms:1", "PXL_1.jpg", p1, 200); r["skipped"] != true {
+		t.Fatalf("re-upload: %v", r)
+	}
+	// Same second and same size but different bytes must not be taken for the same photo.
+	up("ms:4", "a.jpg", []byte("AAAA"), 201)
+	if r := up("ms:5", "b.jpg", []byte("BBBB"), 201); r["path"] != "手機備份/小明的 Pixel/2026/11/IMG_20261126_095412_3.jpg" {
+		t.Fatalf("same size, different content: %v", r)
+	}
+	if r := up("ms:6", "c.jpg", []byte("AAAA"), 200); r["path"] != "手機備份/小明的 Pixel/2026/11/IMG_20261126_095412_2.jpg" {
+		t.Fatalf("same content from another source: %v", r)
+	}
+	chk := c.do("POST", dev+"/check", map[string]any{"items": []map[string]any{{"source": "ms:1", "size": len(p1)}, {"source": "ms:1", "size": 1}, {"source": "ms:9", "size": len(p1)}}}, 200)
+	if fmt.Sprint(chk["done"]) != "[true false false]" {
+		t.Fatalf("check: %v", chk)
+	}
+	c.do("PUT", dev, map[string]any{"name": "小明的 Pixel", "platform": "android", "library": lib, "folder": "/Phones/Ming/", "byMonth": false, "rename": false}, 200)
+	if r := up("ms:3", "PXL_3.jpg", jpegBytes(t, color.RGBA{9, 9, 9, 255}), 201); r["path"] != "Phones/Ming/PXL_3.jpg" {
+		t.Fatalf("custom folder: %v", r)
+	}
+	if l := c.do("GET", "/api/backup/devices", nil, 200)["list"].([]any); len(l) != 1 || l[0].(map[string]any)["items"].(float64) != 6 {
+		t.Fatalf("devices: %v", l)
+	}
+	c.do("DELETE", dev, nil, 204)
+	c.do("GET", "/api/files/stat?lib="+lib+"&path=Phones/Ming/PXL_3.jpg", nil, 200) // forgetting a device keeps its files
 
 	sys := c.do("GET", "/api/admin/system", nil, 200)
 	if sys["jobs"].(map[string]any)["failed"].(float64) != 0 {

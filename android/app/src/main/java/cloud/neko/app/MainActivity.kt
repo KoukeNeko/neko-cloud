@@ -63,6 +63,7 @@ fun Root() {
                     composable("albums") { AlbumsScreen(nav) }
                     composable("files") { FilesScreen() }
                     composable("backup") { BackupScreen(nav) }
+                    composable("backup-target") { BackupTargetScreen(nav) }
                     composable("search") { SearchScreen(nav) }
                     composable("viewer") { ViewerScreen(nav) }
                     composable("album/{id}") { AlbumScreen(nav, it.arguments?.getString("id").orEmpty()) }

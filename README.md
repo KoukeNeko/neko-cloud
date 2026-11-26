@@ -87,7 +87,7 @@ cd windows; cargo run --release --bin neko-photos # Neko 相片
 **Neko Cloud** manages the NAS. Its 開啟相片 item opens `neko-photos.exe` from the same folder.
 
 - **Files**: browse, download, upload (drag files onto the window), create folders, move to trash.
-- **Backup**: copy a local folder to a library. Files the server already has are skipped, and nothing on the server is overwritten.
+- **Backup**: copy a local folder to a library under this PC's name, following the backup rules below. Files the server already has are skipped, and nothing on the server is overwritten.
 - **在檔案總管開啟** (Open in File Explorer): opens the current folder in the Neko Cloud drive (below).
 
 **Neko Cloud in File Explorer** works like Google Drive: after you sign in, **Neko Cloud** appears in Explorer's navigation pane at `%USERPROFILE%\Neko Cloud`, with one folder per library. It is run by `neko-drive.exe`, a background process with no window. The app starts it after sign-in, and it also starts when you sign in to Windows (`HKCU\...\Run\NekoDrive`).
@@ -136,7 +136,7 @@ Sign in with the nekod address. On the emulator, run `adb reverse tcp:8080 tcp:8
 - **Viewer**: swipe between photos, pinch and double-tap to zoom, play video (Media3), favourite, share, add to an album, an info sheet with a map, and delete. Recently deleted adds restore and permanent delete.
 - **相簿**: albums (create, add, remove, delete), favourites, videos, 地點 (an OSM map with clustered pins), recently deleted, and a folder view for each photo library.
 - **檔案**: browse libraries, open files in another app, keep a copy on the phone, share, rename, move, delete, upload files or media, take a photo, and create folders.
-- **備份**: automatic backup of chosen phone folders (default: Camera) to `<library>/手機備份/<model>/`. It runs about 5 s after a new photo appears and every 15 minutes, over Wi-Fi only by default. Videos wait for charging. Originals keep their GPS (`ACCESS_MEDIA_LOCATION`) and are dated by when they were taken. Files the NAS already has count as backed up. **騰出空間** deletes backed-up items from the phone through the system confirm dialog.
+- **備份**: automatic backup of chosen phone folders (default: Camera), placed by the backup rules below (**備份位置** in backup settings). It runs about 5 s after a new photo appears and every 15 minutes, over Wi-Fi only by default. Videos wait for charging. Originals keep their GPS (`ACCESS_MEDIA_LOCATION`) and are dated by when they were taken. Files the NAS already has count as backed up. **騰出空間** deletes backed-up items from the phone through the system confirm dialog.
 - Light and dark theme, drawn edge-to-edge, with frosted-glass bars over scrolling content (Haze).
 - Timeline extras: pinch to change the grid from 2 to 7 columns, a fast-scroll rail with month labels on the right edge, place names in day headers, and a memories row at the top that plays as a story (tap to skip, hold to pause).
 - **Search**: with no text it shows people, places and content suggestions; typed text uses smart search.
@@ -145,10 +145,29 @@ Sign in with the nekod address. On the emulator, run `adb reverse tcp:8080 tcp:8
 - **編輯** (edit) in the viewer: crop with aspect ratios, rotate, flip, light/contrast/saturation/warmth, and filters. Saving uploads a copy next to the original (`<name>-edited.jpg`) with the original's date and GPS. The original is never changed.
 - Motion and Live Photos play from the **動態** button in the viewer.
 
+## Backup rules
+
+Every device that backs up (each phone, each PC) is registered with nekod under a name you choose, so you can tell from the folder which device a file came from. nekod applies the rule, so the Android and Windows apps place files the same way:
+
+```
+<library>/<folder>/[yyyy/MM/]<name>
+```
+
+- **Folder**: by default `手機備份/<device name>` for phones and `電腦備份/<device name>` for PCs, or any folder you type.
+- **年／月資料夾** (year/month folders): sort files by when they were taken. When off, a PC backup keeps its own subfolders.
+- **依拍攝日期改名** (rename by capture date): photos and videos become `IMG_yyyyMMdd_HHmmss.<ext>`. Other files keep their names. A Live Photo's picture and video keep a matching name.
+- The capture time comes from EXIF, then the time the phone reports, then the file's modified time.
+- An existing file is never overwritten. If the name is taken by an identical file, the upload is skipped; otherwise the new file gets `_1`, `_2`, ….
+- nekod remembers what each device has sent, so reinstalling the app doesn't upload everything again.
+- Changing the rules affects new files only; nothing already on the NAS is moved.
+- Older installs keep their old place: Android keeps `手機備份/<model>` without date folders, and Windows keeps the folder it was using.
+
+API: `GET /api/backup/devices`, `GET|PUT|DELETE /api/backup/devices/{id}` (`name`, `platform`, `library`, `folder`, `byMonth`, `rename`; the client picks the UUID; deleting keeps the files), `POST /api/backup/devices/{id}/check` (`items: [{source, size}]` → `done: [bool]`), `PUT /api/backup/devices/{id}/upload?source=&name=` with the file as the body and optional `X-Taken` (RFC 3339) and `X-Mtime` headers. It returns `{path, skipped}`.
+
 ## Not done yet
 
 - The new photo features (memories, people, sharing, editing, smart search) are in nekod and the Android app only. The Web Admin and Windows apps don't show them yet.
-- Android: the backup list of uploaded items lives on the phone, so reinstalling the app re-checks every file (the NAS skips duplicates).
+- Backup on Windows dates files without EXIF by their modified time. There's no backup client for macOS, iOS or the web yet.
 - People: face clustering is greedy (threshold 0.42) and hasn't been tried on a real photo library yet. Expect to merge people by hand.
 - Smart albums, HDR, and near-duplicate (visually similar) detection. Duplicates are exact copies only.
 - Editing saves a copy; there is no undo history on the original and no video editing.

@@ -9,6 +9,8 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.add
@@ -218,6 +220,26 @@ object Api {
         val req = Request.Builder().url(url("/files/upload", "lib" to lib, "path" to path, "overwrite" to if (overwrite) "1" else "0"))
             .put(body).apply { if (mtimeMs != null) header("X-Mtime", mtimeMs.toString()) }.build()
         return try { call(req).close(); true } catch (e: ApiException) { if (e.code == 409) false else throw e }
+    }
+
+    // ---- backup devices (nekod applies the path rule) ----
+    suspend fun putDevice(id: String, name: String, library: String, folder: String, byMonth: Boolean, rename: Boolean) =
+        send("PUT", "/backup/devices/$id", buildJsonObject {
+            put("name", name); put("platform", "android"); put("library", library); put("folder", folder); put("byMonth", byMonth); put("rename", rename)
+        })
+
+    /** Which of these (source, size) files the NAS already has from this device. */
+    suspend fun backupCheck(id: String, items: List<Pair<String, Long>>): List<Boolean> {
+        val body = buildJsonObject { putJsonArray("items") { items.forEach { (s, n) -> add(buildJsonObject { put("source", s); put("size", n) }) } } }
+        val r = call(Request.Builder().url(url("/backup/devices/$id/check")).post(body.toString().toRequestBody(JSON)).build())
+        return withContext(Dispatchers.IO) { r.use { json.decodeFromString<JsonObject>(it.body.string())["done"]!!.jsonArray.map { v -> v.jsonPrimitive.boolean } } }
+    }
+
+    suspend fun backupUpload(id: String, source: String, name: String, body: RequestBody, takenMs: Long) {
+        val taken = java.time.OffsetDateTime.ofInstant(java.time.Instant.ofEpochMilli(takenMs), java.time.ZoneId.systemDefault())
+            .truncatedTo(java.time.temporal.ChronoUnit.SECONDS).format(java.time.format.DateTimeFormatter.ISO_OFFSET_DATE_TIME)
+        call(Request.Builder().url(url("/backup/devices/$id/upload", "source" to source, "name" to name)).put(body)
+            .header("X-Taken", taken).header("X-Mtime", takenMs.toString()).build()).close()
     }
 
     suspend fun downloadTo(lib: String, path: String, dest: File) = withContext(Dispatchers.IO) {

@@ -105,6 +105,13 @@ func (s *Server) routes() http.Handler {
 	auth("POST /api/files/move", s.move)
 	auth("DELETE /api/files", s.deleteFile)
 
+	auth("GET /api/backup/devices", s.listDevices)
+	auth("GET /api/backup/devices/{id}", s.getDevice)
+	auth("PUT /api/backup/devices/{id}", s.putDevice)
+	auth("DELETE /api/backup/devices/{id}", s.deleteDevice)
+	auth("POST /api/backup/devices/{id}/check", s.checkBackup)
+	auth("PUT /api/backup/devices/{id}/upload", s.backupUpload)
+
 	auth("GET /api/photos/timeline", s.timeline)
 	auth("GET /api/photos/months", s.months)
 	auth("GET /api/photos/favorites", s.listFavorites)

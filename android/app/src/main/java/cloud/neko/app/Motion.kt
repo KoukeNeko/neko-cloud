@@ -55,7 +55,9 @@ private fun AnimatedContentTransitionScope<NavBackStackEntry>.tabDir() =
  * Both pages of a slide share one duration so they move as one strip.
  */
 object PageMotion {
-    private fun <T> slide() = Motion.enter<T>(Motion.LONG)
+    // Emphasized easing: the shared decelerate covers most of the way in the first frame, which reads as a jump, not a slide.
+    private val glide = CubicBezierEasing(0.2f, 0f, 0f, 1f)
+    private fun <T> slide(): FiniteAnimationSpec<T> = tween(Motion.LONG, easing = glide)
     val enter: AnimatedContentTransitionScope<NavBackStackEntry>.() -> EnterTransition = {
         when (between()) {
             "tab" -> { val d = tabDir(); slideInHorizontally(slide()) { it * d } }

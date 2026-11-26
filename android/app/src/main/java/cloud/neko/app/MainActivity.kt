@@ -130,7 +130,8 @@ fun Root() {
 private fun androidx.navigation.NavGraphBuilder.page(route: String, content: @Composable (androidx.navigation.NavBackStackEntry) -> Unit) = composable(route) { e ->
     val bg = MaterialTheme.colorScheme.background
     val own = rememberLayerBackdrop { drawRect(bg); drawContent() }
-    CompositionLocalProvider(LocalBackdrop provides own) { content(e) }
+    // Opaque, so a page sliding in covers the one it replaces instead of showing it through.
+    CompositionLocalProvider(LocalBackdrop provides own) { Box(Modifier.fillMaxSize().background(bg)) { content(e) } }
 }
 
 /** Tab buttons inside the shared bottom bar. */

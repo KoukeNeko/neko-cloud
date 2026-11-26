@@ -1,0 +1,206 @@
+package cloud.neko.app
+
+import androidx.annotation.OptIn
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.rememberTransformableState
+import androidx.compose.foundation.gestures.transformable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Place
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.MediaItem
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.ui.PlayerView
+import androidx.navigation.NavHostController
+import coil3.compose.AsyncImage
+import dev.chrisbanes.haze.hazeSource
+import coil3.compose.LocalPlatformContext
+import coil3.request.ImageRequest
+import coil3.request.crossfade
+import kotlinx.coroutines.launch
+
+private val white = Color.White
+
+@kotlin.OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ViewerScreen(nav: NavHostController) {
+    val ctx = LocalContext.current
+    val view = androidx.compose.ui.platform.LocalView.current
+    val activity = androidx.activity.compose.LocalActivity.current
+    DisposableEffect(Unit) {
+        // The viewer is always dark, so the status bar icons must be light here.
+        val ic = activity?.window?.let { androidx.core.view.WindowCompat.getInsetsController(it, view) }
+        val was = ic?.isAppearanceLightStatusBars
+        ic?.isAppearanceLightStatusBars = false; ic?.isAppearanceLightNavigationBars = false
+        onDispose { if (was != null) { ic.isAppearanceLightStatusBars = was; ic.isAppearanceLightNavigationBars = was } }
+    }
+    val list = Viewer.list.filter { it.id !in Marks.deleted || Viewer.deleted }
+    if (list.isEmpty()) { LaunchedEffect(Unit) { nav.popBackStack() }; return }
+    val pager = rememberPagerState(initialPage = Viewer.start.coerceIn(0, list.lastIndex)) { list.size }
+    var chrome by remember { mutableStateOf(true) }
+    var info by remember { mutableStateOf(false) }
+    var pickAlbum by remember { mutableStateOf(false) }
+    var confirm by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val a = list[pager.currentPage.coerceIn(0, list.lastIndex)]
+    LaunchedEffect(Unit) { Marks.loadFavs() }
+
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        HorizontalPager(pager, Modifier.fillMaxSize().hazeSource(LocalHaze.current), key = { list[it].id }, beyondViewportPageCount = 1) { page ->
+            val item = list[page]
+            if (item.isVideo) VideoPage(item, active = page == pager.currentPage) { chrome = !chrome }
+            else ZoomImage(item) { chrome = !chrome }
+        }
+        AnimatedVisibility(chrome, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.TopCenter)) {
+            Row(Modifier.fillMaxWidth().glass(photo = true).padding(top = statusBarTop()).height(64.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { nav.popBackStack() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回", tint = white) }
+                Column(Modifier.weight(1f).padding(start = 4.dp)) {
+                    Text(a.time?.let { "${it.monthValue}月${it.dayOfMonth}日 %02d:%02d".format(it.hour, it.minute) } ?: a.name, color = white, style = MaterialTheme.typography.titleMedium)
+                    Text(a.folder.substringAfterLast('/').ifEmpty { a.name }, color = white.copy(alpha = .85f), style = MaterialTheme.typography.bodySmall, maxLines = 1)
+                }
+                if (!Viewer.deleted) {
+                    val fav = a.id in Marks.favs
+                    IconButton(onClick = { scope.launch { attempt { Api.setFavorite(a.id, !fav); if (fav) Marks.favs -= a.id else Marks.favs += a.id } } }) {
+                        Icon(if (fav) Icons.Filled.Star else Icons.Outlined.StarOutline, if (fav) "取消我的最愛" else "加入我的最愛", tint = if (fav) Color(0xFFFFD54F) else white)
+                    }
+                }
+            }
+        }
+        AnimatedVisibility(chrome, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.BottomCenter)) {
+            Row(Modifier.fillMaxWidth().glass(photo = true).padding(top = 10.dp, bottom = navBarBottom() + 10.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+                if (Viewer.deleted) {
+                    ChromeButton(Icons.Outlined.Restore, "還原") { scope.launch { attempt { Api.restorePhoto(a.id); Marks.deleted -= a.id; Viewer.list = Viewer.list - a; Toast.show("已還原") } } }
+                    ChromeButton(Icons.Outlined.DeleteForever, "永久刪除") { confirm = true }
+                } else {
+                    ChromeButton(Icons.Outlined.Share, "分享") { scope.launch { attempt { share(ctx, listOf(a)) } } }
+                    ChromeButton(Icons.Outlined.LibraryAdd, "加入相簿") { pickAlbum = true }
+                    ChromeButton(Icons.Outlined.Info, "資訊") { info = true }
+                    ChromeButton(Icons.Outlined.Delete, "刪除") { confirm = true }
+                }
+            }
+        }
+    }
+    if (info) ModalBottomSheet(onDismissRequest = { info = false }, containerColor = Color.Transparent, dragHandle = null) {
+        Column(Modifier.clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)).glass(strong = true)) {
+            BottomSheetDefaults.DragHandle(Modifier.align(Alignment.CenterHorizontally))
+            InfoSheet(a)
+        }
+    }
+    if (pickAlbum) AlbumPicker(onDismiss = { pickAlbum = false }) { id -> pickAlbum = false; scope.launch { attempt { Api.addToAlbum(id, listOf(a.id)); Toast.show("已加入相簿") } } }
+    if (confirm) AlertDialog(onDismissRequest = { confirm = false },
+        title = { Text(if (Viewer.deleted) "永久刪除這個項目？" else "刪除這個項目？") },
+        text = { Text(if (Viewer.deleted) "檔案會從 NAS 上移除，無法復原。" else "會移到「最近刪除」，之後可以還原。") },
+        confirmButton = { TextButton(onClick = {
+            confirm = false
+            scope.launch { attempt {
+                Api.deletePhoto(a.id, permanent = Viewer.deleted)
+                if (Viewer.deleted) Viewer.list = Viewer.list - a else Marks.deleted += a.id
+            } }
+        }) { Text(if (Viewer.deleted) "永久刪除" else "刪除", color = MaterialTheme.colorScheme.error) } },
+        dismissButton = { TextButton(onClick = { confirm = false }) { Text("取消") } })
+}
+
+
+@Composable
+private fun ChromeButton(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
+    Column(Modifier.clip(RoundedCornerShape(12.dp)).clickableNoRipple(onClick).padding(horizontal = 12.dp, vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Icon(icon, null, tint = white)
+        Spacer(Modifier.height(6.dp))
+        Text(label, color = white, style = MaterialTheme.typography.labelSmall)
+    }
+}
+
+@Composable
+private fun ZoomImage(a: Asset, onTap: () -> Unit) {
+    var scale by remember { mutableFloatStateOf(1f) }
+    var offset by remember { mutableStateOf(Offset.Zero) }
+    val state = rememberTransformableState { zoom, pan, _ ->
+        scale = (scale * zoom).coerceIn(1f, 6f)
+        offset = if (scale == 1f) Offset.Zero else offset + pan * scale
+    }
+    val pc = LocalPlatformContext.current
+    // Show the cached thumbnail at once, then swap in the original.
+    val req = remember(a.id) { ImageRequest.Builder(pc).data(Api.originalUrl(a.id)).crossfade(true).build() }
+    Box(Modifier.fillMaxSize()
+        .pointerInput(a.id) { detectTapGestures(onTap = { onTap() }, onDoubleTap = { if (scale > 1f) { scale = 1f; offset = Offset.Zero } else scale = 2.5f }) }
+        .transformable(state, canPan = { scale > 1f })) {
+        AsyncImage(Api.thumbUrl(a.id), null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
+        AsyncImage(req, a.name, contentScale = ContentScale.Fit,
+            modifier = Modifier.fillMaxSize().graphicsLayer { scaleX = scale; scaleY = scale; translationX = offset.x; translationY = offset.y })
+    }
+}
+
+@OptIn(UnstableApi::class)
+@Composable
+private fun VideoPage(a: Asset, active: Boolean, onTap: () -> Unit) {
+    val ctx = LocalContext.current
+    if (!active) {
+        Box(Modifier.fillMaxSize()) { AsyncImage(Api.thumbUrl(a.id), null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize()) }
+        return
+    }
+    val player = remember(a.id) {
+        ExoPlayer.Builder(ctx).setMediaSourceFactory(DefaultMediaSourceFactory(OkHttpDataSource.Factory(Api.http))).build().apply {
+            setMediaItem(MediaItem.fromUri(Api.originalUrl(a.id))); prepare(); playWhenReady = true
+        }
+    }
+    DisposableEffect(player) { onDispose { player.release() } }
+    AndroidView({ PlayerView(it).apply { this.player = player; setShowNextButton(false); setShowPreviousButton(false); setOnClickListener { onTap() } } },
+        Modifier.fillMaxSize().padding(bottom = navBarBottom() + 72.dp, top = statusBarTop() + 64.dp))
+}
+
+@Composable
+private fun InfoSheet(a: Asset) {
+    Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = navBarBottom() + 16.dp)) {
+        val t = a.time
+        Column(Modifier.padding(horizontal = 16.dp)) {
+            Text(t?.let { fullDate(it.toLocalDate()) } ?: "日期不明", style = MaterialTheme.typography.headlineSmall)
+            if (t != null) Text((if (t.hour < 12) "上午 " else "下午 ") + "%d:%02d".format(if (t.hour % 12 == 0) 12 else t.hour % 12, t.minute), color = MaterialTheme.colorScheme.outline)
+        }
+        Spacer(Modifier.height(8.dp))
+        InfoRow(if (a.isVideo) Icons.Outlined.Movie else Icons.Outlined.Image, a.name,
+            listOfNotNull(if (a.width != null && a.height != null) "${a.width} × ${a.height}" else null, fmtBytes(a.size), if (a.isVideo) fmtDuration(a.durationMs) else null).joinToString(" · "))
+        InfoRow(Icons.Outlined.Folder, a.folder.replace("/", " › ").ifEmpty { "（根目錄）" }, "在 NAS 上的位置")
+        if (a.lat != null && a.lon != null) {
+            InfoRow(Icons.Outlined.LocationOn, "%.4f, %.4f".format(a.lat, a.lon), "拍攝地點")
+            Box(Modifier.padding(horizontal = 16.dp, vertical = 4.dp).fillMaxWidth().height(140.dp).clip(RoundedCornerShape(16.dp))) {
+                TileMap(a.lat, a.lon, zoom = 14, Modifier.fillMaxSize())
+                Icon(androidx.compose.material.icons.Icons.Filled.Place, null, tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.align(Alignment.Center).offset(y = (-14).dp).size(32.dp))
+            }
+            Text("© OpenStreetMap 貢獻者", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline, modifier = Modifier.padding(start = 20.dp, top = 2.dp))
+        }
+    }
+}
+
+@Composable
+private fun InfoRow(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, sub: String) {
+    ListItem(headlineContent = { Text(title) }, supportingContent = { Text(sub) }, leadingContent = { Icon(icon, null, tint = MaterialTheme.colorScheme.outline) },
+        colors = ListItemDefaults.colors(containerColor = Color.Transparent))
+}

@@ -1,0 +1,316 @@
+package cloud.neko.app
+
+import android.content.ClipData
+import android.content.Context
+import android.content.Intent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
+import androidx.navigation.NavHostController
+import kotlinx.coroutines.launch
+import java.io.File
+
+/** Items deleted or favourited this session, so every open list reflects it without reloading. */
+object Marks {
+    val deleted = mutableStateSetOf<String>()
+    val favs = mutableStateSetOf<String>()
+    var favsLoaded = false
+    suspend fun loadFavs() { if (!favsLoaded) runCatching { favs.addAll(Api.favoriteIds()); favsLoaded = true } }
+}
+
+/** A paged query against /api/photos/timeline. */
+class Feed(val kind: String? = null, val fav: Boolean = false, val q: String? = null, val lib: String? = null, val dir: String? = null, val cacheFile: File? = null) {
+    var assets by mutableStateOf(listOf<Asset>())
+    var loading by mutableStateOf(false)
+    var error by mutableStateOf<String?>(null)
+    var offline by mutableStateOf(false)
+    private var next = ""
+    private var done = false
+
+    val visible: List<Asset> get() = assets.filter { it.id !in Marks.deleted }
+
+    suspend fun more() {
+        if (loading || done) return
+        loading = true
+        try {
+            val t = Api.timeline(next.ifEmpty { null }, kind, fav, q, lib, dir)
+            if (next.isEmpty()) cacheFile?.let { f -> runCatching { f.writeText(json.encodeToString(Timeline.serializer(), t)) } }
+            assets = assets + t.assets
+            next = t.next; done = t.next.isEmpty(); error = null; offline = false
+        } catch (e: ApiException) {
+            error = e.message
+            offline = e.code == 0
+            // Show the last timeline we saw so the app is usable away from home.
+            if (assets.isEmpty()) cacheFile?.takeIf { it.exists() }?.let { f -> runCatching { assets = json.decodeFromString(Timeline.serializer(), f.readText()).assets } }
+        }
+        loading = false
+    }
+
+    suspend fun reload() { next = ""; done = false; assets = emptyList(); more() }
+}
+
+/** The list the viewer pages through, set by whoever opens it. */
+object Viewer {
+    var list by mutableStateOf(listOf<Asset>())
+    var start = 0
+    var albumId: String? = null
+    var deleted = false // opened from Recently deleted
+}
+
+fun openViewer(nav: NavHostController, list: List<Asset>, index: Int, albumId: String? = null, deleted: Boolean = false) {
+    Viewer.list = list; Viewer.start = index; Viewer.albumId = albumId; Viewer.deleted = deleted
+    nav.navigate("viewer")
+}
+
+object Home {
+    var filter by mutableIntStateOf(0)
+    val feeds = arrayOfNulls<Feed>(4)
+    fun feed(ctx: Context): Feed = feeds[filter] ?: when (filter) {
+        1 -> Feed(kind = "image")
+        2 -> Feed(kind = "video")
+        3 -> Feed(fav = true)
+        else -> Feed(cacheFile = ctx.filesDir.resolve("timeline.json"))
+    }.also { feeds[filter] = it }
+}
+
+private val filters = listOf("全部", "相片", "影片", "我的最愛")
+
+@Composable
+fun PhotosScreen(nav: NavHostController) {
+    val ctx = LocalContext.current
+    val feed = Home.feed(ctx)
+    var selected by remember { mutableStateOf(setOf<String>()) }
+    val scope = rememberCoroutineScope()
+    val grid = rememberLazyGridState()
+    LaunchedEffect(feed) { if (feed.assets.isEmpty()) feed.more(); Marks.loadFavs() }
+    val list = feed.visible
+    val progress by Backup.progress.collectAsState()
+
+    Box(Modifier.fillMaxSize()) {
+        val topH = statusBarTop() + 64.dp + 48.dp + (if (feed.offline) 72.dp else 0.dp)
+        if (list.isEmpty() && !feed.loading) {
+            Box(Modifier.fillMaxSize().padding(top = topH), contentAlignment = Alignment.Center) {
+                if (feed.error != null && !feed.offline) EmptyState(Icons.Outlined.ErrorOutline, "無法載入相片", feed.error!!)
+                else EmptyState(Icons.Outlined.PhotoLibrary, if (Home.filter == 3) "還沒有我的最愛" else "這裡還沒有相片", if (Home.filter == 3) "在相片上點星號，就會出現在這裡。" else "開啟自動備份，或在 NAS 的相片儲存空間放入相片。")
+            }
+        }
+        PhotoGrid(list, selected, { selected = it }, { openViewer(nav, list, it) }, top = topH, bottom = navBarBottom() + NavBarHeight + 8.dp,
+            state = grid, onNearEnd = { scope.launch { feed.more() } })
+        if (selected.isNotEmpty()) {
+            SelectionBar(selected, list, onClear = { selected = emptySet() })
+        } else {
+            GlassTopBar(below = {
+                Row(Modifier.padding(horizontal = 16.dp, vertical = 6.dp).fillMaxWidth().height(52.dp).clip(RoundedCornerShape(26.dp))
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Filled.Search, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("搜尋相片和資料夾", color = MaterialTheme.colorScheme.outline, modifier = Modifier.weight(1f).padding(start = 12.dp)
+                        .then(Modifier.clickableNoRipple { nav.navigate("search") }))
+                    Avatar(Auth.session.value?.username.orEmpty(), progress = progress?.fraction, onClick = { nav.navigate("account") })
+                }
+                FilterChips(Home.filter) { Home.filter = it }
+                if (feed.offline) OfflineBanner(feed.error) { scope.launch { feed.reload() } }
+            })
+        }
+    }
+}
+
+@Composable
+fun FilterChips(on: Int, onPick: (Int) -> Unit) {
+    Row(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        filters.forEachIndexed { i, label ->
+            FilterChip(selected = on == i, onClick = { onPick(i) }, label = { Text(label) },
+                leadingIcon = if (i == 3) ({ Icon(Icons.Outlined.StarOutline, null, Modifier.size(18.dp)) }) else null)
+        }
+    }
+}
+
+@Composable
+fun OfflineBanner(msg: String?, onRetry: () -> Unit) {
+    Row(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp).fillMaxWidth().clip(RoundedCornerShape(18.dp))
+        .background(MaterialTheme.colorScheme.surfaceContainer).padding(start = 16.dp, top = 6.dp, bottom = 6.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(Icons.Outlined.CloudOff, null, tint = MaterialTheme.colorScheme.error)
+        Column(Modifier.weight(1f).padding(start = 12.dp)) {
+            Text("連不上 NAS", style = MaterialTheme.typography.bodyMedium)
+            Text("只顯示上次看到的相片", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        TextButton(onClick = onRetry) { Text("重試") }
+    }
+}
+
+fun Modifier.clickableNoRipple(onClick: () -> Unit) = this.clickable(onClick = onClick)
+
+/** Contextual top bar for a multi-selection: share, add to album, delete. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SelectionBar(selected: Set<String>, list: List<Asset>, onClear: () -> Unit, extra: @Composable RowScope.() -> Unit = {}) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var pickAlbum by remember { mutableStateOf(false) }
+    var confirm by remember { mutableStateOf(false) }
+    val items = list.filter { it.id in selected }
+    GlassTopBar(title = "已選取 ${selected.size} 項", navIcon = Icons.Filled.Close, onNav = onClear, actions = {
+        IconButton(onClick = { scope.launch { attempt { share(ctx, items) } } }) { Icon(Icons.Outlined.Share, "分享") }
+        IconButton(onClick = { pickAlbum = true }) { Icon(Icons.Outlined.LibraryAdd, "加入相簿") }
+        extra()
+        IconButton(onClick = { confirm = true }) { Icon(Icons.Outlined.Delete, "刪除") }
+    })
+    if (pickAlbum) AlbumPicker(onDismiss = { pickAlbum = false }) { id ->
+        pickAlbum = false
+        scope.launch { attempt { Api.addToAlbum(id, selected); Toast.show("已加入 ${selected.size} 項"); onClear() } }
+    }
+    if (confirm) AlertDialog(onDismissRequest = { confirm = false },
+        title = { Text("刪除 ${selected.size} 項？") },
+        text = { Text("會移到「最近刪除」，之後可以還原。") },
+        confirmButton = { TextButton(onClick = { confirm = false; scope.launch { attempt { deleteAll(selected); onClear() } } }) { Text("刪除", color = MaterialTheme.colorScheme.error) } },
+        dismissButton = { TextButton(onClick = { confirm = false }) { Text("取消") } })
+}
+
+suspend fun deleteAll(ids: Collection<String>) {
+    var n = 0
+    for (id in ids.toList()) { Api.deletePhoto(id); Marks.deleted += id; n++ }
+    Toast.show("已將 $n 項移到最近刪除")
+}
+
+/** Downloads originals into the cache and opens the share sheet. */
+suspend fun share(ctx: Context, items: List<Asset>) {
+    if (items.isEmpty()) return
+    Toast.show("正在準備 ${items.size} 個檔案…")
+    val dir = ctx.cacheDir.resolve("open").apply { deleteRecursively(); mkdirs() }
+    val uris = items.map { a -> FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", Api.downloadOriginal(a, dir.resolve(a.name))) }
+    val intent = if (uris.size == 1) Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM, uris[0])
+    else Intent(Intent.ACTION_SEND_MULTIPLE).putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris))
+    intent.type = if (items.all { it.isVideo }) "video/*" else if (items.none { it.isVideo }) "image/*" else "*/*"
+    intent.clipData = ClipData.newUri(ctx.contentResolver, "photos", uris[0]).apply { uris.drop(1).forEach { addItem(ClipData.Item(it)) } }
+    intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    ctx.startActivity(Intent.createChooser(intent, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AlbumPicker(onDismiss: () -> Unit, onPick: (String) -> Unit) {
+    var albums by remember { mutableStateOf<List<Album>?>(null) }
+    var newName by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(Unit) { attempt { albums = Api.albums() } }
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Text("加入相簿", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
+        ListItem(headlineContent = { Text("新相簿") }, leadingContent = { Icon(Icons.Filled.Add, null) },
+            modifier = Modifier.clickableNoRipple { newName = "" }, colors = ListItemDefaults.colors(containerColor = androidx.compose.ui.graphics.Color.Transparent))
+        albums?.forEach { a ->
+            ListItem(headlineContent = { Text(a.name) }, supportingContent = { Text("${a.count} 項") },
+                leadingContent = {
+                    Box(Modifier.size(40.dp).clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
+                        a.coverId?.let { coil3.compose.AsyncImage(Api.thumbUrl(it), null, contentScale = androidx.compose.ui.layout.ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
+                    }
+                },
+                modifier = Modifier.clickableNoRipple { onPick(a.id) }, colors = ListItemDefaults.colors(containerColor = androidx.compose.ui.graphics.Color.Transparent))
+        }
+        Spacer(Modifier.height(24.dp))
+    }
+    if (newName != null) NameDialog("新相簿", "相簿名稱", newName!!, onDismiss = { newName = null }) { name ->
+        newName = null
+        scope.launch { attempt { onPick(Api.createAlbum(name)) } }
+    }
+}
+
+@Composable
+fun NameDialog(title: String, label: String, initial: String, confirm: String = "建立", onDismiss: () -> Unit, onDone: (String) -> Unit) {
+    var text by remember { mutableStateOf(initial) }
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    AlertDialog(onDismissRequest = onDismiss, title = { Text(title) },
+        text = { OutlinedTextField(text, { text = it }, label = { Text(label) }, singleLine = true, modifier = Modifier.focusRequester(focus),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done), keyboardActions = KeyboardActions(onDone = { if (text.isNotBlank()) onDone(text.trim()) })) },
+        confirmButton = { TextButton(onClick = { onDone(text.trim()) }, enabled = text.isNotBlank()) { Text(confirm) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } })
+}
+
+// ---------- search ----------
+
+@Composable
+fun SearchScreen(nav: NavHostController) {
+    var q by rememberSaveable { mutableStateOf("") }
+    var filter by rememberSaveable { mutableIntStateOf(0) }
+    var feed by remember { mutableStateOf<Feed?>(null) }
+    var folders by remember { mutableStateOf(listOf<Pair<Library, String>>()) }
+    var selected by remember { mutableStateOf(setOf<String>()) }
+    val scope = rememberCoroutineScope()
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { if (q.isEmpty()) focus.requestFocus() }
+    LaunchedEffect(q, filter) {
+        val t = q.trim()
+        if (t.isEmpty()) { feed = null; folders = emptyList(); return@LaunchedEffect }
+        kotlinx.coroutines.delay(300)
+        val f = Feed(kind = when (filter) { 1 -> "image"; 2 -> "video"; else -> null }, fav = filter == 3, q = t)
+        feed = f
+        f.more()
+        // Folders whose name matches, derived from the matching photos' paths.
+        val libs = runCatching { Api.libraries().associateBy { it.id } }.getOrDefault(emptyMap())
+        folders = f.assets.mapNotNull { a ->
+            val parts = a.folder.split('/')
+            val i = parts.indexOfFirst { it.contains(t, ignoreCase = true) }
+            if (i < 0) null else libs[a.libraryId]?.let { it to parts.take(i + 1).joinToString("/") }
+        }.distinct().take(5)
+    }
+    val list = feed?.visible.orEmpty()
+    Box(Modifier.fillMaxSize()) {
+        val topH = statusBarTop() + 64.dp + 48.dp
+        PhotoGrid(list, selected, { selected = it }, { openViewer(nav, list, it) }, top = topH, bottom = navBarBottom() + 16.dp, columns = 3, byDay = false,
+            onNearEnd = { scope.launch { feed?.more() } },
+            header = {
+                Column {
+                    if (folders.isNotEmpty()) {
+                        SectionTitle("資料夾")
+                        folders.forEach { (lib, dir) ->
+                            ListItem(headlineContent = { Text(dir.substringAfterLast('/')) }, supportingContent = { Text("${lib.name} › ${dir.substringBeforeLast('/', "").replace("/", " › ")}".trimEnd(' ', '›')) },
+                                leadingContent = { FolderIcon() }, colors = ListItemDefaults.colors(containerColor = androidx.compose.ui.graphics.Color.Transparent),
+                                modifier = Modifier.clickableNoRipple { nav.navigate("folder/${lib.id}?dir=${android.net.Uri.encode(dir)}") })
+                        }
+                    }
+                    if (q.isNotBlank()) SectionTitle(if (feed?.loading == true && list.isEmpty()) "搜尋中…" else "相片 · ${list.size}${if (list.size >= 300) "+" else ""} 項")
+                    if (q.isNotBlank() && list.isEmpty() && feed?.loading == false) EmptyState(Icons.Outlined.SearchOff, "找不到「$q」", "搜尋會比對檔名和資料夾名稱。")
+                }
+            })
+        if (selected.isNotEmpty()) SelectionBar(selected, list, onClear = { selected = emptySet() })
+        else GlassTopBar(below = {
+            Row(Modifier.padding(horizontal = 16.dp, vertical = 6.dp).fillMaxWidth().height(52.dp).clip(RoundedCornerShape(26.dp))
+                .background(MaterialTheme.colorScheme.surfaceContainerHighest), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { nav.popBackStack() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") }
+                androidx.compose.foundation.text.BasicTextField(q, { q = it }, singleLine = true, modifier = Modifier.weight(1f).focusRequester(focus),
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
+                    cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary),
+                    decorationBox = { inner -> if (q.isEmpty()) Text("搜尋相片和資料夾", color = MaterialTheme.colorScheme.outline); inner() })
+                if (q.isNotEmpty()) IconButton(onClick = { q = "" }) { Icon(Icons.Filled.Close, "清除") }
+            }
+            FilterChips(filter) { filter = it }
+        })
+    }
+}
+
+@Composable
+fun FolderIcon() {
+    Box(Modifier.size(40.dp).clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.primaryContainer), contentAlignment = Alignment.Center) {
+        Icon(Icons.Filled.Folder, null, tint = MaterialTheme.colorScheme.primary)
+    }
+}

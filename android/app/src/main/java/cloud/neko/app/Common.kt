@@ -1,0 +1,211 @@
+package cloud.neko.app
+
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.outlined.RadioButtonUnchecked
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil3.compose.AsyncImage
+import dev.chrisbanes.haze.hazeSource
+import kotlinx.coroutines.flow.MutableSharedFlow
+import java.time.LocalDate
+
+/** Height of the floating bottom navigation bar, not counting the gesture inset. */
+val NavBarHeight = 80.dp
+
+/** One-line messages shown in the shared snackbar. */
+object Toast {
+    val flow = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    fun show(msg: String) { flow.tryEmit(msg) }
+}
+
+/** Runs a suspending action and reports its error in the snackbar. */
+suspend fun attempt(block: suspend () -> Unit) {
+    try { block() } catch (e: Exception) { Toast.show(e.message ?: "發生錯誤") }
+}
+
+@Composable fun statusBarTop(): Dp = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+@Composable fun navBarBottom(): Dp = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+
+/** Glass top app bar that sits under the status bar. Put extra rows (chips, crumbs) in [below]. */
+@Composable
+fun GlassTopBar(
+    modifier: Modifier = Modifier,
+    title: String? = null,
+    navIcon: ImageVector? = null,
+    onNav: () -> Unit = {},
+    actions: @Composable RowScope.() -> Unit = {},
+    below: @Composable ColumnScope.() -> Unit = {},
+) {
+    Column(modifier.fillMaxWidth().glass().padding(top = statusBarTop())) {
+        if (title != null || navIcon != null) {
+            Row(Modifier.height(64.dp).fillMaxWidth().padding(start = if (navIcon != null) 4.dp else 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (navIcon != null) IconButton(onClick = onNav) { Icon(navIcon, null) }
+                if (title != null) Text(title, style = MaterialTheme.typography.titleLarge.copy(fontSize = 22.sp), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f).padding(start = if (navIcon != null) 4.dp else 0.dp))
+                Row(verticalAlignment = Alignment.CenterVertically, content = actions)
+            }
+        }
+        below()
+    }
+}
+
+@Composable
+fun Avatar(name: String, size: Dp = 32.dp, progress: Float? = null, onClick: (() -> Unit)? = null) {
+    val ring = MaterialTheme.colorScheme.primary
+    val track = MaterialTheme.colorScheme.outlineVariant
+    Box(Modifier.size(size + 10.dp).then(if (onClick != null) Modifier.clip(CircleShape).combinedClickable(onClick = onClick) else Modifier), contentAlignment = Alignment.Center) {
+        if (progress != null) CircularProgressIndicator(progress = { progress }, modifier = Modifier.size(size + 8.dp), strokeWidth = 2.5.dp, color = ring, trackColor = track)
+        Box(Modifier.size(size).clip(CircleShape).background(Color(0xFF3D6B86)), contentAlignment = Alignment.Center) {
+            Text(name.take(1).uppercase(), color = Color.White, fontWeight = FontWeight.Medium, fontSize = (size.value * 0.44f).sp)
+        }
+    }
+}
+
+@Composable
+fun Thumb(a: Asset, modifier: Modifier = Modifier, dim: Boolean = false) {
+    Box(modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
+        AsyncImage(model = Api.thumbUrl(a.id), contentDescription = a.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(), alpha = if (dim) 0.3f else 1f)
+        if (a.isVideo) Row(Modifier.align(Alignment.TopEnd).padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Filled.PlayArrow, null, tint = Color.White, modifier = Modifier.size(14.dp))
+            Text(fmtDuration(a.durationMs), color = Color.White, style = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.Medium, shadow = Shadow(Color(0xAA000000), blurRadius = 4f)))
+        }
+    }
+}
+
+/** A grid item: either a day header or a photo. */
+sealed interface Cell { data class Header(val day: LocalDate?, val place: String, val ids: List<String>) : Cell; data class Photo(val a: Asset, val index: Int) : Cell }
+
+fun cells(assets: List<Asset>, byDay: Boolean): List<Cell> {
+    if (!byDay) return assets.mapIndexed { i, a -> Cell.Photo(a, i) }
+    val out = ArrayList<Cell>(assets.size + 64)
+    var i = 0
+    while (i < assets.size) {
+        val d = assets[i].day
+        var j = i
+        while (j < assets.size && assets[j].day == d) j++
+        val run = assets.subList(i, j)
+        // Name the day after the folder most of its photos sit in (no reverse geocoding yet).
+        val place = run.groupingBy { it.folder.substringAfterLast('/') }.eachCount().maxByOrNull { it.value }?.key.orEmpty()
+        out += Cell.Header(d, place, run.map { it.id })
+        run.forEachIndexed { k, a -> out += Cell.Photo(a, i + k) }
+        i = j
+    }
+    return out
+}
+
+/**
+ * The photo grid used by the timeline, search, albums and folders. Long-press starts selection;
+ * while selecting, a tap toggles. [top] and [bottom] are the heights of the floating bars.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun PhotoGrid(
+    assets: List<Asset>,
+    selected: Set<String>,
+    onSelect: (Set<String>) -> Unit,
+    onOpen: (Int) -> Unit,
+    top: Dp,
+    bottom: Dp,
+    modifier: Modifier = Modifier,
+    columns: Int = 4,
+    byDay: Boolean = true,
+    state: LazyGridState = rememberLazyGridState(),
+    dimmed: (Asset) -> Boolean = { false },
+    onNearEnd: () -> Unit = {},
+    header: (@Composable () -> Unit)? = null,
+) {
+    val list = remember(assets, byDay) { cells(assets, byDay) }
+    val selecting = selected.isNotEmpty()
+    LaunchedEffect(state, list.size) {
+        snapshotFlow { state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }.collect { if (it > list.size - 60) onNearEnd() }
+    }
+    LazyVerticalGrid(
+        GridCells.Fixed(columns), state = state,
+        modifier = modifier.fillMaxSize().hazeSource(LocalHaze.current),
+        contentPadding = PaddingValues(top = top, bottom = bottom),
+        horizontalArrangement = Arrangement.spacedBy(2.dp), verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        if (header != null) item(span = { GridItemSpan(maxLineSpan) }) { header() }
+        items(list, key = { c -> when (c) { is Cell.Header -> "h" + c.day + c.ids.first(); is Cell.Photo -> c.a.id } },
+            span = { c -> GridItemSpan(if (c is Cell.Header) maxLineSpan else 1) }) { c ->
+            when (c) {
+                is Cell.Header -> Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp, top = 16.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(dayLabel(c.day), style = MaterialTheme.typography.titleSmall)
+                    Spacer(Modifier.width(8.dp))
+                    Text(listOfNotNull(c.day?.let { if (it >= LocalDate.now().minusDays(1)) "${it.monthValue}月${it.dayOfMonth}日 ${weekday(it)}" else weekday(it) }, c.place.ifEmpty { null }).joinToString(" · "),
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                    if (selecting) {
+                        val all = c.ids.all { it in selected }
+                        IconButton(onClick = { onSelect(if (all) selected - c.ids.toSet() else selected + c.ids) }, modifier = Modifier.size(32.dp)) {
+                            Icon(if (all) Icons.Filled.CheckCircle else Icons.Outlined.RadioButtonUnchecked, "選取這一天", tint = if (all) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline)
+                        }
+                    }
+                }
+                is Cell.Photo -> {
+                    val picked = c.a.id in selected
+                    val anim by androidx.compose.animation.core.animateFloatAsState(if (picked) 0.86f else 1f, label = "pick")
+                    Box(Modifier.aspectRatio(1f).combinedClickable(
+                        onClick = { if (selecting) onSelect(if (picked) selected - c.a.id else selected + c.a.id) else onOpen(c.index) },
+                        onLongClick = { onSelect(selected + c.a.id) },
+                    )) {
+                        Thumb(c.a, Modifier.fillMaxSize().scale(anim).clip(RoundedCornerShape(if (picked) 12.dp else 0.dp)), dim = dimmed(c.a))
+                        if (selecting) Box(Modifier.padding(6.dp).size(22.dp).clip(CircleShape)
+                            .then(if (picked) Modifier.background(MaterialTheme.colorScheme.primary) else Modifier.background(Color(0x33000000)).border(2.dp, Color(0xDDFFFFFF), CircleShape)),
+                            contentAlignment = Alignment.Center) {
+                            if (picked) Icon(Icons.Filled.Check, null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(16.dp))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun SectionTitle(text: String, action: String? = null, onAction: () -> Unit = {}) {
+    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 20.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(text, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+        if (action != null) TextButton(onClick = onAction) { Text(action) }
+    }
+}
+
+@Composable
+fun EmptyState(icon: ImageVector, title: String, body: String, modifier: Modifier = Modifier) {
+    Column(modifier.fillMaxWidth().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Icon(icon, null, Modifier.size(48.dp), tint = MaterialTheme.colorScheme.outline)
+        Spacer(Modifier.height(16.dp))
+        Text(title, style = MaterialTheme.typography.titleMedium)
+        Spacer(Modifier.height(4.dp))
+        Text(body, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.outline)
+    }
+}

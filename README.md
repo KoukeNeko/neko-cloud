@@ -9,6 +9,8 @@ A self-hosted NAS app: one server (`nekod`, Go + PostgreSQL) with a Web Admin, a
 ```
 server/    nekod: REST API, Web Admin (embedded), job workers
 windows/   Neko Cloud for Windows (windows-reactor / WinUI 3)
+android/   Neko Cloud for Android (Kotlin / Jetpack Compose)
+design/    UI mockups (open design/android/index.html?state=light|dark)
 ```
 
 ## Run with Kiri (or Docker)
@@ -90,7 +92,26 @@ cd windows; cargo run --release --bin neko-photos # Neko 相片
 
 Photo API additions: `GET /api/photos/months`, `GET /api/photos/favorites`, `PUT|DELETE /api/photos/{id}/favorite`, `DELETE /api/photos/{id}` (add `?permanent=1` for an already-deleted photo), `POST /api/photos/{id}/restore`, `GET /api/photos/deleted`, `GET /api/photos/places` (every photo with `lat`/`lon`). Locations come from EXIF GPS (JPEG/TIFF) and the ISO 6709 tag in phone videos; a rescan fills them in for photos indexed before this existed. `GET /api/photos` takes `kind`, `fav`, `lib`, `dir` and `q`.
 
+## Android app
+
+Needs JDK 17+ and the Android SDK with platform 37.2 (`sdkmanager "platforms;android-37.2"`). Put `sdk.dir=...` in `android/local.properties`.
+
+```powershell
+cd android; .\gradlew.bat assembleDebug   # app\build\outputs\apk\debug\app-debug.apk
+```
+
+Sign in with the nekod address. On the emulator, run `adb reverse tcp:8080 tcp:8080` and use `127.0.0.1:8080`.
+
+- **相片**: the timeline grouped by day, with paging and an offline cache of the first page. Filter by 全部 / 相片 / 影片 / 我的最愛, plus search over file names and folders. Long-press to select (or select a whole day), then share, add to an album or delete.
+- **Viewer**: swipe between photos, pinch and double-tap to zoom, play video (Media3), favourite, share, add to an album, an info sheet with a map, and delete. Recently deleted adds restore and permanent delete.
+- **相簿**: albums (create, add, remove, delete), favourites, videos, 地點 (an OSM map with clustered pins), recently deleted, and a folder view for each photo library.
+- **檔案**: browse libraries, open files in another app, keep a copy on the phone, share, rename, move, delete, upload files or media, take a photo, and create folders.
+- **備份**: automatic backup of chosen phone folders (default: Camera) to `<library>/手機備份/<model>/`. It runs about 5 s after a new photo appears and every 15 minutes, over Wi-Fi only by default. Videos wait for charging. Originals keep their GPS (`ACCESS_MEDIA_LOCATION`) and are dated by when they were taken. Files the NAS already has count as backed up. **騰出空間** deletes backed-up items from the phone through the system confirm dialog.
+- Light and dark theme, drawn edge-to-edge, with frosted-glass bars over scrolling content (Haze).
+
 ## Not done yet
+
+- Android: no place names, memories, people, or photo editing. The backup list of uploaded items lives on the phone, so reinstalling the app re-checks every file (the NAS skips duplicates).
 
 - AI worker and search: people, places, memories, and content search. Search covers file names and folders only.
 - Live Photos, RAW/HDR handling, editing, smart albums, duplicate detection, and shared/family libraries.

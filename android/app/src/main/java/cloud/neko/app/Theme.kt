@@ -94,7 +94,7 @@ fun Modifier.glass(strong: Boolean = false, photo: Boolean = false, shape: Shape
         dark -> Color(0xFF1A1D21)
         else -> Color.White
     }
-    // Mostly clear: the look comes from the bending edge and rim, not from a tint over the content.
+    // Light tint: the frost carries readability; the edge and rim make it glass.
     val alpha = when {
         Build.VERSION.SDK_INT < 31 -> 0.94f
         strong -> if (dark) 0.5f else 0.55f
@@ -102,11 +102,7 @@ fun Modifier.glass(strong: Boolean = false, photo: Boolean = false, shape: Shape
         photo -> 0.18f
         else -> if (dark) 0.3f else 0.32f
     }
-    val blur = when {
-        strong -> 32.dp // panels hold text: what is behind should read as colour, not detail
-        rounded -> 2.dp
-        else -> 6.dp
-    }
+    val blur = 40.dp // fully frosted: what is behind reads as colour, never detail
     // A dialog is its own window, placed somewhere on screen; the backdrop library measures in window
     // coordinates, so shift by where this window sits (0 for the full-screen activity and sheets).
     var origin by remember { mutableStateOf(Offset.Zero) }

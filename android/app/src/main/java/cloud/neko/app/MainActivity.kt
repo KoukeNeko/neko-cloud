@@ -7,6 +7,9 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CloudUpload
@@ -131,29 +134,55 @@ private fun androidx.navigation.NavGraphBuilder.page(route: String, content: @Co
     CompositionLocalProvider(LocalBackdrop provides own) { Box(Modifier.fillMaxSize().background(bg)) { content(e) } }
 }
 
-/** Bare tab buttons on the tab bar's fade: the open one gets a filled accent icon and a dot under its name. */
+/**
+ * Bare tab buttons on the tab bar's fade: the open one gets a filled accent icon and a dot under its name.
+ * Tap a tab, or slide a finger along the bar: a lens follows the finger from tab to tab with a tick on each,
+ * and letting go opens the tab under it.
+ */
 @Composable
 private fun NavBar(nav: NavHostController) {
     val route = nav.currentBackStackEntryAsState().value?.destination?.route
     // Keep the last tab lit while the bar leaves with a page that has none, so its highlight does not jump.
     var shown by remember { mutableStateOf(route) }
     if (tabs.any { it.route == route }) shown = route
+    var hover by remember { mutableStateOf<Int?>(null) } // the tab under a sliding finger
+    val lit = hover ?: tabs.indexOfFirst { it.route == shown }.coerceAtLeast(0)
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+    fun go(i: Int) { if (tabs[i].route != shown) nav.navigate(tabs[i].route) { popUpTo("photos") { saveState = true }; launchSingleTop = true; restoreState = true } }
     val cs = MaterialTheme.colorScheme
-    NavigationBar(containerColor = androidx.compose.ui.graphics.Color.Transparent, tonalElevation = 0.dp) {
-        tabs.forEach { t ->
-            val on = t.route == shown
-            val dot by androidx.compose.animation.core.animateFloatAsState(if (on) 1f else 0f, Motion.enter(), label = "dot")
-            NavigationBarItem(
-                selected = on,
-                onClick = { if (!on) nav.navigate(t.route) { popUpTo("photos") { saveState = true }; launchSingleTop = true; restoreState = true } },
-                icon = { Icon(if (on) t.on else t.off, null) },
-                label = { Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(t.label, fontWeight = if (on) androidx.compose.ui.text.font.FontWeight.Medium else null)
+    val x by androidx.compose.animation.core.animateFloatAsState(lit.toFloat(), androidx.compose.animation.core.spring(0.75f, 600f), label = "lens x")
+    val lens by androidx.compose.animation.core.animateFloatAsState(if (hover != null) 1f else 0f, Motion.enter(), label = "lens")
+    BoxWithConstraints(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.navigationBars).height(NavBarHeight)
+        .pointerInput(Unit) {
+            fun at(px: Float) = (px / (size.width / tabs.size)).toInt().coerceIn(0, tabs.lastIndex)
+            detectHorizontalDragGestures(
+                onDragStart = { hover = at(it.x); haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.GestureThresholdActivate) },
+                onDragEnd = { hover?.let { haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.Confirm); go(it) }; hover = null },
+                onDragCancel = { hover = null },
+            ) { change, _ ->
+                change.consume()
+                val i = at(change.position.x)
+                if (i != hover) { hover = i; haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.SegmentTick) }
+            }
+        }) {
+        val w = maxWidth / tabs.size
+        // The lens: shown only while sliding, it glides to the tab under the finger.
+        Box(Modifier.offset { androidx.compose.ui.unit.IntOffset((x * w.toPx()).toInt(), 0) }.width(w).fillMaxHeight().padding(horizontal = 8.dp, vertical = 6.dp)
+            .graphicsLayer { alpha = lens; scaleX = .8f + .2f * lens; scaleY = .8f + .2f * lens }
+            .background(cs.onBackground.copy(alpha = .10f), androidx.compose.foundation.shape.RoundedCornerShape(22.dp)))
+        Row(Modifier.fillMaxSize()) {
+            tabs.forEachIndexed { i, t ->
+                val on = i == lit
+                val dot by androidx.compose.animation.core.animateFloatAsState(if (on) 1f else 0f, Motion.enter(), label = "dot")
+                val lift by androidx.compose.animation.core.animateFloatAsState(if (hover == i) 1.18f else 1f, androidx.compose.animation.core.spring(0.5f, 700f), label = "lift")
+                Column(Modifier.weight(1f).fillMaxHeight().selectable(on, interactionSource = null, indication = null, role = androidx.compose.ui.semantics.Role.Tab) { go(i) },
+                    verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(if (on) t.on else t.off, null, tint = if (on) cs.primary else cs.onSurfaceVariant, modifier = Modifier.graphicsLayer { scaleX = lift; scaleY = lift })
+                    Text(t.label, style = MaterialTheme.typography.labelMedium, color = if (on) cs.onBackground else cs.onSurfaceVariant,
+                        fontWeight = if (on) androidx.compose.ui.text.font.FontWeight.Medium else null, modifier = Modifier.padding(top = 4.dp))
                     Box(Modifier.padding(top = 3.dp).size(4.dp).graphicsLayer { alpha = dot; scaleX = dot; scaleY = dot }.background(cs.primary, androidx.compose.foundation.shape.CircleShape))
-                } },
-                colors = NavigationBarItemDefaults.colors(indicatorColor = androidx.compose.ui.graphics.Color.Transparent,
-                    selectedIconColor = cs.primary, selectedTextColor = cs.onBackground, unselectedIconColor = cs.onSurfaceVariant, unselectedTextColor = cs.onSurfaceVariant),
-            )
+                }
+            }
         }
     }
 }

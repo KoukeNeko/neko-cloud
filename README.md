@@ -54,6 +54,24 @@ cd server; go run .
 | `NEKO_ROLE` | `all` (`api` or `worker` to split) |
 | `NEKO_WORKERS` | half the CPU count |
 | `NEKO_FFMPEG` / `NEKO_FFPROBE` | `ffmpeg` / `ffprobe` |
+| `NEKO_ML_URL` | empty (no content search or people) |
+| `NEKO_GEONAMES` | the GeoNames `cities15000.zip` URL |
+
+### Place names
+
+nekod names photo locations offline. On first start it downloads the GeoNames cities table (about 3 MB) into `NEKO_DATA/geonames` and gives each photo with GPS the nearest city within 40 km, in Traditional Chinese where GeoNames has a name. Photos are only looked up locally; no location leaves the NAS. If the download fails it retries an hour later. To run without internet, put `cities15000.txt` in that folder yourself.
+
+### ML service (content search and people)
+
+`ml/` is a small Python service. nekod sends it 512 px thumbnails and search text; it never reads the NAS. It uses CLIP (`clip-ViT-B-32` with its multilingual text model, so Chinese queries work) and OpenCV YuNet + SFace for faces. Everything runs on the CPU. The first start downloads about 1 GB of models.
+
+```powershell
+cd ml; uv venv; uv pip install -r requirements.txt
+$env:NEKO_ML_LISTEN="127.0.0.1:3003"; .venv\Scripts\python.exe server.py
+# then start nekod with $env:NEKO_ML_URL="http://127.0.0.1:3003"
+```
+
+With compose: `NEKO_ML_URL=http://ml:3003 docker compose --profile ml up -d`. Photos indexed before the ML service existed are queued on the next start.
 
 Tests: `$env:NEKO_TEST_DATABASE_URL="postgres://postgres@localhost:5432/neko_test"; go test ./...`
 
@@ -90,7 +108,19 @@ cd windows; cargo run --release --bin neko-photos # Neko 相片
 - **最近刪除** (Recently deleted): delete moves the file to `.neko-trash/`. From here you can restore it to its original path or delete it permanently.
 - Drag photos onto the window to import them: in a folder view they go to that folder, otherwise to `匯入/` in the first photo library.
 
-Photo API additions: `GET /api/photos/months`, `GET /api/photos/favorites`, `PUT|DELETE /api/photos/{id}/favorite`, `DELETE /api/photos/{id}` (add `?permanent=1` for an already-deleted photo), `POST /api/photos/{id}/restore`, `GET /api/photos/deleted`, `GET /api/photos/places` (every photo with `lat`/`lon`). Locations come from EXIF GPS (JPEG/TIFF) and the ISO 6709 tag in phone videos; a rescan fills them in for photos indexed before this existed. `GET /api/photos` takes `kind`, `fav`, `lib`, `dir` and `q`.
+Photo API additions: `GET /api/photos/months`, `GET /api/photos/favorites`, `PUT|DELETE /api/photos/{id}/favorite`, `DELETE /api/photos/{id}` (add `?permanent=1` for an already-deleted photo), `POST /api/photos/{id}/restore`, `GET /api/photos/deleted`, `GET /api/photos/places` (every photo with `lat`/`lon`). Locations come from EXIF GPS (JPEG/TIFF) and the ISO 6709 tag in phone videos; a rescan fills them in for photos indexed before this existed. `GET /api/photos` takes `kind`, `fav`, `lib`, `dir`, `q`, `person` and `place`.
+
+More photo API:
+
+- `GET /api/photos/search?q=` matches file names, folders, place names and named people, then adds CLIP content matches when the ML service is on (`smart: true`).
+- `GET /api/photos/memories`: "N 年前的今天" (within ±3 days) and trips (runs of days whose photos were mostly taken at one place other than the usual one).
+- `GET /api/photos/duplicates`: groups of files with the same SHA-256.
+- `GET /api/photos/{id}/motion`: the video part of a Google/Samsung motion photo (embedded MP4), or the paired video of an iPhone Live Photo (same file name, video ≤ 4 s, hidden from the timeline). Assets with one have `motion: true`.
+- `GET /api/people`, `PUT /api/people/{id}` (`name`, `hidden`), `POST /api/people/{id}/merge` (`into`), `GET /api/people/{id}/face`.
+- Shared albums: `PUT /api/albums/{id}` renames; `POST /api/albums/{id}/members` (`username`) and `DELETE /api/albums/{id}/members/{user}`. Members can view and add photos; only the owner removes photos, renames, deletes or manages members. A member deleting the album leaves it. `GET /api/users` lists usernames for the picker.
+- Share links: `POST /api/shares` with `album` or `ids` and optional `days` returns `{token, path}`; `GET /api/shares`, `DELETE /api/shares/{token}`. Anyone with `/s/{token}` can view and download those photos without signing in. The page never shows NAS paths and sends no referrer.
+
+RAW files (`.dng .arw .cr2 .cr3 .nef .raf`) get thumbnails from their largest embedded JPEG preview. HEIC and CR3 files have their EXIF date and GPS read from the EXIF block inside the container.
 
 ## Android app
 
@@ -108,14 +138,21 @@ Sign in with the nekod address. On the emulator, run `adb reverse tcp:8080 tcp:8
 - **檔案**: browse libraries, open files in another app, keep a copy on the phone, share, rename, move, delete, upload files or media, take a photo, and create folders.
 - **備份**: automatic backup of chosen phone folders (default: Camera) to `<library>/手機備份/<model>/`. It runs about 5 s after a new photo appears and every 15 minutes, over Wi-Fi only by default. Videos wait for charging. Originals keep their GPS (`ACCESS_MEDIA_LOCATION`) and are dated by when they were taken. Files the NAS already has count as backed up. **騰出空間** deletes backed-up items from the phone through the system confirm dialog.
 - Light and dark theme, drawn edge-to-edge, with frosted-glass bars over scrolling content (Haze).
+- Timeline extras: pinch to change the grid from 2 to 7 columns, a fast-scroll rail with month labels on the right edge, place names in day headers, and a memories row at the top that plays as a story (tap to skip, hold to pause).
+- **Search**: with no text it shows people, places and content suggestions; typed text uses smart search.
+- **人物** (people): rename, merge, hide, and open a person's photos. **重複項目** (duplicates): keep one per group and move the rest to Recently deleted.
+- **Sharing**: create a share link from a selection or an album (forever, 7 or 30 days), and manage links under 分享連結. Album owners invite other NAS users from the album's member row.
+- **編輯** (edit) in the viewer: crop with aspect ratios, rotate, flip, light/contrast/saturation/warmth, and filters. Saving uploads a copy next to the original (`<name>-edited.jpg`) with the original's date and GPS. The original is never changed.
+- Motion and Live Photos play from the **動態** button in the viewer.
 
 ## Not done yet
 
-- Android: no place names, memories, people, or photo editing. The backup list of uploaded items lives on the phone, so reinstalling the app re-checks every file (the NAS skips duplicates).
-
-- AI worker and search: people, places, memories, and content search. Search covers file names and folders only.
-- Live Photos, RAW/HDR handling, editing, smart albums, duplicate detection, and shared/family libraries.
-- Places: no place names (no reverse geocoding), no HEIC locations, no time filter, and no mouse-wheel zoom (use the + / − buttons).
+- The new photo features (memories, people, sharing, editing, smart search) are in nekod and the Android app only. The Web Admin and Windows apps don't show them yet.
+- Android: the backup list of uploaded items lives on the phone, so reinstalling the app re-checks every file (the NAS skips duplicates).
+- People: face clustering is greedy (threshold 0.42) and hasn't been tried on a real photo library yet. Expect to merge people by hand.
+- Smart albums, HDR, and near-duplicate (visually similar) detection. Duplicates are exact copies only.
+- Editing saves a copy; there is no undo history on the original and no video editing.
+- Places: no time filter, and no mouse-wheel zoom on Windows (use the + / − buttons). HEIC thumbnails need an ffmpeg build with HEIF support.
 - Recently deleted is never emptied automatically. Files deleted from the Files page go to `.neko-trash/` but do not appear in Recently deleted.
 - Explorer drive:
   - You can't move items between libraries, or rename or delete a library folder.
@@ -125,8 +162,7 @@ Sign in with the nekod address. On the emulator, run `adb reverse tcp:8080 tcp:8
   - It uses a stock folder icon.
   - It doesn't show sync progress or a tray icon.
 - XMP sidecars.
-- Per-library permissions: every user sees every library. Albums are private.
+- Per-library permissions: every user sees every library. Albums are private unless shared.
 - Automatic rescans: you run Rescan by hand.
-- HEIC capture dates.
 - The macOS and iOS apps.
 - The Windows client stores its session token in plain text in `%APPDATA%\NekoCloud`.

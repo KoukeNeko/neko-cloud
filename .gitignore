@@ -1,2 +1,5 @@
 *.exe
 server/data/
+ml/.venv/
+ml/models/
+__pycache__/

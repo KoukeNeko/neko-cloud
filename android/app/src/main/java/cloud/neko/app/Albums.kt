@@ -12,6 +12,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
@@ -51,6 +52,14 @@ fun AlbumsScreen(nav: NavHostController) {
                     QuickTile(Icons.Outlined.Delete, "最近刪除", Modifier.weight(1f)) { nav.navigate("deleted") }
                 }
             }
+            item(span = { GridItemSpan(2) }) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    QuickTile(Icons.Outlined.Face, "人物", Modifier.weight(1f)) { nav.navigate("people") }
+                    QuickTile(Icons.Outlined.Link, "分享連結", Modifier.weight(1f)) { nav.navigate("shares") }
+                    QuickTile(Icons.Outlined.ContentCopy, "重複項目", Modifier.weight(1f)) { nav.navigate("duplicates") }
+                    Spacer(Modifier.weight(1f))
+                }
+            }
             item(span = { GridItemSpan(2) }) { Box(Modifier.offset(x = (-16).dp).fillMaxWidth()) { SectionTitle("我的相簿") } }
             val list = albums
             if (list != null && list.isEmpty()) item(span = { GridItemSpan(2) }) {
@@ -61,9 +70,12 @@ fun AlbumsScreen(nav: NavHostController) {
                     Box(Modifier.aspectRatio(1f).clip(RoundedCornerShape(18.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh), contentAlignment = Alignment.Center) {
                         if (a.coverId != null) AsyncImage(Api.thumbUrl(a.coverId), null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                         else Icon(Icons.Outlined.PhotoAlbum, null, tint = MaterialTheme.colorScheme.outline)
+                        if (a.shared || !a.mine) Box(Modifier.align(Alignment.TopEnd).padding(8.dp).size(28.dp).clip(CircleShape).glass(photo = true), contentAlignment = Alignment.Center) {
+                            Icon(Icons.Outlined.Group, "共享相簿", tint = Color.White, modifier = Modifier.size(16.dp))
+                        }
                     }
                     Text(a.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 8.dp))
-                    Text("${a.count} 項", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
+                    Text(listOfNotNull("${a.count} 項", if (!a.mine) "${a.owner} 共享" else null).joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
                 }
             }
             if (libs.isNotEmpty()) item(span = { GridItemSpan(2) }) {
@@ -106,8 +118,12 @@ fun AlbumScreen(nav: NavHostController, id: String) {
     var selected by remember { mutableStateOf(setOf<String>()) }
     var menu by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
+    var link by remember { mutableStateOf(false) }
+    var members by remember { mutableStateOf(false) }
+    var renaming by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     LaunchedEffect(id) { attempt { album = Api.album(id) } }
+    val mine = album?.mine != false
     val list = album?.assets.orEmpty().filter { it.id !in Marks.deleted }
     Box(Modifier.fillMaxSize()) {
         PhotoGrid(list, selected, { selected = it }, { openViewer(nav, list, it, albumId = id) }, top = 0.dp, bottom = navBarBottom() + 16.dp, columns = 3, byDay = false,
@@ -119,11 +135,17 @@ fun AlbumScreen(nav: NavHostController, id: String) {
                         Text(album?.name.orEmpty(), fontSize = 28.sp, lineHeight = 36.sp)
                         val days = list.mapNotNull { it.day }
                         Text(listOfNotNull(if (days.isNotEmpty()) dateRange(days.min(), days.max()) else null, "${list.size} 項").joinToString(" · "), color = MaterialTheme.colorScheme.outline)
+                        val al = album
+                        if (al != null && (al.members.isNotEmpty() || !al.mine)) Row(Modifier.padding(top = 8.dp).clickable(enabled = al.mine) { members = true }, verticalAlignment = Alignment.CenterVertically) {
+                            (listOf(al.owner) + al.members).take(5).forEach { Box(Modifier.padding(end = 2.dp)) { Avatar(it, size = 24.dp) } }
+                            Text(if (al.mine) "已和 ${al.members.size} 人共享" else "${al.owner} 共享給你", style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 6.dp))
+                        }
                     }
                 }
             })
         if (selected.isNotEmpty()) SelectionBar(selected, list, onClear = { selected = emptySet() }, extra = {
-            IconButton(onClick = {
+            if (mine) IconButton(onClick = {
                 scope.launch { attempt {
                     selected.forEach { Api.removeFromAlbum(id, it) }
                     album = album?.copy(assets = album!!.assets.filter { it.id !in selected }); selected = emptySet(); Toast.show("已從相簿移除")
@@ -134,17 +156,28 @@ fun AlbumScreen(nav: NavHostController, id: String) {
             GlassRound(Icons.AutoMirrored.Filled.ArrowBack, "返回") { nav.popBackStack() }
             Spacer(Modifier.weight(1f))
             GlassRound(Icons.Outlined.AddPhotoAlternate, "加入相片") { Toast.show("在「相片」長按選取後，按「加入相簿」。") }
+            if (mine) GlassRound(Icons.Outlined.PersonAdd, "共享相簿") { members = true }
             Box {
                 GlassRound(Icons.Filled.MoreVert, "更多") { menu = true }
                 DropdownMenu(menu, { menu = false }) {
-                    DropdownMenuItem(text = { Text("刪除相簿") }, leadingIcon = { Icon(Icons.Outlined.Delete, null) }, onClick = { menu = false; confirmDelete = true })
+                    DropdownMenuItem(text = { Text("建立分享連結") }, leadingIcon = { Icon(Icons.Outlined.Link, null) }, onClick = { menu = false; link = true })
+                    if (mine) {
+                        DropdownMenuItem(text = { Text("重新命名") }, leadingIcon = { Icon(Icons.Outlined.Edit, null) }, onClick = { menu = false; renaming = true })
+                        DropdownMenuItem(text = { Text("刪除相簿") }, leadingIcon = { Icon(Icons.Outlined.Delete, null) }, onClick = { menu = false; confirmDelete = true })
+                    } else DropdownMenuItem(text = { Text("離開共享相簿") }, leadingIcon = { Icon(Icons.AutoMirrored.Outlined.Logout, null) }, onClick = { menu = false; confirmDelete = true })
                 }
             }
         }
     }
-    if (confirmDelete) AlertDialog(onDismissRequest = { confirmDelete = false }, title = { Text("刪除「${album?.name}」？") },
-        text = { Text("只刪除相簿，相片本身會留在 NAS 上。") },
-        confirmButton = { TextButton(onClick = { confirmDelete = false; scope.launch { attempt { Api.deleteAlbum(id); nav.popBackStack() } } }) { Text("刪除", color = MaterialTheme.colorScheme.error) } },
+    if (link) ShareLinkDialog(title = album?.name.orEmpty(), onDismiss = { link = false }) { days -> Api.createShare(albumId = id, days = days) }
+    if (members) album?.let { al -> MembersSheet(al, onDismiss = { members = false }) { scope.launch { attempt { album = Api.album(id) } } } }
+    if (renaming) NameDialog("重新命名", "相簿名稱", album?.name.orEmpty(), confirm = "完成", onDismiss = { renaming = false }) { name ->
+        renaming = false
+        scope.launch { attempt { Api.renameAlbum(id, name); album = album?.copy(name = name) } }
+    }
+    if (confirmDelete) AlertDialog(onDismissRequest = { confirmDelete = false }, title = { Text(if (mine) "刪除「${album?.name}」？" else "離開「${album?.name}」？") },
+        text = { Text(if (mine) "只刪除相簿，相片本身會留在 NAS 上。成員也會看不到這本相簿。" else "你不會再看到這本相簿。你加入的相片仍留在相簿裡。") },
+        confirmButton = { TextButton(onClick = { confirmDelete = false; scope.launch { attempt { Api.deleteAlbum(id); nav.popBackStack() } } }) { Text(if (mine) "刪除" else "離開", color = MaterialTheme.colorScheme.error) } },
         dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("取消") } })
 }
 

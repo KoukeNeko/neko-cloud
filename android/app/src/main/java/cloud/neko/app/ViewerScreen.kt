@@ -68,9 +68,11 @@ fun ViewerScreen(nav: NavHostController) {
     var info by remember { mutableStateOf(false) }
     var pickAlbum by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf(false) }
+    var motion by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val a = list[pager.currentPage.coerceIn(0, list.lastIndex)]
     LaunchedEffect(Unit) { Marks.loadFavs() }
+    LaunchedEffect(a.id) { motion = false }
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         HorizontalPager(pager, Modifier.fillMaxSize().hazeSource(LocalHaze.current), key = { list[it].id }, beyondViewportPageCount = 1) { page ->
@@ -78,12 +80,18 @@ fun ViewerScreen(nav: NavHostController) {
             if (item.isVideo) VideoPage(item, active = page == pager.currentPage) { chrome = !chrome }
             else ZoomImage(item) { chrome = !chrome }
         }
+        if (motion && a.motion) MotionClip(a) { motion = false }
         AnimatedVisibility(chrome, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.TopCenter)) {
             Row(Modifier.fillMaxWidth().glass(photo = true).padding(top = statusBarTop()).height(64.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { nav.popBackStack() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回", tint = white) }
                 Column(Modifier.weight(1f).padding(start = 4.dp)) {
                     Text(a.time?.let { "${it.monthValue}月${it.dayOfMonth}日 %02d:%02d".format(it.hour, it.minute) } ?: a.name, color = white, style = MaterialTheme.typography.titleMedium)
-                    Text(a.folder.substringAfterLast('/').ifEmpty { a.name }, color = white.copy(alpha = .85f), style = MaterialTheme.typography.bodySmall, maxLines = 1)
+                    Text(a.place ?: a.folder.substringAfterLast('/').ifEmpty { a.name }, color = white.copy(alpha = .85f), style = MaterialTheme.typography.bodySmall, maxLines = 1)
+                }
+                if (a.motion) TextButton(onClick = { motion = !motion }) {
+                    Icon(Icons.Outlined.MotionPhotosOn, null, tint = white, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (motion) "停止" else "動態", color = white)
                 }
                 if (!Viewer.deleted) {
                     val fav = a.id in Marks.favs
@@ -100,6 +108,7 @@ fun ViewerScreen(nav: NavHostController) {
                     ChromeButton(Icons.Outlined.DeleteForever, "永久刪除") { confirm = true }
                 } else {
                     ChromeButton(Icons.Outlined.Share, "分享") { scope.launch { attempt { share(ctx, listOf(a)) } } }
+                    if (!a.isVideo) ChromeButton(Icons.Outlined.Tune, "編輯") { Editor.asset = a; nav.navigate("edit") }
                     ChromeButton(Icons.Outlined.LibraryAdd, "加入相簿") { pickAlbum = true }
                     ChromeButton(Icons.Outlined.Info, "資訊") { info = true }
                     ChromeButton(Icons.Outlined.Delete, "刪除") { confirm = true }
@@ -175,6 +184,21 @@ private fun VideoPage(a: Asset, active: Boolean, onTap: () -> Unit) {
         Modifier.fillMaxSize().padding(bottom = navBarBottom() + 72.dp, top = statusBarTop() + 64.dp))
 }
 
+/** Plays a motion photo's clip or a Live Photo's video over the still, looping; tap to stop. */
+@OptIn(UnstableApi::class)
+@Composable
+private fun MotionClip(a: Asset, onDone: () -> Unit) {
+    val ctx = LocalContext.current
+    val player = remember(a.id) {
+        ExoPlayer.Builder(ctx).setMediaSourceFactory(DefaultMediaSourceFactory(OkHttpDataSource.Factory(Api.http))).build().apply {
+            setMediaItem(MediaItem.fromUri(Api.motionUrl(a.id))); repeatMode = androidx.media3.common.Player.REPEAT_MODE_ONE; volume = 0f; prepare(); playWhenReady = true
+        }
+    }
+    DisposableEffect(player) { onDispose { player.release() } }
+    AndroidView({ PlayerView(it).apply { this.player = player; useController = false; setShutterBackgroundColor(android.graphics.Color.TRANSPARENT); setOnClickListener { onDone() } } },
+        Modifier.fillMaxSize())
+}
+
 @Composable
 private fun InfoSheet(a: Asset) {
     Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = navBarBottom() + 16.dp)) {
@@ -188,7 +212,7 @@ private fun InfoSheet(a: Asset) {
             listOfNotNull(if (a.width != null && a.height != null) "${a.width} × ${a.height}" else null, fmtBytes(a.size), if (a.isVideo) fmtDuration(a.durationMs) else null).joinToString(" · "))
         InfoRow(Icons.Outlined.Folder, a.folder.replace("/", " › ").ifEmpty { "（根目錄）" }, "在 NAS 上的位置")
         if (a.lat != null && a.lon != null) {
-            InfoRow(Icons.Outlined.LocationOn, "%.4f, %.4f".format(a.lat, a.lon), "拍攝地點")
+            InfoRow(Icons.Outlined.LocationOn, a.place ?: "%.4f, %.4f".format(a.lat, a.lon), if (a.place != null) "%.4f, %.4f".format(a.lat, a.lon) else "拍攝地點")
             Box(Modifier.padding(horizontal = 16.dp, vertical = 4.dp).fillMaxWidth().height(140.dp).clip(RoundedCornerShape(16.dp))) {
                 TileMap(a.lat, a.lon, zoom = 14, Modifier.fillMaxSize())
                 Icon(androidx.compose.material.icons.Icons.Filled.Place, null, tint = MaterialTheme.colorScheme.primary,

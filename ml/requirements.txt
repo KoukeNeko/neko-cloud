@@ -1,0 +1,4 @@
+sentence-transformers>=3,<6
+opencv-python-headless>=4.10,<5
+numpy
+pillow

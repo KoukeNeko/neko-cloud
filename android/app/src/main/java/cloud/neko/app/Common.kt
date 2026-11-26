@@ -27,6 +27,10 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -114,8 +118,9 @@ fun cells(assets: List<Asset>, byDay: Boolean): List<Cell> {
         var j = i
         while (j < assets.size && assets[j].day == d) j++
         val run = assets.subList(i, j)
-        // Name the day after the folder most of its photos sit in (no reverse geocoding yet).
-        val place = run.groupingBy { it.folder.substringAfterLast('/') }.eachCount().maxByOrNull { it.value }?.key.orEmpty()
+        // Name the day after the town most photos were taken in, else the folder most of them sit in.
+        val place = (run.mapNotNull { it.place }.ifEmpty { null } ?: run.map { it.folder.substringAfterLast('/') })
+            .groupingBy { it }.eachCount().maxByOrNull { it.value }?.key.orEmpty()
         out += Cell.Header(d, place, run.map { it.id })
         run.forEachIndexed { k, a -> out += Cell.Photo(a, i + k) }
         i = j
@@ -142,6 +147,7 @@ fun PhotoGrid(
     state: LazyGridState = rememberLazyGridState(),
     dimmed: (Asset) -> Boolean = { false },
     onNearEnd: () -> Unit = {},
+    onPinch: ((Int) -> Unit)? = null, // +1 = pinch in (more columns), -1 = spread (fewer)
     header: (@Composable () -> Unit)? = null,
 ) {
     val list = remember(assets, byDay) { cells(assets, byDay) }
@@ -149,9 +155,23 @@ fun PhotoGrid(
     LaunchedEffect(state, list.size) {
         snapshotFlow { state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }.collect { if (it > list.size - 60) onNearEnd() }
     }
+    val pinch = if (onPinch == null) Modifier else Modifier.pointerInput(Unit) {
+        // Two fingers change the grid density, like Google Photos. Watch on the Initial pass so the grid doesn't scroll meanwhile.
+        awaitEachGesture {
+            var acc = 1f
+            do {
+                val ev = awaitPointerEvent(PointerEventPass.Initial)
+                if (ev.changes.count { it.pressed } >= 2) {
+                    acc *= ev.calculateZoom()
+                    if (acc > 1.3f) { onPinch(-1); acc = 1f } else if (acc < 0.77f) { onPinch(1); acc = 1f }
+                    ev.changes.forEach { it.consume() }
+                }
+            } while (ev.changes.any { it.pressed })
+        }
+    }
     LazyVerticalGrid(
         GridCells.Fixed(columns), state = state,
-        modifier = modifier.fillMaxSize().hazeSource(LocalHaze.current),
+        modifier = modifier.fillMaxSize().then(pinch).hazeSource(LocalHaze.current),
         contentPadding = PaddingValues(top = top, bottom = bottom),
         horizontalArrangement = Arrangement.spacedBy(2.dp), verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {

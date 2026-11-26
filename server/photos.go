@@ -59,9 +59,13 @@ type Asset struct {
 	DeletedAt  *time.Time `json:"deletedAt,omitempty"`
 	Lat        *float64   `json:"lat,omitempty"`
 	Lon        *float64   `json:"lon,omitempty"`
+	Place      *string    `json:"place,omitempty"`
+	Motion     bool       `json:"motion,omitempty"` // has a playable motion clip (motion photo or Live Photo)
+	SHA        *string    `json:"-"`
 }
 
-const assetCols = `a.id, a.library_id, a.rel_path, a.kind, a.size, coalesce(a.taken_at, a.mtime), a.width, a.height, a.duration_ms, a.thumb_ready, a.deleted_at, a.lat, a.lon`
+const assetCols = `a.id, a.library_id, a.rel_path, a.kind, a.size, coalesce(a.taken_at, a.mtime), a.width, a.height, a.duration_ms, a.thumb_ready, a.deleted_at, a.lat, a.lon,
+	nullif(a.place, ''), (a.motion_offset IS NOT NULL OR a.live_id IS NOT NULL), a.sha256`
 
 func scanAssets(rows interface {
 	Next() bool
@@ -73,7 +77,7 @@ func scanAssets(rows interface {
 	out := []Asset{}
 	for rows.Next() {
 		var a Asset
-		if err := rows.Scan(&a.ID, &a.LibraryID, &a.Path, &a.Kind, &a.Size, &a.TakenAt, &a.Width, &a.Height, &a.DurationMs, &a.ThumbReady, &a.DeletedAt, &a.Lat, &a.Lon); err != nil {
+		if err := rows.Scan(&a.ID, &a.LibraryID, &a.Path, &a.Kind, &a.Size, &a.TakenAt, &a.Width, &a.Height, &a.DurationMs, &a.ThumbReady, &a.DeletedAt, &a.Lat, &a.Lon, &a.Place, &a.Motion, &a.SHA); err != nil {
 			return nil, err
 		}
 		out = append(out, a)
@@ -100,7 +104,7 @@ func (s *Server) timeline(w http.ResponseWriter, r *http.Request) error {
 		}
 		before, beforeID = t, id
 	}
-	where := []string{"NOT a.missing", "a.deleted_at IS NULL", "(coalesce(a.taken_at, a.mtime), a.id) < ($1, $2::uuid)"}
+	where := []string{"NOT a.missing", "NOT a.hidden", "a.deleted_at IS NULL", "(coalesce(a.taken_at, a.mtime), a.id) < ($1, $2::uuid)"}
 	args := []any{before, beforeID}
 	add := func(cond string, v any) {
 		args = append(args, v)
@@ -119,7 +123,16 @@ func (s *Server) timeline(w http.ResponseWriter, r *http.Request) error {
 		}
 	}
 	if text := strings.TrimSpace(q.Get("q")); text != "" {
-		add(`a.rel_path ILIKE ? ESCAPE '\'`, "%"+likeEscape.Replace(text)+"%")
+		// File or folder name, place name, or a named person.
+		add(`(a.rel_path ILIKE ? ESCAPE '\' OR a.place ILIKE $X ESCAPE '\' OR EXISTS (SELECT 1 FROM faces f JOIN people p ON p.id = f.person_id
+			WHERE f.asset_id = a.id AND p.name <> '' AND p.name ILIKE $X ESCAPE '\'))`, "%"+likeEscape.Replace(text)+"%")
+		where[len(where)-1] = strings.ReplaceAll(where[len(where)-1], "$X", "$"+strconv.Itoa(len(args)))
+	}
+	if p := q.Get("person"); p != "" {
+		add("EXISTS (SELECT 1 FROM faces f WHERE f.asset_id = a.id AND f.person_id::text = ?)", p)
+	}
+	if p := q.Get("place"); p != "" {
+		add("a.place = ?", p)
 	}
 	args = append(args, limit)
 	rows, err := s.db.Query(r.Context(), `SELECT `+assetCols+` FROM assets a WHERE `+strings.Join(where, " AND ")+`
@@ -209,7 +222,7 @@ func (s *Server) original(w http.ResponseWriter, r *http.Request) error {
 func (s *Server) months(w http.ResponseWriter, r *http.Request) error {
 	rows, err := s.db.Query(r.Context(), `SELECT to_char(m, 'YYYY-MM'), n, m + interval '1 month' FROM (
 		SELECT date_trunc('month', coalesce(taken_at, mtime)) m, count(*) n FROM assets
-		WHERE NOT missing AND deleted_at IS NULL GROUP BY 1) t ORDER BY m DESC`)
+		WHERE NOT missing AND NOT hidden AND deleted_at IS NULL GROUP BY 1) t ORDER BY m DESC`)
 	if err != nil {
 		return err
 	}
@@ -283,7 +296,7 @@ func (s *Server) assetRoot(ctx context.Context, a Asset) (*os.Root, error) {
 // shortcut: returns all geotagged assets in one reply; add a bbox/zoom-level clustering query once libraries pass ~50k geotagged items.
 func (s *Server) places(w http.ResponseWriter, r *http.Request) error {
 	rows, err := s.db.Query(r.Context(), `SELECT `+assetCols+` FROM assets a
-		WHERE a.lat IS NOT NULL AND NOT a.missing AND a.deleted_at IS NULL
+		WHERE a.lat IS NOT NULL AND NOT a.missing AND NOT a.hidden AND a.deleted_at IS NULL
 		ORDER BY coalesce(a.taken_at, a.mtime) DESC, a.id DESC`)
 	if err != nil {
 		return err
@@ -379,112 +392,6 @@ func (s *Server) restorePhoto(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	_, err = s.db.Exec(r.Context(), `UPDATE assets SET deleted_at=NULL, trash_path=NULL WHERE id=$1`, a.ID)
-	w.WriteHeader(204)
-	return err
-}
-
-// ---- albums (private to their owner) ----
-
-func (s *Server) listAlbums(w http.ResponseWriter, r *http.Request) error {
-	rows, err := s.db.Query(r.Context(), `
-		SELECT al.id, al.name, count(aa.asset_id),
-		       (SELECT aa2.asset_id FROM album_assets aa2 WHERE aa2.album_id = al.id ORDER BY aa2.added_at LIMIT 1)
-		FROM albums al LEFT JOIN album_assets aa ON aa.album_id = al.id
-		WHERE al.owner_id = $1 GROUP BY al.id ORDER BY al.name`, userOf(r).ID)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	type album struct {
-		ID    string  `json:"id"`
-		Name  string  `json:"name"`
-		Count int     `json:"count"`
-		Cover *string `json:"coverId"`
-	}
-	out := []album{}
-	for rows.Next() {
-		var a album
-		rows.Scan(&a.ID, &a.Name, &a.Count, &a.Cover)
-		out = append(out, a)
-	}
-	writeJSON(w, 200, out)
-	return rows.Err()
-}
-
-func (s *Server) createAlbum(w http.ResponseWriter, r *http.Request) error {
-	var in struct{ Name string }
-	if err := decode(r, &in); err != nil {
-		return err
-	}
-	if in.Name = strings.TrimSpace(in.Name); in.Name == "" || len(in.Name) > 200 {
-		return errBad("相簿名稱需為 1 到 200 個字元")
-	}
-	var id string
-	if err := s.db.QueryRow(r.Context(), `INSERT INTO albums (owner_id, name) VALUES ($1,$2) RETURNING id`, userOf(r).ID, in.Name).Scan(&id); err != nil {
-		return err
-	}
-	writeJSON(w, 201, map[string]string{"id": id, "name": in.Name})
-	return nil
-}
-
-func (s *Server) ownAlbum(r *http.Request) (string, string, error) {
-	var id, name string
-	err := s.db.QueryRow(r.Context(), `SELECT id, name FROM albums WHERE id::text=$1 AND owner_id=$2`, r.PathValue("id"), userOf(r).ID).Scan(&id, &name)
-	if err != nil {
-		return "", "", errNotFound("找不到這本相簿")
-	}
-	return id, name, nil
-}
-
-func (s *Server) getAlbum(w http.ResponseWriter, r *http.Request) error {
-	id, name, err := s.ownAlbum(r)
-	if err != nil {
-		return err
-	}
-	rows, err := s.db.Query(r.Context(), `SELECT `+assetCols+` FROM album_assets aa JOIN assets a ON a.id = aa.asset_id
-		WHERE aa.album_id = $1 AND NOT a.missing AND a.deleted_at IS NULL ORDER BY coalesce(a.taken_at, a.mtime) DESC`, id)
-	if err != nil {
-		return err
-	}
-	assets, err := scanAssets(rows)
-	if err != nil {
-		return err
-	}
-	writeJSON(w, 200, map[string]any{"id": id, "name": name, "assets": assets})
-	return nil
-}
-
-func (s *Server) deleteAlbum(w http.ResponseWriter, r *http.Request) error {
-	id, _, err := s.ownAlbum(r)
-	if err != nil {
-		return err
-	}
-	_, err = s.db.Exec(r.Context(), `DELETE FROM albums WHERE id=$1`, id)
-	w.WriteHeader(204)
-	return err
-}
-
-func (s *Server) addAlbumAssets(w http.ResponseWriter, r *http.Request) error {
-	id, _, err := s.ownAlbum(r)
-	if err != nil {
-		return err
-	}
-	var in struct{ IDs []string }
-	if err := decode(r, &in); err != nil {
-		return err
-	}
-	_, err = s.db.Exec(r.Context(), `INSERT INTO album_assets (album_id, asset_id)
-		SELECT $1, a.id FROM assets a WHERE a.id::text = ANY($2) ON CONFLICT DO NOTHING`, id, in.IDs)
-	w.WriteHeader(204)
-	return err
-}
-
-func (s *Server) removeAlbumAsset(w http.ResponseWriter, r *http.Request) error {
-	id, _, err := s.ownAlbum(r)
-	if err != nil {
-		return err
-	}
-	_, err = s.db.Exec(r.Context(), `DELETE FROM album_assets WHERE album_id=$1 AND asset_id::text=$2`, id, r.PathValue("asset"))
 	w.WriteHeader(204)
 	return err
 }

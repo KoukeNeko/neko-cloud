@@ -71,6 +71,13 @@ fun Root() {
                     composable("places") { PlacesScreen(nav) }
                     composable("deleted") { DeletedScreen(nav) }
                     composable("account") { AccountScreen(nav) }
+                    composable("story") { StoryScreen(nav) }
+                    composable("people") { PeopleScreen(nav) }
+                    composable("person/{id}") { PersonScreen(nav, it.arguments?.getString("id").orEmpty()) }
+                    composable("place/{name}") { PlaceScreen(nav, it.arguments?.getString("name").orEmpty()) }
+                    composable("shares") { SharesScreen(nav) }
+                    composable("duplicates") { DuplicatesScreen(nav) }
+                    composable("edit") { EditorScreen(nav) }
                 }
                 if (tabs.any { it.route == route }) NavBar(nav, route, Modifier.align(Alignment.BottomCenter))
             }

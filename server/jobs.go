@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -35,6 +36,7 @@ func (s *Server) runWorkers(ctx context.Context) {
 	host, _ := os.Hostname()
 	name := host + " · " + s.cfg.Role // stable across restarts, so the list does not fill with dead PIDs
 	s.db.Exec(ctx, `UPDATE jobs SET status='queued' WHERE status='running' AND updated_at < now() - interval '15 minutes'`)
+	go s.backfill(ctx)
 	var wg sync.WaitGroup
 	for range s.cfg.Workers {
 		wg.Go(func() {
@@ -84,6 +86,8 @@ func (s *Server) runOneJob(ctx context.Context) (bool, error) {
 		err = s.jobIndex(ctx, p["asset"])
 	case "geo_asset":
 		err = s.jobGeo(ctx, p["asset"])
+	case "ml_asset":
+		err = s.jobML(ctx, p["asset"])
 	default:
 		err = fmt.Errorf("unknown job kind %q", kind)
 	}
@@ -233,8 +237,34 @@ func (s *Server) jobIndex(ctx context.Context, assetID string) error {
 	if err := os.MkdirAll(filepath.Dir(thumb), 0o755); err != nil {
 		return err
 	}
-	if err := s.makeThumb(ctx, full, thumb, kind, pr.durationMs); err != nil {
+	src := full
+	if isRaw(rel) {
+		// ffmpeg can't develop RAW; use the camera's embedded JPEG preview.
+		prev := thumb + ".raw.jpg"
+		if err := extractPreview(full, prev); err == nil {
+			defer os.Remove(prev)
+			src = prev
+			if p := s.probe(ctx, prev); p.width != nil {
+				pr.width, pr.height = p.width, p.height
+			}
+		}
+	}
+	if err := s.makeThumb(ctx, src, thumb, kind, pr.durationMs); err != nil {
 		return err
+	}
+	var motion *int64
+	if ext := strings.ToLower(filepath.Ext(rel)); kind == "image" && (ext == ".jpg" || ext == ".jpeg") {
+		if st, err := os.Stat(full); err == nil && st.Size() < 64<<20 {
+			if data, err := os.ReadFile(full); err == nil {
+				if off := findMotionOffset(data); off > 0 {
+					motion = &off
+				}
+			}
+		}
+	}
+	var place *string
+	if pr.lat != nil {
+		place = s.placeName(*pr.lat, *pr.lon)
 	}
 	// ffmpeg auto-rotates thumbnails; store display orientation so clients can lay out before decoding.
 	if pr.width != nil && pr.height != nil {
@@ -246,9 +276,19 @@ func (s *Server) jobIndex(ctx context.Context, assetID string) error {
 			}
 		}
 	}
-	_, err = s.db.Exec(ctx, `UPDATE assets SET sha256=$2, taken_at=$3, width=$4, height=$5, duration_ms=$6, lat=$7, lon=$8, geo_checked=true, thumb_ready=true WHERE id=$1`,
-		assetID, sum, pr.taken, pr.width, pr.height, pr.durationMs, pr.lat, pr.lon)
-	return err
+	_, err = s.db.Exec(ctx, `UPDATE assets SET sha256=$2, taken_at=$3, width=$4, height=$5, duration_ms=$6, lat=$7, lon=$8, geo_checked=true, thumb_ready=true,
+		motion_offset=$9, place=$10, ml_done=false WHERE id=$1`,
+		assetID, sum, pr.taken, pr.width, pr.height, pr.durationMs, pr.lat, pr.lon, motion, place)
+	if err != nil {
+		return err
+	}
+	if err := s.pairLivePhoto(ctx, assetID); err != nil {
+		return err
+	}
+	if s.cfg.MLURL != "" && kind == "image" {
+		return s.enqueue(ctx, "ml_asset", map[string]string{"asset": assetID})
+	}
+	return nil
 }
 
 // jobGeo backfills the location of an asset indexed before locations were stored.
@@ -275,7 +315,11 @@ func (s *Server) jobGeo(ctx context.Context, assetID string) error {
 	} else {
 		pr = s.probe(ctx, filepath.Join(l.Path, filepath.FromSlash(rel)))
 	}
-	_, err = s.db.Exec(ctx, `UPDATE assets SET lat=$2, lon=$3, geo_checked=true WHERE id=$1`, assetID, pr.lat, pr.lon)
+	var place *string
+	if pr.lat != nil {
+		place = s.placeName(*pr.lat, *pr.lon)
+	}
+	_, err = s.db.Exec(ctx, `UPDATE assets SET lat=$2, lon=$3, place=$4, geo_checked=true WHERE id=$1`, assetID, pr.lat, pr.lon, place)
 	return err
 }
 
@@ -366,7 +410,7 @@ func (s *Server) probe(ctx context.Context, file string) probeResult {
 }
 
 // readExif fills the capture time and GPS position from EXIF when present.
-// shortcut: goexif reads JPEG/TIFF-based files only; HEIC falls back to ffprobe's creation_time or mtime and has no location. Upgrade to exiftool when HEIC matters.
+// shortcut: goexif reads JPEG/TIFF-based files; other containers work only if they hold a plain "Exif\0\0" block (HEIC, CR3). Upgrade to exiftool for XMP-only or odd files.
 func readExif(root *os.Root, rel string, pr *probeResult) {
 	f, err := root.Open(rel)
 	if err != nil {
@@ -375,7 +419,14 @@ func readExif(root *os.Root, rel string, pr *probeResult) {
 	defer f.Close()
 	x, err := exif.Decode(f)
 	if err != nil {
-		return
+		// HEIC/CR3 keep a plain EXIF block inside their own container.
+		blk := exifBlock(root, rel)
+		if blk == nil {
+			return
+		}
+		if x, err = exif.Decode(bytes.NewReader(blk)); err != nil {
+			return
+		}
 	}
 	if t, err := x.DateTime(); err == nil {
 		pr.taken = &t

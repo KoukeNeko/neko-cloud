@@ -40,7 +40,8 @@ object Marks {
 }
 
 /** A paged query against /api/photos/timeline. */
-class Feed(val kind: String? = null, val fav: Boolean = false, val q: String? = null, val lib: String? = null, val dir: String? = null, val cacheFile: File? = null) {
+class Feed(val kind: String? = null, val fav: Boolean = false, val q: String? = null, val lib: String? = null, val dir: String? = null, val cacheFile: File? = null,
+           val person: String? = null, val place: String? = null) {
     var assets by mutableStateOf(listOf<Asset>())
     var loading by mutableStateOf(false)
     var error by mutableStateOf<String?>(null)
@@ -54,7 +55,7 @@ class Feed(val kind: String? = null, val fav: Boolean = false, val q: String? = 
         if (loading || done) return
         loading = true
         try {
-            val t = Api.timeline(next.ifEmpty { null }, kind, fav, q, lib, dir)
+            val t = Api.timeline(next.ifEmpty { null }, kind, fav, q, lib, dir, person, place)
             if (next.isEmpty()) cacheFile?.let { f -> runCatching { f.writeText(json.encodeToString(Timeline.serializer(), t)) } }
             assets = assets + t.assets
             next = t.next; done = t.next.isEmpty(); error = null; offline = false
@@ -68,6 +69,19 @@ class Feed(val kind: String? = null, val fav: Boolean = false, val q: String? = 
     }
 
     suspend fun reload() { next = ""; done = false; assets = emptyList(); more() }
+
+    val complete get() = done
+
+    /** Loads pages until an asset from [month] ("YYYY-MM") or older is loaded; returns its index or -1. */
+    suspend fun loadUntil(month: String): Int {
+        repeat(60) {
+            val i = assets.indexOfFirst { a -> a.day?.let { "%04d-%02d".format(it.year, it.monthValue) <= month } ?: false }
+            if (i >= 0 || done) return i
+            if (loading) kotlinx.coroutines.delay(100) else more()
+            if (error != null) return -1
+        }
+        return -1
+    }
 }
 
 /** The list the viewer pages through, set by whoever opens it. */
@@ -85,6 +99,8 @@ fun openViewer(nav: NavHostController, list: List<Asset>, index: Int, albumId: S
 
 object Home {
     var filter by mutableIntStateOf(0)
+    var columns by mutableIntStateOf(4) // pinch changes it: 2 (large) … 7 (dense)
+    var months by mutableStateOf(listOf<Month>())
     val feeds = arrayOfNulls<Feed>(4)
     fun feed(ctx: Context): Feed = feeds[filter] ?: when (filter) {
         1 -> Feed(kind = "image")
@@ -103,9 +119,24 @@ fun PhotosScreen(nav: NavHostController) {
     var selected by remember { mutableStateOf(setOf<String>()) }
     val scope = rememberCoroutineScope()
     val grid = rememberLazyGridState()
-    LaunchedEffect(feed) { if (feed.assets.isEmpty()) feed.more(); Marks.loadFavs() }
+    LaunchedEffect(feed) {
+        if (feed.assets.isEmpty()) feed.more()
+        Marks.loadFavs()
+        runCatching { Home.months = Api.months() }
+        Memories.load()
+    }
     val list = feed.visible
     val progress by Backup.progress.collectAsState()
+    val showMemories = Home.filter == 0 && Memories.list.isNotEmpty()
+    val cellList = remember(list) { cells(list, true) }
+    val headerOffset = if (showMemories) 1 else 0
+    val currentMonth by remember(cellList, headerOffset) {
+        derivedStateOf {
+            val c = cellList.getOrNull((grid.firstVisibleItemIndex - headerOffset).coerceAtLeast(0))
+            val d = when (c) { is Cell.Header -> c.day; is Cell.Photo -> c.a.day; null -> null }
+            d?.let { "%04d-%02d".format(it.year, it.monthValue) }
+        }
+    }
 
     Box(Modifier.fillMaxSize()) {
         val topH = statusBarTop() + 64.dp + 48.dp + (if (feed.offline) 72.dp else 0.dp)
@@ -115,8 +146,21 @@ fun PhotosScreen(nav: NavHostController) {
                 else EmptyState(Icons.Outlined.PhotoLibrary, if (Home.filter == 3) "還沒有我的最愛" else "這裡還沒有相片", if (Home.filter == 3) "在相片上點星號，就會出現在這裡。" else "開啟自動備份，或在 NAS 的相片儲存空間放入相片。")
             }
         }
-        PhotoGrid(list, selected, { selected = it }, { openViewer(nav, list, it) }, top = topH, bottom = navBarBottom() + NavBarHeight + 8.dp,
-            state = grid, onNearEnd = { scope.launch { feed.more() } })
+        val bottomH = navBarBottom() + NavBarHeight + 8.dp
+        PhotoGrid(list, selected, { selected = it }, { openViewer(nav, list, it) }, top = topH, bottom = bottomH,
+            columns = Home.columns, state = grid, onNearEnd = { scope.launch { feed.more() } },
+            onPinch = { d -> Home.columns = (Home.columns + d).coerceIn(2, 7) },
+            header = if (showMemories) ({ MemoriesRow(nav) }) else null)
+        if (Home.filter == 0) FastScroller(Home.months, currentMonth, grid, top = topH, bottom = bottomH, modifier = Modifier.align(Alignment.TopEnd)) { m ->
+            scope.launch {
+                val i = feed.loadUntil(m.month)
+                if (i < 0) return@launch
+                val id = feed.visible.getOrNull(i)?.id ?: return@launch
+                val cl = cells(feed.visible, true)
+                val ci = cl.indexOfFirst { it is Cell.Header && id in it.ids }.takeIf { it >= 0 } ?: cl.indexOfFirst { it is Cell.Photo && it.a.id == id }
+                if (ci >= 0) grid.scrollToItem(ci + headerOffset)
+            }
+        }
         if (selected.isNotEmpty()) {
             SelectionBar(selected, list, onClear = { selected = emptySet() })
         } else {
@@ -168,13 +212,20 @@ fun SelectionBar(selected: Set<String>, list: List<Asset>, onClear: () -> Unit, 
     val scope = rememberCoroutineScope()
     var pickAlbum by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf(false) }
+    var link by remember { mutableStateOf(false) }
     val items = list.filter { it.id in selected }
     GlassTopBar(title = "已選取 ${selected.size} 項", navIcon = Icons.Filled.Close, onNav = onClear, actions = {
         IconButton(onClick = { scope.launch { attempt { share(ctx, items) } } }) { Icon(Icons.Outlined.Share, "分享") }
+        IconButton(onClick = { link = true }) { Icon(Icons.Outlined.Link, "建立分享連結") }
         IconButton(onClick = { pickAlbum = true }) { Icon(Icons.Outlined.LibraryAdd, "加入相簿") }
         extra()
         IconButton(onClick = { confirm = true }) { Icon(Icons.Outlined.Delete, "刪除") }
     })
+    if (link) {
+        val ids = selected.toList()
+        val title = items.firstOrNull()?.place?.let { p -> if (items.all { it.place == p }) p else null } ?: "${ids.size} 個項目"
+        ShareLinkDialog(title = title, onDismiss = { link = false; onClear() }) { days -> Api.createShare(ids = ids, title = title, days = days) }
+    }
     if (pickAlbum) AlbumPicker(onDismiss = { pickAlbum = false }) { id ->
         pickAlbum = false
         scope.launch { attempt { Api.addToAlbum(id, selected); Toast.show("已加入 ${selected.size} 項"); onClear() } }
@@ -248,38 +299,85 @@ fun NameDialog(title: String, label: String, initial: String, confirm: String = 
 
 // ---------- search ----------
 
+private val suggestions = listOf("海邊", "夕陽", "山", "貓", "狗", "美食", "花", "雪", "生日蛋糕", "文件")
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SearchScreen(nav: NavHostController) {
     var q by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableIntStateOf(0) }
     var feed by remember { mutableStateOf<Feed?>(null) }
+    var found by remember { mutableStateOf<SearchResult?>(null) }
+    var searching by remember { mutableStateOf(false) }
     var folders by remember { mutableStateOf(listOf<Pair<Library, String>>()) }
+    var people by remember { mutableStateOf<People?>(null) }
+    var places by remember { mutableStateOf(listOf<Pair<String, Int>>()) }
     var selected by remember { mutableStateOf(setOf<String>()) }
     val scope = rememberCoroutineScope()
     val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { if (q.isEmpty()) focus.requestFocus() }
+    LaunchedEffect(Unit) {
+        if (q.isEmpty()) focus.requestFocus()
+        runCatching { people = Api.people() }
+        runCatching { places = Api.places().mapNotNull { it.place }.groupingBy { it }.eachCount().entries.sortedByDescending { it.value }.map { it.key to it.value }.take(12) }
+    }
     LaunchedEffect(q, filter) {
         val t = q.trim()
-        if (t.isEmpty()) { feed = null; folders = emptyList(); return@LaunchedEffect }
-        kotlinx.coroutines.delay(300)
-        val f = Feed(kind = when (filter) { 1 -> "image"; 2 -> "video"; else -> null }, fav = filter == 3, q = t)
-        feed = f
-        f.more()
+        if (t.isEmpty()) { feed = null; found = null; folders = emptyList(); return@LaunchedEffect }
+        kotlinx.coroutines.delay(350)
+        searching = true
+        val matched: List<Asset>
+        if (filter == 0) {
+            // Names, places, people and (with the ML service) what is in the photo.
+            feed = null
+            found = try { Api.search(t) } catch (e: ApiException) { Toast.show(e.message ?: "搜尋失敗"); null }
+            matched = found?.assets.orEmpty()
+        } else {
+            found = null
+            val f = Feed(kind = when (filter) { 1 -> "image"; 2 -> "video"; else -> null }, fav = filter == 3, q = t)
+            feed = f
+            f.more()
+            matched = f.assets
+        }
+        searching = false
         // Folders whose name matches, derived from the matching photos' paths.
         val libs = runCatching { Api.libraries().associateBy { it.id } }.getOrDefault(emptyMap())
-        folders = f.assets.mapNotNull { a ->
+        folders = matched.mapNotNull { a ->
             val parts = a.folder.split('/')
             val i = parts.indexOfFirst { it.contains(t, ignoreCase = true) }
             if (i < 0) null else libs[a.libraryId]?.let { it to parts.take(i + 1).joinToString("/") }
         }.distinct().take(5)
     }
-    val list = feed?.visible.orEmpty()
+    val list = (found?.assets ?: feed?.visible).orEmpty().filter { it.id !in Marks.deleted }
+    val matchedPeople = people?.people.orEmpty().filter { q.isNotBlank() && it.name.isNotEmpty() && it.name.contains(q.trim(), ignoreCase = true) }
     Box(Modifier.fillMaxSize()) {
         val topH = statusBarTop() + 64.dp + 48.dp
         PhotoGrid(list, selected, { selected = it }, { openViewer(nav, list, it) }, top = topH, bottom = navBarBottom() + 16.dp, columns = 3, byDay = false,
             onNearEnd = { scope.launch { feed?.more() } },
             header = {
                 Column {
+                    if (q.isBlank()) {
+                        val ppl = people?.people.orEmpty().filter { !it.hidden }
+                        if (ppl.isNotEmpty()) {
+                            SectionTitle("人物", action = "全部") { nav.navigate("people") }
+                            PeopleRow(ppl.take(12)) { nav.navigate("person/${it.id}") }
+                        }
+                        if (places.isNotEmpty()) {
+                            SectionTitle("地點", action = "地圖") { nav.navigate("places") }
+                            FlowRow(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                places.forEach { (p, n) -> SuggestionChip({ nav.navigate("place/${android.net.Uri.encode(p)}") }, label = { Text("$p · $n") }, icon = { Icon(Icons.Outlined.LocationOn, null, Modifier.size(18.dp)) }) }
+                            }
+                        }
+                        if (people?.enabled == true) {
+                            SectionTitle("依內容搜尋")
+                            FlowRow(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                suggestions.forEach { s -> SuggestionChip({ q = s }, label = { Text(s) }) }
+                            }
+                        }
+                    }
+                    if (matchedPeople.isNotEmpty()) {
+                        SectionTitle("人物")
+                        PeopleRow(matchedPeople) { nav.navigate("person/${it.id}") }
+                    }
                     if (folders.isNotEmpty()) {
                         SectionTitle("資料夾")
                         folders.forEach { (lib, dir) ->
@@ -288,8 +386,9 @@ fun SearchScreen(nav: NavHostController) {
                                 modifier = Modifier.clickableNoRipple { nav.navigate("folder/${lib.id}?dir=${android.net.Uri.encode(dir)}") })
                         }
                     }
-                    if (q.isNotBlank()) SectionTitle(if (feed?.loading == true && list.isEmpty()) "搜尋中…" else "相片 · ${list.size}${if (list.size >= 300) "+" else ""} 項")
-                    if (q.isNotBlank() && list.isEmpty() && feed?.loading == false) EmptyState(Icons.Outlined.SearchOff, "找不到「$q」", "搜尋會比對檔名和資料夾名稱。")
+                    if (q.isNotBlank()) SectionTitle(if ((searching || feed?.loading == true) && list.isEmpty()) "搜尋中…" else "相片 · ${list.size}${if (list.size >= 300) "+" else ""} 項")
+                    if (q.isNotBlank() && list.isEmpty() && !searching && feed?.loading != true) EmptyState(Icons.Outlined.SearchOff, "找不到「$q」",
+                        if (people?.enabled == true) "搜尋會比對檔名、資料夾、地點、人物和相片內容。" else "搜尋會比對檔名、資料夾、地點和人物。")
                 }
             })
         if (selected.isNotEmpty()) SelectionBar(selected, list, onClear = { selected = emptySet() })
@@ -300,11 +399,27 @@ fun SearchScreen(nav: NavHostController) {
                 androidx.compose.foundation.text.BasicTextField(q, { q = it }, singleLine = true, modifier = Modifier.weight(1f).focusRequester(focus),
                     textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
                     cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary),
-                    decorationBox = { inner -> if (q.isEmpty()) Text("搜尋相片和資料夾", color = MaterialTheme.colorScheme.outline); inner() })
+                    decorationBox = { inner -> if (q.isEmpty()) Text(if (people?.enabled == true) "搜尋人物、地點或相片內容" else "搜尋相片、地點和資料夾", color = MaterialTheme.colorScheme.outline); inner() })
                 if (q.isNotEmpty()) IconButton(onClick = { q = "" }) { Icon(Icons.Filled.Close, "清除") }
             }
             FilterChips(filter) { filter = it }
         })
+    }
+}
+
+/** Photos taken in one town, from a search suggestion. */
+@Composable
+fun PlaceScreen(nav: NavHostController, place: String) {
+    val feed = remember(place) { Feed(place = place) }
+    var selected by remember { mutableStateOf(setOf<String>()) }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(feed) { feed.more() }
+    val list = feed.visible
+    Box(Modifier.fillMaxSize()) {
+        PhotoGrid(list, selected, { selected = it }, { openViewer(nav, list, it) }, top = statusBarTop() + 64.dp, bottom = navBarBottom() + 16.dp,
+            onNearEnd = { scope.launch { feed.more() } })
+        if (selected.isNotEmpty()) SelectionBar(selected, list, onClear = { selected = emptySet() })
+        else GlassTopBar(title = place, navIcon = Icons.AutoMirrored.Filled.ArrowBack, onNav = { nav.popBackStack() })
     }
 }
 

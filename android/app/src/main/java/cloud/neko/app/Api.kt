@@ -45,6 +45,8 @@ import java.util.concurrent.TimeUnit
     val deletedAt: String? = null,
     val lat: Double? = null,
     val lon: Double? = null,
+    val place: String? = null,
+    val motion: Boolean = false,
 ) {
     val name get() = path.substringAfterLast('/')
     val folder get() = path.substringBeforeLast('/', "")
@@ -53,8 +55,14 @@ import java.util.concurrent.TimeUnit
     val time: OffsetDateTime? get() = takenAt?.let { runCatching { OffsetDateTime.parse(it).atZoneSameInstant(ZoneId.systemDefault()).toOffsetDateTime() }.getOrNull() }
 }
 @Serializable data class Timeline(val assets: List<Asset>, val next: String = "")
-@Serializable data class Album(val id: String, val name: String, val count: Long = 0, val coverId: String? = null)
-@Serializable data class AlbumDetail(val id: String, val name: String, val assets: List<Asset>)
+@Serializable data class Album(val id: String, val name: String, val count: Long = 0, val coverId: String? = null, val owner: String = "", val mine: Boolean = true, val shared: Boolean = false)
+@Serializable data class AlbumDetail(val id: String, val name: String, val assets: List<Asset>, val owner: String = "", val mine: Boolean = true, val members: List<String> = emptyList())
+@Serializable data class Share(val token: String, val title: String, val albumId: String? = null, val count: Long = 0, val createdAt: String = "", val expiresAt: String? = null, val path: String)
+@Serializable data class Memory(val kind: String, val title: String, val subtitle: String, val assets: List<Asset>)
+@Serializable data class Person(val id: String, val name: String, val count: Long, val hidden: Boolean = false)
+@Serializable data class People(val people: List<Person>, val enabled: Boolean = false)
+@Serializable data class SearchResult(val assets: List<Asset>, val smart: Boolean = false)
+@Serializable data class Duplicates(val groups: List<List<Asset>>)
 @Serializable data class Month(val month: String, val count: Long, val cursor: String)
 @Serializable private data class LoginReply(val token: String, val user: LoginUser)
 @Serializable private data class LoginUser(val username: String)
@@ -152,8 +160,36 @@ object Api {
     suspend fun reachable(): Boolean = runCatching { call(Request.Builder().url(url("/health")).build()).close(); true }.getOrDefault(false)
 
     // ---- photos ----
-    suspend fun timeline(cursor: String?, kind: String? = null, fav: Boolean = false, q: String? = null, lib: String? = null, dir: String? = null) =
-        get<Timeline>("/photos/timeline", "cursor" to cursor, "kind" to kind, "fav" to (if (fav) "1" else null), "q" to q, "lib" to lib, "dir" to dir, "limit" to "300")
+    suspend fun timeline(cursor: String?, kind: String? = null, fav: Boolean = false, q: String? = null, lib: String? = null, dir: String? = null, person: String? = null, place: String? = null) =
+        get<Timeline>("/photos/timeline", "cursor" to cursor, "kind" to kind, "fav" to (if (fav) "1" else null), "q" to q, "lib" to lib, "dir" to dir, "person" to person, "place" to place, "limit" to "300")
+    suspend fun months() = get<List<Month>>("/photos/months")
+    suspend fun search(q: String) = get<SearchResult>("/photos/search", "q" to q)
+    suspend fun memories() = get<List<Memory>>("/photos/memories")
+    suspend fun duplicates() = get<Duplicates>("/photos/duplicates").groups
+    fun motionUrl(id: String) = "${s.server}/api/photos/$id/motion"
+    suspend fun people() = get<People>("/people")
+    fun faceUrl(id: String) = "${s.server}/api/people/$id/face"
+    suspend fun renamePerson(id: String, name: String) = send("PUT", "/people/$id", buildJsonObject { put("name", name) })
+    suspend fun hidePerson(id: String, hidden: Boolean) = send("PUT", "/people/$id", buildJsonObject { put("hidden", hidden) })
+    suspend fun mergePerson(id: String, into: String) = send("POST", "/people/$id/merge", buildJsonObject { put("into", into) })
+    suspend fun renameAlbum(id: String, name: String) = send("PUT", "/albums/$id", buildJsonObject { put("name", name) })
+    suspend fun users() = get<List<String>>("/users")
+    suspend fun addMember(album: String, user: String) = send("POST", "/albums/$album/members", buildJsonObject { put("username", user) })
+    suspend fun removeMember(album: String, user: String) = send("DELETE", "/albums/$album/members/$user")
+    suspend fun shares() = get<List<Share>>("/shares")
+    suspend fun deleteShare(token: String) = send("DELETE", "/shares/$token")
+    /** Creates a public link for an album or a set of photos; returns its full URL. */
+    suspend fun createShare(albumId: String? = null, ids: Collection<String> = emptyList(), title: String? = null, days: Int = 0): String {
+        val body = buildJsonObject {
+            if (albumId != null) put("albumId", albumId) else putJsonArray("ids") { ids.forEach { add(it) } }
+            if (title != null) put("title", title)
+            if (days > 0) put("days", days)
+        }
+        val r = call(Request.Builder().url(url("/shares")).post(body.toString().toRequestBody(JSON)).build())
+        val path = withContext(Dispatchers.IO) { r.use { json.decodeFromString<Share>(it.body.string()).path } }
+        return s.server + path
+    }
+    fun shareUrl(sh: Share) = s.server + sh.path
     suspend fun places() = get<Timeline>("/photos/places").assets
     suspend fun deleted() = get<Timeline>("/photos/deleted").assets
     suspend fun favoriteIds(): Set<String> = get<List<String>>("/photos/favorites").toSet()

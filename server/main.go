@@ -11,6 +11,7 @@ import (
 	"os/signal"
 	"runtime"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -29,6 +30,8 @@ type Config struct {
 	Workers     int
 	FFmpeg      string
 	FFprobe     string
+	MLURL       string // optional machine-learning service (CLIP search, faces); empty = off
+	GeoNamesURL string // city table for place names; "off" disables
 }
 
 type Server struct {
@@ -57,6 +60,8 @@ func loadConfig() Config {
 		Workers:     w,
 		FFmpeg:      env("NEKO_FFMPEG", "ffmpeg"),
 		FFprobe:     env("NEKO_FFPROBE", "ffprobe"),
+		MLURL:       strings.TrimSuffix(env("NEKO_ML_URL", ""), "/"),
+		GeoNamesURL: env("NEKO_GEONAMES", "https://download.geonames.org/export/dump/cities15000.zip"),
 	}
 }
 

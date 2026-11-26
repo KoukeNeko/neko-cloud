@@ -51,6 +51,34 @@ ALTER TABLE assets ADD COLUMN IF NOT EXISTS lat double precision;
 ALTER TABLE assets ADD COLUMN IF NOT EXISTS lon double precision;
 ALTER TABLE assets ADD COLUMN IF NOT EXISTS geo_checked boolean NOT NULL DEFAULT false;
 
+-- Nearest town from the offline GeoNames table (empty string = looked up, nothing near).
+ALTER TABLE assets ADD COLUMN IF NOT EXISTS place text;
+-- Motion photo: byte offset of the MP4 appended to a JPEG (Google/Samsung).
+ALTER TABLE assets ADD COLUMN IF NOT EXISTS motion_offset bigint;
+-- Live Photo: the short video paired with an image of the same name. The video row is hidden.
+ALTER TABLE assets ADD COLUMN IF NOT EXISTS live_id uuid;
+ALTER TABLE assets ADD COLUMN IF NOT EXISTS hidden boolean NOT NULL DEFAULT false;
+-- Machine learning (optional NEKO_ML_URL service): CLIP image embedding; ml_done once faces are stored too.
+ALTER TABLE assets ADD COLUMN IF NOT EXISTS clip real[];
+ALTER TABLE assets ADD COLUMN IF NOT EXISTS ml_done boolean NOT NULL DEFAULT false;
+
+CREATE TABLE IF NOT EXISTS people (
+    id         uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    name       text NOT NULL DEFAULT '',
+    hidden     boolean NOT NULL DEFAULT false,
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS faces (
+    id        uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    asset_id  uuid NOT NULL REFERENCES assets(id) ON DELETE CASCADE,
+    person_id uuid REFERENCES people(id) ON DELETE SET NULL,
+    box       real[] NOT NULL,        -- x, y, w, h as fractions of the thumbnail
+    embedding real[] NOT NULL
+);
+CREATE INDEX IF NOT EXISTS faces_person ON faces (person_id);
+CREATE INDEX IF NOT EXISTS faces_asset ON faces (asset_id);
+
 CREATE TABLE IF NOT EXISTS favorites (
     user_id  uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     asset_id uuid NOT NULL REFERENCES assets(id) ON DELETE CASCADE,
@@ -69,6 +97,24 @@ CREATE TABLE IF NOT EXISTS album_assets (
     asset_id uuid NOT NULL REFERENCES assets(id) ON DELETE CASCADE,
     added_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (album_id, asset_id)
+);
+
+-- Shared albums: members see the album and can add photos; only the owner manages it.
+CREATE TABLE IF NOT EXISTS album_members (
+    album_id uuid NOT NULL REFERENCES albums(id) ON DELETE CASCADE,
+    user_id  uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    PRIMARY KEY (album_id, user_id)
+);
+
+-- Public share links: an album or a fixed set of photos, opened at /s/<token> without signing in.
+CREATE TABLE IF NOT EXISTS shares (
+    token      text PRIMARY KEY,
+    owner_id   uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    album_id   uuid REFERENCES albums(id) ON DELETE CASCADE,
+    asset_ids  uuid[],
+    title      text NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    expires_at timestamptz
 );
 
 -- PostgreSQL-backed job queue (FOR UPDATE SKIP LOCKED), no Redis.

@@ -5,11 +5,11 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
-	"math"
 	"image"
 	"image/color"
 	"image/jpeg"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -89,6 +89,30 @@ func withGPS(jpg []byte, lat, lon float64) []byte {
 	return append(append(append([]byte{}, jpg[:2]...), app1...), jpg[2:]...)
 }
 
+func TestMotionOffset(t *testing.T) {
+	jpg := append([]byte("\xFF\xD8\xFF\xE1xmp GCamera:MotionPhoto=\"1\" ... \xFF\xD9"), 0, 0, 0, 0x18)
+	mp4 := append(jpg, []byte("ftypmp42\x00\x00\x00\x00rest-of-mp4")...)
+	if off := findMotionOffset(mp4); off != int64(len(jpg)-4) {
+		t.Fatalf("offset %d, want %d", off, len(jpg)-4)
+	}
+	if findMotionOffset([]byte("\xFF\xD8 plain jpeg with ftypmp42 text but no marker")) != -1 {
+		t.Fatal("plain JPEG must not be a motion photo")
+	}
+}
+
+func TestCityName(t *testing.T) {
+	for in, want := range map[[2]string]string{
+		{"Hualien City", "Hualian,花莲,花莲市,花蓮,花蓮市"}: "花蓮",
+		{"Taipei", "Taibei,台北,台北市,臺北,臺北市"}:        "臺北",
+		{"Kyoto", "Kioto,京都,京都市"}:                 "京都",
+		{"Reykjavik", "Reykjavík,Рейкьявик"}:      "Reykjavik",
+	} {
+		if got := cityName(in[0], in[1]); got != want {
+			t.Errorf("cityName(%q) = %q, want %q", in[0], got, want)
+		}
+	}
+}
+
 func TestISO6709(t *testing.T) {
 	for in, want := range map[string][3]float64{
 		"+25.0330+121.5654/": {25.033, 121.5654, 1}, "+34.9858+135.7588+012.000/": {34.9858, 135.7588, 1},
@@ -165,6 +189,10 @@ func TestEndToEnd(t *testing.T) {
 	ctx := context.Background()
 	cfg := loadConfig()
 	cfg.DatabaseURL, cfg.DataDir = dsn, t.TempDir()
+	// A one-town GeoNames table, so place names work offline.
+	os.MkdirAll(filepath.Join(cfg.DataDir, "geonames"), 0o755)
+	os.WriteFile(filepath.Join(cfg.DataDir, "geonames", "cities15000.txt"),
+		[]byte("1857910\tKyoto\tKyoto\tKioto,京都,京都市\t35.02107\t135.75385\tP\tPPLA\tJP\n"), 0o644)
 	s, err := openServer(ctx, cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -313,6 +341,61 @@ func TestEndToEnd(t *testing.T) {
 		t.Fatal("rescan did not backfill the location")
 	}
 
+	// Place names come from the offline table, are searchable, and backfill older rows.
+	gID := places()[0].(map[string]any)["id"].(string)
+	if p := places()[0].(map[string]any)["place"]; p != "京都" {
+		t.Fatalf("place name: %v", p)
+	}
+	if count("?q=京都") != 1 || len(c.do("GET", "/api/photos/search?q=京都", nil, 200)["assets"].([]any)) != 1 {
+		t.Fatal("search by place name")
+	}
+	s.db.Exec(ctx, `UPDATE assets SET place=NULL`)
+	s.backfill(ctx)
+	if p := places()[0].(map[string]any)["place"]; p != "京都" {
+		t.Fatalf("place backfill: %v", p)
+	}
+
+	// Memories: a photo from a year ago today.
+	s.db.Exec(ctx, `UPDATE assets SET taken_at = now() - interval '1 year' WHERE id=$1`, gID)
+	mem := c.do("GET", "/api/photos/memories", nil, 200)["list"].([]any)
+	if len(mem) == 0 || mem[0].(map[string]any)["title"] != "1 年前的今天" {
+		t.Fatalf("memories: %v", mem)
+	}
+
+	// Duplicates: identical bytes in two places.
+	dup := jpegBytes(t, color.RGBA{9, 9, 9, 255})
+	c.do("PUT", "/api/files/upload?lib="+lib+"&path=d1.jpg", dup, 201)
+	c.do("PUT", "/api/files/upload?lib="+lib+"&path=dups/d2.jpg", dup, 201)
+	drain(t, s)
+	if g := c.do("GET", "/api/photos/duplicates", nil, 200)["groups"].([]any); len(g) != 1 || len(g[0].([]any)) != 2 {
+		t.Fatalf("duplicates: %v", g)
+	}
+
+	// Share links: public, limited to the shared photos, revocable.
+	sh := c.do("POST", "/api/shares", map[string]any{"ids": []string{gID}, "title": "京都"}, 201)
+	pub := &client{t: t, base: ts.URL}
+	tok := sh["token"].(string)
+	if got := pub.do("GET", "/api/s/"+tok, nil, 200); got["title"] != "京都" || len(got["assets"].([]any)) != 1 {
+		t.Fatalf("public share: %v", got)
+	}
+	if _, leaked := pub.do("GET", "/api/s/"+tok, nil, 200)["assets"].([]any)[0].(map[string]any)["path"]; leaked {
+		t.Fatal("share exposes the NAS path")
+	}
+	pub.do("GET", "/api/s/"+tok+"/"+gID+"/thumb", nil, 200)
+	pub.do("GET", "/api/s/"+tok+"/"+gID+"/original", nil, 200)
+	other := c.do("GET", "/api/photos/timeline?q=d1", nil, 200)["assets"].([]any)[0].(map[string]any)["id"].(string)
+	pub.do("GET", "/api/s/"+tok+"/"+other+"/original", nil, 404)
+	pub.do("GET", "/s/"+tok, nil, 200)
+	if n := len(c.do("GET", "/api/shares", nil, 200)["list"].([]any)); n != 1 {
+		t.Fatalf("shares: %d", n)
+	}
+	c.do("DELETE", "/api/shares/"+tok, nil, 204)
+	pub.do("GET", "/api/s/"+tok, nil, 404)
+	albumShare := c.do("POST", "/api/shares", map[string]any{"albumId": album}, 201)["token"].(string)
+	if got := pub.do("GET", "/api/s/"+albumShare, nil, 200); got["title"] != "Trip" {
+		t.Fatalf("album share: %v", got)
+	}
+
 	// Non-admins can browse but not administer.
 	c.do("POST", "/api/admin/users", map[string]any{"username": "kid", "password": "kidpassword"}, 201)
 	kid := &client{t: t, base: ts.URL}
@@ -320,6 +403,26 @@ func TestEndToEnd(t *testing.T) {
 	kid.do("GET", "/api/admin/system", nil, 403)
 	kid.do("GET", "/api/files?lib="+lib, nil, 200)
 	kid.do("GET", "/api/albums/"+album, nil, 404) // albums are private
+	kid.do("POST", "/api/shares", map[string]any{"albumId": album}, 404)
+
+	// Shared albums: members view and add; only the owner removes or manages; a member can leave.
+	if u := c.do("GET", "/api/users", nil, 200)["list"].([]any); len(u) != 1 || u[0] != "kid" {
+		t.Fatalf("directory: %v", u)
+	}
+	c.do("POST", "/api/albums/"+album+"/members", map[string]string{"username": "nobody"}, 404)
+	c.do("POST", "/api/albums/"+album+"/members", map[string]string{"username": "kid"}, 204)
+	if al := kid.do("GET", "/api/albums/"+album, nil, 200); al["mine"] != false || al["owner"] != "admin" {
+		t.Fatalf("member view: %v", al)
+	}
+	kid.do("POST", "/api/albums/"+album+"/assets", map[string]any{"ids": []string{gID}}, 204)
+	kid.do("DELETE", "/api/albums/"+album+"/assets/"+gID, nil, 403)
+	kid.do("POST", "/api/albums/"+album+"/members", map[string]string{"username": "admin"}, 403)
+	if l := kid.do("GET", "/api/albums", nil, 200)["list"].([]any); len(l) != 1 || l[0].(map[string]any)["shared"] != true {
+		t.Fatalf("member album list: %v", l)
+	}
+	kid.do("DELETE", "/api/albums/"+album, nil, 204) // leaves, doesn't delete
+	kid.do("GET", "/api/albums/"+album, nil, 404)
+	c.do("GET", "/api/albums/"+album, nil, 200)
 
 	sys := c.do("GET", "/api/admin/system", nil, 200)
 	if sys["jobs"].(map[string]any)["failed"].(float64) != 0 {

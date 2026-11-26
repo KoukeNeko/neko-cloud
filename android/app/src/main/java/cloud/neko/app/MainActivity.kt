@@ -28,6 +28,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 
 class MainActivity : ComponentActivity() {
@@ -77,37 +78,39 @@ fun Root() {
                 val onTab = tabs.any { it.route == route }
                 @OptIn(androidx.compose.animation.ExperimentalSharedTransitionApi::class)
                 androidx.compose.animation.SharedTransitionLayout { CompositionLocalProvider(LocalShared provides this) { Box(Modifier.fillMaxSize()) {
-                NavHost(nav, startDestination = if (Backup.asked) "photos" else "onboard", modifier = Modifier.fillMaxSize(),
+                // The shared bars refract the whole page area, mid-transition included; each page's own glass refracts only that page.
+                NavHost(nav, startDestination = if (Backup.asked) "photos" else "onboard", modifier = Modifier.fillMaxSize().layerBackdrop(backdrop),
                     enterTransition = PageMotion.enter, exitTransition = PageMotion.exit, popEnterTransition = PageMotion.popEnter, popExitTransition = PageMotion.popExit,
                     // A Back swipe would otherwise use the library's shrink-the-page preview instead of our Back motion.
                     predictivePopEnterTransition = { PageMotion.popEnter(this) }, predictivePopExitTransition = { PageMotion.popExit(this) }) {
-                    composable("onboard") { BackupOnboarding(onDone = { nav.navigate("photos") { popUpTo("onboard") { inclusive = true } } }) }
-                    composable("photos") { PhotosScreen(nav) }
-                    composable("albums") { AlbumsScreen(nav) }
-                    composable("files") { FilesScreen() }
-                    composable("backup") { BackupScreen(nav) }
-                    composable("backup-target") { BackupTargetScreen(nav) }
-                    composable("search") { SearchScreen(nav) }
-                    composable("album/{id}") { AlbumScreen(nav, it.arguments?.getString("id").orEmpty()) }
-                    composable("collection/{kind}") { CollectionScreen(nav, it.arguments?.getString("kind").orEmpty()) }
-                    composable("folder/{lib}?dir={dir}") { FolderScreen(nav, it.arguments?.getString("lib").orEmpty(), it.arguments?.getString("dir").orEmpty()) }
-                    composable("places") { PlacesScreen(nav) }
-                    composable("deleted") { DeletedScreen(nav) }
-                    composable("account") { AccountScreen(nav) }
-                    composable("story") { StoryScreen(nav) }
-                    composable("people") { PeopleScreen(nav) }
-                    composable("person/{id}") { PersonScreen(nav, it.arguments?.getString("id").orEmpty()) }
-                    composable("place/{name}") { PlaceScreen(nav, it.arguments?.getString("name").orEmpty()) }
-                    composable("shares") { SharesScreen(nav) }
-                    composable("duplicates") { DuplicatesScreen(nav) }
-                    composable("edit") { EditorScreen(nav) }
+                    page("onboard") { BackupOnboarding(onDone = { nav.navigate("photos") { popUpTo("onboard") { inclusive = true } } }) }
+                    page("photos") { PhotosScreen(nav) }
+                    page("albums") { AlbumsScreen(nav) }
+                    page("files") { FilesScreen() }
+                    page("backup") { BackupScreen(nav) }
+                    page("backup-target") { BackupTargetScreen(nav) }
+                    page("search") { SearchScreen(nav) }
+                    page("album/{id}") { AlbumScreen(nav, it.arguments?.getString("id").orEmpty()) }
+                    page("collection/{kind}") { CollectionScreen(nav, it.arguments?.getString("kind").orEmpty()) }
+                    page("folder/{lib}?dir={dir}") { FolderScreen(nav, it.arguments?.getString("lib").orEmpty(), it.arguments?.getString("dir").orEmpty()) }
+                    page("places") { PlacesScreen(nav) }
+                    page("deleted") { DeletedScreen(nav) }
+                    page("account") { AccountScreen(nav) }
+                    page("story") { StoryScreen(nav) }
+                    page("people") { PeopleScreen(nav) }
+                    page("person/{id}") { PersonScreen(nav, it.arguments?.getString("id").orEmpty()) }
+                    page("place/{name}") { PlaceScreen(nav, it.arguments?.getString("name").orEmpty()) }
+                    page("shares") { SharesScreen(nav) }
+                    page("duplicates") { DuplicatesScreen(nav) }
+                    page("edit") { EditorScreen(nav) }
                 }
                 SharedBar(topBar, entry, top = true, shown = route !in topBarlessRoutes)
                 SharedBar(bottomBar, entry, top = false, shown = onTab, Modifier.align(Alignment.BottomCenter), fixed = if (onTab) navBar else null)
                 // The photo viewer lies over the page it was opened from, which stays as it was underneath.
                 // It steps aside while the editor (a page) is open and comes back after.
                 androidx.compose.animation.AnimatedVisibility(Viewer.open && route != "edit", enter = fadeIn(Motion.enter(Motion.LONG)), exit = fadeOut(Motion.enter(Motion.LONG))) {
-                    CompositionLocalProvider(LocalPage provides this) { ViewerScreen(nav) }
+                    val own = rememberLayerBackdrop { drawRect(androidx.compose.ui.graphics.Color.Black); drawContent() }
+                    CompositionLocalProvider(LocalPage provides this, LocalBackdrop provides own) { ViewerScreen(nav) }
                 }
                 } } }
             }
@@ -122,6 +125,13 @@ fun Root() {
 }
 
 
+
+/** A destination with its own glass backdrop, so its glass never waits for, or shows, another page. */
+private fun androidx.navigation.NavGraphBuilder.page(route: String, content: @Composable (androidx.navigation.NavBackStackEntry) -> Unit) = composable(route) { e ->
+    val bg = MaterialTheme.colorScheme.background
+    val own = rememberLayerBackdrop { drawRect(bg); drawContent() }
+    CompositionLocalProvider(LocalBackdrop provides own) { content(e) }
+}
 
 /** Tab buttons inside the shared bottom bar. */
 @Composable

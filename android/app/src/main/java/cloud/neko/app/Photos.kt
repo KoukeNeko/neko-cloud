@@ -95,7 +95,7 @@ object Viewer {
     /** The viewer is a layer over the current page (not a page of its own), so the page under it stays as it was. */
     var open by mutableStateOf(false)
     var list by mutableStateOf(listOf<Asset>())
-    var start = 0
+    var start by mutableIntStateOf(0) // follows the photo shown, so the grid underneath can keep it on screen
     var albumId: String? = null
     var deleted = false // opened from Recently deleted
 }
@@ -182,35 +182,30 @@ fun PhotosScreen(nav: NavHostController) {
             }
         }
         Appear(selected.isNotEmpty(), enter = Motion.topEnter, exit = Motion.topExit) { SelectionBar(selected, list, onClear = { selected = emptySet() }) }
-        // No bar: the photos run to the top under a fade, the title and round glass buttons float over them.
-        Appear(selected.isEmpty()) {
-            val bg = MaterialTheme.colorScheme.background
-            Column(Modifier.fillMaxWidth().background(Brush.verticalGradient(0f to bg, 0.6f to bg.copy(alpha = .9f), 1f to Color.Transparent)).padding(bottom = 24.dp)) { // the fade runs past the title so it never sits on bare photo
-                Row(Modifier.padding(top = statusBarTop()).height(TopBarHeight).fillMaxWidth().padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("相片", fontSize = 28.sp, fontWeight = FontWeight.Bold)
-                    // The filter in use, next to the title, so a narrowed timeline is never mistaken for everything.
-                    var lastFilter by remember { mutableIntStateOf(Home.filter) }
-                    if (Home.filter != 0) lastFilter = Home.filter
-                    Appear(Home.filter != 0, enter = Motion.widthEnter, exit = Motion.widthExit) {
-                        Text(filters[lastFilter], color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(start = 10.dp, top = 6.dp))
-                    }
-                    Spacer(Modifier.weight(1f))
-                    GlassRound(Icons.Filled.Search, "搜尋") { nav.navigate("search") }
-                    Box {
-                        var menu by remember { mutableStateOf(false) }
-                        GlassRound(Icons.Outlined.Tune, "篩選") { menu = true }
-                        DropdownMenu(menu, onDismissRequest = { menu = false }) {
-                            filters.forEachIndexed { i, label ->
-                                DropdownMenuItem(text = { Text(label) }, onClick = { Home.filter = i; menu = false },
-                                    trailingIcon = if (i == Home.filter) ({ Icon(Icons.Filled.Check, null) }) else null)
-                            }
-                        }
-                    }
-                    BarAvatar(progress?.fraction) { nav.navigate("account") }
-                }
-                Appear(feed.offline, enter = Motion.expandEnter, exit = Motion.expandExit) { OfflineBanner(feed.error) { scope.launch { feed.reload() } } }
+        Appear(selected.isEmpty()) { GlassTopBar(bar = {
+            BarTitle("相片")
+            // The filter in use, next to the title, so a narrowed timeline is never mistaken for everything.
+            var lastFilter by remember { mutableIntStateOf(Home.filter) }
+            if (Home.filter != 0) lastFilter = Home.filter
+            Appear(Home.filter != 0, enter = Motion.widthEnter, exit = Motion.widthExit) {
+                Text(filters[lastFilter], color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(start = 10.dp, top = 6.dp))
             }
-        }
+            Spacer(Modifier.weight(1f))
+            BarButton(Icons.Filled.Search, "搜尋") { nav.navigate("search") }
+            Box {
+                var menu by remember { mutableStateOf(false) }
+                BarButton(Icons.Outlined.Tune, "篩選") { menu = true }
+                DropdownMenu(menu, onDismissRequest = { menu = false }) {
+                    filters.forEachIndexed { i, label ->
+                        DropdownMenuItem(text = { Text(label) }, onClick = { Home.filter = i; menu = false },
+                            trailingIcon = if (i == Home.filter) ({ Icon(Icons.Filled.Check, null) }) else null)
+                    }
+                }
+            }
+            BarAvatar(progress?.fraction) { nav.navigate("account") }
+        }, below = {
+            Appear(feed.offline, enter = Motion.expandEnter, exit = Motion.expandExit) { OfflineBanner(feed.error) { scope.launch { feed.reload() } } }
+        }) }
         // 年／月／日／全部: zooms the whole timeline, floating over it above the nav bar.
         Appear(selected.isEmpty(), Modifier.align(Alignment.BottomCenter).padding(bottom = bottomH + 12.dp), Motion.bottomEnter, Motion.bottomExit) {
             Row(Modifier.glass(photo = true, shape = RoundedCornerShape(22.dp)).padding(4.dp)) {
@@ -265,11 +260,11 @@ fun SelectionBar(selected: Set<String>, list: List<Asset>, onClear: () -> Unit, 
     var count by remember { mutableIntStateOf(selected.size) }
     if (selected.isNotEmpty()) count = selected.size
     GlassTopBar(title = "已選取 $count 項", navIcon = Icons.Filled.Close, onNav = onClear, actions = {
-        IconButton(onClick = { scope.launch { attempt { share(ctx, items) } } }) { Icon(Icons.Outlined.Share, "分享") }
-        IconButton(onClick = { link = true }) { Icon(Icons.Outlined.Link, "建立分享連結") }
-        IconButton(onClick = { pickAlbum = true }) { Icon(Icons.Outlined.LibraryAdd, "加入相簿") }
+        BarButton(Icons.Outlined.Share, "分享") { scope.launch { attempt { share(ctx, items) } } }
+        BarButton(Icons.Outlined.Link, "建立分享連結") { link = true }
+        BarButton(Icons.Outlined.LibraryAdd, "加入相簿") { pickAlbum = true }
         extra()
-        IconButton(onClick = { confirm = true }) { Icon(Icons.Outlined.Delete, "刪除") }
+        BarButton(Icons.Outlined.Delete, "刪除") { confirm = true }
     })
     if (link) {
         val ids = selected.toList()

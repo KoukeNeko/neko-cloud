@@ -90,7 +90,7 @@ fun AlbumsScreen(nav: NavHostController) {
             }
         }
         GlassTopBar(title = "相簿", actions = {
-            IconButton(onClick = { creating = true }) { Icon(Icons.Filled.Add, "新相簿") }
+            BarButton(Icons.Filled.Add, "新相簿") { creating = true }
             BarAvatar(progress?.fraction) { nav.navigate("account") }
         })
     }
@@ -145,12 +145,12 @@ fun AlbumScreen(nav: NavHostController, id: String) {
                 }
             })
         Appear(selected.isNotEmpty(), enter = Motion.topEnter, exit = Motion.topExit) { SelectionBar(selected, list, onClear = { selected = emptySet() }, extra = {
-            if (mine) IconButton(onClick = {
+            if (mine) BarButton(Icons.Outlined.RemoveCircleOutline, "從相簿移除") {
                 scope.launch { attempt {
                     selected.forEach { Api.removeFromAlbum(id, it) }
                     album = album?.copy(assets = album!!.assets.filter { it.id !in selected }); selected = emptySet(); Toast.show("已從相簿移除")
                 } }
-            }) { Icon(Icons.Outlined.RemoveCircleOutline, "從相簿移除") }
+            }
         }) }
         Appear(selected.isEmpty()) { Row(Modifier.padding(top = statusBarTop() + 4.dp, start = 8.dp, end = 8.dp).fillMaxWidth()) {
             GlassRound(Icons.AutoMirrored.Filled.ArrowBack, "返回") { nav.popBackStack() }

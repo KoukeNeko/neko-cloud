@@ -109,7 +109,7 @@ fun PersonScreen(nav: NavHostController, id: String) {
         Appear(selected.isNotEmpty(), enter = Motion.topEnter, exit = Motion.topExit) { SelectionBar(selected, list, onClear = { selected = emptySet() }) }
         Appear(selected.isEmpty()) { GlassTopBar(navIcon = Icons.AutoMirrored.Filled.ArrowBack, onNav = { nav.popBackStack() }, title = "", actions = {
             Box {
-                IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "更多") }
+                BarButton(Icons.Filled.MoreVert, "更多") { menu = true }
                 DropdownMenu(menu, { menu = false }) {
                     DropdownMenuItem(text = { Text(if (person?.name.isNullOrEmpty()) "新增名字" else "編輯名字") }, leadingIcon = { Icon(Icons.Outlined.Edit, null) }, onClick = { menu = false; naming = true })
                     DropdownMenuItem(text = { Text("與其他人合併") }, leadingIcon = { Icon(Icons.Outlined.MergeType, null) }, onClick = { menu = false; merging = true })

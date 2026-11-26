@@ -13,6 +13,8 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.clickable
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -196,12 +198,35 @@ fun GlassTopBar(
     below: (@Composable ColumnScope.() -> Unit)? = null,
 ) {
     BarContent(LocalTopBar.current) { TopBarContent(title, navIcon, onNav, actions, bar) }
-    // Runs up behind the shared bar to the screen top, so only its lower edge shows; the bar covers the rest.
-    if (below != null) Column(Modifier.fillMaxWidth().glass().padding(top = statusBarTop() + TopBarHeight), content = below)
+    // Runs up behind the shared bar to the screen top, so the fade under the bar ends below these rows instead.
+    if (below != null) Column(Modifier.fillMaxWidth().background(barScrim()).padding(top = statusBarTop() + TopBarHeight, bottom = BarFade), content = below)
 }
 
+/** How far the fade under the app bar runs past its row, so titles never sit on bare photo. */
+private val BarFade = 24.dp
+
+/** The app bar has no panel: content scrolls up under a fade of the page colour. */
+@Composable
+private fun barScrim(): androidx.compose.ui.graphics.Brush {
+    val bg = MaterialTheme.colorScheme.background
+    return androidx.compose.ui.graphics.Brush.verticalGradient(0f to bg, 0.6f to bg.copy(alpha = .9f), 1f to Color.Transparent)
+}
+
+/** The app bar's title: large on a tab's top page, smaller beside a back or close button. */
+@Composable
+fun BarTitle(text: String, modifier: Modifier = Modifier, small: Boolean = false) =
+    Text(text, fontSize = if (small) 22.sp else 28.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = modifier)
+
+/** A round glass button in the app bar. */
+@Composable
+fun BarButton(icon: ImageVector, label: String, onClick: () -> Unit) =
+    Box(Modifier.padding(4.dp).size(40.dp).glass(shape = CircleShape).clip(CircleShape)
+        .background(MaterialTheme.colorScheme.onBackground.copy(alpha = .08f)).clickable(onClick = onClick), contentAlignment = Alignment.Center) { // a faint fill: over the bar's solid fade, glass alone would not show
+        Icon(icon, label)
+    }
+
 /** Pages that draw their own top controls instead of the shared app bar. */
-val topBarlessRoutes = setOf("onboard", "story", "edit", "album/{id}", "places", "photos")
+val topBarlessRoutes = setOf("onboard", "story", "edit", "album/{id}", "places")
 
 /**
  * Root's shared bar. [shown] says whether the current page has one; [fixed] is content Root owns (the nav bar).
@@ -220,7 +245,7 @@ fun SharedBar(slot: BarSlot, owner: androidx.navigation.NavBackStackEntry?, top:
     val exit = if (!shown) fadeOut(Motion.exit()) + slideOutHorizontally(drift) { -it / 4 } else if (top) Motion.topExit else Motion.bottomExit
     if (!shown) routeHid[0] = true else if (!hidden) SideEffect { routeHid[0] = false }
     Appear(shown && !hidden && last != null, modifier, enter, exit) {
-        Column(Modifier.fillMaxWidth().glass(photo = last?.photo == true).then(if (top) Modifier.padding(top = statusBarTop()) else Modifier)) {
+        Column(Modifier.fillMaxWidth().then(if (top) Modifier.background(barScrim()).padding(top = statusBarTop(), bottom = BarFade) else Modifier.glass(photo = last?.photo == true))) {
             // The app bar is one fixed row; the bottom bar may differ (nav bar vs viewer actions) and resizes smoothly.
             androidx.compose.animation.AnimatedContent(last, if (top) Modifier.height(TopBarHeight) else Modifier, transitionSpec = {
                 (Motion.fadeEnter togetherWith Motion.fadeExit).using(androidx.compose.animation.SizeTransform(clip = false) { _, _ -> Motion.enter() })
@@ -233,10 +258,9 @@ private fun TopBarContent(title: String?, navIcon: ImageVector?, onNav: () -> Un
     Column(Modifier.fillMaxWidth()) {
         if (bar != null) Row(Modifier.height(TopBarHeight).fillMaxWidth().padding(start = BarInset, end = BarEdge), verticalAlignment = Alignment.CenterVertically, content = bar)
         else if (title != null || navIcon != null) {
-            Row(Modifier.height(TopBarHeight).fillMaxWidth().padding(start = if (navIcon != null) BarEdge else BarInset, end = BarEdge), verticalAlignment = Alignment.CenterVertically) {
-                if (navIcon != null) IconButton(onClick = onNav) { Icon(navIcon, null) }
-                if (title != null) Text(title, style = MaterialTheme.typography.titleLarge.copy(fontSize = 22.sp), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f).padding(start = if (navIcon != null) 4.dp else 0.dp))
+            Row(Modifier.height(TopBarHeight).fillMaxWidth().padding(start = if (navIcon != null) 8.dp else BarInset, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (navIcon != null) BarButton(navIcon, if (navIcon == Icons.Filled.Close) "關閉" else "返回", onNav)
+                if (title != null) BarTitle(title, Modifier.weight(1f).padding(start = if (navIcon != null) 8.dp else 0.dp), small = navIcon != null)
                 Row(verticalAlignment = Alignment.CenterVertically, content = actions)
             }
         }
@@ -339,6 +363,18 @@ fun PhotoGrid(
     androidx.activity.compose.BackHandler(selecting) { onSelect(emptySet()) }
     LaunchedEffect(state, list.size) {
         snapshotFlow { state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }.collect { if (it > list.size - 60) onNearEnd() }
+    }
+    // While the viewer lies on top, keep its photo on screen underneath, so closing it always flies back to the thumb.
+    LaunchedEffect(state, list) {
+        snapshotFlow { if (Viewer.open) Viewer.list.getOrNull(Viewer.start)?.id else null }.collect { id ->
+            val i = list.indexOfFirst { c -> (c is Cell.Photo && c.a.id == id) || (c is Cell.Lead && c.photos.any { it.a.id == id }) }
+            if (id == null || i < 0) return@collect
+            val at = i + if (header != null) 1 else 0
+            val info = state.layoutInfo
+            val item = info.visibleItemsInfo.firstOrNull { it.index == at }
+            val room = info.viewportSize.height - info.beforeContentPadding - info.afterContentPadding // between the bars
+            if (item == null || item.offset.y < 0 || item.offset.y + item.size.height > room) state.scrollToItem(at)
+        }
     }
     val pinch = if (onPinch == null) Modifier else Modifier.pointerInput(Unit) {
         // Two fingers change the grid density, like Google Photos. Watch on the Initial pass so the grid doesn't scroll meanwhile.

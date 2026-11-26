@@ -88,16 +88,11 @@ fun Modifier.sharedPhoto(id: String, visible: Boolean? = null): Modifier {
 }
 
 /**
- * Marks a page's content as what the glass refracts, but only while the page is the resumed one. Pages share one
- * backdrop layer, so during a transition the page arriving would take it over and the page leaving would draw that
- * instead of itself (Back looked like a cut instead of a slide).
+ * Marks a page's content as what the page's own glass refracts. Every page has its own backdrop (and the viewer too),
+ * so glass never goes blank while pages change or while the viewer lies on top.
  */
 @Composable
-fun Modifier.pageBackdrop(): Modifier {
-    val state by androidx.compose.ui.platform.LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
-    // While the viewer layer is up it is what the glass sees, not the page under it.
-    return if (state.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED) && !Viewer.open) then(Modifier.layerBackdrop(LocalBackdrop.current)) else this
-}
+fun Modifier.pageBackdrop(): Modifier = then(Modifier.layerBackdrop(LocalBackdrop.current))
 
 @Composable
 fun NekoTheme(content: @Composable () -> Unit) {

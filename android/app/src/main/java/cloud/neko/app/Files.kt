@@ -172,10 +172,11 @@ fun FilesScreen() {
             items(Uploads.list.filter { it.lib == lib && it.dir == path }, key = { "up" + it.hashCode() }) { u ->
                 ListItem(headlineContent = { Text(u.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     supportingContent = {
-                        if (u.waiting) Text("等待上傳") else Column {
-                            LinearProgressIndicator(progress = { if (u.size > 0) u.sent.toFloat() / u.size else 0f }, Modifier.fillMaxWidth().padding(vertical = 6.dp))
+                        Swap(u.waiting) { waiting -> if (waiting) Text("等待上傳") else Column {
+                            val f = smooth(if (u.size > 0) u.sent.toFloat() / u.size else 0f)
+                            LinearProgressIndicator(progress = { f }, Modifier.fillMaxWidth().padding(vertical = 6.dp))
                             Text("${fmtBytes(u.sent)} / ${if (u.size > 0) fmtBytes(u.size) else "?"}")
-                        }
+                        } }
                     },
                     leadingContent = { Lead(Icons.Outlined.Upload, MaterialTheme.colorScheme.primary) },
                     trailingContent = { IconButton(onClick = { u.job?.cancel(); Uploads.list -= u }) { Icon(Icons.Filled.Close, "取消") } },

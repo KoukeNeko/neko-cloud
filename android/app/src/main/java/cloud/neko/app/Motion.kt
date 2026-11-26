@@ -96,6 +96,21 @@ object PageMotion {
 fun Appear(visible: Boolean, modifier: Modifier = Modifier, enter: EnterTransition = Motion.fadeEnter, exit: ExitTransition = Motion.fadeExit, content: @Composable AnimatedVisibilityScope.() -> Unit) =
     AnimatedVisibility(visible, modifier, enter, exit, content = content)
 
+/** Cross-fades when [target] changes (loading → content, one label for another) and eases any size change. */
+@Composable
+fun <T> Swap(target: T, modifier: Modifier = Modifier, content: @Composable AnimatedContentScope.(T) -> Unit) =
+    AnimatedContent(target, modifier, transitionSpec = {
+        (Motion.fadeEnter togetherWith Motion.fadeExit).using(SizeTransform(clip = false) { _, _ -> Motion.enter() })
+    }, label = "swap", content = content)
+
+/** A progress value that glides to each new reading instead of jumping. */
+@Composable
+fun smooth(value: Float) = androidx.compose.animation.core.animateFloatAsState(value, Motion.enter(Motion.LONG), label = "progress").value
+
+/** Rows that slide open sideways inside a row (a button that comes and goes next to a title). */
+val Motion.widthEnter get() = fadeEnter + expandHorizontally(enter())
+val Motion.widthExit get() = fadeExit + shrinkHorizontally(exit())
+
 /** Animates in the first time it is composed (things that only exist once loaded: empty states, results). */
 @Composable
 fun Arrive(modifier: Modifier = Modifier, enter: EnterTransition = Motion.popEnter, content: @Composable AnimatedVisibilityScope.() -> Unit) {

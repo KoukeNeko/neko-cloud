@@ -118,7 +118,7 @@ fun EditorScreen(nav: NavHostController) {
         Row(Modifier.fillMaxWidth().padding(top = statusBarTop()).height(64.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = { if (dirty) confirmLeave = true else nav.popBackStack() }) { Icon(Icons.Filled.Close, "取消", tint = Color.White) }
             Text("編輯", color = Color.White, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-            if (dirty) TextButton(onClick = { adj = Adjust(); crop = Rect(0f, 0f, 1f, 1f); ratio = 0f; if (turned) scope.launch { src?.let { base = decode(it) }; turned = false } }) { Text("還原", color = Color.White) }
+            Appear(dirty, enter = Motion.widthEnter, exit = Motion.widthExit) { TextButton(onClick = { adj = Adjust(); crop = Rect(0f, 0f, 1f, 1f); ratio = 0f; if (turned) scope.launch { src?.let { base = decode(it) }; turned = false } }) { Text("還原", color = Color.White) } }
             Button(enabled = dirty && !saving && base != null, onClick = {
                 saving = true
                 scope.launch {
@@ -130,19 +130,23 @@ fun EditorScreen(nav: NavHostController) {
                     }
                     saving = false
                 }
-            }, modifier = Modifier.padding(end = 8.dp)) { Text(if (saving) "儲存中…" else "儲存副本") }
+            }, modifier = Modifier.padding(end = 8.dp)) { Swap(saving) { Text(if (it) "儲存中…" else "儲存副本") } }
         }
         Box(Modifier.weight(1f).fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
             val b = base
-            when {
-                error != null -> Text(error!!, color = Color.White)
-                b == null -> CircularProgressIndicator()
-                else -> CropView(b, crop, ratio, adj, cropping = tab == 0) { crop = it }
+            Swap(when { error != null -> 0; b == null -> 1; else -> 2 }, Modifier.fillMaxSize()) { s ->
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    when {
+                        s == 0 -> Text(error.orEmpty(), color = Color.White)
+                        s == 1 || b == null -> CircularProgressIndicator()
+                        else -> CropView(b, crop, ratio, adj, cropping = tab == 0) { crop = it }
+                    }
+                }
             }
         }
         val b = base
         Column(Modifier.fillMaxWidth().padding(bottom = barBottom())) {
-            if (b != null) when (tab) {
+            if (b != null) Swap(tab) { tab -> when (tab) {
                 0 -> Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = { base = rotate(b, -90f); turned = true; crop = Rect(0f, 0f, 1f, 1f); if (ratio != 0f) applyRatio(ratio, base!!) }) { Icon(Icons.Outlined.RotateLeft, "向左旋轉", tint = Color.White) }
                     IconButton(onClick = { base = flip(b); turned = true }) { Icon(Icons.Outlined.Flip, "水平翻轉", tint = Color.White) }
@@ -167,7 +171,7 @@ fun EditorScreen(nav: NavHostController) {
                         }
                     }
                 }
-            }
+            } }
             NavigationBar(containerColor = Color.Transparent) {
                 listOf(Icons.Outlined.Crop to "裁切", Icons.Outlined.Tune to "調整", Icons.Outlined.AutoAwesome to "濾鏡").forEachIndexed { i, (ic, label) ->
                     NavigationBarItem(tab == i, { tab = i }, icon = { Icon(ic, null) }, label = { Text(label) },

@@ -64,10 +64,12 @@ fun LoginScreen() {
             trailingIcon = { IconButton(onClick = { show = !show }) { Icon(if (show) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility, if (show) "隱藏密碼" else "顯示密碼") } },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Go),
             keyboardActions = androidx.compose.foundation.text.KeyboardActions(onGo = { go() }), modifier = Modifier.fillMaxWidth())
-        if (error != null) Text(error!!, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 12.dp, start = 4.dp))
+        var shownError by remember { mutableStateOf("") }
+        if (error != null) shownError = error!!
+        Appear(error != null, enter = Motion.expandEnter, exit = Motion.expandExit) { Text(shownError, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 12.dp, start = 4.dp)) }
         Spacer(Modifier.height(32.dp))
         Button(onClick = go, enabled = !busy, modifier = Modifier.fillMaxWidth().height(52.dp)) {
-            if (busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary) else Text("登入", fontSize = 15.sp)
+            Swap(busy) { if (it) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary) else Text("登入", fontSize = 15.sp) }
         }
     }
 }

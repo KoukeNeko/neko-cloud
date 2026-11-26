@@ -51,9 +51,9 @@ fun ShareLinkDialog(title: String, onDismiss: () -> Unit, create: suspend (days:
     var busy by remember { mutableStateOf(false) }
     GlassAlert(onDismissRequest = onDismiss,
         icon = { Icon(Icons.Outlined.Link, null) },
-        title = { Text(if (url == null) "建立分享連結" else "連結已建立") },
+        title = { Swap(url == null) { Text(if (it) "建立分享連結" else "連結已建立") } },
         text = {
-            Column {
+            Swap(url) { url -> Column {
                 if (url == null) {
                     Text("知道連結的人不用登入就能查看和下載「$title」。之後可以在「分享連結」取消。", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.height(16.dp))
@@ -62,17 +62,17 @@ fun ShareLinkDialog(title: String, onDismiss: () -> Unit, create: suspend (days:
                         expiries.forEach { (d, label) -> FilterChip(days == d, { days = d }, label = { Text(label) }) }
                     }
                 } else {
-                    Text(url!!, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.clip(RoundedCornerShape(12.dp))
+                    Text(url, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.clip(RoundedCornerShape(12.dp))
                         .background(MaterialTheme.colorScheme.surfaceContainerHighest).padding(12.dp))
                     Text("這個網址要能從對方的網路連到你的 NAS。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline, modifier = Modifier.padding(top = 8.dp))
                 }
-            }
+            } }
         },
         confirmButton = {
             if (url == null) TextButton(enabled = !busy, onClick = {
                 busy = true
                 scope.launch { attempt { url = create(days) }; busy = false }
-            }) { Text(if (busy) "建立中…" else "建立連結") }
+            }) { Swap(busy) { Text(if (it) "建立中…" else "建立連結") } }
             else TextButton(onClick = { shareText(ctx, title, url!!); onDismiss() }) { Text("分享") }
         },
         dismissButton = {

@@ -130,7 +130,7 @@ fun PlacesScreen(nav: NavHostController) {
             if (size.width > 0) Tiles(cx, cy, zoom, size, Modifier.fillMaxSize())
             clusters.forEach { c ->
                 val on = picked?.firstOrNull()?.id == c.items.first().id
-                val s = if (on) 64.dp else 56.dp
+                val s by androidx.compose.animation.core.animateDpAsState(if (on) 64.dp else 56.dp, Motion.enter(), label = "pin")
                 val half = with(density) { (s / 2).toPx() }
                 Box(Modifier.offset { IntOffset((c.x - half).roundToInt(), (c.y - half).roundToInt()) }.size(s)) {
                     AsyncImage(Api.thumbUrl(c.items.first().id), null, contentScale = ContentScale.Crop,
@@ -161,7 +161,10 @@ fun PlacesScreen(nav: NavHostController) {
         if (all != null && pts.isEmpty()) Column(Modifier.align(Alignment.Center).padding(32.dp).glass(strong = true, shape = RoundedCornerShape(20.dp))) {
             EmptyState(Icons.Outlined.LocationOff, "沒有含位置的相片", "相片的 EXIF 有 GPS 才會出現在地圖上。")
         }
-        picked?.let { items ->
+        // The panel keeps the last place while it slides away.
+        var last by remember { mutableStateOf(picked) }
+        if (picked != null) last = picked
+        Appear(picked != null, Modifier.align(Alignment.BottomCenter), Motion.bottomEnter, Motion.bottomExit) { Swap(last.orEmpty()) { items ->
             Column(Modifier.align(Alignment.BottomCenter).padding(start = 8.dp, end = 8.dp, bottom = contentBottom()).fillMaxWidth().height(252.dp)
                 .glass(strong = true, shape = RoundedCornerShape(28.dp))) {
                 Box(Modifier.align(Alignment.CenterHorizontally).padding(top = 10.dp, bottom = 10.dp).size(32.dp, 4.dp).clip(RoundedCornerShape(2.dp)).background(MaterialTheme.colorScheme.outline))
@@ -178,7 +181,7 @@ fun PlacesScreen(nav: NavHostController) {
                     }
                 }
             }
-        }
+        } }
     }
 }
 

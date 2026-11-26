@@ -113,8 +113,11 @@ fun StoryScreen(nav: NavHostController) {
         }) {
         val a = photos[pi.coerceIn(0, photos.lastIndex)]
         // Ken Burns: a slow zoom while the slide shows.
-        AsyncImage(Api.originalUrl(a.id), a.name, contentScale = ContentScale.Crop,
-            placeholder = null, modifier = Modifier.fillMaxSize().graphicsLayer { val s = 1f + 0.08f * progress.value; scaleX = s; scaleY = s })
+        // Each slide cross-fades into the next.
+        androidx.compose.animation.Crossfade(a, label = "slide", animationSpec = Motion.enter(Motion.LONG)) { a ->
+            AsyncImage(Api.originalUrl(a.id), a.name, contentScale = ContentScale.Crop,
+                placeholder = null, modifier = Modifier.fillMaxSize().graphicsLayer { val s = 1f + 0.08f * progress.value; scaleX = s; scaleY = s })
+        }
         Box(Modifier.fillMaxWidth().height(220.dp).background(Brush.verticalGradient(listOf(Color(0x99000000), Color.Transparent))))
         Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(260.dp).background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xB3000000)))))
         Column(Modifier.fillMaxWidth().padding(top = statusBarTop() + 8.dp, start = 12.dp, end = 4.dp)) {
@@ -134,8 +137,10 @@ fun StoryScreen(nav: NavHostController) {
             }
         }
         Column(Modifier.align(Alignment.BottomStart).padding(start = 20.dp, end = 20.dp, bottom = contentBottom())) {
-            Text(m.title, color = Color.White, fontSize = 30.sp, lineHeight = 36.sp, fontWeight = FontWeight.SemiBold)
-            Text(m.subtitle, color = Color.White.copy(alpha = .85f), style = MaterialTheme.typography.bodyLarge)
+            Swap(m) { m -> Column {
+                Text(m.title, color = Color.White, fontSize = 30.sp, lineHeight = 36.sp, fontWeight = FontWeight.SemiBold)
+                Text(m.subtitle, color = Color.White.copy(alpha = .85f), style = MaterialTheme.typography.bodyLarge)
+            } }
         }
     }
     if (sharing) ShareLinkDialog(title = m.title, onDismiss = { sharing = false }) { days ->

@@ -6,6 +6,7 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -71,17 +72,19 @@ fun BackupOnboarding(onDone: () -> Unit) {
                 Text("新拍的相片會自動傳到 NAS。手機上的檔案不會被刪除。", color = MaterialTheme.colorScheme.outline)
             }
             SectionTitle("備份這些資料夾")
+            Swap(when { !granted -> 0; buckets == null -> 1; else -> 2 }) { s -> Column {
             when {
-                !granted -> Text("需要相片和影片的存取權，才能列出手機上的資料夾。", color = MaterialTheme.colorScheme.outline, modifier = Modifier.padding(horizontal = 16.dp))
-                buckets == null -> LinearProgressIndicator(Modifier.padding(16.dp).fillMaxWidth())
-                buckets!!.isEmpty() -> Text("手機上沒有相片。", color = MaterialTheme.colorScheme.outline, modifier = Modifier.padding(horizontal = 16.dp))
+                s == 0 -> Text("需要相片和影片的存取權，才能列出手機上的資料夾。", color = MaterialTheme.colorScheme.outline, modifier = Modifier.padding(horizontal = 16.dp))
+                s == 1 -> LinearProgressIndicator(Modifier.padding(16.dp).fillMaxWidth())
+                buckets.orEmpty().isEmpty() -> Text("手機上沒有相片。", color = MaterialTheme.colorScheme.outline, modifier = Modifier.padding(horizontal = 16.dp))
             }
-            buckets?.forEach { b ->
+            if (s == 2) buckets?.forEach { b ->
                 val on = b.name in chosen
                 ListItem(headlineContent = { Text(bucketLabel(b.name)) }, supportingContent = { Text(listOfNotNull("${b.photos} 張相片", if (b.videos > 0) "${b.videos} 部影片" else null).joinToString(" · ")) },
                     leadingContent = { Checkbox(on, { chosen = if (on) chosen - b.name else chosen + b.name }) },
                     modifier = Modifier.clickable { chosen = if (on) chosen - b.name else chosen + b.name }, colors = ListItemDefaults.colors(containerColor = Color.Transparent))
             }
+            } }
             SectionTitle("備份到")
             ListItem(headlineContent = { Text("${lib?.name ?: "（沒有儲存空間）"} › ${Backup.target.replace("/", " › ")}", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 supportingContent = { Text("可以之後在「備份」裡更改") }, leadingContent = { FolderIcon() }, trailingContent = { Icon(Icons.Filled.ChevronRight, null) },
@@ -144,6 +147,7 @@ fun BackupScreen(nav: NavHostController) {
         }
     }
     val doneCount = total - pending.size
+    val done = smooth(if (total == 0) 0f else doneCount.toFloat() / total)
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().layerBackdrop(LocalBackdrop.current).verticalScroll(rememberScrollState())
             .padding(top = contentTop(), bottom = contentBottom(NavBarHeight))) {
@@ -152,11 +156,13 @@ fun BackupScreen(nav: NavHostController) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         val all = pending.isEmpty() && total > 0
                         Box(Modifier.size(56.dp), contentAlignment = Alignment.Center) {
-                            if (!all && Backup.enabled) CircularProgressIndicator(progress = { if (total == 0) 0f else doneCount.toFloat() / total }, Modifier.fillMaxSize(), strokeWidth = 5.dp, trackColor = MaterialTheme.colorScheme.outlineVariant)
-                            else Box(Modifier.fillMaxSize().clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer))
-                            Icon(if (all) Icons.Filled.CloudDone else Icons.Outlined.CloudUpload, null, tint = MaterialTheme.colorScheme.primary)
+                            Swap(!all && Backup.enabled) { ring ->
+                                if (ring) CircularProgressIndicator(progress = { done }, Modifier.fillMaxSize(), strokeWidth = 5.dp, trackColor = MaterialTheme.colorScheme.outlineVariant)
+                                else Box(Modifier.fillMaxSize().clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer))
+                            }
+                            Swap(all) { Icon(if (it) Icons.Filled.CloudDone else Icons.Outlined.CloudUpload, null, tint = MaterialTheme.colorScheme.primary) }
                         }
-                        Column(Modifier.padding(start = 16.dp).weight(1f)) {
+                        Column(Modifier.padding(start = 16.dp).weight(1f).animateContentSize(Motion.enter())) {
                             Text(when {
                                 !Backup.enabled -> "自動備份已關閉"
                                 total == 0 -> "沒有要備份的相片"
@@ -175,18 +181,20 @@ fun BackupScreen(nav: NavHostController) {
                             }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline, maxLines = 2)
                         }
                     }
-                    if (Backup.enabled && pending.isNotEmpty()) {
-                        LinearProgressIndicator(progress = { if (total == 0) 0f else doneCount.toFloat() / total }, Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 8.dp))
+                    Appear(Backup.enabled && pending.isNotEmpty(), enter = Motion.expandEnter, exit = Motion.expandExit) { Column {
+                        LinearProgressIndicator(progress = { done }, Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 8.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text("$doneCount / $total 項已在 NAS 上", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline, modifier = Modifier.weight(1f))
-                            if (state == "running") FilledTonalButton(onClick = { Backup.stop(ctx) }) { Icon(Icons.Outlined.Pause, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("暫停") }
-                            else FilledTonalButton(onClick = { Backup.runNow(ctx) }) { Icon(Icons.Outlined.PlayArrow, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("立即備份") }
+                            Swap(state == "running") { running ->
+                                if (running) FilledTonalButton(onClick = { Backup.stop(ctx) }) { Icon(Icons.Outlined.Pause, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("暫停") }
+                                else FilledTonalButton(onClick = { Backup.runNow(ctx) }) { Icon(Icons.Outlined.PlayArrow, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("立即備份") }
+                            }
                         }
-                    }
-                    if (!Backup.enabled) Button(onClick = { if (Backup.library.isEmpty()) pickLib = true else { Backup.enabled = true; Backup.schedule(ctx) } }, modifier = Modifier.padding(top = 16.dp)) { Text("開啟自動備份") }
+                    } }
+                    Appear(!Backup.enabled, enter = Motion.expandEnter, exit = Motion.expandExit) { Button(onClick = { if (Backup.library.isEmpty()) pickLib = true else { Backup.enabled = true; Backup.schedule(ctx) } }, modifier = Modifier.padding(top = 16.dp)) { Text("開啟自動備份") } }
                 }
             }
-            if (Backup.enabled && pending.isEmpty() && freeable.isNotEmpty()) {
+            Appear(Backup.enabled && pending.isEmpty() && freeable.isNotEmpty(), enter = Motion.expandEnter, exit = Motion.expandExit) {
                 Card(Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp).fillMaxWidth(), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
                     Column(Modifier.padding(20.dp)) {
                         Text("騰出 ${fmtBytes(freeable.sumOf { it.size })} 的手機空間", style = MaterialTheme.typography.titleSmall)
@@ -200,26 +208,28 @@ fun BackupScreen(nav: NavHostController) {
                     }
                 }
             }
-            if (Backup.enabled && pending.isNotEmpty()) {
+            Appear(Backup.enabled && pending.isNotEmpty(), enter = Motion.expandEnter, exit = Motion.expandExit) { Column(Modifier.animateContentSize(Motion.enter())) {
                 SectionTitle(if (state == "running") "正在上傳" else "等待備份")
                 pending.take(3).forEach { it ->
                     val current = progress?.current == it.name && state == "running"
                     ListItem(headlineContent = { Text(it.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         supportingContent = {
-                            if (current && (progress?.size ?: 0) > 0) LinearProgressIndicator(progress = { progress!!.sent.toFloat() / progress!!.size }, Modifier.fillMaxWidth().padding(top = 8.dp))
-                            else Text(if (it.video && Backup.videosOnCharge && !Backup.charging(ctx)) "等到充電時再上傳" else fmtBytes(it.size))
+                            val sending = current && (progress?.size ?: 0) > 0
+                            val f = smooth(if (sending) progress!!.sent.toFloat() / progress!!.size else 0f)
+                            Swap(sending) { s -> if (s) LinearProgressIndicator(progress = { f }, Modifier.fillMaxWidth().padding(top = 8.dp))
+                            else Text(if (it.video && Backup.videosOnCharge && !Backup.charging(ctx)) "等到充電時再上傳" else fmtBytes(it.size)) }
                         },
                         leadingContent = { coil3.compose.AsyncImage(it.uri, null, contentScale = androidx.compose.ui.layout.ContentScale.Crop, modifier = Modifier.size(40.dp).clip(RoundedCornerShape(10.dp))) },
                         trailingContent = if (it.video && Backup.videosOnCharge && !Backup.charging(ctx)) ({ Icon(Icons.Outlined.Bolt, null) }) else null,
                         colors = ListItemDefaults.colors(containerColor = Color.Transparent))
                 }
-            }
+            } }
             SectionTitle("設定")
             SettingRow("備份的資料夾", Backup.buckets.joinToString("、") { bucketLabel(it) }.ifEmpty { "未選擇" }) { editBuckets = true }
             SettingRow("備份位置", "${Backup.libraryName.ifEmpty { "未選擇" }} › ${Backup.target.replace("/", " › ")}") { nav.navigate("backup-target") }
             SwitchRow("只在連上 Wi-Fi 時備份", Backup.wifiOnly) { Backup.wifiOnly = it; Backup.schedule(ctx) }
             SwitchRow("影片等到充電時再傳", Backup.videosOnCharge) { Backup.videosOnCharge = it }
-            if (Backup.enabled) SettingRow("關閉自動備份", "已上傳的相片會留在 NAS 上") { Backup.enabled = false; Backup.schedule(ctx); Backup.state.value = "idle" }
+            Appear(Backup.enabled, enter = Motion.expandEnter, exit = Motion.expandExit) { SettingRow("關閉自動備份", "已上傳的相片會留在 NAS 上") { Backup.enabled = false; Backup.schedule(ctx); Backup.state.value = "idle" } }
         }
         GlassTopBar(title = "備份", actions = { BarAvatar { nav.navigate("account") } })
     }

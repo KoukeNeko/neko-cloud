@@ -97,6 +97,21 @@ nonisolated final class ImageStore: @unchecked Sendable {
         decodeSync(data, maxPixel: maxPixel)
     }
 
+    @concurrent func diskBytes() async -> Int64 {
+        Self.computeDiskBytes(dir: dir)
+    }
+
+    private static func computeDiskBytes(dir: URL) -> Int64 {
+        guard let e = FileManager.default.enumerator(at: dir, includingPropertiesForKeys: [.fileSizeKey], options: [.skipsHiddenFiles]) else { return 0 }
+        var total: Int64 = 0
+        for case let u as URL in e {
+            if let s = try? u.resourceValues(forKeys: [.fileSizeKey]).fileSize {
+                total += Int64(s)
+            }
+        }
+        return total
+    }
+
     func clear() {
         mem.removeAllObjects()
         let target = dir

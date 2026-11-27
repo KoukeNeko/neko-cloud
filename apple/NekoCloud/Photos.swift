@@ -2787,6 +2787,7 @@ struct PhotosScreen: View {
     @State private var selection: Set<String>?
     @State private var range = VisibleDateRange()
     @AppStorage("columns") private var columns = 3
+    @AppStorage("photos.cloudBadges") private var showCloudBadges = true
 
     /** Photos on this device that the NAS lacks, for the filter and storage space picked (not 我的最愛: they are not on the NAS to favourite). */
     private var locals: [Asset] {
@@ -2806,7 +2807,7 @@ struct PhotosScreen: View {
                      }, onZoomOut: {
                          home.switchView(to: .months)
                      }, viewScale: isAll ? 1.0 : 0.86, local: locals)
-                .environment(\.cloudBadges, true)
+                .environment(\.cloudBadges, showCloudBadges)
                 .id(ObjectIdentifier(home.feed)) // a new filter or library choice is a new feed
                 .opacity(isAll ? 1.0 : 0.0)
                 .allowsHitTesting(isAll)

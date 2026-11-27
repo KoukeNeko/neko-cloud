@@ -392,60 +392,6 @@ struct LoginScreen: View {
     }
 }
 
-struct AccountScreen: View {
-    @State private var confirm = false
-    @State private var backup = Backup.shared
-    @State private var admin = AdminAccess()
-    var body: some View {
-        let s = Auth.shared.session
-        Form {
-            Section {
-                HStack(spacing: 14) {
-                    Avatar(name: s?.username ?? "", size: 52)
-                    VStack(alignment: .leading) {
-                        Text(s?.username ?? "").font(.headline)
-                        Text(s?.server ?? "").font(.footnote).foregroundStyle(.secondary)
-                    }
-                }
-            }
-            Section {
-                NavigationLink(value: Route.backup) {
-                    HStack {
-                        Label("相片備份", systemImage: "icloud.and.arrow.up")
-                        Spacer()
-                        Text(backupStatus).font(.subheadline).foregroundStyle(.secondary)
-                    }
-                }
-            }
-            if admin.isAdmin {
-                AdminEntry(failed: admin.failed) { admin.open = true }
-            }
-            Section {
-                Button("清除縮圖快取") { ImageStore.shared.clear(); Toast.shared.show("已清除縮圖快取") }
-                Button("登出", role: .destructive) { confirm = true }
-            } footer: { Text("版本 0.1.0") }
-        }
-        .formStyle(.grouped)
-        .navigationTitle("帳號")
-        .adminCover(isPresented: $admin.open)
-        .task(id: s?.token) { await admin.refresh() }
-        .onChange(of: admin.open) { if !admin.open { Task { await admin.refreshFailed() } } }
-        .confirmationDialog("登出？", isPresented: $confirm, titleVisibility: .visible) {
-            Button("登出", role: .destructive) {
-                Task { try? await Api.send("POST", "/logout"); ImageStore.shared.clear(); Auth.shared.set(nil) }
-            }
-            Button("取消", role: .cancel) {}
-        } message: { Text("會停止自動備份") }
-    }
-
-    private var backupStatus: String {
-        if backup.running { return backup.pending.map { "剩 \($0) 項" } ?? "備份中" }
-        if backup.library.isEmpty { return "未設定" }
-        if let p = backup.pending { return p == 0 ? "已備份" : "剩 \(p) 項" }
-        return backup.enabled ? "已開啟" : "已關閉"
-    }
-}
-
 /** The system share sheet for downloaded files or a link. */
 func presentShare(_ items: [Any]) {
     #if os(iOS)

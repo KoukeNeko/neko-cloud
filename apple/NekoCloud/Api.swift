@@ -503,6 +503,22 @@ enum Api {
         return dest
     }
 
+    static func health() async throws -> HealthStatus {
+        guard let s = Auth.shared.session, let u = URL(string: (LanRoute.lan ?? s.server) + NekoRules.apiPrefix + ApiPaths.health) else {
+            throw ApiError(message: "請先登入", code: 401)
+        }
+        let (data, resp) = try await http.data(for: URLRequest(url: u))
+        guard (200..<300).contains((resp as? HTTPURLResponse)?.statusCode ?? 0) else {
+            throw ApiError(message: "無法取得伺服器狀態")
+        }
+        return try JSONDecoder().decode(HealthStatus.self, from: data)
+    }
+    static func changePassword(current: String, next: String) async throws {
+        try await send("POST", ApiPaths.changePassword, ["current": current, "password": next])
+    }
+    static func sessions() async throws -> [SessionInfo] { try await get(ApiPaths.sessions) }
+    static func revokeSession(_ id: String) async throws { try await send("DELETE", ApiPaths.sessionDelete(id)) }
+
     // ---- backup devices (nekod applies the path rule) ----
     static func putDevice(_ id: String, name: String, library: String, folder: String, byMonth: Bool, rename: Bool) async throws {
         try await send("PUT", ApiPaths.backupDevicePut(id), ["name": name, "platform": Backup.platform, "library": library, "folder": folder, "byMonth": byMonth, "rename": rename])

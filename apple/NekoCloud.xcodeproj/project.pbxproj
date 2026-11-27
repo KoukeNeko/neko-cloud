@@ -26,6 +26,7 @@
 		926193BB2B6E3E91DE51FF50 /* NowPlaying.swift in Sources */ = {isa = PBXBuildFile; fileRef = 45C570F11FBA4F5B2BD1748A /* NowPlaying.swift */; };
 		92FEAFBCC3C372B19C4592EA /* NekoCore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 23F9586AA83D327D94D799B6 /* NekoCore.swift */; };
 		961B10ACC8227E4D1FE12AEC /* Backup.swift in Sources */ = {isa = PBXBuildFile; fileRef = D66B5D924ABB51F718B73641 /* Backup.swift */; };
+		AC00010000000000000000B1 /* Account.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC00010000000000000000A1 /* Account.swift */; };
 		A1C0DE0000000000000000B1 /* Local.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C0DE0000000000000000A1 /* Local.swift */; };
 		DC3B56660321D65E175E69BB /* Editor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 40643B82DD8F627416E2CD51 /* Editor.swift */; };
 		E9F4D73C4C6E707C2E652364 /* Selection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 270680E0F7EA1575E4CC8583 /* Selection.swift */; };
@@ -47,6 +48,7 @@
 		7D0B1E63325BBAD33FF5F6FD /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		7D1A9B2200000000000000A1 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		89DD5C49B0D4D8534CA6ECA2 /* Admin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Admin.swift; sourceTree = "<group>"; };
+		AC00010000000000000000A1 /* Account.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Account.swift; sourceTree = "<group>"; };
 		A2E2BE9291FA0EEBCD2D15A2 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
 		A4030DEF6E3D687B92BF751F /* Viewer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Viewer.swift; sourceTree = "<group>"; };
 		ABC627665E4710A4A0520095 /* FilesBrowser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilesBrowser.swift; sourceTree = "<group>"; };
@@ -70,6 +72,7 @@
 		15331CA6F604254D2A74BD1C /* NekoCloud */ = {
 			isa = PBXGroup;
 			children = (
+				AC00010000000000000000A1 /* Account.swift */,
 				89DD5C49B0D4D8534CA6ECA2 /* Admin.swift */,
 				52C5501ED0D898D5DFD31387 /* Albums.swift */,
 				F0347475090136DFAB0F2B98 /* Api.swift */,
@@ -176,6 +179,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				AC00010000000000000000B1 /* Account.swift in Sources */,
 				311E73FBE09344E0A9CAC2FC /* Admin.swift in Sources */,
 				85256797132C32BB14E4F330 /* Albums.swift in Sources */,
 				5BDFC99DE2009B35BC63B92C /* Api.swift in Sources */,

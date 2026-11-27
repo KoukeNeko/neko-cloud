@@ -130,7 +130,7 @@ struct MusicScreen: View {
                 Text(mode.rawValue).font(.largeTitle.bold())
                 Spacer()
                 Group {
-                    if LibScope.music.offered.count > 1 { sourceMenu.frame(width: 46, height: 46).glass(.circle) }
+                    if !LibScope.music.offered.isEmpty { sourceMenu.frame(width: 46, height: 46).glass(.circle) }
                     Button { newPlaylistName = ""; creatingPlaylist = true } label: { Image(systemName: "text.badge.plus") }
                         .accessibilityLabel("新增播放清單")
                         .frame(width: 46, height: 46).glass(.circle)
@@ -153,7 +153,7 @@ struct MusicScreen: View {
             modePicker.frame(maxWidth: 180)
         }
         ToolbarItemGroup(placement: .primaryAction) {
-            if LibScope.music.offered.count > 1 {
+            if !LibScope.music.offered.isEmpty {
                 sourceMenu.tint(.primary)
             }
             Button { newPlaylistName = ""; creatingPlaylist = true } label: {

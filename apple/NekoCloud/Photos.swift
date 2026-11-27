@@ -55,7 +55,7 @@ extension EnvironmentValues {
     static let photos = LibScope("libScope.photos"), music = LibScope("libScope.music")
     struct Offer: Identifiable, Hashable { let id: String; let name: String; var count: Int? = nil }
 
-    /** The libraries this space can show, filled by its screen; the menu needs two or more. */
+    /** The libraries this space can show, filled by its screen. */
     var offered: [Offer] = []
     private(set) var only: Set<String>? { didSet { UserDefaults.standard.set(only.map { Array($0) }, forKey: key) } }
     private let key: String
@@ -96,16 +96,19 @@ struct LibScopeSection: View {
     var unit = ""
 
     var body: some View {
-        if scope.offered.count > 1 {
+        if !scope.offered.isEmpty {
+            // Shown even for one library, so you can see where things come from; that one can't be unticked.
+            let one = scope.offered.count == 1
             Section("儲存空間") {
                 Toggle("全部儲存空間", isOn: Binding(get: { scope.isAll }, set: { _ in scope.toggleAll() }))
+                    .disabled(one)
                 ForEach(scope.offered) { l in
                     let on = scope.isOn(l.id)
                     Toggle(isOn: Binding(get: { on }, set: { _ in scope.toggle(l.id) })) {
                         Text(l.name)
                         if let n = l.count { Text("\(n) \(unit)") }
                     }
-                    .disabled(on && !scope.isAll && scope.libs.count == 1)
+                    .disabled(on && (one || (!scope.isAll && scope.libs.count == 1)))
                 }
             }
             #if os(iOS)

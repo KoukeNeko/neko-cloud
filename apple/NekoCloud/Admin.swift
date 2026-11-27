@@ -146,11 +146,15 @@ private struct Retried: Decodable { var retried = 0 }
         }
     }
 
-    func putConnect(_ body: [String: Any]) async {
+    @discardableResult
+    func putConnect(_ body: [String: Any]) async -> Bool {
+        var ok = false
         await attempt {
             connect = try JSONDecoder().decode(AdminConnect.self, from: try await Api.sendData("PUT", "/admin/connect", body))
             await loadConnect()
+            ok = true
         }
+        return ok
     }
 
     /** Watches a pairing code so the 連線 page can show the device that scanned it. */
@@ -195,6 +199,7 @@ struct AdminShell: View {
             Tab("工作", systemImage: "list.bullet.rectangle", value: Page.jobs) { NavigationStack { JobsPage(m: m) } }
                 .badge(m.system?.failed ?? 0)
         }
+        .keepAdminTabBarVisible()
         .task {
             await m.loadAll()
             var tick = 0
@@ -219,6 +224,30 @@ private extension View {
         #else
         self
         #endif
+    }
+
+    /** Prevents AdminShell's tab bar from inheriting MainShell's onScrollDown minimization on iOS 26+. */
+    @ViewBuilder func keepAdminTabBarVisible() -> some View {
+        #if os(iOS)
+        if #available(iOS 26.0, *) {
+            tabBarMinimizeBehavior(.never)
+        } else {
+            self
+        }
+        #else
+        self
+        #endif
+    }
+
+    /** Floating Liquid Glass pill container on iOS 26+ with a material fallback on older OS versions. */
+    @ViewBuilder func savePillChrome() -> some View {
+        if #available(iOS 26.0, macOS 26.0, *) {
+            glassEffect(.regular.interactive(), in: .capsule)
+        } else {
+            background(.ultraThinMaterial, in: .capsule)
+                .overlay(Capsule().strokeBorder(.primary.opacity(0.12), lineWidth: 0.5))
+                .shadow(color: .black.opacity(0.25), radius: 14, y: 6)
+        }
     }
 }
 
@@ -535,22 +564,40 @@ private struct AddStoreSheet: View {
 
 private struct ConnectPage: View {
     let m: AdminModel
+    @State private var edited: AdminConnect?
+    @State private var saving = false
     @State private var pairing = false
     @State private var editing = false
     @State private var draft = ""
     @State private var revoke: AdminSession?
 
+    private var displayed: AdminConnect? { edited ?? m.connect }
+
+    private var hasChanges: Bool {
+        guard let d = edited, let s = m.connect else { return false }
+        return d.mode != s.mode
+            || d.funnelUrl != s.funnelUrl
+            || d.wanUrl != s.wanUrl
+            || d.requireApproval != s.requireApproval
+            || d.adminLanOnly != s.adminLanOnly
+    }
+
     var body: some View {
-        let c = m.connect
+        let c = displayed
         List {
             ForEach(m.pending) { pending($0) }
             if let c {
                 Section {
-                    Picker("連線方式", selection: Binding(get: { c.mode }, set: { v in Task { await m.putConnect(["mode": v]) } })) {
+                    Picker("連線方式", selection: Binding(
+                        get: { c.mode },
+                        set: { v in updateDraft { $0.mode = v } }
+                    )) {
                         Text("Tailscale Funnel").tag("funnel")
                         Text("一般標準連線").tag("standard")
                     }
                     .pickerStyle(.segmented).labelsHidden()
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets())
                 } header: { Text("連線方式") } footer: {
                     Text(c.mode == "funnel" ? "免買網域、免開 Port，經 Tailscale 對外。" : "DuckDNS、自己的網域或純區網。")
                 }
@@ -571,8 +618,8 @@ private struct ConnectPage: View {
                 }
                 if c.mode == "funnel", let f = m.funnel { funnelSection(f) }
                 Section {
-                    toggle("新裝置掃碼需由網頁核准", "掃碼後還要按「核准」才會登入", c.requireApproval, "requireApproval")
-                    toggle("管理介面僅限區網存取", "外網只開放一般 App 與公開分享連結", c.adminLanOnly, "adminLanOnly")
+                    toggle("新裝置掃碼需由網頁核准", "掃碼後還要按「核准」才會登入", c.requireApproval) { $0.requireApproval = $1 }
+                    toggle("管理介面僅限區網存取", "外網只開放一般 App 與公開分享連結", c.adminLanOnly) { $0.adminLanOnly = $1 }
                 } header: { Text("安全防護") }
             }
             Section {
@@ -589,27 +636,128 @@ private struct ConnectPage: View {
             } header: { Text("已登入裝置（\(m.sessions?.count ?? 0)）") } footer: { Text("向左滑動可登出裝置。閒置 30 天自動過期。") }
         }
         .grouped()
+        #if os(iOS)
+        .toolbarVisibility(.visible, for: .navigationBar)
+        .toolbarVisibility(.visible, for: .tabBar)
+        #endif
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if hasChanges {
+                savePill
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 10)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .animation(.spring(response: 0.34, dampingFraction: 0.84), value: hasChanges)
+        .onAppear {
+            if edited == nil, let current = m.connect { edited = current }
+        }
+        .onChange(of: m.connect) { oldValue, newValue in
+            guard let newValue else { return }
+            if edited == nil || edited == oldValue {
+                edited = newValue
+            }
+        }
         .adminPage("連線與裝置", subtitle: c.map { c in
             let host = URL(string: c.publicURL)?.host() ?? ""
             return (c.mode == "funnel" ? "Tailscale Funnel" : "一般標準連線") + (host.isEmpty ? "" : "（\(host)）")
         })
         .toolbar { ToolbarItem(placement: .primaryAction) { Button("掃碼配對新裝置", systemImage: "qrcode") { pairing = true } } }
-        .refreshable { await m.loadConnect(); await m.loadSessions() }
+        .refreshable {
+            await m.loadConnect()
+            await m.loadSessions()
+            if !hasChanges, let current = m.connect { edited = current }
+        }
         .sheet(isPresented: $pairing) { PairSheet(m: m) }
         .alert("更改網址", isPresented: $editing) {
             TextField("https://", text: $draft)
                 #if os(iOS)
                 .textInputAutocapitalization(.never).keyboardType(.URL)
                 #endif
-            Button("儲存") { Task { await m.putConnect([m.connect?.mode == "funnel" ? "funnelUrl" : "wanUrl": draft]) } }
+            Button("套用") {
+                let value = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+                updateDraft { c in
+                    if c.mode == "funnel" { c.funnelUrl = value } else { c.wanUrl = value }
+                }
+            }
             Button("取消", role: .cancel) {}
-        } message: { Text("外網網址需以 https:// 開頭，留空代表不設定。") }
+        } message: { Text("外網網址需以 https:// 開頭，留空代表不設定。按下底部「儲存變更」後才會正式送出。") }
         .confirmationDialog("登出 \(revoke?.deviceName ?? "")？", isPresented: Binding(get: { revoke != nil }, set: { if !$0 { revoke = nil } }), titleVisibility: .visible, presenting: revoke) { s in
             Button("登出裝置", role: .destructive) {
                 Task { await attempt { try await Api.send("DELETE", "/admin/sessions/\(s.id)"); await m.loadSessions() } }
             }
             Button("取消", role: .cancel) {}
         } message: { _ in Text("這支裝置需要重新登入。") }
+    }
+
+    private var savePill: some View {
+        HStack(spacing: 10) {
+            Button {
+                withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
+                    edited = m.connect
+                }
+            } label: {
+                Text("復原")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+            }
+            .buttonStyle(.plain)
+            .disabled(saving)
+
+            Button {
+                Task { await saveChanges() }
+            } label: {
+                HStack(spacing: 6) {
+                    if saving {
+                        ProgressView().controlSize(.small).tint(.white)
+                    } else {
+                        Image(systemName: "checkmark")
+                            .font(.subheadline.weight(.bold))
+                    }
+                    Text(saving ? "儲存中…" : "儲存變更")
+                        .font(.subheadline.weight(.semibold))
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 9)
+                .background(Color.accent, in: .capsule)
+            }
+            .buttonStyle(.plain)
+            .disabled(saving)
+        }
+        .padding(.leading, 6)
+        .padding(.trailing, 5)
+        .padding(.vertical, 5)
+        .savePillChrome()
+    }
+
+    private func updateDraft(_ mutate: (inout AdminConnect) -> Void) {
+        var next = edited ?? m.connect ?? AdminConnect()
+        mutate(&next)
+        withAnimation(.spring(response: 0.34, dampingFraction: 0.84)) {
+            edited = next
+        }
+    }
+
+    private func saveChanges() async {
+        guard !saving, let d = edited, let s = m.connect else { return }
+        var patch: [String: Any] = [:]
+        if d.mode != s.mode { patch["mode"] = d.mode }
+        if d.funnelUrl != s.funnelUrl { patch["funnelUrl"] = d.funnelUrl }
+        if d.wanUrl != s.wanUrl { patch["wanUrl"] = d.wanUrl }
+        if d.requireApproval != s.requireApproval { patch["requireApproval"] = d.requireApproval }
+        if d.adminLanOnly != s.adminLanOnly { patch["adminLanOnly"] = d.adminLanOnly }
+        guard !patch.isEmpty else { return }
+
+        saving = true
+        defer { saving = false }
+        let ok = await m.putConnect(patch)
+        if ok {
+            edited = m.connect
+            Toast.shared.show("已儲存連線設定")
+        }
     }
 
     private func pending(_ p: AdminPair) -> some View {
@@ -648,8 +796,8 @@ private struct ConnectPage: View {
         await attempt { try await Api.send("POST", "/admin/connect/funnel/\(a)"); Toast.shared.show("已送出"); await m.loadConnect() }
     }
 
-    private func toggle(_ title: String, _ sub: String, _ on: Bool, _ key: String) -> some View {
-        Toggle(isOn: Binding(get: { on }, set: { v in Task { await m.putConnect([key: v]) } })) {
+    private func toggle(_ title: String, _ sub: String, _ on: Bool, _ set: @escaping (inout AdminConnect, Bool) -> Void) -> some View {
+        Toggle(isOn: Binding(get: { on }, set: { v in updateDraft { set(&$0, v) } })) {
             VStack(alignment: .leading) { Text(title); Text(sub).font(.footnote).foregroundStyle(.secondary) }
         }
     }

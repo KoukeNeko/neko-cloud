@@ -215,7 +215,8 @@ private struct Filmstrip: View {
     let visible: Bool
 
     /** Single source of truth for scroll position — never mixed with ScrollViewReader.scrollTo. */
-    @State private var centered: String?
+    @State private var scroll: ScrollPosition
+    private var centered: String? { scroll.viewID(type: String.self) }
     @State private var openId: String?
     @State private var expanded = true
     @State private var dragging = false
@@ -227,7 +228,7 @@ private struct Filmstrip: View {
         self._scrubbing = scrubbing
         self.visible = visible
         let initial = position.wrappedValue ?? list.first?.id
-        self._centered = State(initialValue: initial)
+        self._scroll = State(initialValue: initial.map { ScrollPosition(id: $0, anchor: .center) } ?? ScrollPosition(idType: String.self))
         self._openId = State(initialValue: initial)
     }
 
@@ -256,12 +257,19 @@ private struct Filmstrip: View {
             .scrollTargetLayout()
         }
         .scrollIndicators(.hidden)
-        .scrollPosition(id: $centered, anchor: .center)
+        .scrollPosition($scroll, anchor: .center)
         .scrollTargetBehavior(.viewAligned)
         .contentMargins(.horizontal, max(0, (width - stripW) / 2), for: .scrollContent)
         .frame(height: stripH)
         .padding(.vertical, 8)
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: {
+            width = $0
+            // The first scroll ran against the placeholder width; re-centre the open thumb on the real margins.
+            guard !dragging, let target = position else { return }
+            var t = Transaction()
+            t.disablesAnimations = true
+            withTransaction(t) { scroll.scrollTo(id: target, anchor: .center) }
+        }
         .onScrollPhaseChange { _, phase in
             // Only direct user touch enters scrubbing mode; programmatic scroll/deceleration must not collapse the strip.
             if phase == .tracking || phase == .interacting {
@@ -293,7 +301,7 @@ private struct Filmstrip: View {
                 var t = Transaction()
                 t.disablesAnimations = true
                 withTransaction(t) {
-                    centered = target
+                    scroll.scrollTo(id: target, anchor: .center)
                     openId = target
                     expanded = true
                 }
@@ -302,7 +310,7 @@ private struct Filmstrip: View {
             withAnimation(.spring(response: 0.34, dampingFraction: 0.78)) {
                 openId = target
                 expanded = true
-                centered = target
+                scroll.scrollTo(id: target, anchor: .center)
             }
         }
         .onChange(of: visible) {
@@ -311,7 +319,7 @@ private struct Filmstrip: View {
                 var t = Transaction()
                 t.disablesAnimations = true
                 withTransaction(t) {
-                    centered = target
+                    scroll.scrollTo(id: target, anchor: .center)
                     openId = target
                     expanded = true
                 }

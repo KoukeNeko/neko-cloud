@@ -41,6 +41,7 @@ nonisolated final class ImageStore: @unchecked Sendable {
         let id = cacheId(url)
         let dedupeKey = key as String
         return await pool.load(key: dedupeKey) { [self] in
+            let key = dedupeKey as NSString  // NSString isn't Sendable; rebuild it inside the closure
             if let hit = mem.object(forKey: key) { return hit.image }
             let file = Self.diskFile(dir: dir, id: id)
             var data = disk ? await Self.readDisk(file) : nil

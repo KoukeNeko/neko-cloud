@@ -97,6 +97,8 @@ struct AlbumsScreen: View {
                     Button("新相簿", systemImage: "plus") { creating = true }
                 } label: { Image(systemName: "ellipsis") }.accessibilityLabel("更多")
             }
+            // iOS 26 merges neighbouring bar buttons into one glass pill; the spacer keeps two separate circles.
+            if #available(iOS 26, macOS 26, *) { ToolbarSpacer(.fixed, placement: .primaryAction) }
             ToolbarItem(placement: .primaryAction) { AccountButton() }
         }
         .task { await load() }

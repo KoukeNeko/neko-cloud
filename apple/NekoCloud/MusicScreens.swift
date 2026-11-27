@@ -248,8 +248,9 @@ struct MusicScreen: View {
         let favTracks = allTracks.filter { music.favs.contains($0.id) }
 
         return ScrollView {
+            // The title sits outside the 28pt section stack so it lands where 資料庫's does.
+            musicHeader.frame(maxWidth: .infinity, alignment: .leading)
             VStack(alignment: .leading, spacing: 28) {
-                musicHeader.padding(.bottom, -20) // the 28pt section gap is too loose under the title
                 if !heroAlbums.isEmpty {
                     VStack(alignment: .leading, spacing: 12) {
                         Text("為你精選")

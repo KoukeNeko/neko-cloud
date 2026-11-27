@@ -3,14 +3,14 @@ import ImageIO
 import CryptoKit
 
 /**
- * Thumbnails, faces and originals: thread-safe RAM cache + off-main-thread disk cache & bounded decode pool.
- * Never performs disk I/O or image decoding on the main actor so scrolling stays locked at 120 fps.
+ * Thumbnails, faces and originals: thread-safe RAM cache + off-main-thread disk cache & cancellation-aware decode gate.
+ * Never performs disk I/O or image decoding on the main actor; cancelled off-screen cells immediately drop from the queue.
  */
 nonisolated final class ImageStore: @unchecked Sendable {
     static let shared = ImageStore()
     private let mem = NSCache<NSString, CGImageBox>()
     private let dir: URL
-    private let pool = ImageDecodePool(maxConcurrent: 6)
+    private let gate = ImageConcurrencyGate(maxConcurrent: 6)
 
     private init() {
         mem.countLimit = 1000
@@ -36,27 +36,33 @@ nonisolated final class ImageStore: @unchecked Sendable {
 
     /** [maxPixel] downsizes big images (originals) while decoding; [disk] keeps the bytes for next launch. */
     func image(_ url: URL, maxPixel: Int = 1024, disk: Bool = true) async -> CGImage? {
-        let key = memKey(url, maxPixel: maxPixel)
-        if let hit = mem.object(forKey: key) { return hit.image }
+        let keyStr = "\(cacheId(url))#\(maxPixel)"
+        if let hit = mem.object(forKey: keyStr as NSString) { return hit.image }
+        guard await gate.acquire() else { return nil }
+        defer { Task { await gate.release() } }
+        if Task.isCancelled { return nil }
+        if let hit = mem.object(forKey: keyStr as NSString) { return hit.image }
+
         let id = cacheId(url)
-        let dedupeKey = key as String
-        return await pool.load(key: dedupeKey) { [self] in
-            let key = dedupeKey as NSString  // NSString isn't Sendable; rebuild it inside the closure
-            if let hit = mem.object(forKey: key) { return hit.image }
-            let file = Self.diskFile(dir: dir, id: id)
-            var data = disk ? await Self.readDisk(file) : nil
-            if data == nil {
-                let (http, req) = await MainActor.run { (Api.http, Api.request(url)) }
-                guard let (d, r) = try? await http.data(for: req),
-                      (r as? HTTPURLResponse)?.statusCode == 200 else { return nil }
-                data = d
-                if disk { await Self.writeDisk(d, to: file) }
+        let file = Self.diskFile(dir: dir, id: id)
+        var data = disk ? await Self.readDisk(file) : nil
+        if Task.isCancelled { return nil }
+        if data == nil {
+            let (http, req) = await MainActor.run { (Api.http, Api.request(url)) }
+            if Task.isCancelled { return nil }
+            guard let (d, r) = try? await http.data(for: req),
+                  (r as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+            data = d
+            if disk {
+                let bytes = d
+                Task.detached(priority: .utility) { try? bytes.write(to: file) }
             }
-            guard let data, let img = await Self.decode(data, maxPixel: maxPixel) else { return nil }
-            let cost = img.width * img.height * 4
-            mem.setObject(CGImageBox(img), forKey: key, cost: cost)
-            return img
         }
+        if Task.isCancelled { return nil }
+        guard let data, let img = await Self.decode(data, maxPixel: maxPixel) else { return nil }
+        let cost = img.width * img.height * 4
+        mem.setObject(CGImageBox(img), forKey: keyStr as NSString, cost: cost)
+        return img
     }
 
     private static func diskFile(dir: URL, id: String) -> URL {
@@ -66,10 +72,6 @@ nonisolated final class ImageStore: @unchecked Sendable {
 
     @concurrent private static func readDisk(_ file: URL) async -> Data? {
         try? Data(contentsOf: file)
-    }
-
-    @concurrent private static func writeDisk(_ data: Data, to file: URL) async {
-        try? data.write(to: file)
     }
 
     @concurrent static func decode(_ data: Data, maxPixel: Int) async -> CGImage? {
@@ -93,46 +95,48 @@ nonisolated final class ImageStore: @unchecked Sendable {
     }
 }
 
-/** Deduplicates identical in-flight loads and bounds concurrent disk/network/decode work during fast scrolling. */
-private actor ImageDecodePool {
+/** Cancellation-aware semaphore: fast-scrolling cancels queued off-screen cells immediately instead of starving visible ones. */
+private actor ImageConcurrencyGate {
     private let maxConcurrent: Int
     private var running = 0
-    private var waiters: [CheckedContinuation<Void, Never>] = []
-    private var inFlight: [String: Task<CGImage?, Never>] = [:]
+    private var waiters: [(id: UUID, cont: CheckedContinuation<Bool, Never>)] = []
 
     init(maxConcurrent: Int) { self.maxConcurrent = maxConcurrent }
 
-    func load(key: String, work: @escaping @Sendable () async -> CGImage?) async -> CGImage? {
-        if let existing = inFlight[key] {
-            return await existing.value
-        }
-        let task = Task<CGImage?, Never> {
-            await acquire()
-            defer { release() }
-            if Task.isCancelled { return nil }
-            return await work()
-        }
-        inFlight[key] = task
-        let img = await task.value
-        inFlight[key] = nil
-        return img
-    }
-
-    private func acquire() async {
+    func acquire() async -> Bool {
+        if Task.isCancelled { return false }
         if running < maxConcurrent {
             running += 1
-            return
+            return true
         }
-        await withCheckedContinuation { waiters.append($0) }
+        let id = UUID()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { cont in
+                if Task.isCancelled {
+                    cont.resume(returning: false)
+                } else {
+                    waiters.append((id, cont))
+                }
+            }
+        } onCancel: {
+            Task { await self.cancelWaiter(id) }
+        }
     }
 
-    private func release() {
-        if !waiters.isEmpty {
-            let next = waiters.removeFirst()
-            next.resume()
-        } else {
-            running = max(0, running - 1)
+    private func cancelWaiter(_ id: UUID) {
+        if let idx = waiters.firstIndex(where: { $0.id == id }) {
+            let entry = waiters.remove(at: idx)
+            entry.cont.resume(returning: false)
         }
+    }
+
+    func release() {
+        while !waiters.isEmpty {
+            let next = waiters.removeFirst()
+            next.cont.resume(returning: true)
+            return
+        }
+        running = max(0, running - 1)
     }
 }
 

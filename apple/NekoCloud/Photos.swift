@@ -171,6 +171,63 @@ func monthLabel(_ d: Date) -> String {
 
 private let columnSteps = [1, 3, 5, 7]
 
+/** Non-observed tracker that coalesces visible day updates so fast scrolling never triggers grid re-renders. */
+private final class VisibleDayTracker {
+    private var visibleDays: [String: String] = [:]
+    private var pendingTask: Task<Void, Never>?
+
+    func appeared(_ id: String, takenAt: String?, onRange: ((String) -> Void)?) {
+        guard onRange != nil else { return }
+        if let day = dayPrefix(takenAt) {
+            visibleDays[id] = day
+            schedule(onRange)
+        }
+    }
+
+    func disappeared(_ id: String, onRange: ((String) -> Void)?) {
+        guard onRange != nil else { return }
+        if visibleDays.removeValue(forKey: id) != nil {
+            schedule(onRange)
+        }
+    }
+
+    func reset() {
+        visibleDays.removeAll()
+        pendingTask?.cancel()
+        pendingTask = nil
+    }
+
+    private func schedule(_ onRange: ((String) -> Void)?) {
+        guard pendingTask == nil, let onRange else { return }
+        pendingTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(120))
+            guard let self else { return }
+            self.pendingTask = nil
+            let text = Self.formatRange(self.visibleDays.values)
+            if !text.isEmpty { onRange(text) }
+        }
+    }
+
+    private func dayPrefix(_ iso: String?) -> String? {
+        guard let iso, iso.count >= 10 else { return nil }
+        return String(iso.prefix(10))
+    }
+
+    private static func formatRange<C: Collection>(_ days: C) -> String where C.Element == String {
+        guard let lo = days.min(), let hi = days.max() else { return "" }
+        guard let a = parseYMD(lo), let b = parseYMD(hi) else { return "" }
+        let start = "\(a.0)年\(a.1)月\(a.2)日"
+        if a == b { return start }
+        return start + "～" + (a.0 == b.0 ? "" : "\(b.0)年") + "\(b.1)月\(b.2)日"
+    }
+
+    private static func parseYMD(_ s: String) -> (Int, Int, Int)? {
+        let p = s.split(separator: "-")
+        guard p.count == 3, let y = Int(p[0]), let m = Int(p[1]), let d = Int(p[2]) else { return nil }
+        return (y, m, d)
+    }
+}
+
 /**
  * Square tiles as in Photos: pinch with live visual scale feedback to step between 1, 3, 5 and 7 columns
  * (and zoom out into Months past 7), long-press for a menu, newest photos at the bottom when [oldestFirst].
@@ -182,10 +239,10 @@ struct PhotoGrid<Header: View>: View {
     var onRemove: ((Asset) -> Void)? = nil
     /** nil when not selecting; a tap then toggles a photo instead of opening it. */
     var selection: Binding<Set<String>?> = .constant(nil)
-    /** The photo at the top; set it to scroll there. */
+    /** One-shot scroll target (e.g. jumping from a month card); never written back during scrolling. */
     var position: Binding<String?>? = nil
-    /** The photos on screen, as the grid scrolls. */
-    var onVisible: (([Asset]) -> Void)? = nil
+    /** Formatted date range of photos currently visible on screen, coalesced off the scroll hot path. */
+    var onRange: ((String) -> Void)? = nil
     /** Called when pinching out past the widest column density (e.g. 7 -> Months). */
     var onZoomOut: (() -> Void)? = nil
     /** Below the last row, e.g. the memories under the newest photos. */
@@ -195,7 +252,7 @@ struct PhotoGrid<Header: View>: View {
     @State private var width: CGFloat = 402
     @State private var adding: Asset?
     @State private var deleting: Asset?
-    @State private var byId: [String: Asset] = [:]
+    @State private var tracker = VisibleDayTracker()
     @State private var pinchScale: CGFloat = 1.0
     @State private var pinchAnchor: UnitPoint = .center
     @State private var pinchHaptic = 0
@@ -203,31 +260,31 @@ struct PhotoGrid<Header: View>: View {
 
     var body: some View {
         let shown = oldestFirst ? Array(list.reversed()) : list
+        let triggerId: String? = shown.isEmpty ? nil : (oldestFirst ? shown[min(24, shown.count - 1)].id : shown[max(0, shown.count - 25)].id)
+        let edgeId: String? = oldestFirst ? shown.first?.id : shown.last?.id
         // Tiles keep their iPhone size on wider screens, so an iPad or Mac shows more columns.
         let n = max(columns, Int(width / (402 / CGFloat(columns))))
-        ScrollView {
-            header
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 2), count: n), spacing: 2) {
-                ForEach(Array(shown.enumerated()), id: \.element.id) { cell($0.offset, $0.element, shown) }
+        ScrollViewReader { proxy in
+            ScrollView {
+                header
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 2), count: n), spacing: 2) {
+                    ForEach(shown) { a in
+                        cell(a, shown: shown, triggerId: triggerId, edgeId: edgeId)
+                    }
+                }
+                .scaleEffect(pinchScale, anchor: pinchAnchor)
+                footer
             }
-            .scrollTargetLayout()
-            .scaleEffect(pinchScale, anchor: pinchAnchor)
-            footer
+            .softTopEdge()
+            .defaultScrollAnchor(oldestFirst ? .bottom : .top)
+            .defaultScrollAnchor(oldestFirst ? .bottom : nil, for: .sizeChanges) // older pages arrive above without moving what is on screen
+            .onChange(of: position?.wrappedValue) {
+                guard let target = position?.wrappedValue else { return }
+                proxy.scrollTo(target, anchor: .top)
+                position?.wrappedValue = nil
+            }
         }
-        .softTopEdge()
-        .position(position)
-        .onChange(of: list.count, initial: true) {
-            guard onVisible != nil else { return }
-            byId = Dictionary(list.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        }
-        .onScrollTargetVisibilityChange(idType: String.self) { ids in
-            guard let onVisible, !ids.isEmpty else { return }
-            // O(visible) lookup instead of scanning the entire timeline.
-            let visible = ids.compactMap { byId[$0] }
-            if !visible.isEmpty { onVisible(visible) }
-        }
-        .defaultScrollAnchor(oldestFirst ? .bottom : .top)
-        .defaultScrollAnchor(oldestFirst ? .bottom : nil, for: .sizeChanges) // older pages arrive above without moving what is on screen
+        .onDisappear { tracker.reset() }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .simultaneousGesture(
             MagnifyGesture()
@@ -275,7 +332,7 @@ struct PhotoGrid<Header: View>: View {
         } message: { Text("會移到「最近刪除」，之後可以還原。") }
     }
 
-    private func cell(_ i: Int, _ a: Asset, _ shown: [Asset]) -> some View {
+    private func cell(_ a: Asset, shown: [Asset], triggerId: String?, edgeId: String?) -> some View {
         Color.clear.aspectRatio(1, contentMode: .fit)
             .overlay { Thumb(asset: a) }
             .overlay(alignment: .bottomTrailing) {
@@ -298,7 +355,9 @@ struct PhotoGrid<Header: View>: View {
                     if sel.contains(a.id) { sel.remove(a.id) } else { sel.insert(a.id) }
                     if !Marks.shared.canWrite(a) { Marks.shared.readOnly.insert(a.id) } // the selection bar only sees ids
                     selection.wrappedValue = sel
-                } else { openViewer(shown, i, onRemove: onRemove) }
+                } else if let i = shown.firstIndex(where: { $0.id == a.id }) {
+                    openViewer(shown, i, onRemove: onRemove)
+                }
             }
             .contextMenu {
                 Button("分享", systemImage: "square.and.arrow.up") {
@@ -317,21 +376,24 @@ struct PhotoGrid<Header: View>: View {
                     .frame(width: 320)
             }
             .accessibilityAddTraits(selection.wrappedValue?.contains(a.id) == true ? .isSelected : [])
-            .onAppear { if oldestFirst ? i < 30 : i >= shown.count - 30 { onNearEnd?() } }
+            .onAppear {
+                tracker.appeared(a.id, takenAt: a.takenAt, onRange: onRange)
+                if a.id == triggerId || a.id == edgeId { onNearEnd?() }
+            }
+            .onDisappear {
+                tracker.disappeared(a.id, onRange: onRange)
+            }
     }
 }
 extension PhotoGrid where Header == EmptyView {
     init(list: [Asset], oldestFirst: Bool = false, onNearEnd: (() -> Void)? = nil, onRemove: ((Asset) -> Void)? = nil,
-         selection: Binding<Set<String>?> = .constant(nil), position: Binding<String?>? = nil, onVisible: (([Asset]) -> Void)? = nil,
+         selection: Binding<Set<String>?> = .constant(nil), position: Binding<String?>? = nil, onRange: ((String) -> Void)? = nil,
          onZoomOut: (() -> Void)? = nil, footer: AnyView? = nil) {
-        self.init(list: list, oldestFirst: oldestFirst, onNearEnd: onNearEnd, onRemove: onRemove, selection: selection, position: position, onVisible: onVisible, onZoomOut: onZoomOut, footer: footer) { EmptyView() }
+        self.init(list: list, oldestFirst: oldestFirst, onNearEnd: onNearEnd, onRemove: onRemove, selection: selection, position: position, onRange: onRange, onZoomOut: onZoomOut, footer: footer) { EmptyView() }
     }
 }
 
 private extension View {
-    @ViewBuilder func position(_ p: Binding<String?>?) -> some View {
-        if let p { scrollPosition(id: p, anchor: .top) } else { self }
-    }
     @ViewBuilder func transitionSource(_ id: String, _ ns: Namespace.ID?) -> some View {
         if let ns { matchedTransitionSource(id: id, in: ns) } else { self }
     }
@@ -360,7 +422,7 @@ struct FeedGrid: View {
     var selection: Binding<Set<String>?> = .constant(nil)
     var oldestFirst = false
     var position: Binding<String?>? = nil
-    var onVisible: (([Asset]) -> Void)? = nil
+    var onRange: ((String) -> Void)? = nil
     var onZoomOut: (() -> Void)? = nil
     var footer: AnyView? = nil
 
@@ -374,7 +436,7 @@ struct FeedGrid: View {
                     } description: { Text(e) } actions: { Button("重試") { Task { await feed.reload() } } }
                 } else { empty }
             } else {
-                PhotoGrid(list: list, oldestFirst: oldestFirst, onNearEnd: { Task { await feed.more() } }, selection: selection, position: position, onVisible: onVisible, onZoomOut: onZoomOut, footer: footer)
+                PhotoGrid(list: list, oldestFirst: oldestFirst, onNearEnd: { Task { await feed.more() } }, selection: selection, position: position, onRange: onRange, onZoomOut: onZoomOut, footer: footer)
             }
         }
         .refreshable { await feed.reload() }
@@ -410,8 +472,7 @@ struct PhotosScreen: View {
             FeedGrid(feed: home.feed, empty: home.filter == 3
                      ? EmptyState(icon: "heart", title: "還沒有我的最愛", message: "在相片上點愛心，就會出現在這裡。")
                      : EmptyState(icon: "photo.on.rectangle", title: "這裡還沒有相片", message: "開啟自動備份，或在 NAS 的相片儲存空間放入相片。"),
-                     selection: $selection, oldestFirst: true, position: $home.position, onVisible: { assets in
-                         let next = dateRange(assets)
+                     selection: $selection, oldestFirst: true, position: $home.position, onRange: { next in
                          if next != range.text { range.text = next }
                      }, onZoomOut: {
                          switchView(to: .months)

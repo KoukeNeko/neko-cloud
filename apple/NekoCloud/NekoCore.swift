@@ -455,12 +455,32 @@ struct ApiErrorBody: Codable, Sendable, Hashable {
     let error: String
 }
 
+private nonisolated final class DateParserCache: @unchecked Sendable {
+    static let shared = DateParserCache()
+    private let lock = NSLock()
+    private let fractional: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f
+    }()
+    private let plain: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime]
+        return f
+    }()
+
+    func parse(_ s: String) -> Date? {
+        lock.lock()
+        defer { lock.unlock() }
+        if s.contains(".") {
+            return fractional.date(from: s) ?? plain.date(from: s)
+        }
+        return plain.date(from: s) ?? fractional.date(from: s)
+    }
+}
+
 nonisolated func parseDate(_ s: String) -> Date? {
-    let f = ISO8601DateFormatter()
-    f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-    if let d = f.date(from: s) { return d }
-    f.formatOptions = [.withInternetDateTime]
-    return f.date(from: s)
+    DateParserCache.shared.parse(s)
 }
 
 /** True for loopback, RFC1918 private IPs, CGNAT, .local/.lan/.home.arpa, or single-label hostnames. */

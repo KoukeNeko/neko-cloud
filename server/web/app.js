@@ -307,7 +307,8 @@ async function route() {
       await showDrive(view, parts);
     } else if (head === "files") {
       // A library I'm a member of, or one I reach through an item someone shared with me.
-      const known = (id) => drive.libs.some((l) => l.id === id) || drive.shared?.some((s) => s.lib === id);
+      // No id is never known: an item shared with me may carry no lib, and undefined === undefined.
+      const known = (id) => !!id && (drive.libs.some((l) => l.id === id) || drive.shared?.some((s) => s.lib === id));
       if (rest[0] && !known(rest[0])) await sharedWithMe(true).catch(() => {});
       const lib = known(rest[0]) ? rest[0] : known(lastFolder()) ? lastFolder() : drive.libs[0]?.id;
       renderAside("files", "files");

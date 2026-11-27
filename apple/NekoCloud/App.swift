@@ -22,7 +22,7 @@ enum Route: Hashable {
     case place(String)
     case folder(lib: String, dir: String, title: String)
     case drive(lib: String, dir: String)
-    case search, backupTarget
+    case search, backupTarget, allAlbums
     case musicAlbum(String), musicArtist(String), musicArtists, musicTracks(TrackListKind), playlists, playlist(String)
 }
 
@@ -99,6 +99,7 @@ struct Root: View {
         case .drive(let lib, let dir): DriveScreen(lib: lib, dir: dir)
         case .search: SearchScreen()
         case .backupTarget: BackupTargetScreen()
+        case .allAlbums: AllAlbumsScreen()
         case .musicAlbum(let id): MusicAlbumScreen(id: id)
         case .musicArtist(let id): MusicArtistScreen(id: id)
         case .musicArtists: MusicArtistsScreen()

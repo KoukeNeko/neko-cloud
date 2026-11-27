@@ -1,84 +1,103 @@
 import SwiftUI
 import MapKit
 
-/** "11月3日 – 11月9日", or one day, or nil when the album has no photos. */
-private func span(_ from: String?, _ to: String?) -> String? {
-    guard let a = shortDate(from) else { return nil }
-    let b = shortDate(to)
-    return b == nil || b == a ? a : "\(a) – \(b!)"
-}
-
-private let gold = Color(red: 1, green: 0.72, blue: 0.3)
-private let violet = Color(red: 0.77, green: 0.54, blue: 0.98)
 private let green = Color(red: 0.5, green: 0.79, blue: 0.58)
+private let tile: CGFloat = 135
 
-/** A section heading in the style of the Photos app: bold, with an optional count. */
-private struct Heading: View {
-    let text: String
-    var body: some View {
-        Text(text).font(.title3.bold()).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16).padding(.top, 24).padding(.bottom, 8)
-    }
-}
-
+/**
+ * The Albums tab, laid out like Photos' Collections: memories, pinned collections, albums, people, trips,
+ * media types and utilities, each a section that can be folded away.
+ */
 struct AlbumsScreen: View {
     @Binding var path: NavigationPath
     @State private var albums: [Album]?
     @State private var smart = Collections()
+    @State private var people: [Person] = []
     @State private var libs: [Library] = []
+    @State private var memories = Memories.shared
     @State private var creating = false
     @State private var name = ""
 
     var body: some View {
         let list = albums ?? [] // newest change first
-        let covers = Array(list.filter { $0.coverId != nil }.prefix(3))
-        let mine = list.filter { $0.mine && !$0.shared }
         let shared = list.filter { $0.shared || !$0.mine }
+        let mine = list.filter { $0.mine && !$0.shared }
+        let onThisDay = memories.list.indices.filter { memories.list[$0].kind != "trip" }
+        let trips = memories.list.indices.filter { memories.list[$0].kind == "trip" }
         ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                if !covers.isEmpty { CoverPager(covers: covers).padding(.top, 4) }
-                SmartTiles(c: smart)
-                Heading(text: "我的相簿")
-                ScrollView(.horizontal, showsIndicators: false) {
-                    // shortcut: shelves are plain rows, so every cover loads at once; switch to a lazy row past a few hundred albums.
-                    let shelf: [Album?] = [nil] + mine
-                    LazyHGrid(rows: Array(repeating: GridItem(.fixed(shelfTile + 48), spacing: 12), count: shelf.count >= 4 ? 2 : 1), spacing: 12) {
-                        ForEach(shelf.indices, id: \.self) { i in
-                            if let a = shelf[i] { NavigationLink(value: Route.album(a.id)) { AlbumTile(a: a) }.buttonStyle(.plain) }
-                            else { Button { creating = true } label: { NewAlbumTile() }.buttonStyle(.plain) }
+            VStack(alignment: .leading, spacing: 28) {
+                if !onThisDay.isEmpty {
+                    Shelf(title: "回憶") {
+                        ForEach(onThisDay, id: \.self) { i in
+                            Button { memories.open = i } label: { MemoryTile(memory: memories.list[i]) }
                         }
-                    }.padding(.horizontal, 16)
+                    }
+                }
+                Shelf(title: "釘選") {
+                    NavigationLink(value: Route.favorites) { CoverTile(title: "我的最愛", cover: smart.favorites.coverId, badge: "heart.fill") }
+                    NavigationLink(value: Route.places) {
+                        TileFrame(title: "地點") {
+                            if let spots = smart.places.spots, !spots.isEmpty { SpotMap(spots: spots).allowsHitTesting(false) } else { Color.card }
+                        }
+                    }
+                    NavigationLink(value: Route.videos) { CoverTile(title: "影片", cover: smart.videos.coverId, badge: "play.fill") }
+                }
+                Shelf(title: "相簿", route: .allAlbums) {
+                    ForEach(mine) { a in NavigationLink(value: Route.album(a.id)) { CoverTile(title: a.name, cover: a.coverId) } }
+                    Button { creating = true } label: {
+                        TileFrame(title: "新相簿") { Color.card.overlay { Image(systemName: "plus").font(.largeTitle).foregroundStyle(Color.accent) } }
+                    }
                 }
                 if !shared.isEmpty {
-                    Heading(text: "共享相簿")
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 12) { ForEach(shared) { a in NavigationLink(value: Route.album(a.id)) { AlbumTile(a: a) }.buttonStyle(.plain) } }.padding(.horizontal, 16)
+                    Shelf(title: "共享相簿") {
+                        ForEach(shared) { a in NavigationLink(value: Route.album(a.id)) { CoverTile(title: a.name, cover: a.coverId) } }
                     }
                 }
-                if !libs.isEmpty {
-                    Heading(text: "NAS 上的資料夾")
-                    VStack(spacing: 0) {
-                        ForEach(libs) { l in
-                            NavigationLink(value: Route.folder(lib: l.id, dir: "", title: l.name)) {
-                                HStack {
-                                    Label(l.name, systemImage: "folder")
-                                    Spacer()
-                                    Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
-                                }.padding(.horizontal, 16).padding(.vertical, 13).contentShape(.rect)
-                            }.buttonStyle(.plain)
-                            if l.id != libs.last?.id { Divider().padding(.leading, 52) }
+                if !people.isEmpty {
+                    Shelf(title: "人物", route: .people) {
+                        ForEach(people) { p in
+                            NavigationLink(value: Route.person(p)) {
+                                VStack(spacing: 6) {
+                                    RemoteImage(url: Api.faceURL(p.id), maxPixel: 256).frame(width: 96, height: 96).clipShape(.circle)
+                                    Text(p.name).font(.subheadline).lineLimit(1)
+                                }
+                                .frame(width: 100)
+                            }
                         }
                     }
-                    .background(Color.card, in: .rect(cornerRadius: 14)).padding(.horizontal, 16)
+                }
+                if !trips.isEmpty {
+                    Shelf(title: "旅行") {
+                        ForEach(trips, id: \.self) { i in
+                            let m = memories.list[i]
+                            Button { memories.open = i } label: { CoverTile(title: m.title, cover: (m.assets ?? []).first?.id) }
+                        }
+                    }
+                }
+                Rows(title: "媒體類型", items: [
+                    (Route.videos, "影片", "video"),
+                ])
+                Rows(title: "工具", items: [
+                    (Route.favorites, "我的最愛", "heart"),
+                    (Route.duplicates, "重複項目", "plus.square.on.square"),
+                    (Route.shares, "分享連結", "link"),
+                    (Route.deleted, "最近刪除", "trash"),
+                ])
+                if !libs.isEmpty {
+                    Rows(title: "NAS 上的資料夾", items: libs.map { (Route.folder(lib: $0.id, dir: "", title: $0.name), $0.name, "folder") })
                 }
             }
-            .padding(.bottom, 24)
+            .buttonStyle(.plain)
+            .padding(.vertical, 8)
         }
         .navigationTitle("相簿")
         .toolbar {
-            ToolbarItemGroup(placement: .primaryAction) {
-                Button { creating = true } label: { Image(systemName: "plus") }.accessibilityLabel("新相簿")
-                AccountButton()
+            ToolbarItem(placement: .primaryAction) {
+                Menu {
+                    Button("新相簿", systemImage: "plus") { creating = true }
+                } label: { Image(systemName: "ellipsis") }.accessibilityLabel("更多")
             }
+            ToolbarItem(placement: .primaryAction) { AccountButton() }
         }
         .task { await load() }
         .refreshable { await load() }
@@ -95,90 +114,176 @@ struct AlbumsScreen: View {
     private func load() async {
         await attempt { albums = try await Api.albums() }
         await attempt { smart = try await Api.collections() }
+        await attempt { people = (try await Api.people().people ?? []).filter { !$0.hidden && !$0.name.isEmpty } }
         await attempt { libs = try await Api.libraries().filter(\.photos) }
+        await memories.load()
     }
 }
 
-/** The most recently changed albums as big cards; swipe for the next. */
-private struct CoverPager: View {
-    let covers: [Album]
+/** Which sections are folded, kept across launches. */
+@MainActor private var folded: Set<String> {
+    get { Set(UserDefaults.standard.stringArray(forKey: "albums.folded") ?? []) }
+    set { UserDefaults.standard.set(Array(newValue), forKey: "albums.folded") }
+}
 
+/** A section heading as in Photos: the title (with › when it opens a page) and a round fold button. */
+private struct SectionTitle: View {
+    let title: String
+    var route: Route?
+    @Binding var open: Bool
     var body: some View {
-        ScrollView(.horizontal) {
-            LazyHStack(spacing: 10) {
-                ForEach(covers) { a in
-                    NavigationLink(value: Route.album(a.id)) {
-                        ZStack(alignment: .bottomLeading) {
-                            RemoteImage(url: a.coverId.flatMap(Api.thumbURL))
-                            LinearGradient(colors: [.clear, .black.opacity(0.65)], startPoint: .center, endPoint: .bottom)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("最近更新的相簿").font(.caption.bold()).foregroundStyle(.white.opacity(0.8))
-                                Text(a.name).font(.title.bold()).lineLimit(2)
-                                Text((["\(a.count) 張"] + [span(a.from, a.to)].compactMap { $0 }).joined(separator: " · ")).font(.footnote).foregroundStyle(.white.opacity(0.8))
-                            }
-                            .foregroundStyle(.white).padding(18)
-                        }
-                        .clipShape(.rect(cornerRadius: 22))
-                        .containerRelativeFrame(.horizontal)
-                    }.buttonStyle(.plain)
-                }
-            }.scrollTargetLayout()
+        HStack {
+            Group {
+                if let route {
+                    NavigationLink(value: route) {
+                        HStack(spacing: 6) { Text(title); Image(systemName: "chevron.right").foregroundStyle(.secondary).font(.title3.bold()) }
+                    }
+                } else { Text(title) }
+            }
+            .font(.title2.bold())
+            Spacer()
+            Button {
+                withAnimation(.snappy) { open.toggle() }
+                if open { folded.remove(title) } else { folded.insert(title) }
+            } label: {
+                Image(systemName: "chevron.down").font(.subheadline.bold()).foregroundStyle(Color.accent)
+                    .rotationEffect(.degrees(open ? 0 : -90))
+                    .frame(width: 34, height: 34).background(Color.card, in: .circle)
+            }
+            .accessibilityLabel(open ? "收合" : "展開")
         }
-        .contentMargins(.horizontal, 16, for: .scrollContent)
-        .scrollTargetBehavior(.viewAligned).scrollIndicators(.hidden)
-        .frame(height: 340)
+        .padding(.horizontal, 16)
     }
 }
 
-/** Favourites, videos, people and places as photo tiles, then the tools. */
-private struct SmartTiles: View {
-    let c: Collections
+/** A titled, foldable row of tiles that scrolls sideways. */
+private struct Shelf<Content: View>: View {
+    let title: String
+    var route: Route? = nil
+    @ViewBuilder var content: Content
+    @State private var open = true
 
     var body: some View {
-        VStack(spacing: 10) {
-            HStack(spacing: 10) {
-                NavigationLink(value: Route.favorites) { PhotoTile(title: "我的最愛", sub: "\(c.favorites.count) 張", cover: c.favorites.coverId, icon: "heart.fill", tint: .pink) }
-                VStack(spacing: 10) {
-                    NavigationLink(value: Route.videos) { PhotoTile(title: "影片", sub: "\(c.videos.count) 部", cover: c.videos.coverId, icon: "play.fill", tint: violet) }
-                    NavigationLink(value: Route.people) {
-                        ZStack(alignment: .bottomLeading) {
-                            Color.card
-                            HStack(spacing: -10) {
-                                ForEach(c.people.faces ?? [], id: \.self) { id in
-                                    RemoteImage(url: Api.faceURL(id), maxPixel: 128).frame(width: 32, height: 32).clipShape(.circle)
-                                }
-                            }.padding(12).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-                            TileText(title: "人物", sub: c.people.count > 0 ? "\(c.people.count) 位" : "還沒有認出的人", onPhoto: false)
-                        }.clipShape(.rect(cornerRadius: 22))
+        VStack(alignment: .leading, spacing: 12) {
+            SectionTitle(title: title, route: route, open: $open)
+            if open {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(alignment: .top, spacing: 10) { content }.scrollTargetLayout()
+                }
+                .contentMargins(.horizontal, 16, for: .scrollContent)
+                .scrollTargetBehavior(.viewAligned)
+                .transition(.opacity)
+            }
+        }
+        .onAppear { open = !folded.contains(title) }
+    }
+}
+
+/** Two columns of plain rows with an icon, as in Photos' Media Types and Utilities. */
+private struct Rows: View {
+    let title: String
+    let items: [(Route, String, String)]
+    @State private var open = true
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            SectionTitle(title: title, open: $open)
+            if open {
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                    ForEach(items.indices, id: \.self) { i in
+                        NavigationLink(value: items[i].0) {
+                            Label { Text(items[i].1).lineLimit(1) } icon: { Image(systemName: items[i].2).foregroundStyle(.secondary) }
+                                .font(.body)
+                                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                                .padding(.horizontal, 12)
+                                .background(Color.card, in: .rect(cornerRadius: 12))
+                                .contentShape(.rect)
+                        }
                     }
                 }
-            }
-            .frame(height: 220)
-            let names = c.places.names ?? []
-            let more = c.places.count - names.count
-            let where_ = names.joined(separator: "、") + (more > 0 ? " 和另外 \(more) 個地點" : "")
-            let hasMap = c.places.spots?.isEmpty == false
-            NavigationLink(value: Route.places) {
-                ZStack(alignment: .leading) {
-                    if let spots = c.places.spots, hasMap {
-                        SpotMap(spots: spots).allowsHitTesting(false)
-                        LinearGradient(colors: [.black.opacity(0.55), .clear], startPoint: .leading, endPoint: .trailing)
-                    } else { Color.card }
-                    HStack(spacing: 12) {
-                        Badge(icon: "mappin", tint: green)
-                        TileText(title: "地點", sub: where_.isEmpty ? "還沒有帶位置的相片" : where_, onPhoto: hasMap, pad: false)
-                    }.padding(.leading, 12)
-                }
-                .frame(height: 120).clipShape(.rect(cornerRadius: 22))
-            }
-            HStack(spacing: 10) {
-                ToolChip(route: .shares, label: "分享連結", icon: "link")
-                ToolChip(route: .duplicates, label: "重複項目", icon: "plus.square.on.square")
-                ToolChip(route: .deleted, label: "最近刪除", icon: "trash")
+                .padding(.horizontal, 16)
+                .transition(.opacity)
             }
         }
-        .buttonStyle(.plain)
-        .padding(.horizontal, 16).padding(.top, 12)
+        .onAppear { open = !folded.contains(title) }
+    }
+}
+
+/** A square tile with its name on the picture. */
+private struct TileFrame<Back: View>: View {
+    let title: String
+    var badge: String? = nil
+    @ViewBuilder var back: Back
+    var body: some View {
+        back
+            .frame(width: tile, height: tile)
+            .overlay { LinearGradient(colors: [.clear, .black.opacity(0.45)], startPoint: .center, endPoint: .bottom) }
+            .overlay(alignment: .bottomLeading) {
+                Text(title).font(.headline).foregroundStyle(.white).lineLimit(2).shadow(radius: 3).padding(12)
+            }
+            .overlay(alignment: .topTrailing) {
+                if let badge { Image(systemName: badge).font(.title3).foregroundStyle(.white).shadow(radius: 3).padding(10) }
+            }
+            .clipShape(.rect(cornerRadius: 18))
+            .contentShape(.rect)
+    }
+}
+
+private struct CoverTile: View {
+    let title: String, cover: String?
+    var badge: String? = nil
+    var body: some View {
+        TileFrame(title: title, badge: badge) {
+            if let cover { RemoteImage(url: Api.thumbURL(cover)) } else { Color.card.overlay { Image(systemName: "photo.on.rectangle").font(.title).foregroundStyle(.tertiary) } }
+        }
+    }
+}
+
+/** A memory, large, as Photos shows them first. */
+private struct MemoryTile: View {
+    let memory: Memory
+    var body: some View {
+        let assets = memory.assets ?? []
+        RemoteImage(url: (assets.first { !$0.isVideo } ?? assets.first).flatMap { Api.thumbURL($0.id) }, maxPixel: 1024)
+            .frame(width: 270, height: 270)
+            .overlay { LinearGradient(colors: [.clear, .black.opacity(0.6)], startPoint: .center, endPoint: .bottom) }
+            .overlay(alignment: .bottomLeading) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(memory.title).font(.title2.bold()).lineLimit(2)
+                    Text(memory.subtitle).font(.subheadline).opacity(0.9)
+                }
+                .foregroundStyle(.white).padding(16)
+            }
+            .clipShape(.rect(cornerRadius: 26))
+            .contentShape(.rect)
+    }
+}
+
+/** Every album, as a grid. */
+struct AllAlbumsScreen: View {
+    @State private var albums: [Album]?
+    var body: some View {
+        ScrollView {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 12)], spacing: 16) {
+                ForEach(albums ?? []) { a in
+                    NavigationLink(value: Route.album(a.id)) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Color.clear.aspectRatio(1, contentMode: .fit)
+                                .overlay { if let c = a.coverId { RemoteImage(url: Api.thumbURL(c)) } else { Color.card } }
+                                .clipShape(.rect(cornerRadius: 12))
+                            Text(a.name).font(.subheadline).lineLimit(1).padding(.top, 4)
+                            Text("\(a.count) 項").font(.caption).foregroundStyle(.secondary)
+                        }
+                        .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(16)
+        }
+        .overlay { if albums?.isEmpty == true { EmptyState(icon: "rectangle.stack", title: "沒有相簿", message: "") } }
+        .navigationTitle("相簿")
+        .task { await attempt { albums = try await Api.albums() } }
     }
 }
 
@@ -204,90 +309,6 @@ struct SpotMap: View {
             .reduce(MKMapRect.null) { $0.union(MKMapRect(origin: $1, size: MKMapSize(width: 0, height: 0))) }
         let pad = max(r.size.width, r.size.height, 200_000) * 0.6 // one spot still shows its region
         return r.insetBy(dx: -pad, dy: -pad)
-    }
-}
-
-private struct ToolChip: View {
-    let route: Route, label: String, icon: String
-    var body: some View {
-        NavigationLink(value: route) {
-            VStack(alignment: .leading, spacing: 6) {
-                Image(systemName: icon).foregroundStyle(Color.accent)
-                Text(label).font(.subheadline).lineLimit(1)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading).padding(12).background(Color.card, in: .rect(cornerRadius: 14))
-        }
-    }
-}
-
-private struct Badge: View {
-    let icon: String, tint: Color
-    var body: some View {
-        Image(systemName: icon).font(.system(size: 17, weight: .semibold)).foregroundStyle(.white)
-            .frame(width: 36, height: 36).background(tint.gradient, in: .circle)
-    }
-}
-
-private struct TileText: View {
-    let title: String, sub: String
-    var onPhoto = true
-    var pad = true
-    var body: some View {
-        VStack(alignment: .leading, spacing: 1) {
-            Text(title).font(.headline).foregroundStyle(onPhoto ? .white : .primary)
-            Text(sub).font(.caption).foregroundStyle(onPhoto ? .white.opacity(0.85) : .secondary).lineLimit(1)
-        }
-        .padding(pad ? EdgeInsets(top: 0, leading: 14, bottom: 12, trailing: 14) : EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 14))
-    }
-}
-
-/** A tile with a photo behind (dimmed so the label reads), a badge, and its name. */
-private struct PhotoTile: View {
-    let title: String, sub: String, cover: String?, icon: String, tint: Color
-    var body: some View {
-        ZStack(alignment: .topLeading) {
-            if let cover {
-                RemoteImage(url: Api.thumbURL(cover))
-                LinearGradient(colors: [.clear, .black.opacity(0.55)], startPoint: .center, endPoint: .bottom)
-            } else { Color.card }
-            Badge(icon: icon, tint: tint).padding(12)
-            TileText(title: title, sub: sub, onPhoto: cover != nil).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
-        }
-        .clipShape(.rect(cornerRadius: 22)).contentShape(.rect)
-    }
-}
-
-private let shelfTile: CGFloat = 160
-
-/** An album on a shelf: its cover, with the people in it when shared, then its name. */
-private struct AlbumTile: View {
-    let a: Album
-    var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            ZStack(alignment: .bottomLeading) {
-                if let c = a.coverId { RemoteImage(url: Api.thumbURL(c)) }
-                else { Color.card.overlay { Image(systemName: "photo.on.rectangle").font(.title).foregroundStyle(.tertiary) } }
-                if a.shared || !a.mine {
-                    HStack(spacing: -12) { ForEach(Array(([a.owner] + (a.members ?? [])).prefix(3)), id: \.self) { Avatar(name: $0, size: 22) } }.padding(6)
-                }
-            }
-            .frame(width: shelfTile, height: shelfTile).clipShape(.rect(cornerRadius: 12))
-            Text(a.name).font(.subheadline).lineLimit(1).padding(.top, 6)
-            Text(a.shared || !a.mine ? "\(a.mine ? "你" : a.owner) 共享 · \(a.count) 項" : "\(a.count) 項").font(.caption).foregroundStyle(.secondary).lineLimit(1)
-        }
-        .frame(width: shelfTile, alignment: .leading).contentShape(.rect)
-    }
-}
-
-private struct NewAlbumTile: View {
-    var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Color.card.overlay { Image(systemName: "plus").font(.largeTitle).foregroundStyle(Color.accent) }
-                .frame(width: shelfTile, height: shelfTile).clipShape(.rect(cornerRadius: 12))
-            Text("新相簿").font(.subheadline).padding(.top, 6)
-            Text("建立並加入相片").font(.caption).foregroundStyle(.secondary)
-        }
-        .frame(width: shelfTile, alignment: .leading).contentShape(.rect)
     }
 }
 
@@ -367,31 +388,120 @@ struct PeopleScreen: View {
     }
 }
 
-/** Places: every photographed spot on a map, then the place names. */
+/** Places: a full-screen map with a photo on each spot; nearby photos merge into one pin with a count. */
 struct PlacesScreen: View {
-    @State private var smart: Collections?
-    @State private var assets: [Asset] = []
+    @State private var all: [Asset]?
+    @State private var region: MKCoordinateRegion?
+    @State private var width: CGFloat = 400
+    @State private var picked: PlaceCluster?
+    @State private var camera: MapCameraPosition = .automatic
 
     var body: some View {
-        let names = Dictionary(grouping: assets.compactMap(\.place), by: { $0 }).sorted { $0.value.count > $1.value.count }
-        List {
-            if let spots = smart?.places.spots, !spots.isEmpty {
-                SpotMap(spots: spots, interactive: true).frame(height: 300).listRowInsets(EdgeInsets())
-            }
-            if !names.isEmpty {
-                Section("地點") {
-                    ForEach(names, id: \.key) { e in
-                        NavigationLink(value: Route.place(e.key)) { LabeledContent { Text("\(e.value.count) 張") } label: { Label(e.key, systemImage: "mappin.and.ellipse") } }
-                    }
+        let pts = (all ?? []).filter { $0.lat != nil && $0.lon != nil && !Marks.shared.deleted.contains($0.id) }
+        let clusters = cluster(pts)
+        Map(position: $camera) {
+            ForEach(clusters) { c in
+                Annotation("", coordinate: c.center, anchor: .bottom) {
+                    Button { picked = c } label: { PlacePin(cluster: c, on: picked?.id == c.id) }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("\(c.items.count) 張相片")
                 }
             }
         }
-        .overlay { if smart != nil && smart?.places.spots?.isEmpty != false { EmptyState(icon: "map", title: "還沒有帶位置的相片", message: "有 GPS 資訊的相片會出現在這裡。") } }
+        .mapStyle(.standard(elevation: .realistic, pointsOfInterest: .excludingAll))
+        .mapControls { MapCompass(); MapScaleView() }
+        .onMapCameraChange(frequency: .onEnd) { region = $0.region }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .ignoresSafeArea(edges: .bottom)
+        .overlay { if all != nil && pts.isEmpty { EmptyState(icon: "map", title: "沒有含位置的相片", message: "相片的 EXIF 有 GPS 才會出現在地圖上。").background(.regularMaterial, in: .rect(cornerRadius: 20)).padding(32) } }
         .navigationTitle("地點")
-        .task {
-            await attempt { smart = try await Api.collections() }
-            await attempt { assets = try await Api.places() }
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+        .toolbar { ToolbarItem(placement: .principal) { EmptyView() } } // only the back button floats over the map, as in Photos
+        // A panel, not a sheet, so a photo can open the viewer over everything.
+        .safeAreaInset(edge: .bottom) {
+            if let c = picked {
+                PlacePanel(cluster: c) { withAnimation { picked = nil } }
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
         }
+        .animation(.spring(duration: 0.35), value: picked?.id)
+        .task { await attempt { all = try await Api.places() } }
+    }
+
+    /** Merges pins closer than about 100 points at the current zoom. */
+    private func cluster(_ pts: [Asset]) -> [PlaceCluster] {
+        guard let region else { return pts.map { PlaceCluster(items: [$0]) } }
+        let cellLon = max(region.span.longitudeDelta / Double(max(width, 1)) * 100, 1e-6)
+        let cellLat = max(cellLon * cos(region.center.latitude * .pi / 180), 1e-6)
+        var cells: [String: [Asset]] = [:]
+        for a in pts { cells["\(Int(floor(a.lat! / cellLat))):\(Int(floor(a.lon! / cellLon)))", default: []].append(a) }
+        return cells.values.map { PlaceCluster(items: $0.sorted { ($0.takenAt ?? "") > ($1.takenAt ?? "") }) }
+    }
+}
+
+struct PlaceCluster: Identifiable {
+    let items: [Asset]
+    var id: String { items[0].id }
+    var center: CLLocationCoordinate2D {
+        CLLocationCoordinate2D(latitude: items.compactMap(\.lat).reduce(0, +) / Double(items.count),
+                               longitude: items.compactMap(\.lon).reduce(0, +) / Double(items.count))
+    }
+}
+
+/** As in Photos: the newest photo in a white frame with the count on it, pointing at the spot. */
+private struct PlacePin: View {
+    let cluster: PlaceCluster
+    let on: Bool
+    var body: some View {
+        let side: CGFloat = on ? 104 : 92
+        VStack(spacing: 0) {
+            RemoteImage(url: Api.thumbURL(cluster.items[0].id), maxPixel: 300)
+                .frame(width: side, height: side)
+                .overlay(alignment: .bottomLeading) {
+                    Text("\(cluster.items.count)").font(.headline).foregroundStyle(.white).shadow(radius: 3).padding(8)
+                }
+                .clipShape(.rect(cornerRadius: 14))
+                .padding(4)
+                .background(on ? Color.accent : .white, in: .rect(cornerRadius: 17))
+            Triangle().fill(on ? Color.accent : .white).frame(width: 18, height: 9)
+        }
+        .compositingGroup()
+        .shadow(color: .black.opacity(0.3), radius: 6, y: 3)
+        .animation(.spring(duration: 0.3), value: on)
+    }
+}
+
+private nonisolated struct Triangle: Shape {
+    func path(in r: CGRect) -> Path {
+        Path { p in p.move(to: CGPoint(x: r.minX, y: r.minY)); p.addLine(to: CGPoint(x: r.maxX, y: r.minY)); p.addLine(to: CGPoint(x: r.midX, y: r.maxY)); p.closeSubpath() }
+    }
+}
+
+/** The photos of one pin, in a panel over the map. */
+private struct PlacePanel: View {
+    let cluster: PlaceCluster
+    let close: () -> Void
+    var body: some View {
+        let items = cluster.items
+        // The place name if the NAS knows one, else the folder most of them are in.
+        let title = Dictionary(grouping: items.compactMap(\.place), by: { $0 }).max { $0.value.count < $1.value.count }?.key
+            ?? Dictionary(grouping: items.map { $0.folder.split(separator: "/").last.map(String.init) ?? "" }, by: { $0 }).max { $0.value.count < $1.value.count }?.key
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(title?.isEmpty == false ? title! : "這裡").font(.title3.bold()).lineLimit(1)
+                Text([dateRange(items), "\(items.count) 項"].filter { !$0.isEmpty }.joined(separator: " · "))
+                    .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                Spacer()
+                Button(action: close) { Image(systemName: "xmark").font(.body.weight(.semibold)).frame(width: 30, height: 30) }
+                    .buttonStyle(.bordered).buttonBorderShape(.circle).accessibilityLabel("關閉")
+            }
+            .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 8)
+            PhotoGrid(list: items).frame(height: 300).clipShape(.rect(cornerRadius: 16)).padding([.horizontal, .bottom], 8)
+        }
+        .background(.regularMaterial, in: .rect(cornerRadius: 28))
+        .padding(.horizontal, 8).padding(.bottom, 8)
     }
 }
 

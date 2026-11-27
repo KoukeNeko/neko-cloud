@@ -292,13 +292,15 @@ enum LibraryView: Int, CaseIterable, Identifiable {
     var open = false
     /** The photo on screen, so closing zooms back into its tile. */
     var current: String?
+    /** Which PhotoGrid instance opened the viewer, so only it provides the zoom transition source. */
+    var ownerId: UUID?
     /** Called after the viewer removes an item (deleted or restored), so the page can drop it too. */
     var onRemove: ((Asset) -> Void)?
 }
 
-func openViewer(_ list: [Asset], _ i: Int, onRemove: ((Asset) -> Void)? = nil) {
+func openViewer(_ list: [Asset], _ i: Int, onRemove: ((Asset) -> Void)? = nil, ownerId: UUID? = nil) {
     let v = Viewer.shared
-    v.list = list; v.index = i; v.current = list[safe: i]?.id; v.onRemove = onRemove; v.open = true
+    v.ownerId = ownerId; v.list = list; v.index = i; v.current = list[safe: i]?.id; v.onRemove = onRemove; v.open = true
 }
 
 /** "2026年11月" */
@@ -471,6 +473,8 @@ struct PhotoGrid<Header: View>: View {
     @State private var pinchAnchor: UnitPoint = .center
     @State private var lastSteppedCols = 3
     @State private var safeInsets = EdgeInsets()
+    @State private var gridId = UUID()
+    @State private var zoomAnchor: (id: String, rect: CGRect)?
     @Environment(\.photoNamespace) private var ns
 
     var body: some View {
@@ -480,6 +484,8 @@ struct PhotoGrid<Header: View>: View {
             if Header.self == EmptyView.self && footer == nil {
                 // Observe backup & favorite changes so UIKit visible cells refresh badges live.
                 let _ = (Backup.shared.running, Backup.shared.finished.count, Marks.shared.favs.count)
+                let viewer = Viewer.shared
+                let activeViewerId = (viewer.ownerId == gridId && viewer.open) ? viewer.current : nil
                 ZStack {
                     GeometryReader { g in
                         Color.clear
@@ -497,14 +503,38 @@ struct PhotoGrid<Header: View>: View {
                         showCloudBadges: badges,
                         viewScale: viewScale,
                         safeArea: safeInsets,
+                        viewerCurrentId: activeViewerId,
                         onNearEnd: onNearEnd,
                         onRange: onRange,
                         onRefresh: onRefresh,
                         onOpenLocal: { opening = $0 },
-                        onOpenViewer: { idx in openViewer(shown, idx, onRemove: onRemove) },
+                        onOpenViewer: { idx, rect in
+                            guard idx < shown.count else { return }
+                            let id = shown[idx].id
+                            Viewer.shared.ownerId = gridId
+                            zoomAnchor = (id, rect)
+                            // Defer one runloop tick so SwiftUI positions matchedTransitionSource before zoom presentation reads it.
+                            DispatchQueue.main.async {
+                                openViewer(shown, idx, onRemove: onRemove, ownerId: gridId)
+                            }
+                        },
+                        onZoomAnchor: { id, rect in
+                            if zoomAnchor?.id != id || zoomAnchor?.rect != rect {
+                                zoomAnchor = (id, rect)
+                            }
+                        },
                         onAddAlbum: { adding = $0 },
                         onRequestDelete: { deleting = $0 }
                     )
+                    .overlay {
+                        if let ns, viewer.ownerId == gridId, let anchor = zoomAnchor {
+                            Color.black.opacity(0.001)
+                                .frame(width: max(anchor.rect.width, 1), height: max(anchor.rect.height, 1))
+                                .transitionSource(anchor.id, ns)
+                                .position(x: anchor.rect.midX, y: anchor.rect.midY)
+                                .allowsHitTesting(false)
+                        }
+                    }
                     .ignoresSafeArea()
                     .softTopEdge()
                 }
@@ -1315,7 +1345,8 @@ private final class ZoomablePhotoGridController: UIViewController, UICollectionV
     var onRange: ((String) -> Void)?
     var onRefresh: (() async -> Void)?
     var onOpenLocal: ((Asset) -> Void)?
-    var onOpenViewer: ((Int) -> Void)?
+    var onOpenViewer: ((Int, CGRect) -> Void)?
+    var onZoomAnchor: ((String, CGRect) -> Void)?
     var onAddAlbum: ((Asset) -> Void)?
     var onRequestDelete: ((Asset) -> Void)?
     var onClearPosition: (() -> Void)?
@@ -1327,6 +1358,7 @@ private final class ZoomablePhotoGridController: UIViewController, UICollectionV
     private var lastLayoutSize: CGSize = .zero
     private var rangeTask: Task<Void, Never>?
     private var pendingJumpId: String?
+    private var lastSyncedViewerId: String?
 
     // Active dual-layer pinch state
     private var isPinching = false
@@ -1434,7 +1466,8 @@ private final class ZoomablePhotoGridController: UIViewController, UICollectionV
         position: String?,
         showCloudBadges: Bool,
         viewScale: CGFloat,
-        safeArea: EdgeInsets
+        safeArea: EdgeInsets,
+        viewerCurrentId: String?
     ) {
         self.oldestFirst = oldestFirst
         self.swiftUISafeArea = safeArea
@@ -1510,6 +1543,52 @@ private final class ZoomablePhotoGridController: UIViewController, UICollectionV
             } else {
                 pendingJumpId = target
             }
+        }
+
+        syncViewerZoomAnchor(viewerCurrentId)
+    }
+
+    private func viewportRect(forItemAt index: Int) -> CGRect {
+        let f = primaryLayout.frameForItem(at: index)
+        return CGRect(
+            x: f.minX - primaryCV.contentOffset.x,
+            y: f.minY - primaryCV.contentOffset.y,
+            width: f.width,
+            height: f.height
+        )
+    }
+
+    /**
+     * Keeps the grid scrolled to whichever photo the full-screen viewer is showing and updates the
+     * SwiftUI matchedTransitionSource rect so dismissing zooms smoothly back into that photo's tile.
+     */
+    private func syncViewerZoomAnchor(_ id: String?) {
+        guard let id else {
+            lastSyncedViewerId = nil
+            return
+        }
+        guard id != lastSyncedViewerId, view.bounds.height > 0 else { return }
+        lastSyncedViewerId = id
+        guard let idx = shown.firstIndex(where: { $0.id == id }) else { return }
+
+        let f = primaryLayout.frameForItem(at: idx)
+        let insets = primaryCV.adjustedContentInset
+        let visTop = primaryCV.contentOffset.y + insets.top
+        let visBottom = primaryCV.contentOffset.y + primaryCV.bounds.height - insets.bottom
+        if f.minY < visTop || f.maxY > visBottom {
+            let minY = -insets.top
+            let maxY = max(minY, primaryLayout.collectionViewContentSize.height - primaryCV.bounds.height + insets.bottom)
+            let centeredY = min(max(f.midY - primaryCV.bounds.height / 2, minY), maxY)
+            primaryCV.contentOffset = CGPoint(x: 0, y: centeredY)
+            primaryCV.layoutIfNeeded()
+            userHasScrolled = true
+            hasScrolledToInitialBottom = true
+            scheduleRangeUpdate()
+        }
+
+        let rect = viewportRect(forItemAt: idx)
+        DispatchQueue.main.async { [weak self] in
+            self?.onZoomAnchor?(id, rect)
         }
     }
 
@@ -2000,7 +2079,9 @@ private final class ZoomablePhotoGridController: UIViewController, UICollectionV
         } else if a.isLocal {
             onOpenLocal?(a)
         } else {
-            onOpenViewer?(indexPath.item)
+            let rect = viewportRect(forItemAt: indexPath.item)
+            lastSyncedViewerId = a.id
+            onOpenViewer?(indexPath.item, rect)
         }
     }
 
@@ -2126,11 +2207,13 @@ private struct IOSPhotoGridView: UIViewControllerRepresentable {
     let showCloudBadges: Bool
     let viewScale: CGFloat
     let safeArea: EdgeInsets
+    let viewerCurrentId: String?
     let onNearEnd: (() -> Void)?
     let onRange: ((String) -> Void)?
     let onRefresh: (() async -> Void)?
     let onOpenLocal: (Asset) -> Void
-    let onOpenViewer: (Int) -> Void
+    let onOpenViewer: (Int, CGRect) -> Void
+    let onZoomAnchor: (String, CGRect) -> Void
     let onAddAlbum: (Asset) -> Void
     let onRequestDelete: (Asset) -> Void
 
@@ -2150,6 +2233,7 @@ private struct IOSPhotoGridView: UIViewControllerRepresentable {
         vc.onRefresh = onRefresh
         vc.onOpenLocal = onOpenLocal
         vc.onOpenViewer = onOpenViewer
+        vc.onZoomAnchor = onZoomAnchor
         vc.onAddAlbum = onAddAlbum
         vc.onRequestDelete = onRequestDelete
         vc.onClearPosition = { position?.wrappedValue = nil }
@@ -2162,7 +2246,8 @@ private struct IOSPhotoGridView: UIViewControllerRepresentable {
             position: position?.wrappedValue,
             showCloudBadges: showCloudBadges,
             viewScale: viewScale,
-            safeArea: safeArea
+            safeArea: safeArea,
+            viewerCurrentId: viewerCurrentId
         )
     }
 }

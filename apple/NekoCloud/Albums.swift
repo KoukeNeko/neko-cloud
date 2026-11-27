@@ -459,6 +459,26 @@ struct PlacesScreen: View {
     @AppStorage("placesSatellite") private var satellite = false
     @AppStorage("placesSource") private var source = 0 // 0 all, 1 NAS only, 2 this device only
 
+    @Environment(\.dismiss) private var dismiss
+
+    private var filterMenu: some View {
+        Menu {
+            Picker("顯示", selection: $source) {
+                Text("全部").tag(0)
+                Text("僅 NAS").tag(1)
+                Text("僅離線").tag(2)
+            }
+        } label: {
+            Image(systemName: source == 0 ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill")
+        }
+        .accessibilityLabel("篩選")
+    }
+
+    private var satelliteButton: some View {
+        Button { satellite.toggle() } label: { Image(systemName: satellite ? "map" : "globe.asia.australia") }
+            .accessibilityLabel(satellite ? "標準地圖" : "衛星地圖")
+    }
+
     private var points: [Asset] {
         let nas = source == 2 ? [] : all ?? []
         let device = source == 1 ? [] : Backup.shared.localAssets
@@ -493,33 +513,28 @@ struct PlacesScreen: View {
         .overlay { if all != nil && pts.isEmpty { EmptyState(icon: "map", title: "沒有含位置的相片", message: "相片的 EXIF 有 GPS 才會出現在地圖上。").background(.regularMaterial, in: .rect(cornerRadius: 20)).padding(32) } }
         .navigationTitle("地點")
         #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(.hidden, for: .navigationBar)
-        .noTopBlur() // the map runs clear to the top, as in Photos; only the buttons float
-        #endif
-        .toolbar {
-            ToolbarItem(placement: .principal) { EmptyView() } // only floating buttons over the map, as in Photos
-            ToolbarItem(placement: .primaryAction) {
-                Menu {
-                    Picker("顯示", selection: $source) {
-                        Text("全部").tag(0)
-                        Text("僅 NAS").tag(1)
-                        Text("僅離線").tag(2)
-                    }
-                } label: {
-                    Image(systemName: source == 0 ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill")
-                }
-                .accessibilityLabel("篩選")
+        // With any nav bar over it, MapKit draws a frosted strip it offers no switch for. As in Photos: no bar, only
+        // floating glass buttons where the bar's would be.
+        .toolbar(.hidden, for: .navigationBar)
+        .overlay(alignment: .top) {
+            HStack(spacing: TitleRow.gap) {
+                Button { dismiss() } label: { Image(systemName: "chevron.backward") }.barCircle().accessibilityLabel("返回")
+                Spacer()
+                filterMenu.barCircle()
+                satelliteButton.barCircle()
             }
-            ToolbarItem(placement: .primaryAction) {
-                Button {
-                    satellite.toggle()
-                } label: {
-                    Image(systemName: satellite ? "map" : "globe.asia.australia")
-                }
-                .accessibilityLabel(satellite ? "標準地圖" : "衛星地圖")
-            }
+            .font(.title3)
+            .foregroundStyle(.primary)
+            .tint(.primary)
+            .titleRowPadding()
         }
+        .background(KeepSwipeBack())
+        #else
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) { filterMenu }
+            ToolbarItem(placement: .primaryAction) { satelliteButton }
+        }
+        #endif
         .navigationDestination(item: $picked) { cluster in
             PlaceClusterScreen(cluster: cluster)
         }
@@ -577,12 +592,28 @@ struct PlaceCluster: Identifiable, Hashable {
     }
 }
 
-private extension View {
-    /** Drops iOS 26's frosted edge under the bar. */
-    @ViewBuilder func noTopBlur() -> some View {
-        if #available(iOS 26, macOS 26, *) { scrollEdgeEffectHidden(true, for: .top) } else { self }
+#if os(iOS)
+/** UIKit turns edge swipe-back off when the nav bar is hidden; this keeps it on while its screen is showing. */
+private struct KeepSwipeBack: UIViewControllerRepresentable {
+    func makeUIViewController(context: Context) -> Probe { Probe() }
+    func updateUIViewController(_ vc: Probe, context: Context) {}
+
+    final class Probe: UIViewController, UIGestureRecognizerDelegate {
+        private weak var saved: UIGestureRecognizerDelegate?
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            guard let pop = navigationController?.interactivePopGestureRecognizer, pop.delegate !== self else { return }
+            saved = pop.delegate
+            pop.delegate = self
+        }
+        override func viewWillDisappear(_ animated: Bool) {
+            super.viewWillDisappear(animated)
+            if let pop = navigationController?.interactivePopGestureRecognizer, pop.delegate === self { pop.delegate = saved }
+        }
+        func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool { (navigationController?.viewControllers.count ?? 0) > 1 }
     }
 }
+#endif
 
 /** As in Photos: the newest photo in a white frame with the count on it, pointing at the spot. */
 private struct PlacePin: View {

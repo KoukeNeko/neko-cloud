@@ -83,9 +83,11 @@ struct DriveScreen: View {
             .navigationTitle(titleText)
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
+            .searchable(text: $searchQuery, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜尋")
+            #else
+            .searchable(text: $searchQuery, prompt: "搜尋")
             #endif
             .toolbarTitleMenu { folderTitleMenu }
-            .searchable(text: $searchQuery, prompt: "搜尋")
             .searchScopes($searchScope) {
                 Text("此資料夾").tag(0)
                 Text(libName.isEmpty ? "整個儲存空間" : libName).tag(1)
@@ -261,17 +263,16 @@ struct DriveScreen: View {
     }
 
     private func itemCountFooter(count: Int) -> some View {
-        let text: String = {
-            if dir.isEmpty, let free = currentLib?.free, free > 0 {
-                return "\(count) 個項目，可用空間 \(fmtBytes(free))"
-            }
-            return "\(count) 個項目"
-        }()
-        return Text(text)
-            .font(.footnote)
-            .foregroundStyle(.secondary)
-            .frame(maxWidth: .infinity)
-            .multilineTextAlignment(.center)
+        VStack(spacing: 4) {
+            Text("\(count) 個項目")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.primary)
+            Text(dir.isEmpty && (currentLib?.free ?? 0) > 0 ? "可用空間 \(fmtBytes(currentLib?.free ?? 0))" : "與 NAS 同步")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 12)
     }
 
     @ViewBuilder private func gridCell(_ e: Entry) -> some View {
@@ -308,6 +309,7 @@ struct DriveScreen: View {
             selecting: selecting,
             selected: isSel,
             showChevron: false,
+            reserveExpandGutter: true,
             expanded: isExpanded,
             onToggleExpand: e.dir ? { toggleExpand(e) } : nil,
             downloading: isDownloading,
@@ -326,8 +328,8 @@ struct DriveScreen: View {
                     .buttonStyle(.plain)
             }
         }
-        .padding(.leading, CGFloat(depth) * 22)
-        .alignmentGuide(.listRowSeparatorLeading) { _ in CGFloat(depth) * 22 + (e.dir ? 80 : 60) }
+        .listRowInsets(EdgeInsets(top: 7, leading: 10 + CGFloat(depth) * 26, bottom: 7, trailing: 16))
+        .alignmentGuide(.listRowSeparatorLeading) { _ in selecting ? 90 : 86 }
         .listRowBackground(isSel ? Optional(Color.accent.opacity(0.12)) : nil)
         .contextMenu { itemContextMenu(e) } preview: { itemContextPreview(e) }
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {

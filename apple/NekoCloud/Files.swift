@@ -290,40 +290,46 @@ struct IOSFolderIcon: View {
     }
 }
 
-/** Apple iOS Files paper document icon with subtle folded corner, type glyph and extension label. */
+/** Apple iOS Files paper document icon (crisp light paper even in dark mode, matching iOS 26 Files). */
 struct IOSDocumentCard: View {
     let name: String
     var size: CGFloat = 68
 
+    @Environment(\.colorScheme) private var scheme
+
+    private var paperFill: Color {
+        scheme == .dark ? Color(white: 0.92) : .white
+    }
+
     var body: some View {
         let (icon, tint) = iconFor(name)
         let ext = fileExtension(name).uppercased()
-        let w = size * 0.80
+        let w = size * 0.78
         let h = size
-        let r = max(4, size * 0.11)
+        let r = max(3.5, size * 0.10)
         let fold = max(7, size * 0.22)
 
         ZStack {
             RoundedRectangle(cornerRadius: r)
-                .fill(Color.filesPaper)
+                .fill(paperFill)
                 .overlay(
                     RoundedRectangle(cornerRadius: r)
-                        .stroke(Color.primary.opacity(0.10), lineWidth: 0.75)
+                        .stroke(Color.black.opacity(scheme == .dark ? 0.18 : 0.10), lineWidth: 0.5)
                 )
-                .shadow(color: .black.opacity(0.10), radius: max(1.5, size * 0.04), y: max(1, size * 0.025))
+                .shadow(color: .black.opacity(0.14), radius: max(1, size * 0.03), y: max(0.5, size * 0.02))
 
-            VStack(spacing: max(2, size * 0.05)) {
+            VStack(spacing: max(1.5, size * 0.04)) {
                 Image(systemName: icon)
-                    .font(.system(size: size * 0.32, weight: .medium))
+                    .font(.system(size: size * 0.34, weight: .medium))
                     .foregroundStyle(tint)
-                if !ext.isEmpty && size >= 48 {
+                if !ext.isEmpty && size >= 40 {
                     Text(String(ext.prefix(5)))
-                        .font(.system(size: max(8, size * 0.13), weight: .bold, design: .rounded))
-                        .foregroundStyle(.secondary)
+                        .font(.system(size: max(7, size * 0.14), weight: .bold, design: .rounded))
+                        .foregroundStyle(Color(white: 0.45))
                         .lineLimit(1)
                 }
             }
-            .padding(.top, size >= 48 ? size * 0.06 : 0)
+            .padding(.top, size >= 40 ? size * 0.06 : 0)
         }
         .overlay(alignment: .topTrailing) {
             Path { p in
@@ -332,9 +338,9 @@ struct IOSDocumentCard: View {
                 p.addLine(to: CGPoint(x: 0, y: fold))
                 p.closeSubpath()
             }
-            .fill(Color.primary.opacity(0.08))
+            .fill(Color.black.opacity(0.10))
             .frame(width: fold, height: fold)
-            .clipShape(.rect(cornerRadius: r * 0.35))
+            .clipShape(.rect(cornerRadius: r * 0.3))
         }
         .frame(width: w, height: h)
     }
@@ -448,7 +454,7 @@ struct FileGridCell: View {
     }
 }
 
-/** iOS Files List row matching iOS 26 Files app: optional disclosure chevron, icon, name + date-size, trailing cloud download action. */
+/** iOS Files List row matching iOS 26 Files app: aligned disclosure gutter, icon, name + date-size, trailing cloud action. */
 struct FileListRow: View {
     let entry: Entry
     let lib: String
@@ -456,13 +462,14 @@ struct FileListRow: View {
     var selecting = false
     var selected = false
     var showChevron = false
+    var reserveExpandGutter = false
     var expanded: Bool? = nil
     var onToggleExpand: (() -> Void)? = nil
     var downloading = false
     var onCloudTap: (() -> Void)? = nil
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 8) {
             if selecting {
                 Image(systemName: selected ? "checkmark.circle.fill" : "circle")
                     .font(.title3)
@@ -478,32 +485,37 @@ struct FileListRow: View {
                         .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
+            } else if reserveExpandGutter {
+                Color.clear
+                    .frame(width: 20, height: 1)
             }
 
-            FileItemGraphic(entry: entry, lib: lib, size: 46)
-                .frame(width: 48, height: 48)
+            HStack(spacing: 14) {
+                FileItemGraphic(entry: entry, lib: lib, size: 42)
+                    .frame(width: 44, height: 42)
 
-            VStack(alignment: .leading, spacing: 3) {
-                Text(entry.name)
-                    .font(.body)
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-
-                HStack(spacing: 5) {
-                    Text(subtitle ?? fileSubtitle(entry))
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(entry.name)
+                        .font(.body)
+                        .foregroundStyle(.primary)
                         .lineLimit(1)
-                    if entry.starred == true {
-                        Image(systemName: "star.fill")
-                            .font(.caption2)
-                            .foregroundStyle(.orange)
-                    }
-                    if entry.shared == true {
-                        Image(systemName: "person.2.fill")
-                            .font(.caption2)
+                        .truncationMode(.middle)
+
+                    HStack(spacing: 5) {
+                        Text(subtitle ?? fileSubtitle(entry))
+                            .font(.subheadline)
                             .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                        if entry.starred == true {
+                            Image(systemName: "star.fill")
+                                .font(.caption2)
+                                .foregroundStyle(.orange)
+                        }
+                        if entry.shared == true {
+                            Image(systemName: "person.2.fill")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
                     }
                 }
             }
@@ -531,7 +543,6 @@ struct FileListRow: View {
                 }
             }
         }
-        .padding(.vertical, 4)
         .contentShape(.rect)
     }
 }

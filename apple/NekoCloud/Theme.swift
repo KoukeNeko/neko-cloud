@@ -14,6 +14,8 @@ extension Color {
         Color(nsColor: NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(red: 0x60 / 255, green: 0xCD / 255, blue: 1, alpha: 1) : NSColor(red: 0, green: 0x65 / 255, blue: 0x8F / 255, alpha: 1) })
         #endif
     }()
+    /** Apple Music signature red for the Music tab selection tint. */
+    static let musicAccent = Color(red: 0.98, green: 0.17, blue: 0.28)
     /** Cards and tiles on the page background. */
     static let card: Color = {
         #if os(iOS)

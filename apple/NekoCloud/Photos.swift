@@ -56,7 +56,10 @@ extension EnvironmentValues {
 
     init(_ load: @escaping (String?) async throws -> Timeline) { self.load = load }
 
-    var visible: [Asset] { let gone = Marks.shared.deleted; return assets.filter { !gone.contains($0.id) } }
+    var visible: [Asset] {
+        let gone = Marks.shared.deleted
+        return gone.isEmpty ? assets : assets.filter { !gone.contains($0.id) }
+    }
 
     func more() async {
         guard !loading, !done else { return }
@@ -159,6 +162,7 @@ struct PhotoGrid<Header: View>: View {
     @State private var width: CGFloat = 402
     @State private var adding: Asset?
     @State private var deleting: Asset?
+    @State private var byId: [String: Asset] = [:]
     @Environment(\.photoNamespace) private var ns
 
     var body: some View {
@@ -175,10 +179,15 @@ struct PhotoGrid<Header: View>: View {
         }
         .softTopEdge()
         .position(position)
+        .onChange(of: list.count, initial: true) {
+            guard onVisible != nil else { return }
+            byId = Dictionary(list.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        }
         .onScrollTargetVisibilityChange(idType: String.self) { ids in
-            guard let onVisible else { return }
-            let on = Set(ids)
-            onVisible(list.filter { on.contains($0.id) })
+            guard let onVisible, !ids.isEmpty else { return }
+            // Sample endpoints first; O(visible) lookup instead of scanning the entire timeline.
+            let visible = ids.compactMap { byId[$0] }
+            if !visible.isEmpty { onVisible(visible) }
         }
         .defaultScrollAnchor(oldestFirst ? .bottom : .top)
         .defaultScrollAnchor(oldestFirst ? .bottom : nil, for: .sizeChanges) // older pages arrive above without moving what is on screen
@@ -307,21 +316,26 @@ struct FeedGrid: View {
 
 // MARK: - Library
 
+/** Isolated observable so updating the visible date range while scrolling only re-renders the header, never the grid. */
+@Observable private final class VisibleDateRange {
+    var text = ""
+}
+
 struct PhotosScreen: View {
     @State private var home = Home.shared
     @State private var selection: Set<String>?
-    /** The days of the photos on screen, under the title. */
-    @State private var range = ""
+    @State private var range = VisibleDateRange()
 
     var body: some View {
-        // The filter in use shows under the title, so a narrowed library is never mistaken for everything.
-        let subtitle = [home.filter == 0 ? nil : filters[home.filter], home.view == .all && !range.isEmpty ? range : nil].compactMap { $0 }.joined(separator: " · ")
         Group {
             if home.view == .all {
                 FeedGrid(feed: home.feed, empty: home.filter == 3
                          ? EmptyState(icon: "heart", title: "還沒有我的最愛", message: "在相片上點愛心，就會出現在這裡。")
                          : EmptyState(icon: "photo.on.rectangle", title: "這裡還沒有相片", message: "開啟自動備份，或在 NAS 的相片儲存空間放入相片。"),
-                         selection: $selection, oldestFirst: true, position: $home.position, onVisible: { range = dateRange($0) })
+                         selection: $selection, oldestFirst: true, position: $home.position, onVisible: { assets in
+                             let next = dateRange(assets)
+                             if next != range.text { range.text = next }
+                         })
                     .id(home.filter)
             } else {
                 MonthCards(years: home.view == .years) { m in Task { await home.jump(to: m) } }
@@ -329,20 +343,28 @@ struct PhotosScreen: View {
         }
         .safeAreaInset(edge: .bottom) {
             if selection == nil {
-                Picker("檢視", selection: $home.view) { ForEach(LibraryView.allCases) { Text($0.label).tag($0) } }
-                    .pickerStyle(.segmented).labelsHidden().frame(maxWidth: 260).padding(.bottom, 8)
+                LibraryModePill(selection: $home.view)
+                    .padding(.bottom, 10)
             }
         }
         .animation(.easeInOut(duration: 0.25), value: home.view)
         .task { await Marks.shared.loadFavs(); await Marks.shared.loadRoles(); await Memories.shared.load() }
         #if os(iOS)
         // As in Photos: a large title on the buttons' row, with the photos blurred behind it.
-        .titleBar { header("相片", subtitle) }
+        .titleBar {
+            PhotosTopHeader(
+                filter: home.filter,
+                showRange: home.view == .all,
+                range: range,
+                selection: $selection,
+                filterMenu: filterMenu
+            )
+        }
         .toolbar(.hidden, for: .navigationBar)
         .selectable($selection, toggle: false)
         #else
         .navigationTitle("相片")
-        .subtitle(subtitle)
+        .subtitle([home.filter == 0 ? nil : filters[home.filter], home.view == .all && !range.text.isEmpty ? range.text : nil].compactMap { $0 }.joined(separator: " · "))
         .toolbar {
             ToolbarItem(placement: .primaryAction) { filterMenu }
             ToolbarItem(placement: .primaryAction) { AccountButton() }
@@ -365,13 +387,22 @@ struct PhotosScreen: View {
         }
         .accessibilityLabel("篩選")
     }
+}
 
+#if os(iOS)
+private struct PhotosTopHeader<FilterMenu: View>: View {
+    let filter: Int
+    let showRange: Bool
+    let range: VisibleDateRange
+    @Binding var selection: Set<String>?
+    let filterMenu: FilterMenu
 
-    #if os(iOS)
-    private func header(_ title: String, _ subtitle: String) -> some View {
+    var body: some View {
+        let subtitle = [filter == 0 ? nil : filters[filter], showRange && !range.text.isEmpty ? range.text : nil]
+            .compactMap { $0 }.joined(separator: " · ")
         HStack(alignment: .top) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.largeTitle.bold())
+                Text("相片").font(.largeTitle.bold())
                 if !subtitle.isEmpty { Text(subtitle).font(.headline) }
             }
             Spacer()
@@ -387,7 +418,42 @@ struct PhotosScreen: View {
         .tint(.primary)
         .padding(.horizontal, 20).padding(.top, 4).padding(.bottom, 12)
     }
-    #endif
+}
+#endif
+
+/** Apple Photos iOS 26/27 Liquid Glass bottom pill (年 / 月 / 全部) with sliding glass highlight. */
+private struct LibraryModePill: View {
+    @Binding var selection: LibraryView
+    @Namespace private var ns
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(LibraryView.allCases) { mode in
+                let active = selection == mode
+                Button {
+                    withAnimation(.spring(response: 0.3, dampingFraction: 0.82)) {
+                        selection = mode
+                    }
+                } label: {
+                    Text(mode.label)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Color.primary.opacity(active ? 1.0 : 0.78))
+                        .frame(minWidth: 74, minHeight: 38)
+                        .background {
+                            if active {
+                                Capsule()
+                                    .fill(Color.primary.opacity(0.16))
+                                    .matchedGeometryEffect(id: "libraryModePill", in: ns)
+                            }
+                        }
+                        .contentShape(.capsule)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(4)
+        .glass(.capsule)
+    }
 }
 
 #if os(iOS)

@@ -373,7 +373,7 @@ private struct ZoomImage: View {
         }
         .task(id: "\(asset.id)-\(light)") {
             guard !light, full == nil else { return }
-            if let u = Api.originalURL(asset.id) { full = await ImageStore.shared.image(u, maxPixel: 4096, disk: false) }
+            if let u = Api.originalURL(asset.id) { full = await ImageStore.shared.image(u, maxPixel: 2560, disk: false) }
         }
     }
 

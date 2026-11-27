@@ -97,6 +97,8 @@ struct Root: View {
                 }
                 .tabViewStyle(.sidebarAdaptable)
                 .detachedSearchTab()
+                .minimizeTabBarOnScroll()
+                .tint(tab == 2 ? Color.musicAccent : nil)
                 .miniPlayer(music.current != nil)
                 .sheet(isPresented: $music.showNowPlaying) { NowPlayingScreen() }
                 .environment(\.photoNamespace, photoNS)
@@ -171,6 +173,19 @@ private extension View {
         } else {
             self
         }
+    }
+
+    /** Minimizes the tab bar on scroll just like Apple Photos / Music on iOS 26/27+. */
+    @ViewBuilder func minimizeTabBarOnScroll() -> some View {
+        #if os(iOS)
+        if #available(iOS 26.0, *) {
+            tabBarMinimizeBehavior(.onScrollDown)
+        } else {
+            self
+        }
+        #else
+        self
+        #endif
     }
 
     /** The playing song above the tab bar (iOS 26), or along the bottom elsewhere. */

@@ -12,8 +12,8 @@ import UniformTypeIdentifiers
     var recent: [Entry]?
     var shared: [SharedFileItem]?
     var trash: [TrashItem]?
-    private(set) var listings: [String: [Entry]] = [:]
-    private var inFlight: Set<String> = []
+    @ObservationIgnored private var listings: [String: [Entry]] = [:]
+    @ObservationIgnored private var inFlight: Set<String> = []
 
     private func key(_ lib: String, _ dir: String) -> String {
         let d = (dir.isEmpty || dir == ".") ? "" : dir
@@ -386,7 +386,7 @@ struct IOSFolderIcon: View {
                     }
                 }
                 .frame(width: w, height: h * 0.77)
-                .shadow(color: .black.opacity(0.14), radius: max(1, size * 0.04), y: max(0.5, size * 0.02))
+                .shadow(color: size >= 60 ? .black.opacity(0.14) : .clear, radius: max(1, size * 0.04), y: max(0.5, size * 0.02))
         }
         .frame(width: w, height: h)
     }
@@ -418,7 +418,7 @@ struct IOSDocumentCard: View {
                     RoundedRectangle(cornerRadius: r)
                         .stroke(Color.black.opacity(scheme == .dark ? 0.18 : 0.10), lineWidth: 0.5)
                 )
-                .shadow(color: .black.opacity(0.14), radius: max(1, size * 0.03), y: max(0.5, size * 0.02))
+                .shadow(color: size >= 60 ? .black.opacity(0.14) : .clear, radius: max(1, size * 0.03), y: max(0.5, size * 0.02))
 
             VStack(spacing: max(1.5, size * 0.04)) {
                 Image(systemName: icon)
@@ -469,7 +469,7 @@ struct FileItemGraphic: View {
             IOSFolderIcon(size: size, shared: entry.shared == true)
         } else if let asset = entry.asset, !asset.isEmpty {
             mediaThumb(url: Api.thumbURL(asset))
-        } else if isImageFileName(entry.name), let url = Api.downloadURL(lib, entry.path) {
+        } else if isImageFileName(entry.name), entry.size > 0, entry.size <= 2_500_000, let url = Api.downloadURL(lib, entry.path) {
             mediaThumb(url: url)
         } else {
             IOSDocumentCard(name: entry.name, size: size)
@@ -478,7 +478,7 @@ struct FileItemGraphic: View {
 
     private func mediaThumb(url: URL?) -> some View {
         let r = max(6, size * 0.12)
-        return RemoteImage(url: url, maxPixel: size > 80 ? 512 : 256)
+        return RemoteImage(url: url, maxPixel: size > 60 ? 256 : 128)
             .frame(width: size, height: size)
             .clipShape(.rect(cornerRadius: r))
             .overlay(
@@ -494,7 +494,7 @@ struct FileItemGraphic: View {
                         .padding(max(3, size * 0.06))
                 }
             }
-            .shadow(color: .black.opacity(0.10), radius: max(1, size * 0.04), y: max(0.5, size * 0.02))
+            .shadow(color: size >= 60 ? .black.opacity(0.10) : .clear, radius: max(1, size * 0.04), y: max(0.5, size * 0.02))
     }
 }
 
@@ -922,8 +922,10 @@ struct FilesScreen: View {
         if let t = await fetchedTrash { cache.trash = t }
         loaded = true
 
-        // Prefetch library roots, starred folders, Recents and Shared so tapping opens instantly.
+        // Prefetch library roots, starred folders, Recents and Shared quietly after initial settle.
         Task {
+            try? await Task.sleep(for: .milliseconds(350))
+            guard !Task.isCancelled else { return }
             await cache.prefetchBrowseHome()
             for e in starred where e.dir {
                 if let lid = e.lib, !lid.isEmpty {

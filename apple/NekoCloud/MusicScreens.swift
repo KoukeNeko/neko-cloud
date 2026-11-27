@@ -103,8 +103,10 @@ struct MusicScreen: View {
             Button { newPlaylistName = ""; creatingPlaylist = true } label: {
                 Image(systemName: "text.badge.plus")
             }
+            .tint(.primary)
             .accessibilityLabel("新增播放清單")
             AccountButton()
+                .tint(.primary)
         }
     }
 

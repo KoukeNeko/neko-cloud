@@ -17,6 +17,8 @@ struct DriveScreen: View {
     @AppStorage("files.foldersFirst") private var foldersFirst = true
 
     @State private var cache = FilesCache.shared
+    @State private var entries: [Entry]?
+    @State private var childListings: [String: [Entry]] = [:]
     @State private var error: String?
     @State private var preview: URL?
     @State private var searchQuery = ""
@@ -44,8 +46,14 @@ struct DriveScreen: View {
     @State private var infoEntry: Entry?
     @State private var sharingLibrary = false
 
+    init(lib: String, dir: String, path: Binding<NavigationPath>) {
+        self._lib = State(initialValue: lib)
+        self.dir = dir
+        self._path = path
+        self._entries = State(initialValue: FilesCache.shared.entries(lib: lib, dir: dir))
+    }
+
     private var libs: [Library] { cache.libs }
-    private var entries: [Entry]? { cache.entries(lib: lib, dir: dir) }
     private var viewMode: FilesViewMode { FilesViewMode(rawValue: viewModeRaw) ?? .list }
     private var sort: FilesSort { FilesSort(rawValue: sortRaw) ?? .name }
     private var grouping: FilesGrouping { FilesGrouping(rawValue: groupingRaw) ?? .none }
@@ -97,6 +105,11 @@ struct DriveScreen: View {
             .toolbar(selecting ? .hidden : .automatic, for: .tabBar)
             .navigationBarBackButtonHidden(selecting)
             #endif
+            .onChange(of: lib) {
+                entries = cache.entries(lib: lib, dir: dir)
+                childListings = [:]
+                expandedDirs = []
+            }
             .task(id: lib) { await load() }
             .task(id: "\(searchQuery)#\(searchScope)") { await runLibrarySearch() }
             .refreshable { await load() }
@@ -179,8 +192,9 @@ struct DriveScreen: View {
         for e in list {
             out.append(FlatRow(entry: e, depth: depth))
             if e.dir && expandedDirs.contains(e.path) && depth < 4 {
+                let raw = childListings[e.path] ?? cache.entries(lib: lib, dir: e.path) ?? []
                 let kids = sortEntries(
-                    (cache.entries(lib: lib, dir: e.path) ?? []).filter { !$0.name.hasPrefix(".neko") },
+                    raw.filter { !$0.name.hasPrefix(".neko") },
                     by: sort, ascending: ascending, foldersFirst: foldersFirst
                 )
                 out.append(contentsOf: flattenRows(kids, depth: depth + 1))
@@ -617,8 +631,13 @@ struct DriveScreen: View {
             }
         }
         if expandedDirs.contains(e.path) {
+            if let cached = cache.entries(lib: lib, dir: e.path) {
+                childListings[e.path] = cached
+            }
             Task {
-                _ = try? await cache.fetchList(lib: lib, dir: e.path)
+                if let fresh = try? await cache.fetchList(lib: lib, dir: e.path) {
+                    childListings[e.path] = fresh
+                }
             }
         }
     }
@@ -650,15 +669,22 @@ struct DriveScreen: View {
         if cache.libs.isEmpty, let l = try? await Api.libraries() { cache.libs = l }
         do {
             let fresh = try await cache.fetchList(lib: lib, dir: dir)
+            entries = fresh
             error = nil
             // Refresh any currently expanded inline folders.
             for p in expandedDirs {
-                _ = try? await cache.fetchList(lib: lib, dir: p)
+                if let kids = try? await cache.fetchList(lib: lib, dir: p) {
+                    childListings[p] = kids
+                }
             }
-            // Prefetch top subfolders so tapping or expanding feels instant.
+            // Quietly prefetch top subfolders after the folder finishes settling; cache.listings is @ObservationIgnored so it causes zero re-renders.
             let subDirs = fresh.filter { $0.dir && !$0.name.hasPrefix(".neko") }.map(\.path)
             if !subDirs.isEmpty {
-                Task { await cache.prefetchFolders(lib: lib, paths: subDirs, limit: 8) }
+                Task {
+                    try? await Task.sleep(for: .milliseconds(350))
+                    guard !Task.isCancelled else { return }
+                    await cache.prefetchFolders(lib: lib, paths: subDirs, limit: 8)
+                }
             }
         } catch is CancellationError {
         } catch {

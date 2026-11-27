@@ -127,15 +127,29 @@ import UIKit
     }
 
     /**
-     * For the Photos grid: fills `local` without sending anything. It never asks for photo access, and does nothing
-     * until a backup place is chosen (the NAS cannot say what it has before that).
+     * For the Photos grid: fills `local` without sending anything, so this device's photos show beside the NAS ones.
+     * It asks for photo access, and takes the first photo library as the backup place if none is chosen (as the
+     * backup screen does), since the NAS cannot say what it has before that.
      */
     func look(force: Bool = false) async {
-        guard !running, !library.isEmpty, force || looked.map({ Date.now.timeIntervalSince($0) > 300 }) ?? true else { return }
-        let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
-        guard status == .authorized || status == .limited else { return }
+        guard !running, force || looked.map({ Date.now.timeIntervalSince($0) > 300 }) ?? true else { return }
         looked = .now
-        _ = try? await scan()
+        let status = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
+        guard status == .authorized || status == .limited else { error = "沒有存取相片的權限"; return }
+        do {
+            if library.isEmpty {
+                let libs = try await Api.libraries()
+                guard let l = libs.first(where: \.photos) ?? libs.first else { return }
+                library = l.id
+            }
+            _ = try await scan()
+            error = nil
+        } catch is CancellationError {
+        } catch {
+            self.error = error.localizedDescription
+            looked = nil // a failure should not hold off the next try for 5 minutes
+            Toast.shared.show("無法比對本機相片：\(error.localizedDescription)")
+        }
     }
 
     nonisolated struct Item: @unchecked Sendable { let source: String; let size: Int64; let taken: Date; let resource: PHAssetResource; let asset: PHAsset }

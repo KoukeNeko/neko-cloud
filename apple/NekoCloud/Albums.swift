@@ -17,6 +17,7 @@ struct AlbumsScreen: View {
     @State private var memories = Memories.shared
     @State private var creating = false
     @State private var name = ""
+    @State private var refreshing = false
 
     private var moreMenu: some View {
         Menu {
@@ -103,6 +104,8 @@ struct AlbumsScreen: View {
         .titleBar {
             HStack(spacing: TitleRow.gap) {
                 Text("相簿").font(.largeTitle.bold())
+                // The system's pull-to-refresh spinner sits under this bar where it can't be seen, so show one here.
+                if refreshing { ProgressView() }
                 Spacer()
                 Group {
                     moreMenu.barCircle()
@@ -122,6 +125,8 @@ struct AlbumsScreen: View {
         #endif
         .task { await load() }
         .refreshable {
+            refreshing = true
+            defer { refreshing = false }
             try? await Api.rescan(libs: LibScope.photos.libs) // new files on the NAS show up once indexed
             await load()
         }

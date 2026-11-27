@@ -122,6 +122,8 @@ struct LibScopeSection: View {
 @Observable final class Feed {
     var assets: [Asset] = []
     var loading = false
+    /** A pull-to-refresh is running; the title row shows it, since the system spinner is hidden under the bar. */
+    var refreshing = false
     var error: String?
     private var next: String?
     private var done = false
@@ -163,6 +165,8 @@ struct LibScopeSection: View {
      * without emptying the grid (which made it flash and lose its place).
      */
     func refresh() async {
+        refreshing = true
+        defer { refreshing = false }
         try? await Api.rescan(libs: LibScope.photos.libs) // an older server without it just 404s
         guard !assets.isEmpty else { return await reload() }
         do {
@@ -769,6 +773,7 @@ struct PhotosScreen: View {
         .titleBar {
             PhotosTopHeader(
                 filter: home.filter,
+                refreshing: home.feed.refreshing,
                 scopeLabel: LibScope.photos.label,
                 showRange: home.view == .all && columns <= 5,
                 range: range,
@@ -809,6 +814,7 @@ struct PhotosScreen: View {
 #if os(iOS)
 private struct PhotosTopHeader<FilterMenu: View>: View {
     let filter: Int
+    var refreshing = false
     let scopeLabel: String?
     let showRange: Bool
     let range: VisibleDateRange
@@ -822,6 +828,8 @@ private struct PhotosTopHeader<FilterMenu: View>: View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: TitleRow.gap) {
                 Text("相片").font(.largeTitle.bold())
+                // The system's pull-to-refresh spinner sits under this bar where it can't be seen, so show one here.
+                if refreshing { ProgressView() }
                 Spacer()
                 if selection == nil {
                     filterMenu.font(.title3).barCircle()

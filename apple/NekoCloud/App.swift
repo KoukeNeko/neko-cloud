@@ -286,7 +286,6 @@ private struct ViewerOverlayHost: View {
         if v.open {
             ViewerScreen()
                 .opacity(v.hidingForFlight ? 0 : 1)
-                .ignoresSafeArea()
                 .zIndex(30)
         }
     }

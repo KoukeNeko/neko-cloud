@@ -488,6 +488,7 @@ struct PlacesScreen: View {
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.hidden, for: .navigationBar)
+        .noTopBlur() // the map runs clear to the top, as in Photos; only the buttons float
         #endif
         .toolbar {
             ToolbarItem(placement: .principal) { EmptyView() } // only floating buttons over the map, as in Photos
@@ -554,6 +555,13 @@ struct PlaceCluster: Identifiable, Hashable {
         let name = Dictionary(grouping: items.compactMap(\.place), by: { $0 }).max { $0.value.count < $1.value.count }?.key
             ?? Dictionary(grouping: items.map { $0.folder.split(separator: "/").last.map(String.init) ?? "" }, by: { $0 }).max { $0.value.count < $1.value.count }?.key
         return name?.isEmpty == false ? name! : "地點相片"
+    }
+}
+
+private extension View {
+    /** Drops iOS 26's frosted edge under the bar. */
+    @ViewBuilder func noTopBlur() -> some View {
+        if #available(iOS 26, macOS 26, *) { scrollEdgeEffectHidden(true, for: .top) } else { self }
     }
 }
 

@@ -890,7 +890,7 @@ struct LibraryModePill: View {
 }
 
 #if os(iOS)
-private extension View {
+extension View {
     /** A bar the photos scroll under; iOS 26 blurs them behind it as Photos does, earlier versions get a fading material. */
     @ViewBuilder func titleBar(@ViewBuilder _ bar: () -> some View) -> some View {
         if #available(iOS 26, *) {

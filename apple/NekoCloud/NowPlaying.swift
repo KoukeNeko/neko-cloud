@@ -48,6 +48,18 @@ struct MiniPlayer: View {
 
 // MARK: - Now Playing Sheet (matches Apple Music iOS 26 IMG_2884 / IMG_2885 / IMG_2886)
 
+extension View {
+    /** iOS: the player covers the whole screen up to the top edge, as in Apple Music, and is pulled down to close. */
+    @ViewBuilder func nowPlayingCover(isPresented: Binding<Bool>) -> some View {
+        #if os(iOS)
+        // Clear, so the app shows behind the player while it is dragged down.
+        fullScreenCover(isPresented: isPresented) { NowPlayingScreen().presentationBackground(.clear) }
+        #else
+        sheet(isPresented: isPresented) { NowPlayingScreen() }
+        #endif
+    }
+}
+
 struct NowPlayingScreen: View {
     enum Pane { case cover, lyrics, queue }
 
@@ -56,18 +68,22 @@ struct NowPlayingScreen: View {
     @State private var scrub: Double?
     @State private var adding = false
     @State private var ambient = Color(red: 0.10, green: 0.16, blue: 0.12)
+    @State private var drag: CGFloat = 0
 
     var body: some View {
         ZStack {
             ambientBackdrop
             if let t = music.current {
                 VStack(spacing: 0) {
-                    // Top drag grabber
+                    // Top drag grabber, as long as Apple Music's; the whole strip catches the drag.
                     Capsule()
                         .fill(.white.opacity(0.32))
-                        .frame(width: 38, height: 5)
-                        .padding(.top, 10)
+                        .frame(width: 56, height: 5)
+                        .padding(.top, 6)
                         .padding(.bottom, pane == .cover ? 18 : 14)
+                        .frame(maxWidth: .infinity)
+                        .contentShape(.rect)
+                        .gesture(closeDrag)
 
                     // Compact header shown in Lyrics & Up Next modes (IMG_2884 & IMG_2885)
                     if pane != .cover {
@@ -88,6 +104,9 @@ struct NowPlayingScreen: View {
                         }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .contentShape(.rect)
+                    // Lyrics and Up Next scroll, so only the cover pulls the player down.
+                    .gesture(closeDrag, isEnabled: pane == .cover)
 
                     // Bottom player controls stack (shared cleanly across all 3 panes)
                     VStack(spacing: 18) {
@@ -110,6 +129,8 @@ struct NowPlayingScreen: View {
                 }
             }
         }
+        .clipShape(.rect(cornerRadius: drag > 0 ? 38 : 0))
+        .offset(y: drag)
         .preferredColorScheme(.dark)
         .presentationDragIndicator(.hidden)
         .sheet(isPresented: $adding) {
@@ -118,6 +139,20 @@ struct NowPlayingScreen: View {
         .onChange(of: music.current == nil) {
             if music.current == nil { music.showNowPlaying = false }
         }
+    }
+
+    /** Pull down to close, as in Apple Music: past a short way or a flick it closes, else it springs back. */
+    private var closeDrag: some Gesture {
+        // Global space: the view moves with the finger, so local translation would feed back on itself.
+        DragGesture(minimumDistance: 8, coordinateSpace: .global)
+            .onChanged { drag = max(0, $0.translation.height) }
+            .onEnded { v in
+                if v.translation.height > 140 || v.predictedEndTranslation.height > 420 {
+                    music.showNowPlaying = false
+                } else {
+                    withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) { drag = 0 }
+                }
+            }
     }
 
     // MARK: - Ambient Blurred Artwork Background

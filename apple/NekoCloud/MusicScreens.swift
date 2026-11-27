@@ -49,15 +49,21 @@ struct MusicScreen: View {
             if let results = trackResults {
                 searchResultsView(results)
             } else if let error, albums.isEmpty && allTracks.isEmpty {
-                ContentUnavailableView {
-                    Label("無法載入音樂", systemImage: "exclamationmark.triangle")
-                } description: {
-                    Text(error)
-                } actions: {
-                    Button("重試") { Task { await load() } }
+                VStack(spacing: 0) {
+                    musicHeader
+                    ContentUnavailableView {
+                        Label("無法載入音樂", systemImage: "exclamationmark.triangle")
+                    } description: {
+                        Text(error)
+                    } actions: {
+                        Button("重試") { Task { await load() } }
+                    }
                 }
             } else if cache.summary?.tracks == 0 {
-                EmptyState(icon: "music.note", title: "沒有音樂", message: "把音樂檔放進 NAS 的音樂資料夾，就會出現在這裡。")
+                VStack(spacing: 0) {
+                    musicHeader
+                    EmptyState(icon: "music.note", title: "沒有音樂", message: "把音樂檔放進 NAS 的音樂資料夾，就會出現在這裡。")
+                }
             } else if mode == .home {
                 homeView
             } else {
@@ -65,8 +71,15 @@ struct MusicScreen: View {
             }
         }
         .navigationTitle(mode.rawValue)
+        #if os(iOS)
+        // As in Apple Music: the title row scrolls with the page; only the status bar keeps Photos' fade.
+        // Searching music is the Search tab's job here, since a search field needs the hidden bar.
+        .toolbar(.hidden, for: .navigationBar)
+        .titleBar { Color.clear.frame(height: 0) }
+        #else
         .searchable(text: $q, prompt: LibScope.music.isAll ? "搜尋歌曲、專輯和演出者" : "在 \(LibScope.music.libs.count) 個儲存空間中搜尋")
         .toolbar { musicToolbar }
+        #endif
         .refreshable { await load() }
         .onChange(of: LibScope.music.libs) {
             cache.albumDetails = [:]; cache.artistDetails = [:]
@@ -93,23 +106,55 @@ struct MusicScreen: View {
         }
     }
 
+    private var sourceMenu: some View {
+        Menu { LibScopeSection(scope: LibScope.music, unit: "首") } label: {
+            Image(systemName: LibScope.music.isAll ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill")
+        }
+        .accessibilityLabel("音樂來源")
+    }
+
+    private var modePicker: some View {
+        Picker("檢視", selection: $modeRaw) {
+            ForEach(MusicTabMode.allCases, id: \.rawValue) { m in
+                Text(m.rawValue).tag(m.rawValue)
+            }
+        }
+        .pickerStyle(.segmented)
+    }
+
+    /** iOS: the large title and buttons at the top of the page, scrolling away with it (the bar is hidden). */
+    @ViewBuilder private var musicHeader: some View {
+        #if os(iOS)
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                Text(mode.rawValue).font(.largeTitle.bold())
+                Spacer()
+                Group {
+                    if LibScope.music.offered.count > 1 { sourceMenu.frame(width: 46, height: 46).glass(.circle) }
+                    Button { newPlaylistName = ""; creatingPlaylist = true } label: { Image(systemName: "text.badge.plus") }
+                        .accessibilityLabel("新增播放清單")
+                        .frame(width: 46, height: 46).glass(.circle)
+                    AccountButton().frame(width: 46, height: 46).glass(.circle)
+                }
+                .font(.title3)
+            }
+            modePicker
+        }
+        .tint(.primary)
+        .foregroundStyle(.primary)
+        .padding(.horizontal, 16)
+        .padding(.top, 4)
+        .padding(.bottom, 8)
+        #endif
+    }
+
     @ToolbarContentBuilder private var musicToolbar: some ToolbarContent {
         ToolbarItem(placement: .principal) {
-            Picker("檢視", selection: $modeRaw) {
-                ForEach(MusicTabMode.allCases, id: \.rawValue) { m in
-                    Text(m.rawValue).tag(m.rawValue)
-                }
-            }
-            .pickerStyle(.segmented)
-            .frame(maxWidth: 180)
+            modePicker.frame(maxWidth: 180)
         }
         ToolbarItemGroup(placement: .primaryAction) {
             if LibScope.music.offered.count > 1 {
-                Menu { LibScopeSection(scope: LibScope.music, unit: "首") } label: {
-                    Image(systemName: LibScope.music.isAll ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill")
-                }
-                .tint(.primary)
-                .accessibilityLabel("音樂來源")
+                sourceMenu.tint(.primary)
             }
             Button { newPlaylistName = ""; creatingPlaylist = true } label: {
                 Image(systemName: "text.badge.plus")
@@ -126,6 +171,7 @@ struct MusicScreen: View {
     private var libraryView: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
+                musicHeader
                 if let label = LibScope.music.label {
                     Menu { LibScopeSection(scope: LibScope.music, unit: "首") } label: {
                         Label("來源：\(label)", systemImage: "externaldrive")
@@ -203,6 +249,7 @@ struct MusicScreen: View {
 
         return ScrollView {
             VStack(alignment: .leading, spacing: 28) {
+                musicHeader.padding(.bottom, -20) // the 28pt section gap is too loose under the title
                 if !heroAlbums.isEmpty {
                     VStack(alignment: .leading, spacing: 12) {
                         Text("為你精選")

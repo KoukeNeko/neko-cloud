@@ -104,7 +104,7 @@ struct Root: View {
                     showPhotosPill: tab == 0 && paths[0].isEmpty && !home.selecting,
                     showMiniPlayer: music.current != nil
                 )
-                .sheet(isPresented: $music.showNowPlaying) { NowPlayingScreen() }
+                .nowPlayingCover(isPresented: $music.showNowPlaying)
                 .environment(\.photoNamespace, photoNS)
                 .viewerCover(isPresented: $viewer.open, from: viewer.current, in: photoNS)
                 .storyCover()

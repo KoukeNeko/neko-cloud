@@ -8,6 +8,7 @@ import UniformTypeIdentifiers
 struct DriveScreen: View {
     @State var lib: String
     let dir: String
+    @Binding var path: NavigationPath
 
     @AppStorage("files.viewMode") private var viewModeRaw = FilesViewMode.list.rawValue
     @AppStorage("files.sort") private var sortRaw = FilesSort.name.rawValue
@@ -318,10 +319,11 @@ struct DriveScreen: View {
                 Button { toggleSelect(e) } label: { row }
                     .buttonStyle(.plain)
             } else if e.dir {
-                NavigationLink(value: Route.drive(lib: lib, dir: e.path)) { row }
+                Button { path.append(Route.drive(lib: lib, dir: e.path)) } label: { row }
+                    .buttonStyle(.plain)
             } else {
                 Button { open(e) } label: { row }
-                    .foregroundStyle(.primary)
+                    .buttonStyle(.plain)
             }
         }
         .padding(.leading, CGFloat(depth) * 22)
@@ -646,6 +648,11 @@ struct DriveScreen: View {
         do {
             entries = try await Api.list(lib, here)
             error = nil
+            for p in expandedDirs {
+                if let kids = try? await Api.list(lib, p) {
+                    childrenCache[p] = kids
+                }
+            }
         } catch is CancellationError {
         } catch {
             self.error = error.localizedDescription

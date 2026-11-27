@@ -69,12 +69,15 @@ enum Route: Hashable {
     case folder(lib: String, dir: String, title: String)
     case drive(lib: String, dir: String)
     case filesRecent, filesShared, filesTrash
+    case search, backupTarget, allAlbums
+    case musicAlbum(String), musicArtist(String), musicArtists, musicTracks(TrackListKind), playlists, playlist(String)
 }
 
 struct Root: View {
     @State private var auth = Auth.shared
     @State private var viewer = Viewer.shared
     @State private var toast = Toast.shared
+    @State private var music = Music.shared
     @State private var tab = 0
     @State private var paths = Array(repeating: NavigationPath(), count: 5)
     @Namespace private var photoNS
@@ -88,13 +91,16 @@ struct Root: View {
                 TabView(selection: $tab) {
                     Tab("相片", systemImage: "photo.on.rectangle.angled", value: 0) { stack(0) { PhotosScreen() } }
                     Tab("相簿", systemImage: "rectangle.stack", value: 1) { stack(1) { AlbumsScreen(path: $paths[1]) } }
-                    Tab("檔案", systemImage: "folder", value: 2) { stack(2) { FilesScreen(path: $paths[2]) } }
-                    Tab("備份", systemImage: "icloud.and.arrow.up", value: 3) { stack(3) { BackupScreen() } }
-                    Tab("搜尋", systemImage: "magnifyingglass", value: 4, role: .search) { stack(4) { SearchScreen() } }
+                    Tab("音樂", systemImage: "music.note", value: 2) { stack(2) { MusicScreen() } }
+                    Tab("檔案", systemImage: "folder", value: 3) { stack(3) { FilesScreen(path: $paths[3]) } }
+                    Tab("備份", systemImage: "icloud.and.arrow.up", value: 4) { stack(4) { BackupScreen() } }
                 }
                 .tabViewStyle(.sidebarAdaptable)
+                .miniPlayer(music.current != nil)
+                .sheet(isPresented: $music.showNowPlaying) { NowPlayingScreen() }
                 .environment(\.photoNamespace, photoNS)
                 .viewerCover(isPresented: $viewer.open, from: viewer.current, in: photoNS)
+                .storyCover()
             }
         }
         .overlay(alignment: .bottom) {
@@ -107,7 +113,7 @@ struct Root: View {
         }
         .animation(.easeInOut(duration: 0.3), value: auth.session == nil)
         .animation(.easeOut(duration: 0.2), value: toast.message)
-        .onChange(of: auth.session) { if auth.session == nil { paths = Array(repeating: NavigationPath(), count: 5); tab = 0; viewer.open = false } }
+        .onChange(of: auth.session) { if auth.session == nil { paths = Array(repeating: NavigationPath(), count: 5); tab = 0; viewer.open = false; music.stop() } }
         .onChange(of: phase) { if phase == .active && auth.session != nil { Task { await Backup.shared.runIfEnabled() } } }
     }
 
@@ -141,11 +147,33 @@ struct Root: View {
         case .filesRecent: RecentFilesScreen(path: path)
         case .filesShared: SharedFilesScreen()
         case .filesTrash: FileTrashScreen()
+        case .search: SearchScreen()
+        case .backupTarget: BackupTargetScreen()
+        case .allAlbums: AllAlbumsScreen()
+        case .musicAlbum(let id): MusicAlbumScreen(id: id)
+        case .musicArtist(let id): MusicArtistScreen(id: id)
+        case .musicArtists: MusicArtistsScreen()
+        case .musicTracks(let kind): TrackListScreen(kind: kind)
+        case .playlists: PlaylistsScreen()
+        case .playlist(let id): PlaylistScreen(id: id)
         }
     }
 }
 
 private extension View {
+    /** The playing song above the tab bar (iOS 26), or along the bottom elsewhere. */
+    @ViewBuilder func miniPlayer(_ on: Bool) -> some View {
+        #if os(iOS)
+        if #available(iOS 26.1, *) {
+            tabViewBottomAccessory(isEnabled: on) { MiniPlayer() }
+        } else {
+            safeAreaInset(edge: .bottom) { if on { MiniPlayer().padding(.vertical, 10).background(.bar) } }
+        }
+        #else
+        safeAreaInset(edge: .bottom) { if on { MiniPlayer().padding(.vertical, 8).background(.bar) } }
+        #endif
+    }
+
     /** The photo viewer zooms out of its tile on iOS (swipe down to close); on the Mac it is a large sheet. */
     func viewerCover(isPresented: Binding<Bool>, from id: String?, in ns: Namespace.ID) -> some View {
         #if os(iOS)

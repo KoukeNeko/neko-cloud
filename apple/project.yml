@@ -46,4 +46,4 @@ targets:
         CFBundleURLTypes:
           - CFBundleURLName: cloud.neko.app.pair
             CFBundleURLSchemes: [nekocloud]
-        UIBackgroundModes: [processing]
+        UIBackgroundModes: [processing, audio]

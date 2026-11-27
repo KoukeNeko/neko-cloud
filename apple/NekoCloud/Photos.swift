@@ -151,6 +151,8 @@ struct PhotoGrid<Header: View>: View {
     var position: Binding<String?>? = nil
     /** The photos on screen, as the grid scrolls. */
     var onVisible: (([Asset]) -> Void)? = nil
+    /** Below the last row, e.g. the memories under the newest photos. */
+    var footer: AnyView? = nil
     @ViewBuilder var header: Header
     @AppStorage("columns") private var columns = 3
     @State private var width: CGFloat = 402
@@ -168,7 +170,9 @@ struct PhotoGrid<Header: View>: View {
                 ForEach(Array(shown.enumerated()), id: \.element.id) { cell($0.offset, $0.element, shown) }
             }
             .scrollTargetLayout()
+            footer
         }
+        .softTopEdge()
         .position(position)
         .onScrollTargetVisibilityChange(idType: String.self) { ids in
             guard let onVisible else { return }
@@ -242,8 +246,8 @@ struct PhotoGrid<Header: View>: View {
 }
 extension PhotoGrid where Header == EmptyView {
     init(list: [Asset], oldestFirst: Bool = false, onNearEnd: (() -> Void)? = nil, onRemove: ((Asset) -> Void)? = nil,
-         selection: Binding<Set<String>?> = .constant(nil), position: Binding<String?>? = nil, onVisible: (([Asset]) -> Void)? = nil) {
-        self.init(list: list, oldestFirst: oldestFirst, onNearEnd: onNearEnd, onRemove: onRemove, selection: selection, position: position, onVisible: onVisible) { EmptyView() }
+         selection: Binding<Set<String>?> = .constant(nil), position: Binding<String?>? = nil, onVisible: (([Asset]) -> Void)? = nil, footer: AnyView? = nil) {
+        self.init(list: list, oldestFirst: oldestFirst, onNearEnd: onNearEnd, onRemove: onRemove, selection: selection, position: position, onVisible: onVisible, footer: footer) { EmptyView() }
     }
 }
 
@@ -257,6 +261,11 @@ private extension View {
 }
 
 extension View {
+    /** Photos run under the bar, blurred most at the very top and clear by its lower edge, as in Photos. */
+    @ViewBuilder func softTopEdge() -> some View {
+        if #available(iOS 26, macOS 26, *) { scrollEdgeEffectStyle(.soft, for: .top) } else { self }
+    }
+
     /** The line under the title (iOS 26 and the Mac). */
     @ViewBuilder func subtitle(_ s: String) -> some View {
         #if os(iOS)
@@ -275,6 +284,7 @@ struct FeedGrid: View {
     var oldestFirst = false
     var position: Binding<String?>? = nil
     var onVisible: (([Asset]) -> Void)? = nil
+    var footer: AnyView? = nil
 
     var body: some View {
         let list = feed.visible
@@ -286,7 +296,7 @@ struct FeedGrid: View {
                     } description: { Text(e) } actions: { Button("重試") { Task { await feed.reload() } } }
                 } else { empty }
             } else {
-                PhotoGrid(list: list, oldestFirst: oldestFirst, onNearEnd: { Task { await feed.more() } }, selection: selection, position: position, onVisible: onVisible)
+                PhotoGrid(list: list, oldestFirst: oldestFirst, onNearEnd: { Task { await feed.more() } }, selection: selection, position: position, onVisible: onVisible, footer: footer)
             }
         }
         .refreshable { await feed.reload() }
@@ -303,15 +313,15 @@ struct PhotosScreen: View {
     @State private var range = ""
 
     var body: some View {
-        // The filter in use shows in the title, so a narrowed library is never mistaken for everything.
-        let title = home.filter == 0 ? "相片" : filters[home.filter]
-        let subtitle = home.view == .all ? range : ""
+        // The filter in use shows under the title, so a narrowed library is never mistaken for everything.
+        let subtitle = [home.filter == 0 ? nil : filters[home.filter], home.view == .all && !range.isEmpty ? range : nil].compactMap { $0 }.joined(separator: " · ")
         Group {
             if home.view == .all {
                 FeedGrid(feed: home.feed, empty: home.filter == 3
                          ? EmptyState(icon: "heart", title: "還沒有我的最愛", message: "在相片上點愛心，就會出現在這裡。")
                          : EmptyState(icon: "photo.on.rectangle", title: "這裡還沒有相片", message: "開啟自動備份，或在 NAS 的相片儲存空間放入相片。"),
-                         selection: $selection, oldestFirst: true, position: $home.position, onVisible: { range = dateRange($0) })
+                         selection: $selection, oldestFirst: true, position: $home.position, onVisible: { range = dateRange($0) },
+                         footer: home.filter == 0 ? AnyView(MemoriesStrip()) : nil)
                     .id(home.filter)
             } else {
                 MonthCards(years: home.view == .years) { m in Task { await home.jump(to: m) } }
@@ -324,16 +334,22 @@ struct PhotosScreen: View {
             }
         }
         .animation(.easeInOut(duration: 0.25), value: home.view)
-        .task { await Marks.shared.loadFavs(); await Marks.shared.loadRoles() }
+        .task { await Marks.shared.loadFavs(); await Marks.shared.loadRoles(); await Memories.shared.load() }
         #if os(iOS)
         // As in Photos: a large title on the buttons' row, with the photos blurred behind it.
-        .titleBar { header(title, subtitle) }
+        .titleBar { header("相片", subtitle) }
         .toolbar(.hidden, for: .navigationBar)
         .selectable($selection, toggle: false)
         #else
-        .navigationTitle(title)
+        .navigationTitle("相片")
         .subtitle(subtitle)
-        .toolbar { ToolbarItem(placement: .primaryAction) { filterMenu } }
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                NavigationLink(value: Route.search) { Image(systemName: "magnifyingglass") }.accessibilityLabel("搜尋")
+            }
+            ToolbarItem(placement: .primaryAction) { filterMenu }
+            ToolbarItem(placement: .primaryAction) { AccountButton() }
+        }
         .selectable($selection)
         #endif
     }
@@ -358,7 +374,10 @@ struct PhotosScreen: View {
             Spacer()
             HStack(spacing: 10) {
                 if selection == nil {
+                    NavigationLink(value: Route.search) { Image(systemName: "magnifyingglass") }.accessibilityLabel("搜尋")
+                        .font(.title3).frame(width: 46, height: 46).glass(.circle)
                     filterMenu.font(.title3).frame(width: 46, height: 46).glass(.circle)
+                    AccountButton().font(.title3).frame(width: 46, height: 46).glass(.circle)
                 }
                 Button(selection == nil ? "選取" : "完成") { selection = selection == nil ? [] : nil }
                     .font(.body.weight(.semibold)).padding(.horizontal, 18).frame(height: 46).glass(.capsule)

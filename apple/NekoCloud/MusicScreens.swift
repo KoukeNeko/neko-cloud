@@ -77,10 +77,11 @@ struct MusicScreen: View {
         }
         .navigationTitle(mode.rawValue)
         #if os(iOS)
-        // As in Apple Music: the title row scrolls with the page; only the status bar keeps Photos' fade.
-        // Searching music is the Search tab's job here, since a search field needs the hidden bar.
-        .toolbar(.hidden, for: .navigationBar)
-        .titleBar { Color.clear.frame(height: 0) }
+        // As in Apple Music: a real bar with the large title inline beside the buttons. Keeping the system bar
+        // (not a hand-drawn row) is what lets a pushed page's back button appear in place and the buttons
+        // cross-fade, instead of the whole bar sliding in with the page. Searching music is the Search tab's job.
+        .toolbarTitleDisplayMode(.inlineLarge)
+        .toolbar { musicBar }
         #else
         .searchable(text: $q, prompt: LibScope.music.isAll ? "搜尋歌曲、專輯和演出者" : "在 \(LibScope.music.libs.count) 個儲存空間中搜尋")
         .toolbar { musicToolbar }
@@ -127,30 +128,28 @@ struct MusicScreen: View {
         .pickerStyle(.segmented)
     }
 
-    /** iOS: the large title and buttons at the top of the page, scrolling away with it (the bar is hidden). */
+    /** iOS: the 首頁／資料庫 switch at the top of the page, under the bar (the title and buttons are in the bar). */
     @ViewBuilder private var musicHeader: some View {
         #if os(iOS)
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: TitleRow.gap) {
-                Text(mode.rawValue).font(.largeTitle.bold())
-                Spacer()
-                Group {
-                    if !LibScope.music.offered.isEmpty { sourceMenu.barCircle() }
-                    Button { newPlaylistName = ""; creatingPlaylist = true } label: { Image(systemName: "text.badge.plus") }
-                        .accessibilityLabel("新增播放清單")
-                        .barCircle()
-                    AccountButton().barCircle()
-                }
-                .font(.title3)
-            }
-            modePicker
-        }
-        .tint(.primary)
-        .foregroundStyle(.primary)
-        .padding(.horizontal, TitleRow.margin) // as the system bar, so the buttons line up across tabs
-        .padding(.bottom, 8)
+        modePicker
+            .padding(.horizontal, TitleRow.margin)
+            .padding(.bottom, 8)
         #endif
     }
+
+    #if os(iOS)
+    /** The bar's buttons, grouped as Apple Music's: source and new playlist share a glass capsule, account apart. */
+    @ToolbarContentBuilder private var musicBar: some ToolbarContent {
+        ToolbarItemGroup(placement: .topBarTrailing) {
+            if !LibScope.music.offered.isEmpty { sourceMenu.tint(.primary) }
+            Button { newPlaylistName = ""; creatingPlaylist = true } label: { Image(systemName: "text.badge.plus") }
+                .tint(.primary)
+                .accessibilityLabel("新增播放清單")
+        }
+        if #available(iOS 26, *) { ToolbarSpacer(.fixed, placement: .topBarTrailing) }
+        ToolbarItem(placement: .topBarTrailing) { AccountButton().tint(.primary) }
+    }
+    #endif
 
     @ToolbarContentBuilder private var musicToolbar: some ToolbarContent {
         ToolbarItem(placement: .principal) {

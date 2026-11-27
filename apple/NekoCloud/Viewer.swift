@@ -357,6 +357,9 @@ private struct ZoomImage: View {
                 if let img {
                     Image(decorative: img, scale: 1).resizable().aspectRatio(contentMode: .fit)
                         .scaleEffect(scale).offset(offset)
+                } else if asset.isLocal {
+                    // PhotoKit's own quick thumbnail until the original is in, instead of reading the file twice.
+                    LocalImage(id: asset.id, fit: true).background(Color.black)
                 } else {
                     ProgressView().tint(.white)
                 }
@@ -381,8 +384,7 @@ private struct ZoomImage: View {
         }
         .onChange(of: zoomed) { if !zoomed && scale != 1 { withAnimation { reset() } } }
         .task(id: asset.id) {
-            if asset.isLocal { thumb = await LocalMedia.cgImage(asset.id, maxPixel: 512) }
-            else if let u = Api.thumbURL(asset.id) { thumb = await ImageStore.shared.image(u) }
+            if !asset.isLocal, let u = Api.thumbURL(asset.id) { thumb = await ImageStore.shared.image(u) }
         }
         .task(id: "\(asset.id)-\(light)") {
             guard !light, full == nil else { return }

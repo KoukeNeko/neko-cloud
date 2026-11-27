@@ -65,7 +65,8 @@ struct LocalImage: View {
         PHAsset.fetchAssets(withLocalIdentifiers: [String(id.dropFirst(3))], options: nil).firstObject
     }
 
-    nonisolated static func load(_ id: String, maxPixel: Int) async -> Image? {
+    // @concurrent: with approachable concurrency a plain nonisolated async func runs on the caller's (main) actor.
+    @concurrent nonisolated static func load(_ id: String, maxPixel: Int) async -> Image? {
         guard let a = asset(id) else { return nil }
         let opts = PHImageRequestOptions()
         opts.deliveryMode = .highQualityFormat // one callback, not a blurry one first
@@ -85,7 +86,7 @@ struct LocalImage: View {
 /** What the viewer needs for a device photo, in place of the NAS's thumb, original and video URLs. */
 enum LocalMedia {
     /** The photo's bytes decoded like a NAS original (ImageIO applies the EXIF orientation), for zooming. */
-    nonisolated static func cgImage(_ id: String, maxPixel: Int) async -> CGImage? {
+    @concurrent nonisolated static func cgImage(_ id: String, maxPixel: Int) async -> CGImage? {
         guard let a = LocalImage.asset(id) else { return nil }
         let opts = PHImageRequestOptions()
         opts.deliveryMode = .highQualityFormat

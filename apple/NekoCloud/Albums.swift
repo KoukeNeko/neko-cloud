@@ -511,7 +511,6 @@ struct PlacesScreen: View {
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .ignoresSafeArea()
         .overlay { if all != nil && pts.isEmpty { EmptyState(icon: "map", title: "沒有含位置的相片", message: "相片的 EXIF 有 GPS 才會出現在地圖上。").background(.regularMaterial, in: .rect(cornerRadius: 20)).padding(32) } }
-        .navigationTitle("地點")
         #if os(iOS)
         // With any nav bar over it, MapKit draws a frosted strip it offers no switch for. As in Photos: no bar, only
         // floating glass buttons where the bar's would be.
@@ -530,6 +529,7 @@ struct PlacesScreen: View {
         }
         .background(KeepSwipeBack())
         #else
+        .navigationTitle("地點")
         .toolbar {
             ToolbarItem(placement: .primaryAction) { filterMenu }
             ToolbarItem(placement: .primaryAction) { satelliteButton }

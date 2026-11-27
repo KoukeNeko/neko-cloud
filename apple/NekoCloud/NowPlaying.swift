@@ -153,6 +153,7 @@ extension View {
 
 struct NowPlayingScreen: View {
     enum Pane { case cover, lyrics, queue }
+    private enum CoverDragAxis { case none, horizontal, vertical }
 
     @State private var music = Music.shared
     @State private var pane = Pane.cover
@@ -160,6 +161,10 @@ struct NowPlayingScreen: View {
     @State private var adding = false
     @State private var ambient = Color(red: 0.10, green: 0.16, blue: 0.12)
     @State private var drag: CGFloat = 0
+    @State private var coverSwipe: CGFloat = 0
+    @State private var coverAxis: CoverDragAxis = .none
+    @State private var coverStageWidth: CGFloat = 390
+    @State private var coverTransitioning = false
 
     var body: some View {
         ZStack {
@@ -221,10 +226,6 @@ struct NowPlayingScreen: View {
                         }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    #if os(iOS)
-                    .contentShape(.rect)
-                    .gesture(closeDrag, isEnabled: pane == .cover)
-                    #endif
 
                     // Bottom player controls stack (shared cleanly across all 3 panes)
                     VStack(spacing: 18) {
@@ -321,13 +322,141 @@ struct NowPlayingScreen: View {
 
     // MARK: - Cover Hero & Track Headers
 
+    /** Adjacent track for horizontal cover swiping, matching Music.next() / previous(restart: false). */
+    private func coverNeighbor(_ step: Int) -> Track? {
+        let q = music.queue, i = music.index + step
+        if let t = q[safe: i] { return t }
+        if q.isEmpty { return nil }
+        if step > 0 { return music.repeatMode != .off ? q.first : nil }
+        return music.repeatMode == .all ? q.last : nil
+    }
+
     private func coverHero(_ t: Track) -> some View {
-        CoverArt(id: t.coverId, radius: 14, maxPixel: 1200)
-            .shadow(color: .black.opacity(0.42), radius: 26, y: 14)
-            .scaleEffect(music.playing ? 1.0 : 0.84)
-            .animation(.spring(response: 0.45, dampingFraction: 0.78), value: music.playing)
-            .frame(maxWidth: 340, maxHeight: 340)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        let pageStride = max(coverStageWidth, 320)
+        let incoming = coverSwipe < 0 ? coverNeighbor(1) : coverSwipe > 0 ? coverNeighbor(-1) : nil
+        let progress = min(abs(coverSwipe) / pageStride, 1.0)
+        let playScale: CGFloat = music.playing ? 1.0 : 0.84
+        let currentScale = playScale * (1.0 - 0.08 * progress)
+        let incomingScale = playScale * (0.90 + 0.10 * progress)
+
+        return GeometryReader { g in
+            let side = min(max(g.size.width - 52, 180), min(g.size.height, 340))
+            ZStack {
+                if let incoming {
+                    CoverArt(id: incoming.coverId, radius: 14, maxPixel: 1200)
+                        .frame(width: side, height: side)
+                        .shadow(color: .black.opacity(0.42 * (0.5 + 0.5 * progress)), radius: 26, y: 14)
+                        .scaleEffect(incomingScale)
+                        .opacity(0.65 + 0.35 * progress)
+                        .offset(x: coverSwipe + (coverSwipe < 0 ? pageStride : -pageStride))
+                        .id("incoming-\(incoming.id)")
+                }
+
+                CoverArt(id: t.coverId, radius: 14, maxPixel: 1200)
+                    .frame(width: side, height: side)
+                    .shadow(color: .black.opacity(0.42 * (1.0 - 0.3 * progress)), radius: 26, y: 14)
+                    .scaleEffect(currentScale)
+                    .opacity(1.0 - 0.22 * progress)
+                    .offset(x: coverSwipe)
+                    .animation(.spring(response: 0.45, dampingFraction: 0.78), value: music.playing)
+                    .id("current-\(t.id)")
+            }
+            .frame(width: g.size.width, height: g.size.height)
+            .onAppear { coverStageWidth = g.size.width }
+            .onChange(of: g.size.width) { _, w in if w > 0 { coverStageWidth = w } }
+        }
+        // Extend to true screen edges so swiped artwork glides smoothly edge-to-edge without clipping shadows.
+        .padding(.horizontal, -26)
+        .contentShape(.rect)
+        .gesture(coverSwipeOrDismissGesture)
+        .task(id: t.id) {
+            // Pre-warm adjacent covers in RAM so swiping to another album renders on frame 0.
+            for step in [-1, 1] {
+                if let id = coverNeighbor(step)?.coverId, let url = Api.coverURL(id) {
+                    _ = await ImageStore.shared.image(url, maxPixel: 1200)
+                }
+            }
+        }
+    }
+
+    /** Unified directional gesture: horizontal swipes change songs smoothly; downward drag dismisses on iOS. */
+    private var coverSwipeOrDismissGesture: some Gesture {
+        DragGesture(minimumDistance: 8, coordinateSpace: .global)
+            .onChanged { v in
+                guard !coverTransitioning else { return }
+                let dx = v.translation.width
+                let dy = v.translation.height
+                if coverAxis == .none {
+                    if abs(dx) >= abs(dy) {
+                        coverAxis = .horizontal
+                    } else {
+                        #if os(iOS)
+                        coverAxis = .vertical
+                        #else
+                        coverAxis = .horizontal
+                        #endif
+                    }
+                }
+                switch coverAxis {
+                case .horizontal:
+                    let hasNeighbor = coverNeighbor(dx < 0 ? 1 : -1) != nil
+                    coverSwipe = hasNeighbor ? dx : dx * 0.24
+                case .vertical:
+                    #if os(iOS)
+                    drag = max(0, dy)
+                    #endif
+                case .none:
+                    break
+                }
+            }
+            .onEnded { v in
+                let axis = coverAxis
+                coverAxis = .none
+                switch axis {
+                case .vertical:
+                    #if os(iOS)
+                    if v.translation.height > 140 || v.predictedEndTranslation.height > 420 {
+                        music.showNowPlaying = false
+                    } else {
+                        withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) { drag = 0 }
+                    }
+                    #endif
+                case .horizontal:
+                    guard !coverTransitioning else { return }
+                    let stride = max(coverStageWidth, 320)
+                    let dx = v.translation.width
+                    let predicted = v.predictedEndTranslation.width
+                    let commit = abs(dx) > stride * 0.26 || abs(predicted) > stride * 0.45
+                    let forward = (abs(predicted) > abs(dx) ? predicted : dx) < 0
+
+                    guard commit, coverNeighbor(forward ? 1 : -1) != nil else {
+                        withAnimation(.spring(response: 0.34, dampingFraction: 0.82)) { coverSwipe = 0 }
+                        return
+                    }
+
+                    #if os(iOS)
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    #endif
+                    coverTransitioning = true
+                    withAnimation(.easeOut(duration: 0.22)) {
+                        coverSwipe = forward ? -stride : stride
+                    } completion: {
+                        var still = Transaction()
+                        still.disablesAnimations = true
+                        withTransaction(still) {
+                            if forward {
+                                music.next()
+                            } else {
+                                music.previous(restart: false)
+                            }
+                            coverSwipe = 0
+                        }
+                        coverTransitioning = false
+                    }
+                case .none:
+                    break
+                }
+            }
     }
 
     private func compactTrackHeader(_ t: Track) -> some View {

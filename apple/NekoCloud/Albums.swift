@@ -465,11 +465,9 @@ struct PlacesScreen: View {
             ForEach(clusters) { c in
                 Annotation("", coordinate: c.center, anchor: .bottom) {
                     Button {
-                        withAnimation(.spring(duration: 0.32)) {
-                            picked = (picked?.id == c.id) ? nil : c
-                        }
+                        picked = c
                     } label: {
-                        PlacePin(cluster: c, on: picked?.id == c.id)
+                        PlacePin(cluster: c)
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("\(c.items.count) 張相片")
@@ -502,14 +500,9 @@ struct PlacesScreen: View {
                 .accessibilityLabel(satellite ? "標準地圖" : "衛星地圖")
             }
         }
-        // A panel, not a sheet, so a photo can open the viewer over everything.
-        .safeAreaInset(edge: .bottom) {
-            if let c = picked {
-                PlacePanel(cluster: c) { withAnimation { picked = nil } }
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
+        .navigationDestination(item: $picked) { cluster in
+            PlaceClusterScreen(cluster: cluster)
         }
-        .animation(.spring(duration: 0.35), value: picked?.id)
         .task {
             await attempt {
                 let loaded = try await Api.places()
@@ -550,21 +543,25 @@ struct PlacesScreen: View {
     }
 }
 
-struct PlaceCluster: Identifiable {
+struct PlaceCluster: Identifiable, Hashable {
     let items: [Asset]
     var id: String { items[0].id }
     var center: CLLocationCoordinate2D {
         CLLocationCoordinate2D(latitude: items.compactMap(\.lat).reduce(0, +) / Double(items.count),
                                longitude: items.compactMap(\.lon).reduce(0, +) / Double(items.count))
     }
+    var title: String {
+        let name = Dictionary(grouping: items.compactMap(\.place), by: { $0 }).max { $0.value.count < $1.value.count }?.key
+            ?? Dictionary(grouping: items.map { $0.folder.split(separator: "/").last.map(String.init) ?? "" }, by: { $0 }).max { $0.value.count < $1.value.count }?.key
+        return name?.isEmpty == false ? name! : "地點相片"
+    }
 }
 
 /** As in Photos: the newest photo in a white frame with the count on it, pointing at the spot. */
 private struct PlacePin: View {
     let cluster: PlaceCluster
-    let on: Bool
     var body: some View {
-        let side: CGFloat = on ? 78 : 68
+        let side: CGFloat = 68
         VStack(spacing: 0) {
             RemoteImage(url: Api.thumbURL(cluster.items[0].id), maxPixel: 256)
                 .frame(width: side, height: side)
@@ -581,12 +578,11 @@ private struct PlacePin: View {
                 }
                 .clipShape(.rect(cornerRadius: 11))
                 .padding(3)
-                .background(on ? Color.accent : .white, in: .rect(cornerRadius: 14))
-            Triangle().fill(on ? Color.accent : .white).frame(width: 14, height: 7)
+                .background(.white, in: .rect(cornerRadius: 14))
+            Triangle().fill(.white).frame(width: 14, height: 7)
         }
         .compositingGroup()
         .shadow(color: .black.opacity(0.32), radius: 5, y: 2)
-        .animation(.spring(duration: 0.28), value: on)
     }
 }
 
@@ -596,29 +592,19 @@ private nonisolated struct Triangle: Shape {
     }
 }
 
-/** The photos of one pin, in a panel over the map. */
-private struct PlacePanel: View {
+/** Full-page photo grid pushed when tapping a cluster pin on the Places map. */
+private struct PlaceClusterScreen: View {
     let cluster: PlaceCluster
-    let close: () -> Void
+    @State private var selection: Set<String>?
+
     var body: some View {
-        let items = cluster.items
-        // The place name if the NAS knows one, else the folder most of them are in.
-        let title = Dictionary(grouping: items.compactMap(\.place), by: { $0 }).max { $0.value.count < $1.value.count }?.key
-            ?? Dictionary(grouping: items.map { $0.folder.split(separator: "/").last.map(String.init) ?? "" }, by: { $0 }).max { $0.value.count < $1.value.count }?.key
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(title?.isEmpty == false ? title! : "這裡").font(.title3.bold()).lineLimit(1)
-                Text([dateRange(items), "\(items.count) 項"].filter { !$0.isEmpty }.joined(separator: " · "))
-                    .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
-                Spacer()
-                Button(action: close) { Image(systemName: "xmark").font(.body.weight(.semibold)).frame(width: 30, height: 30) }
-                    .buttonStyle(.bordered).buttonBorderShape(.circle).accessibilityLabel("關閉")
-            }
-            .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 8)
-            PhotoGrid(list: items).frame(height: 300).clipShape(.rect(cornerRadius: 16)).padding([.horizontal, .bottom], 8)
-        }
-        .background(.regularMaterial, in: .rect(cornerRadius: 28))
-        .padding(.horizontal, 8).padding(.bottom, 8)
+        let visible = cluster.items.filter { !Marks.shared.deleted.contains($0.id) }
+        let sub = [dateRange(visible), "\(visible.count) 項"].filter { !$0.isEmpty }.joined(separator: " · ")
+
+        PhotoGrid(list: visible, selection: $selection)
+            .selectable($selection)
+            .navigationTitle(cluster.title)
+            .subtitle(sub)
     }
 }
 

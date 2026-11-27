@@ -1,5 +1,9 @@
 //! Blocking client for the nekod REST API. Called only from background tasks.
 
+#[path = "neko_core.rs"]
+pub mod core;
+pub use core::*;
+
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use std::io::Read;
@@ -8,106 +12,6 @@ use std::sync::OnceLock;
 use std::time::{Duration, UNIX_EPOCH};
 
 pub type R<T> = Result<T, String>;
-
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct Session {
-    pub server: String,
-    pub token: String,
-    pub username: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-pub struct Library {
-    pub id: String,
-    pub name: String,
-    #[serde(default)]
-    pub photos: bool,
-}
-
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-pub struct Entry {
-    pub name: String,
-    pub path: String,
-    pub dir: bool,
-    pub size: u64,
-    pub mtime: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-pub struct Listing {
-    pub entries: Vec<Entry>,
-}
-
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Asset {
-    pub id: String,
-    pub path: String,
-    pub kind: String,
-    pub taken_at: Option<String>,
-    pub duration_ms: Option<u64>,
-    pub thumb_ready: bool,
-    #[serde(default)]
-    pub width: Option<u32>,
-    #[serde(default)]
-    pub height: Option<u32>,
-    #[serde(default)]
-    pub lat: Option<f64>,
-    #[serde(default)]
-    pub lon: Option<f64>,
-}
-
-impl Asset {
-    pub fn name(&self) -> &str {
-        self.path.rsplit('/').next().unwrap_or(&self.path)
-    }
-    /// Display aspect ratio (width / height); 4:3 until the server has probed the file.
-    pub fn aspect(&self) -> f64 {
-        match (self.width, self.height) {
-            (Some(w), Some(h)) if w > 0 && h > 0 => (w as f64 / h as f64).clamp(0.4, 3.0),
-            _ => 4.0 / 3.0,
-        }
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-pub struct Month {
-    pub month: String, // "2026-11"
-    pub count: u64,
-    pub cursor: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-pub struct Timeline {
-    pub assets: Vec<Asset>,
-    #[serde(default)]
-    pub next: String, // empty for albums and recently deleted (not paged)
-}
-
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Album {
-    pub id: String,
-    pub name: String,
-    pub count: u64,
-    pub cover_id: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct ApiError {
-    error: String,
-}
-
-#[derive(Deserialize)]
-struct LoginReply {
-    token: String,
-    user: LoginUser,
-}
-
-#[derive(Deserialize)]
-struct LoginUser {
-    username: String,
-}
 
 fn agent() -> &'static ureq::Agent {
     static A: OnceLock<ureq::Agent> = OnceLock::new();
@@ -122,27 +26,17 @@ fn agent() -> &'static ureq::Agent {
 fn err(e: ureq::Error) -> String {
     match e {
         ureq::Error::Status(code, resp) => resp
-            .into_json::<ApiError>()
+            .into_json::<ApiErrorBody>()
             .map(|e| e.error)
             .unwrap_or_else(|_| format!("伺服器回應 {code}")),
         ureq::Error::Transport(t) => format!("連不上伺服器：{t}"),
     }
 }
 
-/// "nas.local:8080" -> "http://nas.local:8080"
-pub fn normalize_server(s: &str) -> String {
-    let s = s.trim().trim_end_matches('/');
-    if s.starts_with("http://") || s.starts_with("https://") {
-        s.to_string()
-    } else {
-        format!("http://{s}")
-    }
-}
-
 pub fn login(server: &str, username: &str, password: &str) -> R<Session> {
     let server = normalize_server(server);
     let r: LoginReply = agent()
-        .post(&format!("{server}/api/login"))
+        .post(&format!("{server}{}{}", rules::API_PREFIX, paths::LOGIN))
         .send_json(serde_json::json!({ "username": username, "password": password }))
         .map_err(err)?
         .into_json()
@@ -153,7 +47,7 @@ pub fn login(server: &str, username: &str, password: &str) -> R<Session> {
 impl Session {
     fn req(&self, method: &str, path: &str, query: &[(&str, &str)]) -> ureq::Request {
         let mut r = agent()
-            .request(method, &format!("{}/api{path}", self.server))
+            .request(method, &format!("{}{}{path}", self.server, rules::API_PREFIX))
             .set("Authorization", &format!("Bearer {}", self.token));
         for (k, v) in query {
             r = r.query(k, v);
@@ -183,12 +77,12 @@ impl Session {
     }
 
     pub fn logout(&self) {
-        let _ = self.send("POST", "/logout", &[], None);
+        let _ = self.send("POST", paths::LOGOUT, &[], None);
     }
 
     /// Streams a server file to `dest`, writing to a temp name first.
     pub fn download(&self, lib: &str, path: &str, dest: &Path) -> R<()> {
-        let resp = self.req("GET", "/files/download", &[("lib", lib), ("path", path)]).call().map_err(err)?;
+        let resp = self.req("GET", paths::FILE_DOWNLOAD, &[("lib", lib), ("path", path)]).call().map_err(err)?;
         let tmp = dest.with_extension("nekopart");
         let mut f = std::fs::File::create(&tmp).map_err(|e| e.to_string())?;
         std::io::copy(&mut resp.into_reader(), &mut f).map_err(|e| e.to_string())?;
@@ -198,7 +92,7 @@ impl Session {
 
     /// Streams a server file from byte `start` on (HTTP Range), for on-demand hydration.
     pub fn download_from(&self, lib: &str, path: &str, start: u64) -> R<Box<dyn Read + Send + Sync>> {
-        let mut r = self.req("GET", "/files/download", &[("lib", lib), ("path", path)]);
+        let mut r = self.req("GET", paths::FILE_DOWNLOAD, &[("lib", lib), ("path", path)]);
         if start > 0 {
             r = r.set("Range", &format!("bytes={start}-"));
         }
@@ -220,7 +114,7 @@ impl Session {
         let mtime = meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_millis()).unwrap_or(0);
         let f = std::fs::File::open(local).map_err(|e| e.to_string())?;
         let r = self
-            .req("PUT", "/files/upload", &[("lib", lib), ("path", remote), ("overwrite", if overwrite { "1" } else { "0" })])
+            .req("PUT", paths::FILE_UPLOAD, &[("lib", lib), ("path", remote), ("overwrite", if overwrite { "1" } else { "0" })])
             .set("Content-Length", &meta.len().to_string())
             .set("X-Mtime", &mtime.to_string())
             .send(f);
@@ -235,7 +129,7 @@ impl Session {
     pub fn put_device(&self, d: &BackupDevice, library: &str) -> R<()> {
         self.send(
             "PUT",
-            &format!("/backup/devices/{}", d.id),
+            &paths::backup_device_put(&d.id),
             &[],
             Some(serde_json::json!({ "name": d.name, "platform": "windows", "library": library, "folder": d.folder, "byMonth": d.by_month, "rename": d.rename })),
         )
@@ -243,28 +137,19 @@ impl Session {
 
     /// Which (source, size) files the NAS already has from this device.
     pub fn backup_check(&self, device: &str, items: &[(String, u64)]) -> R<Vec<bool>> {
-        #[derive(Deserialize)]
-        struct Done {
-            done: Vec<bool>,
-        }
         let body = serde_json::json!({ "items": items.iter().map(|(s, n)| serde_json::json!({ "source": s, "size": n })).collect::<Vec<_>>() });
-        let r: Done = self.req("POST", &format!("/backup/devices/{device}/check"), &[]).send_json(body).map_err(err)?.into_json().map_err(|e| e.to_string())?;
+        let r: BackupCheckReply = self.req("POST", &paths::backup_check(device), &[]).send_json(body).map_err(err)?.into_json().map_err(|e| e.to_string())?;
         Ok(r.done)
     }
 
     /// Uploads one file; the NAS picks its path by the device's rule. Returns where it went and
     /// whether the NAS already had it.
     pub fn backup_upload(&self, device: &str, source: &str, name: &str, local: &Path) -> R<(String, bool)> {
-        #[derive(Deserialize)]
-        struct Placed {
-            path: String,
-            skipped: bool,
-        }
         let meta = std::fs::metadata(local).map_err(|e| e.to_string())?;
         let mtime = meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_millis()).unwrap_or(0);
         let f = std::fs::File::open(local).map_err(|e| e.to_string())?;
-        let r: Placed = self
-            .req("PUT", &format!("/backup/devices/{device}/upload"), &[("source", source), ("name", name)])
+        let r: BackupUploadReply = self
+            .req("PUT", &paths::backup_upload(device), &[("source", source), ("name", name)])
             .set("Content-Length", &meta.len().to_string())
             .set("X-Mtime", &mtime.to_string())
             .send(f)
@@ -339,7 +224,7 @@ pub struct BackupDevice {
 
 impl BackupDevice {
     pub fn default_folder(&self) -> String {
-        format!("電腦備份/{}", self.name)
+        default_backup_folder("windows", &self.name)
     }
     pub fn target(&self) -> String {
         if self.folder.is_empty() { self.default_folder() } else { self.folder.clone() }
@@ -382,18 +267,7 @@ pub fn update_settings(f: impl FnOnce(&mut Settings)) {
     save_settings(&s);
 }
 
-// ---- formatting ----
-
-pub fn fmt_bytes(n: u64) -> String {
-    const U: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
-    let mut v = n as f64;
-    let mut i = 0;
-    while v >= 1024.0 && i < U.len() - 1 {
-        v /= 1024.0;
-        i += 1;
-    }
-    if i == 0 { format!("{n} B") } else { format!("{v:.1} {}", U[i]) }
-}
+// ---- formatting (fmt_bytes & fmt_duration come from neko_core) ----
 
 /// "2026-11-25T14:02:11+08:00" -> "2026/11/25 14:02" (keeps the server's offset).
 pub fn fmt_time(s: &str) -> String {
@@ -417,6 +291,8 @@ pub fn day_label(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde::Deserialize;
+
     #[test]
     fn formats() {
         assert_eq!(day_label("2026-11-26T04:30:00+08:00"), "2026年11月26日 星期四");
@@ -427,5 +303,96 @@ mod tests {
         assert_eq!(fmt_time("2026-11-25T14:02:11+08:00"), "2026/11/25 14:02");
         assert_eq!(normalize_server(" nas.local:8080/ "), "http://nas.local:8080");
         assert_eq!(normalize_server("https://x"), "https://x");
+    }
+
+    #[test]
+    fn shared_fixtures_conformance() {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Fixtures {
+            normalize_server: Vec<StrCase>,
+            validate_device_name: Vec<ValidCase>,
+            default_backup_folder: Vec<FolderCase>,
+            fmt_bytes: Vec<BytesCase>,
+            fmt_duration: Vec<DurCase>,
+            asset_helpers: Vec<AssetCase>,
+            json_samples: JsonSamples,
+        }
+        #[derive(Deserialize)]
+        struct StrCase { input: String, want: String }
+        #[derive(Deserialize)]
+        struct ValidCase { input: String, valid: bool }
+        #[derive(Deserialize)]
+        struct FolderCase { platform: String, name: String, want: String }
+        #[derive(Deserialize)]
+        struct BytesCase { input: u64, want: String }
+        #[derive(Deserialize)]
+        struct DurCase { input: Option<u64>, want: String }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct AssetCase {
+            path: String,
+            kind: String,
+            width: Option<u32>,
+            height: Option<u32>,
+            want_name: String,
+            want_folder: String,
+            want_is_video: bool,
+            want_aspect: f64,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct JsonSamples {
+            asset_full: serde_json::Value,
+            asset_minimal: serde_json::Value,
+            timeline: serde_json::Value,
+            collections: serde_json::Value,
+            album: serde_json::Value,
+            library: serde_json::Value,
+            backup_device: serde_json::Value,
+        }
+
+        let fx: Fixtures = serde_json::from_str(include_str!("../../shared/fixtures.json")).expect("parse fixtures.json");
+
+        for c in &fx.normalize_server {
+            assert_eq!(normalize_server(&c.input), c.want, "normalize_server({:?})", c.input);
+        }
+        for c in &fx.validate_device_name {
+            assert_eq!(validate_device_name(&c.input).is_none(), c.valid, "validate_device_name({:?})", c.input);
+        }
+        for c in &fx.default_backup_folder {
+            assert_eq!(default_backup_folder(&c.platform, &c.name), c.want);
+        }
+        for c in &fx.fmt_bytes {
+            assert_eq!(fmt_bytes(c.input), c.want);
+        }
+        for c in &fx.fmt_duration {
+            assert_eq!(fmt_duration(c.input), c.want);
+        }
+        for c in &fx.asset_helpers {
+            let a = Asset { path: c.path.clone(), kind: c.kind.clone(), width: c.width, height: c.height, ..Default::default() };
+            assert_eq!(a.name(), c.want_name);
+            assert_eq!(a.folder(), c.want_folder);
+            assert_eq!(a.is_video(), c.want_is_video);
+            assert!((a.aspect() - c.want_aspect).abs() < 1e-9);
+        }
+
+        let af: Asset = serde_json::from_value(fx.json_samples.asset_full).unwrap();
+        assert!(af.motion && af.thumb_ready && af.place.as_deref() == Some("京都"));
+        let am: Asset = serde_json::from_value(fx.json_samples.asset_minimal).unwrap();
+        assert!(!am.motion && am.place.is_none());
+        let tl: Timeline = serde_json::from_value(fx.json_samples.timeline).unwrap();
+        assert_eq!(tl.assets.len(), 1);
+        assert!(!tl.next.is_empty());
+        let cols: Collections = serde_json::from_value(fx.json_samples.collections).unwrap();
+        assert_eq!(cols.favorites.count, 12);
+        assert_eq!(cols.places.spots.len(), 2);
+        let alb: Album = serde_json::from_value(fx.json_samples.album).unwrap();
+        assert_eq!(alb.members, vec!["bob"]);
+        let lib: Library = serde_json::from_value(fx.json_samples.library).unwrap();
+        assert_eq!(lib.total, 4_000_000_000_000);
+        let dev: BackupDeviceInfo = serde_json::from_value(fx.json_samples.backup_device).unwrap();
+        assert_eq!(dev.default_folder, "手機備份/Pixel 9");
+        assert_eq!(dev.items, 128);
     }
 }

@@ -1,0 +1,182 @@
+{
+  "normalizeServer": [
+    { "input": "nas.local:8080", "want": "http://nas.local:8080" },
+    { "input": "  nas.local:8080///  ", "want": "http://nas.local:8080" },
+    { "input": "http://192.168.1.10:8080/", "want": "http://192.168.1.10:8080" },
+    { "input": "https://cloud.example.com/", "want": "https://cloud.example.com" }
+  ],
+  "validateDeviceName": [
+    { "input": "Pixel 9 Pro", "valid": true },
+    { "input": "我的 iPhone 16", "valid": true },
+    { "input": "  DESK-PC  ", "valid": true },
+    { "input": "", "valid": false },
+    { "input": "   ", "valid": false },
+    { "input": ".hidden", "valid": false },
+    { "input": "my/phone", "valid": false },
+    { "input": "my\\phone", "valid": false },
+    { "input": "a:b", "valid": false },
+    { "input": "a*b?c\"d<e>f|g", "valid": false },
+    { "input": "一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一", "valid": false }
+  ],
+  "defaultBackupFolder": [
+    { "platform": "android", "name": "Pixel 9", "want": "手機備份/Pixel 9" },
+    { "platform": "ios", "name": "iPhone", "want": "手機備份/iPhone" },
+    { "platform": "macos", "name": "MacBook", "want": "電腦備份/MacBook" },
+    { "platform": "windows", "name": "DESK", "want": "電腦備份/DESK" },
+    { "platform": "web", "name": "Browser", "want": "電腦備份/Browser" }
+  ],
+  "fmtBytes": [
+    { "input": 0, "want": "0 B" },
+    { "input": 512, "want": "512 B" },
+    { "input": 1024, "want": "1.0 KB" },
+    { "input": 1536, "want": "1.5 KB" },
+    { "input": 1048576, "want": "1.0 MB" },
+    { "input": 1610612736, "want": "1.5 GB" },
+    { "input": 2199023255552, "want": "2.0 TB" }
+  ],
+  "fmtDuration": [
+    { "input": null, "want": "0:00" },
+    { "input": 0, "want": "0:00" },
+    { "input": 59000, "want": "0:59" },
+    { "input": 65000, "want": "1:05" },
+    { "input": 3661000, "want": "61:01" }
+  ],
+  "assetHelpers": [
+    {
+      "path": "2026/京都旅行/IMG_0001.JPG",
+      "kind": "image",
+      "width": 4000,
+      "height": 3000,
+      "wantName": "IMG_0001.JPG",
+      "wantFolder": "2026/京都旅行",
+      "wantIsVideo": false,
+      "wantAspect": 1.3333333333333333
+    },
+    {
+      "path": "clip.mp4",
+      "kind": "video",
+      "width": 1080,
+      "height": 1920,
+      "wantName": "clip.mp4",
+      "wantFolder": "",
+      "wantIsVideo": true,
+      "wantAspect": 0.5625
+    },
+    {
+      "path": "pano/wide.jpg",
+      "kind": "image",
+      "width": 10000,
+      "height": 1000,
+      "wantName": "wide.jpg",
+      "wantFolder": "pano",
+      "wantIsVideo": false,
+      "wantAspect": 3.0
+    },
+    {
+      "path": "tall.jpg",
+      "kind": "image",
+      "width": 100,
+      "height": 1000,
+      "wantName": "tall.jpg",
+      "wantFolder": "",
+      "wantIsVideo": false,
+      "wantAspect": 0.4
+    },
+    {
+      "path": "unknown.heic",
+      "kind": "image",
+      "width": null,
+      "height": null,
+      "wantName": "unknown.heic",
+      "wantFolder": "",
+      "wantIsVideo": false,
+      "wantAspect": 1.3333333333333333
+    }
+  ],
+  "jsonSamples": {
+    "assetFull": {
+      "id": "a1b2c3d4-0000-0000-0000-000000000001",
+      "libraryId": "11111111-1111-1111-1111-111111111111",
+      "path": "2026/京都旅行/IMG_0001.JPG",
+      "kind": "image",
+      "size": 2457600,
+      "takenAt": "2026-11-26T04:30:00+08:00",
+      "width": 4032,
+      "height": 3024,
+      "durationMs": null,
+      "thumbReady": true,
+      "lat": 35.0116,
+      "lon": 135.7681,
+      "place": "京都",
+      "motion": true
+    },
+    "assetMinimal": {
+      "id": "a1b2c3d4-0000-0000-0000-000000000002",
+      "libraryId": "11111111-1111-1111-1111-111111111111",
+      "path": "root.jpg",
+      "kind": "image",
+      "size": 512,
+      "takenAt": null,
+      "width": null,
+      "height": null,
+      "durationMs": null,
+      "thumbReady": false
+    },
+    "timeline": {
+      "assets": [
+        {
+          "id": "a1b2c3d4-0000-0000-0000-000000000001",
+          "libraryId": "11111111-1111-1111-1111-111111111111",
+          "path": "2026/京都旅行/IMG_0001.JPG",
+          "kind": "image",
+          "size": 2457600,
+          "takenAt": "2026-11-26T04:30:00+08:00",
+          "width": 4032,
+          "height": 3024,
+          "durationMs": null,
+          "thumbReady": true
+        }
+      ],
+      "next": "2026-11-26T04:30:00Z_a1b2c3d4-0000-0000-0000-000000000001"
+    },
+    "collections": {
+      "favorites": { "count": 12, "coverId": "fav-1" },
+      "videos": { "count": 3, "coverId": "vid-1" },
+      "places": { "count": 2, "names": ["京都", "台北"], "spots": [[35.0, 135.8, 10.0], [25.0, 121.6, 5.0]] },
+      "people": { "count": 4, "faces": ["p-1", "p-2"] }
+    },
+    "album": {
+      "id": "alb-1",
+      "name": "京都之旅",
+      "count": 42,
+      "coverId": "a1",
+      "owner": "alice",
+      "mine": true,
+      "shared": true,
+      "updatedAt": "2026-11-26T04:30:00Z",
+      "from": "2026-11-01T00:00:00Z",
+      "to": "2026-11-05T00:00:00Z",
+      "members": ["bob"]
+    },
+    "library": {
+      "id": "lib-1",
+      "name": "家庭相片",
+      "path": "",
+      "photos": true,
+      "total": 4000000000000,
+      "free": 1500000000000
+    },
+    "backupDevice": {
+      "id": "dev-1",
+      "name": "Pixel 9",
+      "platform": "android",
+      "library": "lib-1",
+      "folder": "",
+      "defaultFolder": "手機備份/Pixel 9",
+      "byMonth": true,
+      "rename": false,
+      "lastSeen": "2026-11-26T04:30:00Z",
+      "items": 128
+    }
+  }
+}

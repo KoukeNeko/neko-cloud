@@ -4,13 +4,10 @@ import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.add
@@ -26,64 +23,11 @@ import java.io.File
 import java.io.IOException
 import java.time.LocalDate
 import java.time.OffsetDateTime
-import java.time.ZoneId
 import java.util.concurrent.TimeUnit
-
-@Serializable data class Session(val server: String, val token: String, val username: String)
-@Serializable data class Library(val id: String, val name: String, val photos: Boolean = false, val total: Long = 0, val free: Long = 0) // total/free: the disk it lives on
-@Serializable data class Entry(val name: String, val path: String, val dir: Boolean, val size: Long, val mtime: String)
-@Serializable data class Listing(val path: String = "", val entries: List<Entry>)
-@Serializable data class Asset(
-    val id: String,
-    val libraryId: String = "",
-    val path: String,
-    val kind: String,
-    val size: Long = 0,
-    val takenAt: String? = null,
-    val width: Int? = null,
-    val height: Int? = null,
-    val durationMs: Long? = null,
-    val thumbReady: Boolean = false,
-    val deletedAt: String? = null,
-    val lat: Double? = null,
-    val lon: Double? = null,
-    val place: String? = null,
-    val motion: Boolean = false,
-) {
-    val name get() = path.substringAfterLast('/')
-    val folder get() = path.substringBeforeLast('/', "")
-    val isVideo get() = kind == "video"
-    val day: LocalDate? get() = takenAt?.let { runCatching { OffsetDateTime.parse(it).atZoneSameInstant(ZoneId.systemDefault()).toLocalDate() }.getOrNull() }
-    val time: OffsetDateTime? get() = takenAt?.let { runCatching { OffsetDateTime.parse(it).atZoneSameInstant(ZoneId.systemDefault()).toOffsetDateTime() }.getOrNull() }
-}
-@Serializable data class Timeline(val assets: List<Asset>, val next: String = "")
-@Serializable data class Album(val id: String, val name: String, val count: Long = 0, val coverId: String? = null, val owner: String = "", val mine: Boolean = true, val shared: Boolean = false,
-                               val updatedAt: String = "", val from: String? = null, val to: String? = null, val members: List<String> = emptyList())
-/** A smart collection on the Albums tab: how many, a cover, and for places and people a few names or faces. */
-@Serializable data class SmartCollection(val count: Long = 0, val coverId: String? = null, val names: List<String> = emptyList(), val faces: List<String> = emptyList(),
-                                         val spots: List<List<Double>> = emptyList()) // places: [lat, lon, photos] per map cell
-@Serializable data class Collections(val favorites: SmartCollection = SmartCollection(), val videos: SmartCollection = SmartCollection(),
-                                     val places: SmartCollection = SmartCollection(), val people: SmartCollection = SmartCollection())
-@Serializable data class AlbumDetail(val id: String, val name: String, val assets: List<Asset>, val owner: String = "", val mine: Boolean = true, val members: List<String> = emptyList())
-@Serializable data class Share(val token: String, val title: String, val albumId: String? = null, val count: Long = 0, val createdAt: String = "", val expiresAt: String? = null, val path: String)
-@Serializable data class Memory(val kind: String, val title: String, val subtitle: String, val assets: List<Asset>)
-@Serializable data class Person(val id: String, val name: String, val count: Long, val hidden: Boolean = false)
-@Serializable data class People(val people: List<Person>, val enabled: Boolean = false)
-@Serializable data class SearchResult(val assets: List<Asset>, val smart: Boolean = false)
-@Serializable data class Duplicates(val groups: List<List<Asset>>)
-@Serializable data class Month(val month: String, val count: Long, val cursor: String)
-@Serializable private data class LoginReply(val token: String, val user: LoginUser)
-@Serializable private data class LoginUser(val username: String)
 
 class ApiException(message: String, val code: Int = 0) : IOException(message)
 
-val json = Json { ignoreUnknownKeys = true; explicitNulls = false }
-
-/** "nas.local:8080" -> "http://nas.local:8080" */
-fun normalizeServer(s: String): String {
-    val t = s.trim().trimEnd('/')
-    return if (t.startsWith("http://") || t.startsWith("https://")) t else "http://$t"
-}
+val json = Json { ignoreUnknownKeys = true; explicitNulls = false; coerceInputValues = true }
 
 /** Holds the signed-in session; persisted in app-private prefs (sandboxed per app on Android). */
 object Auth {
@@ -121,14 +65,14 @@ object Api {
     private val s get() = Auth.session.value ?: throw ApiException("請先登入", 401)
 
     fun url(path: String, vararg q: Pair<String, String?>): HttpUrl {
-        val b = "${s.server}/api$path".toHttpUrl().newBuilder()
+        val b = "${s.server}${NekoRules.API_PREFIX}$path".toHttpUrl().newBuilder()
         q.forEach { (k, v) -> if (v != null) b.addQueryParameter(k, v) }
         return b.build()
     }
 
-    fun thumbUrl(id: String) = "${s.server}/api/photos/$id/thumb"
-    fun originalUrl(id: String) = "${s.server}/api/photos/$id/original"
-    fun downloadUrl(lib: String, path: String) = url("/files/download", "lib" to lib, "path" to path).toString()
+    fun thumbUrl(id: String) = "${s.server}${NekoRules.API_PREFIX}${ApiPaths.photoThumb(id)}"
+    fun originalUrl(id: String) = "${s.server}${NekoRules.API_PREFIX}${ApiPaths.photoOriginal(id)}"
+    fun downloadUrl(lib: String, path: String) = url(ApiPaths.FILE_DOWNLOAD, "lib" to lib, "path" to path).toString()
 
     private fun check(r: Response): Response {
         if (r.isSuccessful) return r
@@ -156,7 +100,7 @@ object Api {
     suspend fun login(server: String, user: String, password: String): Session = withContext(Dispatchers.IO) {
         val base = normalizeServer(server)
         val body = buildJsonObject { put("username", user); put("password", password) }.toString().toRequestBody(JSON)
-        val r = try { http.newCall(Request.Builder().url("$base/api/login").post(body).build()).execute() } catch (e: IOException) { android.util.Log.w("Neko", "login", e); throw ApiException("連不上 $base（${e.message}）") }
+        val r = try { http.newCall(Request.Builder().url("$base${NekoRules.API_PREFIX}${ApiPaths.LOGIN}").post(body).build()).execute() } catch (e: IOException) { android.util.Log.w("Neko", "login", e); throw ApiException("連不上 $base（${e.message}）") }
         r.use {
             val text = it.body.string()
             if (!it.isSuccessful) throw ApiException(runCatching { json.decodeFromString<JsonObject>(text)["error"]?.jsonPrimitive?.content }.getOrNull() ?: "登入失敗（${it.code}）")
@@ -165,27 +109,27 @@ object Api {
         }
     }
 
-    suspend fun reachable(): Boolean = runCatching { call(Request.Builder().url(url("/health")).build()).close(); true }.getOrDefault(false)
+    suspend fun reachable(): Boolean = runCatching { call(Request.Builder().url(url(ApiPaths.HEALTH)).build()).close(); true }.getOrDefault(false)
 
     // ---- photos ----
     suspend fun timeline(cursor: String?, kind: String? = null, fav: Boolean = false, q: String? = null, lib: String? = null, dir: String? = null, person: String? = null, place: String? = null) =
-        get<Timeline>("/photos/timeline", "cursor" to cursor, "kind" to kind, "fav" to (if (fav) "1" else null), "q" to q, "lib" to lib, "dir" to dir, "person" to person, "place" to place, "limit" to "300")
-    suspend fun months() = get<List<Month>>("/photos/months")
-    suspend fun search(q: String) = get<SearchResult>("/photos/search", "q" to q)
-    suspend fun memories() = get<List<Memory>>("/photos/memories")
-    suspend fun duplicates() = get<Duplicates>("/photos/duplicates").groups
-    fun motionUrl(id: String) = "${s.server}/api/photos/$id/motion"
-    suspend fun people() = get<People>("/people")
-    fun faceUrl(id: String) = "${s.server}/api/people/$id/face"
-    suspend fun renamePerson(id: String, name: String) = send("PUT", "/people/$id", buildJsonObject { put("name", name) })
-    suspend fun hidePerson(id: String, hidden: Boolean) = send("PUT", "/people/$id", buildJsonObject { put("hidden", hidden) })
-    suspend fun mergePerson(id: String, into: String) = send("POST", "/people/$id/merge", buildJsonObject { put("into", into) })
-    suspend fun renameAlbum(id: String, name: String) = send("PUT", "/albums/$id", buildJsonObject { put("name", name) })
-    suspend fun users() = get<List<String>>("/users")
-    suspend fun addMember(album: String, user: String) = send("POST", "/albums/$album/members", buildJsonObject { put("username", user) })
-    suspend fun removeMember(album: String, user: String) = send("DELETE", "/albums/$album/members/$user")
-    suspend fun shares() = get<List<Share>>("/shares")
-    suspend fun deleteShare(token: String) = send("DELETE", "/shares/$token")
+        get<Timeline>(ApiPaths.PHOTOS_TIMELINE, "cursor" to cursor, "kind" to kind, "fav" to (if (fav) "1" else null), "q" to q, "lib" to lib, "dir" to dir, "person" to person, "place" to place, "limit" to NekoRules.DEFAULT_TIMELINE_LIMIT.toString())
+    suspend fun months() = get<List<Month>>(ApiPaths.PHOTOS_MONTHS)
+    suspend fun search(q: String) = get<SearchResult>(ApiPaths.PHOTOS_SEARCH, "q" to q)
+    suspend fun memories() = get<List<Memory>>(ApiPaths.PHOTOS_MEMORIES)
+    suspend fun duplicates() = get<Duplicates>(ApiPaths.PHOTOS_DUPLICATES).groups
+    fun motionUrl(id: String) = "${s.server}${NekoRules.API_PREFIX}${ApiPaths.photoMotion(id)}"
+    suspend fun people() = get<People>(ApiPaths.PEOPLE)
+    fun faceUrl(id: String) = "${s.server}${NekoRules.API_PREFIX}${ApiPaths.personFace(id)}"
+    suspend fun renamePerson(id: String, name: String) = send("PUT", ApiPaths.personUpdate(id), buildJsonObject { put("name", name) })
+    suspend fun hidePerson(id: String, hidden: Boolean) = send("PUT", ApiPaths.personUpdate(id), buildJsonObject { put("hidden", hidden) })
+    suspend fun mergePerson(id: String, into: String) = send("POST", ApiPaths.personMerge(id), buildJsonObject { put("into", into) })
+    suspend fun renameAlbum(id: String, name: String) = send("PUT", ApiPaths.albumRename(id), buildJsonObject { put("name", name) })
+    suspend fun users() = get<List<String>>(ApiPaths.USERS)
+    suspend fun addMember(album: String, user: String) = send("POST", ApiPaths.albumAddMember(album), buildJsonObject { put("username", user) })
+    suspend fun removeMember(album: String, user: String) = send("DELETE", ApiPaths.albumRemoveMember(album, user))
+    suspend fun shares() = get<List<Share>>(ApiPaths.SHARES)
+    suspend fun deleteShare(token: String) = send("DELETE", ApiPaths.shareDelete(token))
     /** Creates a public link for an album or a set of photos; returns its full URL. */
     suspend fun createShare(albumId: String? = null, ids: Collection<String> = emptyList(), title: String? = null, days: Int = 0): String {
         val body = buildJsonObject {
@@ -193,59 +137,59 @@ object Api {
             if (title != null) put("title", title)
             if (days > 0) put("days", days)
         }
-        val r = call(Request.Builder().url(url("/shares")).post(body.toString().toRequestBody(JSON)).build())
+        val r = call(Request.Builder().url(url(ApiPaths.SHARE_CREATE)).post(body.toString().toRequestBody(JSON)).build())
         val path = withContext(Dispatchers.IO) { r.use { json.decodeFromString<Share>(it.body.string()).path } }
         return s.server + path
     }
     fun shareUrl(sh: Share) = s.server + sh.path
-    suspend fun places() = get<Timeline>("/photos/places").assets
-    suspend fun deleted() = get<Timeline>("/photos/deleted").assets
-    suspend fun favoriteIds(): Set<String> = get<List<String>>("/photos/favorites").toSet()
-    suspend fun setFavorite(id: String, on: Boolean) = send(if (on) "PUT" else "DELETE", "/photos/$id/favorite")
-    suspend fun deletePhoto(id: String, permanent: Boolean = false) = send("DELETE", "/photos/$id", null, "permanent" to (if (permanent) "1" else null))
-    suspend fun restorePhoto(id: String) = send("POST", "/photos/$id/restore")
-    suspend fun albums() = get<List<Album>>("/albums")
-    suspend fun collections() = get<Collections>("/photos/collections")
-    suspend fun album(id: String) = get<AlbumDetail>("/albums/$id")
+    suspend fun places() = get<Timeline>(ApiPaths.PHOTOS_PLACES).assets
+    suspend fun deleted() = get<Timeline>(ApiPaths.PHOTOS_DELETED).assets
+    suspend fun favoriteIds(): Set<String> = get<List<String>>(ApiPaths.PHOTOS_FAVORITES).toSet()
+    suspend fun setFavorite(id: String, on: Boolean) = send(if (on) "PUT" else "DELETE", if (on) ApiPaths.photoFavoritePut(id) else ApiPaths.photoFavoriteDelete(id))
+    suspend fun deletePhoto(id: String, permanent: Boolean = false) = send("DELETE", ApiPaths.photoDelete(id), null, "permanent" to (if (permanent) "1" else null))
+    suspend fun restorePhoto(id: String) = send("POST", ApiPaths.photoRestore(id))
+    suspend fun albums() = get<List<Album>>(ApiPaths.ALBUMS)
+    suspend fun collections() = get<Collections>(ApiPaths.PHOTOS_COLLECTIONS)
+    suspend fun album(id: String) = get<AlbumDetail>(ApiPaths.album(id))
     suspend fun createAlbum(name: String): String {
-        val r = call(Request.Builder().url(url("/albums")).post(buildJsonObject { put("name", name) }.toString().toRequestBody(JSON)).build())
-        return withContext(Dispatchers.IO) { r.use { json.decodeFromString<JsonObject>(it.body.string())["id"]!!.jsonPrimitive.content } }
+        val r = call(Request.Builder().url(url(ApiPaths.ALBUM_CREATE)).post(buildJsonObject { put("name", name) }.toString().toRequestBody(JSON)).build())
+        return withContext(Dispatchers.IO) { r.use { json.decodeFromString<IdReply>(it.body.string()).id } }
     }
-    suspend fun deleteAlbum(id: String) = send("DELETE", "/albums/$id")
-    suspend fun addToAlbum(id: String, ids: Collection<String>) = send("POST", "/albums/$id/assets", buildJsonObject { putJsonArray("ids") { ids.forEach { add(it) } } })
-    suspend fun removeFromAlbum(id: String, asset: String) = send("DELETE", "/albums/$id/assets/$asset")
+    suspend fun deleteAlbum(id: String) = send("DELETE", ApiPaths.albumDelete(id))
+    suspend fun addToAlbum(id: String, ids: Collection<String>) = send("POST", ApiPaths.albumAddAssets(id), buildJsonObject { putJsonArray("ids") { ids.forEach { add(it) } } })
+    suspend fun removeFromAlbum(id: String, asset: String) = send("DELETE", ApiPaths.albumRemoveAsset(id, asset))
 
     // ---- files ----
-    suspend fun libraries() = get<List<Library>>("/libraries")
-    suspend fun list(lib: String, path: String) = get<Listing>("/files", "lib" to lib, "path" to path).entries
-    suspend fun mkdir(lib: String, path: String) = send("POST", "/files/mkdir", buildJsonObject { put("lib", lib); put("path", path) })
-    suspend fun move(lib: String, from: String, to: String) = send("POST", "/files/move", buildJsonObject { put("lib", lib); put("from", from); put("to", to) })
-    suspend fun deleteFile(lib: String, path: String) = send("DELETE", "/files", null, "lib" to lib, "path" to path)
+    suspend fun libraries() = get<List<Library>>(ApiPaths.LIBRARIES)
+    suspend fun list(lib: String, path: String) = get<Listing>(ApiPaths.FILES, "lib" to lib, "path" to path).entries
+    suspend fun mkdir(lib: String, path: String) = send("POST", ApiPaths.FILE_MKDIR, buildJsonObject { put("lib", lib); put("path", path) })
+    suspend fun move(lib: String, from: String, to: String) = send("POST", ApiPaths.FILE_MOVE, buildJsonObject { put("lib", lib); put("from", from); put("to", to) })
+    suspend fun deleteFile(lib: String, path: String) = send("DELETE", ApiPaths.FILE_DELETE, null, "lib" to lib, "path" to path)
 
     /** Uploads a stream; returns false when the server already has that path (409) and overwrite is off. */
     suspend fun upload(lib: String, path: String, body: RequestBody, mtimeMs: Long?, overwrite: Boolean = false): Boolean {
-        val req = Request.Builder().url(url("/files/upload", "lib" to lib, "path" to path, "overwrite" to if (overwrite) "1" else "0"))
+        val req = Request.Builder().url(url(ApiPaths.FILE_UPLOAD, "lib" to lib, "path" to path, "overwrite" to if (overwrite) "1" else "0"))
             .put(body).apply { if (mtimeMs != null) header("X-Mtime", mtimeMs.toString()) }.build()
         return try { call(req).close(); true } catch (e: ApiException) { if (e.code == 409) false else throw e }
     }
 
     // ---- backup devices (nekod applies the path rule) ----
     suspend fun putDevice(id: String, name: String, library: String, folder: String, byMonth: Boolean, rename: Boolean) =
-        send("PUT", "/backup/devices/$id", buildJsonObject {
+        send("PUT", ApiPaths.backupDevicePut(id), buildJsonObject {
             put("name", name); put("platform", "android"); put("library", library); put("folder", folder); put("byMonth", byMonth); put("rename", rename)
         })
 
     /** Which of these (source, size) files the NAS already has from this device. */
     suspend fun backupCheck(id: String, items: List<Pair<String, Long>>): List<Boolean> {
         val body = buildJsonObject { putJsonArray("items") { items.forEach { (s, n) -> add(buildJsonObject { put("source", s); put("size", n) }) } } }
-        val r = call(Request.Builder().url(url("/backup/devices/$id/check")).post(body.toString().toRequestBody(JSON)).build())
-        return withContext(Dispatchers.IO) { r.use { json.decodeFromString<JsonObject>(it.body.string())["done"]!!.jsonArray.map { v -> v.jsonPrimitive.boolean } } }
+        val r = call(Request.Builder().url(url(ApiPaths.backupCheck(id))).post(body.toString().toRequestBody(JSON)).build())
+        return withContext(Dispatchers.IO) { r.use { json.decodeFromString<BackupCheckReply>(it.body.string()).done } }
     }
 
     suspend fun backupUpload(id: String, source: String, name: String, body: RequestBody, takenMs: Long) {
         val taken = java.time.OffsetDateTime.ofInstant(java.time.Instant.ofEpochMilli(takenMs), java.time.ZoneId.systemDefault())
             .truncatedTo(java.time.temporal.ChronoUnit.SECONDS).format(java.time.format.DateTimeFormatter.ISO_OFFSET_DATE_TIME)
-        call(Request.Builder().url(url("/backup/devices/$id/upload", "source" to source, "name" to name)).put(body)
+        call(Request.Builder().url(url(ApiPaths.backupUpload(id), "source" to source, "name" to name)).put(body)
             .header("X-Taken", taken).header("X-Mtime", takenMs.toString()).build()).close()
     }
 
@@ -266,13 +210,6 @@ object Api {
     }
 }
 
-fun fmtBytes(n: Long): String {
-    val u = listOf("B", "KB", "MB", "GB", "TB")
-    var v = n.toDouble(); var i = 0
-    while (v >= 1024 && i < u.size - 1) { v /= 1024; i++ }
-    return if (i == 0) "$n B" else String.format("%.1f %s", v, u[i])
-}
-
 private val WEEK = listOf("一", "二", "三", "四", "五", "六", "日")
 fun dayLabel(d: LocalDate?, today: LocalDate = LocalDate.now()): String = when {
     d == null -> "日期不明"
@@ -284,4 +221,3 @@ fun dayLabel(d: LocalDate?, today: LocalDate = LocalDate.now()): String = when {
 fun weekday(d: LocalDate) = "星期" + WEEK[d.dayOfWeek.value - 1]
 fun fullDate(d: LocalDate) = "${d.year}年${d.monthValue}月${d.dayOfMonth}日 ${weekday(d)}"
 fun shortDate(s: String) = runCatching { OffsetDateTime.parse(s).let { "${it.monthValue}月${it.dayOfMonth}日" } }.getOrDefault("")
-fun fmtDuration(ms: Long?): String { val t = (ms ?: 0) / 1000; return "%d:%02d".format(t / 60, t % 60) }

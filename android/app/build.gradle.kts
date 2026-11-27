@@ -54,5 +54,6 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     implementation("org.maplibre.gl:android-sdk:13.7.1") // vector map for 地點 and the photo info sheet
     implementation("io.github.kyant0:backdrop:2.0.1") // liquid glass: lens refraction, rim highlight
+    testImplementation("junit:junit:4.13.2")
     debugImplementation("androidx.compose.ui:ui-tooling")
 }

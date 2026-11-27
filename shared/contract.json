@@ -1,0 +1,369 @@
+{
+  "version": "0.1.0",
+  "apiPrefix": "/api",
+  "rules": {
+    "deviceNameMaxLen": 64,
+    "deviceNameForbiddenChars": "/\\:*?\"<>|",
+    "deviceNameForbiddenPrefix": ".",
+    "mobileBackupPrefix": "手機備份",
+    "desktopBackupPrefix": "電腦備份",
+    "trashDir": ".neko-trash",
+    "defaultTimelineLimit": 300,
+    "maxTimelineLimit": 500,
+    "maxBackupCheckBatch": 5000,
+    "maxShareAssets": 5000,
+    "albumNameMaxLen": 200,
+    "personNameMaxLen": 100,
+    "aspectRatioMin": 0.4,
+    "aspectRatioMax": 3.0,
+    "aspectRatioDefault": 1.3333333333333333,
+    "imageExtensions": [
+      ".jpg", ".jpeg", ".png", ".heic", ".heif", ".webp", ".gif", ".tif", ".tiff", ".avif",
+      ".dng", ".arw", ".cr2", ".cr3", ".nef", ".raf"
+    ],
+    "videoExtensions": [
+      ".mp4", ".mov", ".m4v", ".mkv", ".avi", ".webm"
+    ]
+  },
+  "models": [
+    {
+      "name": "User",
+      "identifiable": "id",
+      "fields": [
+        { "name": "id", "type": "string", "default": "" },
+        { "name": "username", "type": "string" },
+        { "name": "isAdmin", "type": "bool", "default": false, "wireOptional": true }
+      ]
+    },
+    {
+      "name": "Session",
+      "fields": [
+        { "name": "server", "type": "string" },
+        { "name": "token", "type": "string" },
+        { "name": "username", "type": "string" }
+      ]
+    },
+    {
+      "name": "HealthStatus",
+      "fields": [
+        { "name": "status", "type": "string" },
+        { "name": "version", "type": "string", "default": "", "wireOptional": true }
+      ]
+    },
+    {
+      "name": "SetupStatus",
+      "fields": [
+        { "name": "needsSetup", "type": "bool" },
+        { "name": "version", "type": "string", "default": "", "wireOptional": true }
+      ]
+    },
+    {
+      "name": "LoginReply",
+      "fields": [
+        { "name": "token", "type": "string" },
+        { "name": "expiresAt", "type": "string", "nullable": true },
+        { "name": "user", "type": "User" }
+      ]
+    },
+    {
+      "name": "Library",
+      "identifiable": "id",
+      "fields": [
+        { "name": "id", "type": "string" },
+        { "name": "name", "type": "string" },
+        { "name": "path", "type": "string", "default": "", "wireOptional": true },
+        { "name": "photos", "type": "bool", "default": false },
+        { "name": "total", "type": "int64", "default": 0, "wireOptional": true },
+        { "name": "free", "type": "int64", "default": 0, "wireOptional": true }
+      ]
+    },
+    {
+      "name": "Entry",
+      "fields": [
+        { "name": "name", "type": "string" },
+        { "name": "path", "type": "string" },
+        { "name": "dir", "type": "bool", "default": false },
+        { "name": "size", "type": "int64", "default": 0 },
+        { "name": "mtime", "type": "string", "default": "" }
+      ]
+    },
+    {
+      "name": "Listing",
+      "fields": [
+        { "name": "path", "type": "string", "default": "", "wireOptional": true },
+        { "name": "entries", "type": "Entry[]", "default": [], "wireOptional": true }
+      ]
+    },
+    {
+      "name": "Asset",
+      "identifiable": "id",
+      "fields": [
+        { "name": "id", "type": "string" },
+        { "name": "libraryId", "type": "string", "default": "" },
+        { "name": "path", "type": "string" },
+        { "name": "kind", "type": "string" },
+        { "name": "size", "type": "int64", "default": 0 },
+        { "name": "takenAt", "type": "string", "nullable": true },
+        { "name": "width", "type": "int", "nullable": true },
+        { "name": "height", "type": "int", "nullable": true },
+        { "name": "durationMs", "type": "int64", "nullable": true },
+        { "name": "thumbReady", "type": "bool", "default": false },
+        { "name": "deletedAt", "type": "string", "nullable": true },
+        { "name": "lat", "type": "double", "nullable": true },
+        { "name": "lon", "type": "double", "nullable": true },
+        { "name": "place", "type": "string", "nullable": true },
+        { "name": "motion", "type": "bool", "default": false, "wireOptional": true }
+      ]
+    },
+    {
+      "name": "Timeline",
+      "fields": [
+        { "name": "assets", "type": "Asset[]", "default": [], "wireOptional": true },
+        { "name": "next", "type": "string", "default": "", "wireOptional": true }
+      ]
+    },
+    {
+      "name": "Month",
+      "fields": [
+        { "name": "month", "type": "string" },
+        { "name": "count", "type": "count", "default": 0 },
+        { "name": "cursor", "type": "string" }
+      ]
+    },
+    {
+      "name": "Album",
+      "identifiable": "id",
+      "fields": [
+        { "name": "id", "type": "string" },
+        { "name": "name", "type": "string" },
+        { "name": "count", "type": "count", "default": 0 },
+        { "name": "coverId", "type": "string", "nullable": true },
+        { "name": "owner", "type": "string", "default": "" },
+        { "name": "mine", "type": "bool", "default": true },
+        { "name": "shared", "type": "bool", "default": false },
+        { "name": "updatedAt", "type": "string", "default": "", "wireOptional": true },
+        { "name": "from", "type": "string", "nullable": true },
+        { "name": "to", "type": "string", "nullable": true },
+        { "name": "members", "type": "string[]", "default": [], "wireOptional": true }
+      ]
+    },
+    {
+      "name": "SmartCollection",
+      "fields": [
+        { "name": "count", "type": "count", "default": 0 },
+        { "name": "coverId", "type": "string", "nullable": true },
+        { "name": "names", "type": "string[]", "default": [], "wireOptional": true },
+        { "name": "faces", "type": "string[]", "default": [], "wireOptional": true },
+        { "name": "spots", "type": "double[][]", "default": [], "wireOptional": true }
+      ]
+    },
+    {
+      "name": "Collections",
+      "fields": [
+        { "name": "favorites", "type": "SmartCollection", "default": "SmartCollection" },
+        { "name": "videos", "type": "SmartCollection", "default": "SmartCollection" },
+        { "name": "places", "type": "SmartCollection", "default": "SmartCollection" },
+        { "name": "people", "type": "SmartCollection", "default": "SmartCollection" }
+      ]
+    },
+    {
+      "name": "AlbumDetail",
+      "identifiable": "id",
+      "fields": [
+        { "name": "id", "type": "string" },
+        { "name": "name", "type": "string" },
+        { "name": "assets", "type": "Asset[]", "default": [], "wireOptional": true },
+        { "name": "owner", "type": "string", "default": "" },
+        { "name": "mine", "type": "bool", "default": true },
+        { "name": "members", "type": "string[]", "default": [], "wireOptional": true }
+      ]
+    },
+    {
+      "name": "Person",
+      "identifiable": "id",
+      "fields": [
+        { "name": "id", "type": "string" },
+        { "name": "name", "type": "string", "default": "" },
+        { "name": "count", "type": "count", "default": 0 },
+        { "name": "hidden", "type": "bool", "default": false }
+      ]
+    },
+    {
+      "name": "People",
+      "fields": [
+        { "name": "people", "type": "Person[]", "default": [], "wireOptional": true },
+        { "name": "enabled", "type": "bool", "default": false }
+      ]
+    },
+    {
+      "name": "SearchResult",
+      "fields": [
+        { "name": "assets", "type": "Asset[]", "default": [], "wireOptional": true },
+        { "name": "smart", "type": "bool", "default": false, "wireOptional": true }
+      ]
+    },
+    {
+      "name": "Share",
+      "identifiable": "token",
+      "fields": [
+        { "name": "token", "type": "string" },
+        { "name": "title", "type": "string" },
+        { "name": "albumId", "type": "string", "nullable": true },
+        { "name": "count", "type": "count", "default": 0 },
+        { "name": "createdAt", "type": "string", "default": "" },
+        { "name": "expiresAt", "type": "string", "nullable": true },
+        { "name": "path", "type": "string" }
+      ]
+    },
+    {
+      "name": "PublicAsset",
+      "identifiable": "id",
+      "fields": [
+        { "name": "id", "type": "string" },
+        { "name": "name", "type": "string" },
+        { "name": "kind", "type": "string" },
+        { "name": "takenAt", "type": "string", "nullable": true },
+        { "name": "width", "type": "int", "nullable": true },
+        { "name": "height", "type": "int", "nullable": true },
+        { "name": "durationMs", "type": "int64", "nullable": true },
+        { "name": "place", "type": "string", "nullable": true }
+      ]
+    },
+    {
+      "name": "PublicShare",
+      "fields": [
+        { "name": "title", "type": "string" },
+        { "name": "assets", "type": "PublicAsset[]", "default": [], "wireOptional": true }
+      ]
+    },
+    {
+      "name": "Memory",
+      "fields": [
+        { "name": "kind", "type": "string" },
+        { "name": "title", "type": "string" },
+        { "name": "subtitle", "type": "string" },
+        { "name": "assets", "type": "Asset[]", "default": [], "wireOptional": true }
+      ]
+    },
+    {
+      "name": "Duplicates",
+      "fields": [
+        { "name": "groups", "type": "Asset[][]", "default": [], "wireOptional": true }
+      ]
+    },
+    {
+      "name": "BackupDeviceInfo",
+      "identifiable": "id",
+      "fields": [
+        { "name": "id", "type": "string" },
+        { "name": "name", "type": "string" },
+        { "name": "platform", "type": "string" },
+        { "name": "library", "type": "string", "nullable": true },
+        { "name": "folder", "type": "string", "default": "" },
+        { "name": "defaultFolder", "type": "string", "default": "" },
+        { "name": "byMonth", "type": "bool", "default": false },
+        { "name": "rename", "type": "bool", "default": false },
+        { "name": "lastSeen", "type": "string", "nullable": true },
+        { "name": "items", "type": "count", "default": 0 }
+      ]
+    },
+    {
+      "name": "BackupCheckItem",
+      "fields": [
+        { "name": "source", "type": "string" },
+        { "name": "size", "type": "int64" }
+      ]
+    },
+    {
+      "name": "BackupCheckReply",
+      "fields": [
+        { "name": "done", "type": "bool[]", "default": [], "wireOptional": true }
+      ]
+    },
+    {
+      "name": "BackupUploadReply",
+      "fields": [
+        { "name": "path", "type": "string" },
+        { "name": "skipped", "type": "bool", "default": false }
+      ]
+    },
+    {
+      "name": "IdReply",
+      "fields": [
+        { "name": "id", "type": "string" },
+        { "name": "name", "type": "string", "nullable": true }
+      ]
+    },
+    {
+      "name": "ApiErrorBody",
+      "fields": [
+        { "name": "error", "type": "string" }
+      ]
+    }
+  ],
+  "endpoints": [
+    { "id": "health", "method": "GET", "path": "/health", "auth": "public" },
+    { "id": "setupStatus", "method": "GET", "path": "/setup", "auth": "public" },
+    { "id": "setup", "method": "POST", "path": "/setup", "auth": "public" },
+    { "id": "login", "method": "POST", "path": "/login", "auth": "public" },
+    { "id": "logout", "method": "POST", "path": "/logout", "auth": "user" },
+    { "id": "me", "method": "GET", "path": "/me", "auth": "user" },
+    { "id": "changePassword", "method": "POST", "path": "/me/password", "auth": "user" },
+
+    { "id": "libraries", "method": "GET", "path": "/libraries", "auth": "user" },
+    { "id": "files", "method": "GET", "path": "/files", "auth": "user", "query": ["lib", "path"] },
+    { "id": "fileStat", "method": "GET", "path": "/files/stat", "auth": "user", "query": ["lib", "path"] },
+    { "id": "fileDownload", "method": "GET", "path": "/files/download", "auth": "user", "query": ["lib", "path"] },
+    { "id": "fileUpload", "method": "PUT", "path": "/files/upload", "auth": "user", "query": ["lib", "path", "overwrite"] },
+    { "id": "fileMkdir", "method": "POST", "path": "/files/mkdir", "auth": "user" },
+    { "id": "fileMove", "method": "POST", "path": "/files/move", "auth": "user" },
+    { "id": "fileDelete", "method": "DELETE", "path": "/files", "auth": "user", "query": ["lib", "path", "permanent"] },
+
+    { "id": "backupDevices", "method": "GET", "path": "/backup/devices", "auth": "user" },
+    { "id": "backupDevice", "method": "GET", "path": "/backup/devices/{id}", "auth": "user" },
+    { "id": "backupDevicePut", "method": "PUT", "path": "/backup/devices/{id}", "auth": "user" },
+    { "id": "backupDeviceDelete", "method": "DELETE", "path": "/backup/devices/{id}", "auth": "user" },
+    { "id": "backupCheck", "method": "POST", "path": "/backup/devices/{id}/check", "auth": "user" },
+    { "id": "backupUpload", "method": "PUT", "path": "/backup/devices/{id}/upload", "auth": "user", "query": ["source", "name"] },
+
+    { "id": "photosTimeline", "method": "GET", "path": "/photos/timeline", "auth": "user", "query": ["cursor", "kind", "fav", "q", "lib", "dir", "person", "place", "limit"] },
+    { "id": "photosMonths", "method": "GET", "path": "/photos/months", "auth": "user" },
+    { "id": "photosFavorites", "method": "GET", "path": "/photos/favorites", "auth": "user" },
+    { "id": "photosDeleted", "method": "GET", "path": "/photos/deleted", "auth": "user" },
+    { "id": "photosPlaces", "method": "GET", "path": "/photos/places", "auth": "user" },
+    { "id": "photosCollections", "method": "GET", "path": "/photos/collections", "auth": "user" },
+    { "id": "photoFavoritePut", "method": "PUT", "path": "/photos/{id}/favorite", "auth": "user" },
+    { "id": "photoFavoriteDelete", "method": "DELETE", "path": "/photos/{id}/favorite", "auth": "user" },
+    { "id": "photoDelete", "method": "DELETE", "path": "/photos/{id}", "auth": "user", "query": ["permanent"] },
+    { "id": "photoRestore", "method": "POST", "path": "/photos/{id}/restore", "auth": "user" },
+    { "id": "photo", "method": "GET", "path": "/photos/{id}", "auth": "user" },
+    { "id": "photoThumb", "method": "GET", "path": "/photos/{id}/thumb", "auth": "user" },
+    { "id": "photoOriginal", "method": "GET", "path": "/photos/{id}/original", "auth": "user" },
+    { "id": "photosMemories", "method": "GET", "path": "/photos/memories", "auth": "user" },
+    { "id": "photosDuplicates", "method": "GET", "path": "/photos/duplicates", "auth": "user" },
+    { "id": "photosSearch", "method": "GET", "path": "/photos/search", "auth": "user", "query": ["q"] },
+    { "id": "photoMotion", "method": "GET", "path": "/photos/{id}/motion", "auth": "user" },
+
+    { "id": "people", "method": "GET", "path": "/people", "auth": "user" },
+    { "id": "personUpdate", "method": "PUT", "path": "/people/{id}", "auth": "user" },
+    { "id": "personMerge", "method": "POST", "path": "/people/{id}/merge", "auth": "user" },
+    { "id": "personFace", "method": "GET", "path": "/people/{id}/face", "auth": "user" },
+
+    { "id": "albums", "method": "GET", "path": "/albums", "auth": "user" },
+    { "id": "albumCreate", "method": "POST", "path": "/albums", "auth": "user" },
+    { "id": "album", "method": "GET", "path": "/albums/{id}", "auth": "user" },
+    { "id": "albumRename", "method": "PUT", "path": "/albums/{id}", "auth": "user" },
+    { "id": "albumDelete", "method": "DELETE", "path": "/albums/{id}", "auth": "user" },
+    { "id": "albumAddAssets", "method": "POST", "path": "/albums/{id}/assets", "auth": "user" },
+    { "id": "albumRemoveAsset", "method": "DELETE", "path": "/albums/{id}/assets/{asset}", "auth": "user" },
+    { "id": "albumAddMember", "method": "POST", "path": "/albums/{id}/members", "auth": "user" },
+    { "id": "albumRemoveMember", "method": "DELETE", "path": "/albums/{id}/members/{user}", "auth": "user" },
+    { "id": "users", "method": "GET", "path": "/users", "auth": "user" },
+
+    { "id": "shares", "method": "GET", "path": "/shares", "auth": "user" },
+    { "id": "shareCreate", "method": "POST", "path": "/shares", "auth": "user" },
+    { "id": "shareDelete", "method": "DELETE", "path": "/shares/{token}", "auth": "user" },
+    { "id": "publicShare", "method": "GET", "path": "/s/{token}", "auth": "public" },
+    { "id": "publicShareFile", "method": "GET", "path": "/s/{token}/{asset}/{what}", "auth": "public" }
+  ]
+}

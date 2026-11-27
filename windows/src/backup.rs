@@ -63,14 +63,9 @@ fn load_device(st: &api::Settings) -> BackupDevice {
     })
 }
 
-/// Same check as nekod's validDeviceName, so the user hears about it before starting.
+/// Same check as nekod's validDeviceName (via shared neko_core), so the user hears about it before starting.
 fn name_problem(n: &str) -> Option<&'static str> {
-    let n = n.trim();
-    if n.is_empty() || n.chars().count() > 64 || n.starts_with('.') || n.contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|']) {
-        Some("電腦名稱需為 1 到 64 個字，不能有 / \\ : * ? \" < > | 或以 . 開頭。")
-    } else {
-        None
-    }
+    api::validate_device_name(n)
 }
 
 impl Component for BackupPage {

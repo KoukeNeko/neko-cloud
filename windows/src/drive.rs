@@ -725,7 +725,7 @@ mod tests {
         let e = Engine {
             s: Session::default(),
             root: PathBuf::from(r"C:\Users\a\Neko Cloud"),
-            libs: Mutex::new(vec![Library { id: "L1".into(), name: "家庭相片".into(), photos: true }]),
+            libs: Mutex::new(vec![Library { id: "L1".into(), name: "家庭相片".into(), photos: true, ..Default::default() }]),
             opened: Mutex::new(HashSet::new()),
         };
         assert_eq!(e.parts(Path::new(r"c:\users\A\neko cloud")), Some(vec![]));

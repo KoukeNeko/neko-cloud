@@ -162,7 +162,7 @@ struct BackupScreen: View {
                 }
                 Button { name = b.deviceName; naming = true } label: { LabeledContent("裝置名稱", value: b.deviceName) }.foregroundStyle(.primary)
             } footer: {
-                Text("新的相片會放在「\(Backup.platform == "ios" ? "手機備份" : "電腦備份")/\(b.deviceName)」，依拍攝日期分年／月資料夾並改名。裝置上的檔案不會被刪除。")
+                Text("新的相片會放在「\(defaultBackupFolder(platform: Backup.platform, name: b.deviceName))」，依拍攝日期分年／月資料夾並改名。裝置上的檔案不會被刪除。")
             }
         }
         .formStyle(.grouped)
@@ -180,7 +180,10 @@ struct BackupScreen: View {
         }
         .alert("裝置名稱", isPresented: $naming) {
             TextField("裝置名稱", text: $name)
-            Button("儲存") { let n = name.trimmingCharacters(in: .whitespaces); if !n.isEmpty { b.deviceName = n } }
+            Button("儲存") {
+                if let err = validateDeviceName(name) { Toast.shared.show(err) }
+                else { b.deviceName = name.trimmingCharacters(in: .whitespacesAndNewlines) }
+            }
             Button("取消", role: .cancel) {}
         }
     }

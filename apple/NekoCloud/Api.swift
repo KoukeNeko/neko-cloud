@@ -2,66 +2,9 @@ import Foundation
 import Security
 import Observation
 
-// Same JSON shapes as android/.../Api.kt. Fields the server may omit or send as null are optional.
-struct Library: Codable, Identifiable, Hashable { let id: String; let name: String; var photos: Bool; var total: Int64?; var free: Int64? } // total/free: the disk it lives on
-struct Entry: Codable, Hashable { let name: String; let path: String; let dir: Bool; let size: Int64; let mtime: String }
-struct Listing: Codable { let entries: [Entry]? }
-struct Asset: Codable, Identifiable, Hashable {
-    let id: String
-    var libraryId: String
-    let path: String
-    let kind: String
-    var size: Int64
-    var takenAt: String?
-    var width: Int?
-    var height: Int?
-    var durationMs: Int64?
-    var thumbReady: Bool
-    var deletedAt: String?
-    var lat: Double?
-    var lon: Double?
-    var place: String?
-    var motion: Bool?
-
-    var name: String { path.split(separator: "/").last.map(String.init) ?? path }
-    var folder: String { path.contains("/") ? String(path[..<path.lastIndex(of: "/")!]) : "" }
-    var isVideo: Bool { kind == "video" }
-    var date: Date? { takenAt.flatMap(parseDate) }
-    var day: Date? { date.map { Calendar.current.startOfDay(for: $0) } }
-}
-struct Timeline: Codable { let assets: [Asset]?; let next: String? }
-struct Album: Codable, Identifiable, Hashable {
-    let id: String; let name: String; let count: Int; let coverId: String?; let owner: String; let mine: Bool; let shared: Bool
-    let updatedAt: String?; let from: String?; let to: String?; let members: [String]?
-}
-/** A smart collection on the Albums tab: how many, a cover, and for places and people a few names or faces. */
-struct SmartCollection: Codable { var count = 0; var coverId: String?; var names: [String]?; var faces: [String]?; var spots: [[Double]]? } // places: [lat, lon, photos]
-struct Collections: Codable { var favorites = SmartCollection(); var videos = SmartCollection(); var places = SmartCollection(); var people = SmartCollection() }
-struct AlbumDetail: Codable { let id: String; let name: String; let assets: [Asset]?; let owner: String; let mine: Bool; let members: [String]? }
-struct Person: Codable, Identifiable, Hashable { let id: String; let name: String; let count: Int; let hidden: Bool }
-struct People: Codable { let people: [Person]?; let enabled: Bool }
-struct SearchResult: Codable { let assets: [Asset]?; let smart: Bool? }
-struct Share: Codable, Identifiable, Hashable { let token: String; let title: String; let albumId: String?; let count: Int; let createdAt: String; let expiresAt: String?; let path: String; var id: String { token } }
-struct Duplicates: Codable { let groups: [[Asset]]? }
-struct Month: Codable { let month: String; let count: Int; let cursor: String }
-struct Session: Codable, Equatable { let server: String; let token: String; let username: String }
+// Models, rules, ApiPaths, parseDate, normalizeServer, fmtBytes, fmtDuration live in NekoCore.swift (generated from shared/contract.json).
 
 struct ApiError: LocalizedError { let message: String; var code = 0; var errorDescription: String? { message } }
-
-nonisolated func parseDate(_ s: String) -> Date? {
-    let f = ISO8601DateFormatter()
-    f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-    if let d = f.date(from: s) { return d }
-    f.formatOptions = [.withInternetDateTime]
-    return f.date(from: s)
-}
-
-/** "nas.local:8080" -> "http://nas.local:8080" */
-func normalizeServer(_ s: String) -> String {
-    var t = s.trimmingCharacters(in: .whitespaces)
-    while t.hasSuffix("/") { t.removeLast() }
-    return t.hasPrefix("http://") || t.hasPrefix("https://") ? t : "http://" + t
-}
 
 /** The signed-in session. The token lives in the Keychain; the server and name in UserDefaults. */
 @Observable final class Auth {
@@ -126,7 +69,7 @@ enum Api {
     }
 
     static func url(_ path: String, _ q: [String: String?] = [:]) throws -> URL {
-        var c = URLComponents(string: try session().server + "/api" + path)!
+        var c = URLComponents(string: try session().server + NekoRules.apiPrefix + path)!
         let items = q.compactMap { k, v in v.map { URLQueryItem(name: k, value: $0) } }
         if !items.isEmpty { c.queryItems = items }
         return c.url!
@@ -142,10 +85,10 @@ enum Api {
 
     static var authHeaders: [String: String] { Auth.shared.session.map { ["Authorization": "Bearer \($0.token)"] } ?? [:] }
 
-    static func thumbURL(_ id: String) -> URL? { try? url("/photos/\(id)/thumb") }
-    static func originalURL(_ id: String) -> URL? { try? url("/photos/\(id)/original") }
-    static func faceURL(_ id: String) -> URL? { try? url("/people/\(id)/face") }
-    static func motionURL(_ id: String) -> URL? { try? url("/photos/\(id)/motion") }
+    static func thumbURL(_ id: String) -> URL? { try? url(ApiPaths.photoThumb(id)) }
+    static func originalURL(_ id: String) -> URL? { try? url(ApiPaths.photoOriginal(id)) }
+    static func faceURL(_ id: String) -> URL? { try? url(ApiPaths.personFace(id)) }
+    static func motionURL(_ id: String) -> URL? { try? url(ApiPaths.photoMotion(id)) }
 
     /** A failed connection as a message to show, except when the page asking went away. */
     static func offline(_ e: Error) -> Error {
@@ -160,7 +103,7 @@ enum Api {
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
         if (200..<300).contains(code) { return data }
         if code == 401 { Auth.shared.set(nil) }
-        let msg = (try? JSONDecoder().decode([String: String].self, from: data))?["error"]
+        let msg = (try? JSONDecoder().decode(ApiErrorBody.self, from: data))?.error
         throw ApiError(message: msg ?? "伺服器回應 \(code)", code: code)
     }
 
@@ -184,7 +127,7 @@ enum Api {
 
     static func login(server: String, user: String, password: String) async throws -> Session {
         let base = normalizeServer(server)
-        guard let u = URL(string: base + "/api/login") else { throw ApiError(message: "NAS 位址格式錯誤") }
+        guard let u = URL(string: base + NekoRules.apiPrefix + ApiPaths.login) else { throw ApiError(message: "NAS 位址格式錯誤") }
         var r = URLRequest(url: u)
         r.httpMethod = "POST"
         r.httpBody = try JSONSerialization.data(withJSONObject: ["username": user, "password": password])
@@ -192,61 +135,65 @@ enum Api {
         do { (data, resp) = try await http.data(for: r) } catch { throw ApiError(message: "連不上 \(base)（\(error.localizedDescription)）") }
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(code) else {
-            throw ApiError(message: (try? JSONDecoder().decode([String: String].self, from: data))?["error"] ?? "登入失敗（\(code)）", code: code)
+            throw ApiError(message: (try? JSONDecoder().decode(ApiErrorBody.self, from: data))?.error ?? "登入失敗（\(code)）", code: code)
         }
-        struct Reply: Decodable { let token: String; let user: U; struct U: Decodable { let username: String } }
-        let reply = try JSONDecoder().decode(Reply.self, from: data)
+        let reply = try JSONDecoder().decode(LoginReply.self, from: data)
         return Session(server: base, token: reply.token, username: reply.user.username)
     }
 
     // ---- photos ----
-    static func timeline(cursor: String?, kind: String? = nil, fav: Bool = false, q: String? = nil, lib: String? = nil, dir: String? = nil, person: String? = nil, place: String? = nil, limit: Int = 300) async throws -> Timeline {
-        try await get("/photos/timeline", ["cursor": cursor, "kind": kind, "fav": fav ? "1" : nil, "q": q, "lib": lib, "dir": dir, "person": person, "place": place, "limit": String(limit)])
+    static func timeline(cursor: String?, kind: String? = nil, fav: Bool = false, q: String? = nil, lib: String? = nil, dir: String? = nil, person: String? = nil, place: String? = nil, limit: Int = NekoRules.defaultTimelineLimit) async throws -> Timeline {
+        try await get(ApiPaths.photosTimeline, ["cursor": cursor, "kind": kind, "fav": fav ? "1" : nil, "q": q, "lib": lib, "dir": dir, "person": person, "place": place, "limit": String(limit)])
     }
-    static func months() async throws -> [Month] { try await get("/photos/months") }
-    static func search(_ q: String) async throws -> SearchResult { try await get("/photos/search", ["q": q]) }
-    static func people() async throws -> People { try await get("/people") }
-    static func places() async throws -> [Asset] { try await (get("/photos/places") as Timeline).assets ?? [] }
-    static func deleted() async throws -> [Asset] { try await (get("/photos/deleted") as Timeline).assets ?? [] }
-    static func favoriteIds() async throws -> Set<String> { Set(try await get("/photos/favorites") as [String]? ?? []) }
-    static func setFavorite(_ id: String, _ on: Bool) async throws { try await send(on ? "PUT" : "DELETE", "/photos/\(id)/favorite") }
-    static func deletePhoto(_ id: String, permanent: Bool = false) async throws { try await send("DELETE", "/photos/\(id)", nil, ["permanent": permanent ? "1" : nil]) }
-    static func restorePhoto(_ id: String) async throws { try await send("POST", "/photos/\(id)/restore") }
-    static func duplicates() async throws -> [[Asset]] { try await (get("/photos/duplicates") as Duplicates).groups ?? [] }
-    static func renamePerson(_ id: String, _ name: String) async throws { try await send("PUT", "/people/\(id)", ["name": name]) }
-    static func hidePerson(_ id: String, _ hidden: Bool) async throws { try await send("PUT", "/people/\(id)", ["hidden": hidden]) }
-    static func mergePerson(_ id: String, into: String) async throws { try await send("POST", "/people/\(id)/merge", ["into": into]) }
-    static func shares() async throws -> [Share] { try await get("/shares") }
-    static func deleteShare(_ token: String) async throws { try await send("DELETE", "/shares/\(token)") }
+    static func months() async throws -> [Month] { try await get(ApiPaths.photosMonths) }
+    static func search(_ q: String) async throws -> SearchResult { try await get(ApiPaths.photosSearch, ["q": q]) }
+    static func memories() async throws -> [Memory] { try await get(ApiPaths.photosMemories) }
+    static func people() async throws -> People { try await get(ApiPaths.people) }
+    static func places() async throws -> [Asset] { try await (get(ApiPaths.photosPlaces) as Timeline).assets ?? [] }
+    static func deleted() async throws -> [Asset] { try await (get(ApiPaths.photosDeleted) as Timeline).assets ?? [] }
+    static func favoriteIds() async throws -> Set<String> { Set(try await get(ApiPaths.photosFavorites) as [String]? ?? []) }
+    static func setFavorite(_ id: String, _ on: Bool) async throws { try await send(on ? "PUT" : "DELETE", on ? ApiPaths.photoFavoritePut(id) : ApiPaths.photoFavoriteDelete(id)) }
+    static func deletePhoto(_ id: String, permanent: Bool = false) async throws { try await send("DELETE", ApiPaths.photoDelete(id), nil, ["permanent": permanent ? "1" : nil]) }
+    static func restorePhoto(_ id: String) async throws { try await send("POST", ApiPaths.photoRestore(id)) }
+    static func duplicates() async throws -> [[Asset]] { try await (get(ApiPaths.photosDuplicates) as Duplicates).groups ?? [] }
+    static func renamePerson(_ id: String, _ name: String) async throws { try await send("PUT", ApiPaths.personUpdate(id), ["name": name]) }
+    static func hidePerson(_ id: String, _ hidden: Bool) async throws { try await send("PUT", ApiPaths.personUpdate(id), ["hidden": hidden]) }
+    static func mergePerson(_ id: String, into: String) async throws { try await send("POST", ApiPaths.personMerge(id), ["into": into]) }
+    static func shares() async throws -> [Share] { try await get(ApiPaths.shares) }
+    static func deleteShare(_ token: String) async throws { try await send("DELETE", ApiPaths.shareDelete(token)) }
     static func shareURL(_ s: Share) -> URL? { Auth.shared.session.flatMap { URL(string: $0.server + s.path) } }
     /** Creates a public link for an album or some photos; [days] 0 means it never expires. */
     static func createShare(albumId: String? = nil, ids: [String] = [], days: Int = 0) async throws -> URL? {
         var body: [String: Any] = albumId != nil ? ["albumId": albumId!] : ["ids": ids]
         if days > 0 { body["days"] = days }
-        return shareURL(try JSONDecoder().decode(Share.self, from: try await sendData("POST", "/shares", body)))
+        return shareURL(try JSONDecoder().decode(Share.self, from: try await sendData("POST", ApiPaths.shareCreate, body)))
     }
-    static func albums() async throws -> [Album] { try await get("/albums") }
-    static func collections() async throws -> Collections { try await get("/photos/collections") }
-    static func album(_ id: String) async throws -> AlbumDetail { try await get("/albums/\(id)") }
+    static func albums() async throws -> [Album] { try await get(ApiPaths.albums) }
+    static func collections() async throws -> Collections { try await get(ApiPaths.photosCollections) }
+    static func album(_ id: String) async throws -> AlbumDetail { try await get(ApiPaths.album(id)) }
     static func createAlbum(_ name: String) async throws -> String {
-        let data = try await sendData("POST", "/albums", ["name": name])
-        return try JSONDecoder().decode([String: String].self, from: data)["id"] ?? ""
+        let data = try await sendData("POST", ApiPaths.albumCreate, ["name": name])
+        return try JSONDecoder().decode(IdReply.self, from: data).id
     }
-    static func deleteAlbum(_ id: String) async throws { try await send("DELETE", "/albums/\(id)") }
-    static func addToAlbum(_ id: String, _ ids: [String]) async throws { try await send("POST", "/albums/\(id)/assets", ["ids": ids]) }
-    static func removeFromAlbum(_ id: String, _ asset: String) async throws { try await send("DELETE", "/albums/\(id)/assets/\(asset)") }
+    static func renameAlbum(_ id: String, _ name: String) async throws { try await send("PUT", ApiPaths.albumRename(id), ["name": name]) }
+    static func deleteAlbum(_ id: String) async throws { try await send("DELETE", ApiPaths.albumDelete(id)) }
+    static func addToAlbum(_ id: String, _ ids: [String]) async throws { try await send("POST", ApiPaths.albumAddAssets(id), ["ids": ids]) }
+    static func removeFromAlbum(_ id: String, _ asset: String) async throws { try await send("DELETE", ApiPaths.albumRemoveAsset(id, asset)) }
+    static func users() async throws -> [String] { try await get(ApiPaths.users) }
+    static func addMember(_ album: String, _ user: String) async throws { try await send("POST", ApiPaths.albumAddMember(album), ["username": user]) }
+    static func removeMember(_ album: String, _ user: String) async throws { try await send("DELETE", ApiPaths.albumRemoveMember(album, user)) }
 
     // ---- files ----
-    static func libraries() async throws -> [Library] { try await get("/libraries") }
-    static func list(_ lib: String, _ path: String) async throws -> [Entry] { try await (get("/files", ["lib": lib, "path": path]) as Listing).entries ?? [] }
-    static func mkdir(_ lib: String, _ path: String) async throws { try await send("POST", "/files/mkdir", ["lib": lib, "path": path]) }
-    static func move(_ lib: String, from: String, to: String) async throws { try await send("POST", "/files/move", ["lib": lib, "from": from, "to": to]) }
-    static func deleteFile(_ lib: String, _ path: String) async throws { try await send("DELETE", "/files", nil, ["lib": lib, "path": path]) }
-    static func downloadURL(_ lib: String, _ path: String) -> URL? { try? url("/files/download", ["lib": lib, "path": path]) }
+    static func libraries() async throws -> [Library] { try await get(ApiPaths.libraries) }
+    static func list(_ lib: String, _ path: String) async throws -> [Entry] { try await (get(ApiPaths.files, ["lib": lib, "path": path]) as Listing).entries ?? [] }
+    static func mkdir(_ lib: String, _ path: String) async throws { try await send("POST", ApiPaths.fileMkdir, ["lib": lib, "path": path]) }
+    static func move(_ lib: String, from: String, to: String) async throws { try await send("POST", ApiPaths.fileMove, ["lib": lib, "from": from, "to": to]) }
+    static func deleteFile(_ lib: String, _ path: String) async throws { try await send("DELETE", ApiPaths.fileDelete, nil, ["lib": lib, "path": path]) }
+    static func downloadURL(_ lib: String, _ path: String) -> URL? { try? url(ApiPaths.fileDownload, ["lib": lib, "path": path]) }
 
     /** Uploads a file; returns false when the server already has that path (409). */
     static func upload(_ lib: String, _ path: String, file: URL) async throws -> Bool {
-        var r = request(try url("/files/upload", ["lib": lib, "path": path, "overwrite": "0"]), method: "PUT")
+        var r = request(try url(ApiPaths.fileUpload, ["lib": lib, "path": path, "overwrite": "0"]), method: "PUT")
         if let m = try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate {
             r.setValue(String(Int64(m.timeIntervalSince1970 * 1000)), forHTTPHeaderField: "X-Mtime")
         }
@@ -273,16 +220,15 @@ enum Api {
 
     // ---- backup devices (nekod applies the path rule) ----
     static func putDevice(_ id: String, name: String, library: String, folder: String, byMonth: Bool, rename: Bool) async throws {
-        try await send("PUT", "/backup/devices/\(id)", ["name": name, "platform": "ios", "library": library, "folder": folder, "byMonth": byMonth, "rename": rename])
+        try await send("PUT", ApiPaths.backupDevicePut(id), ["name": name, "platform": Backup.platform, "library": library, "folder": folder, "byMonth": byMonth, "rename": rename])
     }
     /** Which of these (source, size) files the NAS already has from this device. */
     static func backupCheck(_ id: String, _ items: [(String, Int64)]) async throws -> [Bool] {
-        let data = try await sendData("POST", "/backup/devices/\(id)/check", ["items": items.map { ["source": $0.0, "size": $0.1] }])
-        struct Done: Decodable { let done: [Bool] }
-        return try JSONDecoder().decode(Done.self, from: data).done
+        let data = try await sendData("POST", ApiPaths.backupCheck(id), ["items": items.map { ["source": $0.0, "size": $0.1] }])
+        return try JSONDecoder().decode(BackupCheckReply.self, from: data).done ?? []
     }
     static func backupUpload(_ id: String, source: String, name: String, file: URL, taken: Date) async throws {
-        var r = request(try url("/backup/devices/\(id)/upload", ["source": source, "name": name]), method: "PUT")
+        var r = request(try url(ApiPaths.backupUpload(id), ["source": source, "name": name]), method: "PUT")
         let f = ISO8601DateFormatter(); f.timeZone = .current
         r.setValue(f.string(from: taken), forHTTPHeaderField: "X-Taken")
         r.setValue(String(Int64(taken.timeIntervalSince1970 * 1000)), forHTTPHeaderField: "X-Mtime")
@@ -291,13 +237,6 @@ enum Api {
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(code) else { throw ApiError(message: "上傳失敗（\(code)）", code: code) }
     }
-}
-
-func fmtBytes(_ n: Int64) -> String {
-    let u = ["B", "KB", "MB", "GB", "TB"]
-    var v = Double(n); var i = 0
-    while v >= 1024 && i < u.count - 1 { v /= 1024; i += 1 }
-    return i == 0 ? "\(n) B" : String(format: "%.1f %@", v, u[i])
 }
 
 private let week = ["日", "一", "二", "三", "四", "五", "六"]
@@ -314,4 +253,3 @@ func shortDate(_ s: String?) -> String? {
     let c = Calendar.current.dateComponents([.month, .day], from: d)
     return "\(c.month!)月\(c.day!)日"
 }
-func fmtDuration(_ ms: Int64?) -> String { let t = (ms ?? 0) / 1000; return String(format: "%d:%02d", t / 60, t % 60) }

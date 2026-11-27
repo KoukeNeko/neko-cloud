@@ -7,6 +7,7 @@ A self-hosted NAS app: one server (`nekod`, Go + PostgreSQL) with a Web Admin, a
 - Deleting a file moves it to `.neko-trash/` inside the library. Nothing is erased on the first delete.
 
 ```
+shared/    Single source of truth: API contract, rules, golden fixtures, Web core & codegen
 server/    nekod: REST API, Web Admin (embedded), job workers
 windows/   Neko Cloud for Windows (windows-reactor / WinUI 3)
 android/   Neko Cloud for Android (Kotlin / Jetpack Compose)

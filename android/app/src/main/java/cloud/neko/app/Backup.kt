@@ -59,7 +59,7 @@ object Backup {
     var folder: String get() = prefs.getString("folder", "") ?: ""; set(v) { prefs.edit().putString("folder", v).apply(); bump() } // "" = default
     var byMonth: Boolean get() = prefs.getBoolean("byMonth", !legacy); set(v) { prefs.edit().putBoolean("byMonth", v).apply(); bump() }
     var rename: Boolean get() = prefs.getBoolean("rename", false); set(v) { prefs.edit().putBoolean("rename", v).apply(); bump() }
-    val defaultFolder get() = "手機備份/$deviceName"
+    val defaultFolder get() = defaultBackupFolder("android", deviceName)
     val target get() = folder.ifEmpty { defaultFolder }
 
     private fun systemDeviceName(): String =

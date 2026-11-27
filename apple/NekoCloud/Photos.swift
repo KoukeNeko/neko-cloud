@@ -782,27 +782,26 @@ private struct PhotosTopHeader<FilterMenu: View>: View {
     var body: some View {
         let subtitle = [filter == 0 ? nil : filters[filter], scopeLabel, showRange && !range.text.isEmpty ? range.text : nil]
             .compactMap { $0 }.joined(separator: " · ")
-        HStack(alignment: .top) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("相片").font(.largeTitle.bold())
-                if !subtitle.isEmpty {
-                    Text(subtitle)
-                        .font(.headline)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                        .transition(.opacity)
-                }
-            }
-            .animation(.easeInOut(duration: 0.2), value: subtitle.isEmpty)
-            Spacer()
+        // The title shares one centred row with the buttons, as in Albums and Music; the subtitle goes underneath.
+        VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: TitleRow.gap) {
+                Text("相片").font(.largeTitle.bold())
+                Spacer()
                 if selection == nil {
                     filterMenu.font(.title3).barCircle()
                 }
                 Button(selection == nil ? "選取" : "完成") { selection = selection == nil ? [] : nil }
                     .font(.body.weight(.semibold)).padding(.horizontal, 18).frame(height: TitleRow.button).glass(.capsule)
             }
+            if !subtitle.isEmpty {
+                Text(subtitle)
+                    .font(.headline)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                    .transition(.opacity)
+            }
         }
+        .animation(.easeInOut(duration: 0.2), value: subtitle.isEmpty)
         .foregroundStyle(.primary)
         .tint(.primary)
         .titleRowPadding()

@@ -53,6 +53,7 @@ pub mod paths {
     pub const PAIR_CLAIM: &str = "/pair/claim";
     pub const PAIR_POLL: &str = "/pair/poll";
     pub const LIBRARIES: &str = "/libraries";
+    pub const LIBRARIES_RESCAN: &str = "/libraries/rescan";
     pub fn library_members(id: &str) -> String { format!("/libraries/{id}/members") }
     pub fn library_member_put(id: &str) -> String { format!("/libraries/{id}/members") }
     pub fn library_member_delete(id: &str, user: &str) -> String { format!("/libraries/{id}/members/{user}") }

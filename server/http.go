@@ -124,6 +124,7 @@ func (s *Server) routes() http.Handler {
 	pub("POST /api/pair/poll", s.pollPair)
 
 	auth("GET /api/libraries", s.listLibraries)
+	auth("POST /api/libraries/rescan", s.rescanLibraries)
 	auth("GET /api/libraries/{id}/members", s.listMembers)
 	auth("PUT /api/libraries/{id}/members", s.putMember)
 	auth("DELETE /api/libraries/{id}/members/{user}", s.deleteMember)

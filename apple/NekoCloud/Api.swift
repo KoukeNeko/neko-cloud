@@ -364,6 +364,8 @@ enum Api {
         try await get(ApiPaths.photosTimeline, ["cursor": cursor, "kind": kind, "fav": fav ? "1" : nil, "q": q, "lib": lib, "dir": dir, "person": person, "place": place, "limit": String(limit)], libs: libs)
     }
     static func months(libs: [String] = []) async throws -> [Month] { try await get(ApiPaths.photosMonths, libs: libs) }
+    /** Pull-to-refresh: the NAS looks again for files added outside Neko; it skips a library it scanned in the last minute. */
+    static func rescan(libs: [String] = []) async throws { _ = try await call(request(url(ApiPaths.librariesRescan, libs: libs), method: "POST")) }
     static func search(_ q: String) async throws -> SearchResult { try await get(ApiPaths.photosSearch, ["q": q]) }
     static func memories() async throws -> [Memory] { try await get(ApiPaths.photosMemories) }
     static func people() async throws -> People { try await get(ApiPaths.people) }

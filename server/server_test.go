@@ -333,6 +333,26 @@ func TestEndToEnd(t *testing.T) {
 		t.Fatalf("after upload timeline has %d", n)
 	}
 
+	// Pull-to-refresh: a rescan finds a file put on the NAS outside Neko, and a repeat within a minute is skipped.
+	os.WriteFile(filepath.Join(dir, "sub", "c.jpg"), jpegBytes(t, color.RGBA{30, 30, 200, 255}), 0o644)
+	s.db.Exec(context.Background(), `UPDATE jobs SET updated_at = now() - interval '2 minutes'`)
+	if q := c.do("POST", "/api/libraries/rescan?lib="+lib, nil, 202)["queued"]; q != 1.0 {
+		t.Fatalf("rescan queued %v", q)
+	}
+	if q := c.do("POST", "/api/libraries/rescan", nil, 202)["queued"]; q != 0.0 {
+		t.Fatalf("repeat rescan queued %v", q)
+	}
+	drain(t, s)
+	if n := len(c.do("GET", "/api/photos/timeline", nil, 200)["assets"].([]any)); n != 3 {
+		t.Fatalf("after rescan timeline has %d", n)
+	}
+	os.Remove(filepath.Join(dir, "sub", "c.jpg")) // back to two photos for the checks below
+	c.do("POST", "/api/admin/libraries/"+lib+"/scan", nil, 202)
+	drain(t, s)
+	if n := len(c.do("GET", "/api/photos/timeline", nil, 200)["assets"].([]any)); n != 2 {
+		t.Fatalf("after removing the rescanned photo timeline has %d", n)
+	}
+
 	// Albums survive moves: via API and behind the server's back.
 	album := c.do("POST", "/api/albums", map[string]string{"name": "Trip"}, 201)["id"].(string)
 	c.do("POST", "/api/albums/"+album+"/assets", map[string]any{"ids": []string{assetID}}, 204)

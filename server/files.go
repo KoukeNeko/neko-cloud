@@ -123,6 +123,22 @@ func (s *Server) listLibraries(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
+// rescanLibraries is what pull-to-refresh asks for: look again for files added to the NAS outside Neko,
+// in the libraries the user can see (or just the lib= ones). A library already being scanned, or scanned
+// in the last minute, is skipped, so pulling repeatedly costs nothing.
+func (s *Server) rescanLibraries(w http.ResponseWriter, r *http.Request) error {
+	tag, err := s.db.Exec(r.Context(), `INSERT INTO jobs (kind, payload)
+		SELECT 'scan_library', jsonb_build_object('library', l.id::text) FROM libraries l
+		WHERE `+canSee(r, "l.id")+libsOnly(r, "l.id")+`
+		AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.kind = 'scan_library' AND j.payload->>'library' = l.id::text
+			AND (j.status IN ('queued', 'running') OR j.updated_at > now() - interval '1 minute'))`)
+	if err != nil {
+		return err
+	}
+	writeJSON(w, 202, map[string]int64{"queued": tag.RowsAffected()})
+	return nil
+}
+
 type Entry struct {
 	Name  string    `json:"name"`
 	Path  string    `json:"path"`

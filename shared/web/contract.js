@@ -40,6 +40,7 @@ export const ApiPaths = Object.freeze({
   pairClaim: "/pair/claim",
   pairPoll: "/pair/poll",
   libraries: "/libraries",
+  librariesRescan: "/libraries/rescan",
   libraryMembers: (id) => `/libraries/${encodeURIComponent(id)}/members`,
   libraryMemberPut: (id) => `/libraries/${encodeURIComponent(id)}/members`,
   libraryMemberDelete: (id, user) => `/libraries/${encodeURIComponent(id)}/members/${encodeURIComponent(user)}`,

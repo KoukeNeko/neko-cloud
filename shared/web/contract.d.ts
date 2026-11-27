@@ -40,6 +40,7 @@ export declare const ApiPaths: Readonly<{
   pairClaim: string;
   pairPoll: string;
   libraries: string;
+  librariesRescan: string;
   libraryMembers: (id: string) => string;
   libraryMemberPut: (id: string) => string;
   libraryMemberDelete: (id: string, user: string) => string;

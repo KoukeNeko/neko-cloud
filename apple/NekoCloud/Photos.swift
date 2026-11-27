@@ -127,7 +127,16 @@ struct LibScopeSection: View {
     private var done = false
     private let load: (String?) async throws -> Timeline
 
-    init(_ load: @escaping (String?) async throws -> Timeline) { self.load = load }
+    init(_ load: @escaping (String?) async throws -> Timeline) {
+        self.load = load
+        assert({
+            let a = { (id: String, t: String) in Asset(id: id, path: id, kind: "image", takenAt: t) }
+            let have = [a("b", "2026-05"), a("c", "2026-03")]
+            // New "x" lands in date order; "old" is older than what is loaded, so paging brings it instead.
+            return Feed.merge([a("a", "2026-06"), a("x", "2026-04"), a("old", "2026-01")] + have, into: have, done: false).map(\.id)
+                == ["a", "b", "x", "c"]
+        }())
+    }
 
     var visible: [Asset] {
         let gone = Marks.shared.deleted
@@ -148,6 +157,33 @@ struct LibScopeSection: View {
     }
 
     func reload() async { assets = []; next = nil; done = false; await more() }
+
+    /**
+     * Pull-to-refresh: asks the NAS to rescan, then adds photos that are new in the first page to what is loaded,
+     * without emptying the grid (which made it flash and lose its place).
+     */
+    func refresh() async {
+        try? await Api.rescan(libs: LibScope.photos.libs) // an older server without it just 404s
+        guard !assets.isEmpty else { return await reload() }
+        do {
+            let fresh = try await load(nil).assets ?? []
+            let merged = Feed.merge(fresh, into: assets, done: done)
+            if merged.map(\.id) != assets.map(\.id) { assets = merged }
+            error = nil
+        } catch is CancellationError {
+        } catch { self.error = error.localizedDescription }
+    }
+
+    /**
+     * [have] is newest first, as the server pages it. New photos older than the last loaded one are left out
+     * (unless every page is in): paging further brings them, and adding them now would show them twice.
+     */
+    static func merge(_ fresh: [Asset], into have: [Asset], done: Bool) -> [Asset] {
+        let known = Set(have.map(\.id))
+        let floor = done ? "" : (have.last?.takenAt ?? "")
+        let added = fresh.filter { !known.contains($0.id) && ($0.takenAt ?? "") >= floor }
+        return added.isEmpty ? have : (added + have).sorted { ($0.takenAt ?? "") > ($1.takenAt ?? "") }
+    }
 
     /** Loads pages until all of [month] ("2026-06") is in, and returns its oldest photo. */
     func loadUntil(_ month: String) async -> String? {
@@ -657,7 +693,7 @@ struct FeedGrid: View {
                 PhotoGrid(list: list, oldestFirst: oldestFirst, onNearEnd: { Task { await feed.more() } }, selection: selection, position: position, onRange: onRange, onZoomOut: onZoomOut, viewScale: viewScale, footer: footer)
             }
         }
-        .refreshable { await feed.reload() }
+        .refreshable { await feed.refresh() }
         .task { if feed.assets.isEmpty { await feed.more() } }
     }
 }

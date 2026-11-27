@@ -48,6 +48,7 @@ object ApiPaths {
     const val PAIR_CLAIM = "/pair/claim"
     const val PAIR_POLL = "/pair/poll"
     const val LIBRARIES = "/libraries"
+    const val LIBRARIES_RESCAN = "/libraries/rescan"
     fun libraryMembers(id: String): String = "/libraries/$id/members"
     fun libraryMemberPut(id: String): String = "/libraries/$id/members"
     fun libraryMemberDelete(id: String, user: String): String = "/libraries/$id/members/$user"

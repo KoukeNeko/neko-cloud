@@ -121,7 +121,10 @@ struct AlbumsScreen: View {
         }
         #endif
         .task { await load() }
-        .refreshable { await load() }
+        .refreshable {
+            try? await Api.rescan(libs: LibScope.photos.libs) // new files on the NAS show up once indexed
+            await load()
+        }
         .alert("新相簿", isPresented: $creating) {
             TextField("相簿名稱", text: $name)
             Button("建立") {

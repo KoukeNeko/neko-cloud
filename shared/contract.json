@@ -437,6 +437,7 @@
     { "id": "pairPoll", "method": "POST", "path": "/pair/poll", "auth": "public" },
 
     { "id": "libraries", "method": "GET", "path": "/libraries", "auth": "user" },
+    { "id": "librariesRescan", "method": "POST", "path": "/libraries/rescan", "auth": "user", "query": ["lib"] },
     { "id": "libraryMembers", "method": "GET", "path": "/libraries/{id}/members", "auth": "user" },
     { "id": "libraryMemberPut", "method": "PUT", "path": "/libraries/{id}/members", "auth": "user" },
     { "id": "libraryMemberDelete", "method": "DELETE", "path": "/libraries/{id}/members/{user}", "auth": "user" },

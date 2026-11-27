@@ -33,6 +33,7 @@ struct ApiError: LocalizedError { let message: String; var code = 0; var errorDe
             d.removeObject(forKey: "server"); d.removeObject(forKey: "username")
         }
         Marks.shared.reset()
+        Memories.shared.reset()
         session = s
     }
 }
@@ -165,8 +166,9 @@ enum Api {
     static func deleteShare(_ token: String) async throws { try await send("DELETE", ApiPaths.shareDelete(token)) }
     static func shareURL(_ s: Share) -> URL? { Auth.shared.session.flatMap { URL(string: $0.server + s.path) } }
     /** Creates a public link for an album or some photos; [days] 0 means it never expires. */
-    static func createShare(albumId: String? = nil, ids: [String] = [], days: Int = 0) async throws -> URL? {
+    static func createShare(albumId: String? = nil, ids: [String] = [], title: String? = nil, days: Int = 0) async throws -> URL? {
         var body: [String: Any] = albumId != nil ? ["albumId": albumId!] : ["ids": ids]
+        if let title { body["title"] = title }
         if days > 0 { body["days"] = days }
         return shareURL(try JSONDecoder().decode(Share.self, from: try await sendData("POST", ApiPaths.shareCreate, body)))
     }

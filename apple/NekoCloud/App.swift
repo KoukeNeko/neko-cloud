@@ -53,6 +53,7 @@ struct Root: View {
                 .sheet(isPresented: $music.showNowPlaying) { NowPlayingScreen() }
                 .environment(\.photoNamespace, photoNS)
                 .viewerCover(isPresented: $viewer.open, from: viewer.current, in: photoNS)
+                .storyCover()
             }
         }
         .overlay(alignment: .bottom) {

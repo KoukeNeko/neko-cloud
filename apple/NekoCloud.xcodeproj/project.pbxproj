@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		0BBD3642200E0419E6BC26C0 /* Memories.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4244B234710F93D323899A59 /* Memories.swift */; };
 		23007DAA5CE520A29A917DB3 /* Files.swift in Sources */ = {isa = PBXBuildFile; fileRef = 622B18B836BF3DB9BA21282D /* Files.swift */; };
 		2B6DA212D5DEA85D7D58A31D /* Photos.swift in Sources */ = {isa = PBXBuildFile; fileRef = 03FC9C9D68036C833DF67FCC /* Photos.swift */; };
 		3CA2D0854B249A95B80D01CF /* Manage.swift in Sources */ = {isa = PBXBuildFile; fileRef = D65BF9F7F23230AF36DCF0C5 /* Manage.swift */; };
@@ -30,6 +31,7 @@
 		270680E0F7EA1575E4CC8583 /* Selection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Selection.swift; sourceTree = "<group>"; };
 		27C8FFACC318614DCB52A660 /* MusicScreens.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicScreens.swift; sourceTree = "<group>"; };
 		3651DAF978DB3751BD120E86 /* NekoCloud.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = NekoCloud.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		4244B234710F93D323899A59 /* Memories.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Memories.swift; sourceTree = "<group>"; };
 		435D7A4839559F72D2F6B61C /* App.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App.swift; sourceTree = "<group>"; };
 		45C570F11FBA4F5B2BD1748A /* NowPlaying.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NowPlaying.swift; sourceTree = "<group>"; };
 		52C5501ED0D898D5DFD31387 /* Albums.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Albums.swift; sourceTree = "<group>"; };
@@ -64,6 +66,7 @@
 				F2ECF74CC74671EA41D0EC6A /* Images.swift */,
 				7D0B1E63325BBAD33FF5F6FD /* Info.plist */,
 				D65BF9F7F23230AF36DCF0C5 /* Manage.swift */,
+				4244B234710F93D323899A59 /* Memories.swift */,
 				599A2FCBCF2A5BB8ADF5CF6B /* Music.swift */,
 				27C8FFACC318614DCB52A660 /* MusicScreens.swift */,
 				23F9586AA83D327D94D799B6 /* NekoCore.swift */,
@@ -150,6 +153,7 @@
 				23007DAA5CE520A29A917DB3 /* Files.swift in Sources */,
 				76BC321949266A9E9F5B3BFB /* Images.swift in Sources */,
 				3CA2D0854B249A95B80D01CF /* Manage.swift in Sources */,
+				0BBD3642200E0419E6BC26C0 /* Memories.swift in Sources */,
 				826861EFAB762D82C4612848 /* Music.swift in Sources */,
 				59EC242A95DA1641A443E4F9 /* MusicScreens.swift in Sources */,
 				92FEAFBCC3C372B19C4592EA /* NekoCore.swift in Sources */,

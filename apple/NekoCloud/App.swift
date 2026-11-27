@@ -257,9 +257,19 @@ private extension View {
     /** The photo viewer zooms out of its tile on iOS (swipe down to close); on the Mac it is a large sheet. */
     func viewerCover(isPresented: Binding<Bool>, from id: String?, in ns: Namespace.ID) -> some View {
         #if os(iOS)
-        fullScreenCover(isPresented: isPresented) { ViewerScreen().navigationTransition(.zoom(sourceID: id ?? "", in: ns)) }
+        fullScreenCover(isPresented: isPresented, onDismiss: {
+            Viewer.shared.presenting = false
+            Viewer.shared.ownerId = nil
+        }) {
+            ViewerScreen().navigationTransition(.zoom(sourceID: id ?? "", in: ns))
+        }
         #else
-        sheet(isPresented: isPresented) { ViewerScreen().frame(minWidth: 900, minHeight: 640) }
+        sheet(isPresented: isPresented, onDismiss: {
+            Viewer.shared.presenting = false
+            Viewer.shared.ownerId = nil
+        }) {
+            ViewerScreen().frame(minWidth: 900, minHeight: 640)
+        }
         #endif
     }
 }

@@ -1,5 +1,9 @@
 import SwiftUI
 import QuickLook
+#if os(iOS)
+import UIKit
+import Photos
+#endif
 
 extension EnvironmentValues {
     /** Grid tiles and the viewer share it, so a photo zooms from its tile into the viewer and back. */
@@ -446,6 +450,8 @@ struct PhotoGrid<Header: View>: View {
     var onRange: ((String) -> Void)? = nil
     /** Called when pinching out past the widest column density (e.g. 7 -> Months). */
     var onZoomOut: (() -> Void)? = nil
+    /** Pull-to-refresh handler for the UIKit iOS grid (SwiftUI fallback uses .refreshable). */
+    var onRefresh: (() async -> Void)? = nil
     /** External zoom scale for 年/月/全部 transitions, applied inside the ScrollView so bottom-bar bleed never clips. */
     var viewScale: CGFloat = 1.0
     /** Below the last row, e.g. the memories under the newest photos. */
@@ -464,10 +470,64 @@ struct PhotoGrid<Header: View>: View {
     @State private var pinchStartCols: CGFloat = 3
     @State private var pinchAnchor: UnitPoint = .center
     @State private var lastSteppedCols = 3
+    @State private var safeInsets = EdgeInsets()
     @Environment(\.photoNamespace) private var ns
 
     var body: some View {
         let shown = oldestFirst ? Array(list.reversed()) : list
+        Group {
+            #if os(iOS)
+            if Header.self == EmptyView.self && footer == nil {
+                // Observe backup & favorite changes so UIKit visible cells refresh badges live.
+                let _ = (Backup.shared.running, Backup.shared.finished.count, Marks.shared.favs.count)
+                ZStack {
+                    GeometryReader { g in
+                        Color.clear
+                            .onAppear { safeInsets = g.safeAreaInsets }
+                            .onChange(of: g.safeAreaInsets) { _, v in safeInsets = v }
+                    }
+                    .allowsHitTesting(false)
+
+                    IOSPhotoGridView(
+                        shown: shown,
+                        oldestFirst: oldestFirst,
+                        columns: $columns,
+                        selection: selection,
+                        position: position,
+                        showCloudBadges: badges,
+                        viewScale: viewScale,
+                        safeArea: safeInsets,
+                        onNearEnd: onNearEnd,
+                        onRange: onRange,
+                        onRefresh: onRefresh,
+                        onOpenLocal: { opening = $0 },
+                        onOpenViewer: { idx in openViewer(shown, idx, onRemove: onRemove) },
+                        onAddAlbum: { adding = $0 },
+                        onRequestDelete: { deleting = $0 }
+                    )
+                    .ignoresSafeArea()
+                    .softTopEdge()
+                }
+            } else {
+                swiftUIGrid(shown: shown)
+            }
+            #else
+            swiftUIGrid(shown: shown)
+            #endif
+        }
+        .sheet(item: $adding) { AlbumPicker(ids: [$0.id]) }
+        .sheet(item: $opening) { LocalViewer(asset: $0) } // not fullScreenCover: that is iOS only
+        .confirmationDialog("刪除這個項目？", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible) {
+            Button("刪除", role: .destructive) {
+                guard let a = deleting else { return }
+                Task { await attempt { try await Api.deletePhoto(a.id); Marks.shared.deleted.insert(a.id); onRemove?(a) } }
+            }
+            Button("取消", role: .cancel) {}
+        } message: { Text("會移到「最近刪除」，之後可以還原。") }
+    }
+
+    @ViewBuilder
+    private func swiftUIGrid(shown: [Asset]) -> some View {
         let triggerId: String? = shown.isEmpty ? nil : (oldestFirst ? shown[min(24, shown.count - 1)].id : shown[max(0, shown.count - 25)].id)
         let edgeId: String? = oldestFirst ? shown.first?.id : shown.last?.id
 
@@ -569,15 +629,6 @@ struct PhotoGrid<Header: View>: View {
                 }
         )
         .sensoryFeedback(.selection, trigger: columns)
-        .sheet(item: $adding) { AlbumPicker(ids: [$0.id]) }
-        .sheet(item: $opening) { LocalViewer(asset: $0) } // not fullScreenCover: that is iOS only
-        .confirmationDialog("刪除這個項目？", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible) {
-            Button("刪除", role: .destructive) {
-                guard let a = deleting else { return }
-                Task { await attempt { try await Api.deletePhoto(a.id); Marks.shared.deleted.insert(a.id); onRemove?(a) } }
-            }
-            Button("取消", role: .cancel) {}
-        } message: { Text("會移到「最近刪除」，之後可以還原。") }
     }
 
     /** Floating dark rounded-rectangle badge on the left of 9-col (2026年 9月) and 13-col (2026年) sections. */
@@ -660,10 +711,1462 @@ struct PhotoGrid<Header: View>: View {
 extension PhotoGrid where Header == EmptyView {
     init(list: [Asset], oldestFirst: Bool = false, onNearEnd: (() -> Void)? = nil, onRemove: ((Asset) -> Void)? = nil,
          selection: Binding<Set<String>?> = .constant(nil), position: Binding<String?>? = nil, onRange: ((String) -> Void)? = nil,
-         onZoomOut: (() -> Void)? = nil, viewScale: CGFloat = 1.0, footer: AnyView? = nil) {
-        self.init(list: list, oldestFirst: oldestFirst, onNearEnd: onNearEnd, onRemove: onRemove, selection: selection, position: position, onRange: onRange, onZoomOut: onZoomOut, viewScale: viewScale, footer: footer) { EmptyView() }
+         onZoomOut: (() -> Void)? = nil, onRefresh: (() async -> Void)? = nil, viewScale: CGFloat = 1.0, footer: AnyView? = nil) {
+        self.init(list: list, oldestFirst: oldestFirst, onNearEnd: onNearEnd, onRemove: onRemove, selection: selection, position: position, onRange: onRange, onZoomOut: onZoomOut, onRefresh: onRefresh, viewScale: viewScale, footer: footer) { EmptyView() }
     }
 }
+
+#if os(iOS)
+// MARK: - Native UIKit Dual-Layer Continuous Pinch-to-Zoom Photo Grid (iOS)
+
+private func normalizedColumnStep(_ cols: Int) -> Int {
+    columnSteps.min(by: { abs($0 - cols) < abs($1 - cols) }) ?? 3
+}
+
+private func formatVisibleDays<C: Collection>(_ days: C) -> String where C.Element == String {
+    guard let lo = days.min(), let hi = days.max() else { return "" }
+    func parse(_ s: String) -> (Int, Int, Int)? {
+        let p = s.split(separator: "-")
+        guard p.count == 3, let y = Int(p[0]), let m = Int(p[1]), let d = Int(p[2]) else { return nil }
+        return (y, m, d)
+    }
+    guard let a = parse(lo), let b = parse(hi) else { return "" }
+    let start = "\(a.0)年\(a.1)月\(a.2)日"
+    if a == b { return start }
+    return start + "～" + (a.0 == b.0 ? "" : "\(b.0)年") + "\(b.1)月\(b.2)日"
+}
+
+/**
+ * High-performance single-section UICollectionViewLayout supporting all 5 Apple Photos zoom densities:
+ * - 1 col: full-width aspect-ratio cards (clamped 0.65...1.45, 2pt gap)
+ * - 3 / 5 cols: edge-to-edge square grid (2pt gap)
+ * - 9 cols: chronological month blocks with floating "2026年 9月" dark pill (1pt gap)
+ * - 13 cols: chronological year blocks with floating "2026年" dark pill (0.5pt gap)
+ *
+ * Uses a single section so `IndexPath(item: flatIndex, section: 0)` is invariant across all densities,
+ * giving O(1) focal-photo frame lookup and O(log N) visible-rect queries during 120Hz dual-layer pinch.
+ */
+private final class PhotoGridLayout: UICollectionViewLayout {
+    static let pillKind = "PhotoSectionPill"
+
+    struct PillInfo {
+        let index: Int
+        let frame: CGRect
+        let yearText: String
+        let monthText: String?
+    }
+
+    private(set) var cols: Int = 3
+    private(set) var items: [Asset] = []
+    private(set) var pills: [PillInfo] = []
+    private var itemAttrs: [UICollectionViewLayoutAttributes] = []
+    private var pillAttrs: [UICollectionViewLayoutAttributes] = []
+    private var contentSize: CGSize = .zero
+    private var layoutWidth: CGFloat = 0
+
+    func configure(items: [Asset], cols: Int, width: CGFloat) {
+        let w = max(width, 1)
+        let normCols = normalizedColumnStep(cols)
+        self.items = items
+        self.cols = normCols
+        self.layoutWidth = w
+        recompute(width: w)
+        invalidateLayout()
+    }
+
+    func frameForItem(at index: Int) -> CGRect {
+        guard index >= 0, index < itemAttrs.count else { return .zero }
+        return itemAttrs[index].frame
+    }
+
+    override func prepare() {
+        super.prepare()
+        let w = collectionView?.bounds.width ?? layoutWidth
+        if w > 0, abs(w - layoutWidth) > 0.5 {
+            layoutWidth = w
+            recompute(width: w)
+        }
+    }
+
+    override var collectionViewContentSize: CGSize { contentSize }
+
+    override func shouldInvalidateLayout(forBoundsChange newBounds: CGRect) -> Bool {
+        abs(newBounds.width - layoutWidth) > 0.5
+    }
+
+    override func layoutAttributesForItem(at indexPath: IndexPath) -> UICollectionViewLayoutAttributes? {
+        guard indexPath.section == 0, indexPath.item >= 0, indexPath.item < itemAttrs.count else { return nil }
+        return itemAttrs[indexPath.item]
+    }
+
+    override func layoutAttributesForSupplementaryView(ofKind elementKind: String, at indexPath: IndexPath) -> UICollectionViewLayoutAttributes? {
+        guard elementKind == Self.pillKind, indexPath.item >= 0, indexPath.item < pillAttrs.count else { return nil }
+        return pillAttrs[indexPath.item]
+    }
+
+    override func layoutAttributesForElements(in rect: CGRect) -> [UICollectionViewLayoutAttributes]? {
+        var result: [UICollectionViewLayoutAttributes] = []
+        let count = itemAttrs.count
+        if count > 0 {
+            // Binary search for first item whose maxY >= rect.minY (rows have monotonically non-decreasing minY).
+            var lo = 0, hi = count
+            while lo < hi {
+                let mid = (lo + hi) >> 1
+                if itemAttrs[mid].frame.maxY < rect.minY {
+                    lo = mid + 1
+                } else {
+                    hi = mid
+                }
+            }
+            // Step back one full row in case variable heights exist, then scan while minY <= rect.maxY.
+            var i = max(0, lo - max(cols, 13))
+            while i < count {
+                let attr = itemAttrs[i]
+                if attr.frame.minY > rect.maxY { break }
+                if attr.frame.intersects(rect) {
+                    result.append(attr)
+                }
+                i += 1
+            }
+        }
+        for attr in pillAttrs where attr.frame.intersects(rect) {
+            result.append(attr)
+        }
+        return result
+    }
+
+    private func recompute(width w: CGFloat) {
+        itemAttrs.removeAll(keepingCapacity: true)
+        pillAttrs.removeAll(keepingCapacity: true)
+        pills.removeAll(keepingCapacity: true)
+
+        guard !items.isEmpty, w > 0 else {
+            contentSize = CGSize(width: w, height: 0)
+            return
+        }
+
+        if cols == 1 {
+            let gap: CGFloat = 2
+            var y: CGFloat = 0
+            itemAttrs.reserveCapacity(items.count)
+            for (i, a) in items.enumerated() {
+                let aspect: CGFloat
+                if let pw = a.width, let ph = a.height, pw > 0, ph > 0 {
+                    aspect = min(max(CGFloat(ph) / CGFloat(pw), 0.65), 1.45)
+                } else {
+                    aspect = 0.75
+                }
+                let h = (w * aspect).rounded()
+                let attr = UICollectionViewLayoutAttributes(forCellWith: IndexPath(item: i, section: 0))
+                attr.frame = CGRect(x: 0, y: y, width: w, height: h)
+                itemAttrs.append(attr)
+                y += h + gap
+            }
+            contentSize = CGSize(width: w, height: max(0, y - gap))
+            return
+        }
+
+        let effectiveCols = max(cols, Int(w / (402 / CGFloat(cols))))
+        let gap: CGFloat = cols >= 13 ? 0.5 : cols >= 9 ? 1.0 : 2.0
+        let tile = (w - gap * CGFloat(effectiveCols - 1)) / CGFloat(effectiveCols)
+        let stride = tile + gap
+        itemAttrs.reserveCapacity(items.count)
+
+        if cols >= 9 {
+            let byYear = cols >= 13
+            var y: CGFloat = 0
+            var currentKey = ""
+            var colInSection = 0
+            var sectionCount = 0
+
+            func makeLabel(for key: String) -> (String, String?) {
+                if key.count >= 4 {
+                    let yr = "\(key.prefix(4))年"
+                    if !byYear, key.count >= 7, let m = Int(key.dropFirst(5).prefix(2)) {
+                        return (yr, "\(m)月")
+                    }
+                    return (yr, nil)
+                }
+                return ("日期不明", nil)
+            }
+
+            for (i, a) in items.enumerated() {
+                let iso = a.takenAt ?? ""
+                let key: String
+                if byYear {
+                    key = iso.count >= 4 ? String(iso.prefix(4)) : ""
+                } else {
+                    key = iso.count >= 7 ? String(iso.prefix(7)) : ""
+                }
+                if i == 0 || key != currentKey {
+                    if i > 0 {
+                        // Finish previous section's partial row before starting new section.
+                        if colInSection > 0 {
+                            y += stride
+                        }
+                    }
+                    currentKey = key
+                    colInSection = 0
+                    let (yr, mo) = makeLabel(for: key)
+                    let pillFrame = CGRect(x: 12, y: y + 8, width: min(220, w - 24), height: 30)
+                    let pAttr = UICollectionViewLayoutAttributes(
+                        forSupplementaryViewOfKind: Self.pillKind,
+                        with: IndexPath(item: sectionCount, section: 0)
+                    )
+                    pAttr.frame = pillFrame
+                    pAttr.zIndex = 10
+                    pillAttrs.append(pAttr)
+                    pills.append(PillInfo(index: sectionCount, frame: pillFrame, yearText: yr, monthText: mo))
+                    sectionCount += 1
+                }
+
+                let x = CGFloat(colInSection) * stride
+                let attr = UICollectionViewLayoutAttributes(forCellWith: IndexPath(item: i, section: 0))
+                attr.frame = CGRect(x: x, y: y, width: tile, height: tile)
+                itemAttrs.append(attr)
+
+                colInSection += 1
+                if colInSection >= effectiveCols {
+                    colInSection = 0
+                    y += stride
+                }
+            }
+            if colInSection > 0 {
+                y += tile
+            } else if y > 0 {
+                y -= gap
+            }
+            contentSize = CGSize(width: w, height: max(0, y))
+        } else {
+            for i in 0..<items.count {
+                let row = i / effectiveCols
+                let col = i % effectiveCols
+                let attr = UICollectionViewLayoutAttributes(forCellWith: IndexPath(item: i, section: 0))
+                attr.frame = CGRect(x: CGFloat(col) * stride, y: CGFloat(row) * stride, width: tile, height: tile)
+                itemAttrs.append(attr)
+            }
+            let rows = (items.count + effectiveCols - 1) / effectiveCols
+            let totalH = rows > 0 ? CGFloat(rows) * tile + CGFloat(rows - 1) * gap : 0
+            contentSize = CGSize(width: w, height: totalH)
+        }
+    }
+}
+
+/** Floating dark rounded-rectangle date pill for 9-col ("2026年 9月") and 13-col ("2026年") views. */
+private final class PhotoSectionPillView: UICollectionReusableView {
+    static let reuseId = "PhotoSectionPillView"
+    private let pill = UIView()
+    private let label = UILabel()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isUserInteractionEnabled = false
+        pill.backgroundColor = UIColor.black.withAlphaComponent(0.75)
+        pill.layer.cornerRadius = 8
+        pill.layer.cornerCurve = .continuous
+        pill.translatesAutoresizingMaskIntoConstraints = false
+        label.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(pill)
+        pill.addSubview(label)
+        NSLayoutConstraint.activate([
+            pill.leadingAnchor.constraint(equalTo: leadingAnchor),
+            pill.topAnchor.constraint(equalTo: topAnchor),
+            label.leadingAnchor.constraint(equalTo: pill.leadingAnchor, constant: 10),
+            label.trailingAnchor.constraint(equalTo: pill.trailingAnchor, constant: -10),
+            label.topAnchor.constraint(equalTo: pill.topAnchor, constant: 4),
+            label.bottomAnchor.constraint(equalTo: pill.bottomAnchor, constant: -4)
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    func configure(year: String, month: String?) {
+        let font = UIFont.systemFont(ofSize: 16, weight: .semibold)
+        let attr = NSMutableAttributedString()
+        if let month {
+            attr.append(NSAttributedString(string: year + " ", attributes: [
+                .font: font,
+                .foregroundColor: UIColor.white.withAlphaComponent(0.65)
+            ]))
+            attr.append(NSAttributedString(string: month, attributes: [
+                .font: font,
+                .foregroundColor: UIColor.white
+            ]))
+        } else {
+            attr.append(NSAttributedString(string: year, attributes: [
+                .font: font,
+                .foregroundColor: UIColor.white
+            ]))
+        }
+        label.attributedText = attr
+    }
+}
+
+/** Pure UIKit cell for 120Hz scrolling & zero-blank-frame dual-layer pinch transitions. */
+private final class PhotoThumbCell: UICollectionViewCell {
+    static let reuseId = "PhotoThumbCell"
+    private static let localCache: NSCache<NSString, UIImage> = {
+        let c = NSCache<NSString, UIImage>()
+        c.countLimit = 400
+        return c
+    }()
+
+    private let imageView = UIImageView()
+    private let durationLabel = UILabel()
+    private let liveIcon = UIImageView()
+    private let cloudIcon = UIImageView()
+    private let selectionTint = UIView()
+    private let checkIcon = UIImageView()
+
+    private var assetId: String = ""
+    private var loadedMaxPixel: Int = 0
+    private var loadTask: Task<Void, Never>?
+    private var phRequestId: PHImageRequestID = PHInvalidImageRequestID
+    private var lastCloudState: Cloud?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        contentView.backgroundColor = .tertiarySystemFill
+        contentView.clipsToBounds = true
+
+        imageView.contentMode = .scaleAspectFill
+        imageView.clipsToBounds = true
+        imageView.frame = contentView.bounds
+        imageView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        contentView.addSubview(imageView)
+
+        selectionTint.backgroundColor = UIColor.white.withAlphaComponent(0.25)
+        selectionTint.frame = contentView.bounds
+        selectionTint.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        selectionTint.isHidden = true
+        contentView.addSubview(selectionTint)
+
+        durationLabel.font = .systemFont(ofSize: 11, weight: .semibold)
+        durationLabel.textColor = .white
+        durationLabel.layer.shadowColor = UIColor.black.cgColor
+        durationLabel.layer.shadowOpacity = 0.8
+        durationLabel.layer.shadowRadius = 2
+        durationLabel.layer.shadowOffset = .zero
+        durationLabel.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(durationLabel)
+
+        let symCfg = UIImage.SymbolConfiguration(pointSize: 12, weight: .semibold)
+        liveIcon.image = UIImage(systemName: "livephoto", withConfiguration: symCfg)
+        liveIcon.tintColor = .white
+        liveIcon.layer.shadowColor = UIColor.black.cgColor
+        liveIcon.layer.shadowOpacity = 0.8
+        liveIcon.layer.shadowRadius = 2
+        liveIcon.layer.shadowOffset = .zero
+        liveIcon.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(liveIcon)
+
+        cloudIcon.layer.shadowColor = UIColor.black.cgColor
+        cloudIcon.layer.shadowOpacity = 0.8
+        cloudIcon.layer.shadowRadius = 2
+        cloudIcon.layer.shadowOffset = .zero
+        cloudIcon.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(cloudIcon)
+
+        checkIcon.layer.shadowColor = UIColor.black.cgColor
+        checkIcon.layer.shadowOpacity = 0.65
+        checkIcon.layer.shadowRadius = 2
+        checkIcon.layer.shadowOffset = .zero
+        checkIcon.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(checkIcon)
+
+        NSLayoutConstraint.activate([
+            durationLabel.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -5),
+            durationLabel.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -5),
+
+            liveIcon.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -5),
+            liveIcon.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 5),
+
+            cloudIcon.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 5),
+            cloudIcon.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -5),
+
+            checkIcon.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -5),
+            checkIcon.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -5)
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        loadTask?.cancel()
+        loadTask = nil
+        if phRequestId != PHInvalidImageRequestID {
+            PHImageManager.default().cancelImageRequest(phRequestId)
+            phRequestId = PHInvalidImageRequestID
+        }
+        assetId = ""
+        loadedMaxPixel = 0
+        imageView.image = nil
+        lastCloudState = nil
+        cloudIcon.removeAllSymbolEffects()
+    }
+
+    func configure(
+        asset: Asset,
+        compact: Bool,
+        highRes: Bool,
+        showCloudBadges: Bool,
+        selecting: Bool,
+        selected: Bool
+    ) {
+        let targetMaxPixel = highRes ? 1024 : 256
+        let needsImage = assetId != asset.id || loadedMaxPixel < targetMaxPixel || imageView.image == nil
+
+        if needsImage {
+            loadTask?.cancel()
+            loadTask = nil
+            if phRequestId != PHInvalidImageRequestID {
+                PHImageManager.default().cancelImageRequest(phRequestId)
+                phRequestId = PHInvalidImageRequestID
+            }
+            let sameAsset = (assetId == asset.id)
+            assetId = asset.id
+
+            if asset.isLocal {
+                let px = highRes ? 1024 : 512
+                let cacheKey = "\(asset.id)#\(px)"
+                if let cached = Self.localCache.object(forKey: cacheKey as NSString) {
+                    imageView.image = cached
+                    loadedMaxPixel = targetMaxPixel
+                } else {
+                    if !sameAsset {
+                        let fallbackKey = "\(asset.id)#512" as NSString
+                        imageView.image = Self.localCache.object(forKey: fallbackKey)
+                    }
+                    let id = asset.id
+                    if let ph = LocalImage.asset(id) {
+                        let opts = PHImageRequestOptions()
+                        opts.deliveryMode = .highQualityFormat
+                        opts.resizeMode = .fast
+                        opts.isNetworkAccessAllowed = true
+                        phRequestId = PHImageManager.default().requestImage(
+                            for: ph,
+                            targetSize: CGSize(width: px, height: px),
+                            contentMode: .aspectFill,
+                            options: opts
+                        ) { [weak self] img, _ in
+                            guard let img else { return }
+                            Task { @MainActor [weak self] in
+                                Self.localCache.setObject(img, forKey: cacheKey as NSString)
+                                guard let self, self.assetId == id else { return }
+                                self.imageView.image = img
+                                self.loadedMaxPixel = targetMaxPixel
+                            }
+                        }
+                    }
+                }
+            } else if let url = Api.thumbURL(asset.id) {
+                if let cg = ImageStore.shared.cached(url, maxPixel: targetMaxPixel) {
+                    imageView.image = UIImage(cgImage: cg)
+                    loadedMaxPixel = targetMaxPixel
+                } else {
+                    // Instant 256px fallback when zooming 3 -> 1 col so there is ZERO blank frame while 1024px decodes!
+                    if highRes, let cgLow = ImageStore.shared.cached(url, maxPixel: 256) {
+                        imageView.image = UIImage(cgImage: cgLow)
+                        loadedMaxPixel = 256
+                    } else if !sameAsset {
+                        imageView.image = nil
+                        loadedMaxPixel = 0
+                    }
+                    let id = asset.id
+                    let fallback: URL? = (asset.thumbReady || asset.isVideo) ? nil : Api.originalURL(id)
+                    loadTask = Task { @MainActor [weak self] in
+                        for attempt in 0..<4 {
+                            if attempt > 0 { try? await Task.sleep(for: .seconds(3 * attempt)) }
+                            if Task.isCancelled { return }
+                            if let cg = await ImageStore.shared.image(url, maxPixel: targetMaxPixel) {
+                                guard let self, self.assetId == id else { return }
+                                self.imageView.image = UIImage(cgImage: cg)
+                                self.loadedMaxPixel = targetMaxPixel
+                                return
+                            }
+                            if let fallback, let cg = await ImageStore.shared.image(fallback, maxPixel: targetMaxPixel) {
+                                guard let self, self.assetId == id else { return }
+                                self.imageView.image = UIImage(cgImage: cg)
+                                self.loadedMaxPixel = targetMaxPixel
+                                return
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Video duration & live photo icon (hidden at dense 9/13-col zoom or during selection checkmark)
+        let showDuration = !compact && !selecting && asset.isVideo
+        durationLabel.isHidden = !showDuration
+        if showDuration { durationLabel.text = fmtDuration(asset.durationMs) }
+
+        liveIcon.isHidden = compact || asset.motion != true
+
+        // Cloud sync badge
+        if showCloudBadges && !compact {
+            let state: Cloud = asset.isLocal ? Backup.shared.cloud(asset.id) : .synced
+            cloudIcon.isHidden = false
+            if lastCloudState != state {
+                lastCloudState = state
+                let cfg = UIImage.SymbolConfiguration(pointSize: 11, weight: .semibold)
+                let sym = state == .synced ? "checkmark.icloud.fill" : "icloud.and.arrow.up"
+                cloudIcon.image = UIImage(systemName: sym, withConfiguration: cfg)
+                cloudIcon.tintColor = UIColor.white.withAlphaComponent(state == .synced ? 0.85 : 1.0)
+                cloudIcon.removeAllSymbolEffects()
+                if state == .uploading {
+                    cloudIcon.addSymbolEffect(.pulse.byLayer, options: .repeating)
+                }
+            }
+        } else {
+            cloudIcon.isHidden = true
+        }
+
+        // Selection state
+        if selecting {
+            selectionTint.isHidden = !selected
+            checkIcon.isHidden = false
+            let cfg = UIImage.SymbolConfiguration(pointSize: 20, weight: .regular)
+            if selected {
+                let palette = UIImage.SymbolConfiguration(paletteColors: [.white, UIColor(Color.accent)])
+                checkIcon.image = UIImage(systemName: "checkmark.circle.fill", withConfiguration: cfg.applying(palette))
+            } else {
+                checkIcon.image = UIImage(systemName: "circle", withConfiguration: cfg)
+                checkIcon.tintColor = .white
+            }
+        } else {
+            selectionTint.isHidden = true
+            checkIcon.isHidden = true
+        }
+
+        accessibilityLabel = asset.name
+        accessibilityTraits = selected ? [.image, .selected] : [.image]
+    }
+}
+
+/** Lightweight aspect-ratio preview for native long-press context menus. */
+private final class PhotoContextPreviewController: UIViewController {
+    private let asset: Asset
+    private let imageView = UIImageView()
+
+    init(asset: Asset) {
+        self.asset = asset
+        super.init(nibName: nil, bundle: nil)
+        let w = CGFloat(asset.width ?? 1)
+        let h = CGFloat(max(asset.height ?? 1, 1))
+        let ratio = min(max(h / max(w, 1), 0.5), 1.8)
+        preferredContentSize = CGSize(width: 320, height: (320 * ratio).rounded())
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .tertiarySystemFill
+        imageView.contentMode = .scaleAspectFit
+        imageView.frame = view.bounds
+        imageView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.addSubview(imageView)
+
+        if let url = Api.thumbURL(asset.id) {
+            if let cg = ImageStore.shared.cached(url, maxPixel: 1024) ?? ImageStore.shared.cached(url, maxPixel: 256) {
+                imageView.image = UIImage(cgImage: cg)
+            }
+            Task { @MainActor [weak self] in
+                if let cg = await ImageStore.shared.image(url, maxPixel: 1024) {
+                    self?.imageView.image = UIImage(cgImage: cg)
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Dual-layer UICollectionView engine implementing Apple Photos' fluid continuous multi-step pinch zoom:
+ * - Two UICollectionViews (`primaryCV`, `secondaryCV`) with exact focal-photo scale & viewport alignment.
+ * - Edge-clamped horizontal target + "bottom layer always has scale >= 1.0 at alpha = 1.0" invariant
+ *   guarantees ZERO side black bars, ZERO dark dip, and ZERO upward scroll jump on every column!
+ * - Continuous multi-step handoff across 1 ↔ 3 ↔ 5 ↔ 9 ↔ 13 without lifting fingers.
+ */
+private final class ZoomablePhotoGridController: UIViewController, UICollectionViewDataSource, UICollectionViewDelegate, UIGestureRecognizerDelegate {
+    private var primaryLayout = PhotoGridLayout()
+    private var secondaryLayout = PhotoGridLayout()
+    private var primaryCV: UICollectionView!
+    private var secondaryCV: UICollectionView!
+    private let stageView = UIView()
+    private let selectionHaptic = UISelectionFeedbackGenerator()
+    private var refreshControl: UIRefreshControl?
+
+    // Data & configuration
+    private var shown: [Asset] = []
+    private var shownIds: [String] = []
+    private var oldestFirst: Bool = false
+    private var currentCols: Int = 3
+    private var selection: Set<String>? = nil
+    private var showCloudBadges: Bool = false
+    private var currentViewScale: CGFloat = 1.0
+    private var swiftUISafeArea: EdgeInsets = EdgeInsets()
+
+    // Callbacks
+    var onColumnsChanged: ((Int) -> Void)?
+    var onSelectionChanged: ((Set<String>?) -> Void)?
+    var onNearEnd: (() -> Void)?
+    var onRange: ((String) -> Void)?
+    var onRefresh: (() async -> Void)?
+    var onOpenLocal: ((Asset) -> Void)?
+    var onOpenViewer: ((Int) -> Void)?
+    var onAddAlbum: ((Asset) -> Void)?
+    var onRequestDelete: ((Asset) -> Void)?
+    var onClearPosition: (() -> Void)?
+
+    // Scroll & pagination bookkeeping
+    private var hasScrolledToInitialBottom = false
+    private var userHasScrolled = false
+    private var lastNearEndCount = -1
+    private var lastLayoutSize: CGSize = .zero
+    private var rangeTask: Task<Void, Never>?
+    private var pendingJumpId: String?
+
+    // Active dual-layer pinch state
+    private var isPinching = false
+    private var isSettling = false
+    private var settleCompletion: (() -> Void)?
+    private var focalIndex: Int = 0
+    private var primaryFocalViewport: CGPoint = .zero
+    private var secondaryFocalViewport: CGPoint = .zero
+    private var fromCols: Int = 3
+    private var secondaryCols: Int? = nil
+    private var stepStartScale: CGFloat = 1.0
+    private var lastProgress: CGFloat = 0
+    private var lastTargetRatio: CGFloat = 1
+    private let pinchSensitivity: CGFloat = 1.15
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .systemBackground
+        view.clipsToBounds = true
+
+        stageView.frame = view.bounds
+        stageView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        stageView.backgroundColor = .clear
+        stageView.clipsToBounds = true
+        view.addSubview(stageView)
+
+        primaryCV = makeCollectionView(layout: primaryLayout)
+        secondaryCV = makeCollectionView(layout: secondaryLayout)
+        secondaryCV.isHidden = true
+        secondaryCV.isUserInteractionEnabled = false
+        secondaryCV.isScrollEnabled = false
+
+        stageView.addSubview(primaryCV)
+        stageView.addSubview(secondaryCV)
+
+        let pinch = UIPinchGestureRecognizer(target: self, action: #selector(handlePinch(_:)))
+        pinch.delegate = self
+        stageView.addGestureRecognizer(pinch)
+
+        setContentScrollView(primaryCV, for: .all)
+    }
+
+    private func makeCollectionView(layout: PhotoGridLayout) -> UICollectionView {
+        let cv = UICollectionView(frame: stageView.bounds, collectionViewLayout: layout)
+        cv.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        cv.backgroundColor = .clear
+        cv.alwaysBounceVertical = true
+        cv.showsVerticalScrollIndicator = true
+        cv.contentInsetAdjustmentBehavior = .automatic
+        cv.dataSource = self
+        cv.delegate = self
+        cv.register(PhotoThumbCell.self, forCellWithReuseIdentifier: PhotoThumbCell.reuseId)
+        cv.register(PhotoSectionPillView.self, forSupplementaryViewOfKind: PhotoGridLayout.pillKind, withReuseIdentifier: PhotoSectionPillView.reuseId)
+        if #available(iOS 26.0, *) {
+            cv.topEdgeEffect.style = .soft
+        }
+        return cv
+    }
+
+    override func viewSafeAreaInsetsDidChange() {
+        super.viewSafeAreaInsetsDidChange()
+        applyContentInsets()
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        let size = view.bounds.size
+        guard size.width > 0, size.height > 0 else { return }
+
+        applyContentInsets()
+
+        let widthChanged = abs(size.width - lastLayoutSize.width) > 0.5
+        lastLayoutSize = size
+
+        if widthChanged && !isPinching && !isSettling {
+            let anchor = captureTopVisibleAnchor()
+            primaryLayout.configure(items: shown, cols: currentCols, width: size.width)
+            primaryCV.reloadData()
+            primaryCV.layoutIfNeeded()
+            if oldestFirst && !userHasScrolled && !shown.isEmpty {
+                scrollToBottom(animated: false)
+                hasScrolledToInitialBottom = true
+            } else if let anchor {
+                restoreAnchor(anchor)
+            }
+            scheduleRangeUpdate()
+        } else if oldestFirst && !hasScrolledToInitialBottom && !shown.isEmpty {
+            primaryCV.layoutIfNeeded()
+            scrollToBottom(animated: false)
+            hasScrolledToInitialBottom = true
+            scheduleRangeUpdate()
+        }
+
+        if let target = pendingJumpId {
+            pendingJumpId = nil
+            performJump(to: target)
+        }
+    }
+
+    func applyUpdate(
+        shown newShown: [Asset],
+        oldestFirst: Bool,
+        columns: Int,
+        selection: Set<String>?,
+        position: String?,
+        showCloudBadges: Bool,
+        viewScale: CGFloat,
+        safeArea: EdgeInsets
+    ) {
+        self.oldestFirst = oldestFirst
+        self.swiftUISafeArea = safeArea
+        let selectionChanged = (self.selection != selection)
+        let badgesChanged = (self.showCloudBadges != showCloudBadges)
+        self.selection = selection
+        self.showCloudBadges = showCloudBadges
+
+        // Refresh control attachment
+        if onRefresh != nil && refreshControl == nil {
+            let rc = UIRefreshControl()
+            rc.addTarget(self, action: #selector(handleRefresh(_:)), for: .valueChanged)
+            refreshControl = rc
+            primaryCV.refreshControl = rc
+        } else if onRefresh == nil && refreshControl != nil {
+            primaryCV.refreshControl = nil
+            refreshControl = nil
+        }
+
+        // External 年/月 ↔ 全部 zoom scale
+        if abs(viewScale - currentViewScale) > 0.001 {
+            currentViewScale = viewScale
+            UIView.animate(withDuration: 0.34, delay: 0, usingSpringWithDamping: 0.86, initialSpringVelocity: 0, options: [.allowUserInteraction, .beginFromCurrentState]) {
+                self.stageView.transform = CGAffineTransform(scaleX: viewScale, y: viewScale)
+            }
+        }
+
+        applyContentInsets()
+
+        let normCols = normalizedColumnStep(columns)
+        let colsChangedExternally = !isPinching && !isSettling && (normCols != currentCols)
+        if colsChangedExternally {
+            currentCols = normCols
+        }
+
+        let newIds = newShown.map(\.id)
+        let idsChanged = (newIds != shownIds)
+
+        if (idsChanged || colsChangedExternally) && !isPinching && !isSettling {
+            let wasEmpty = shown.isEmpty
+            let anchor = (oldestFirst && !wasEmpty && userHasScrolled) ? captureTopVisibleAnchor() : nil
+            let wasNearBottom = oldestFirst && isNearBottom()
+
+            shown = newShown
+            shownIds = newIds
+            if idsChanged { lastNearEndCount = -1 }
+
+            let w = view.bounds.width
+            if w > 0 {
+                primaryLayout.configure(items: shown, cols: currentCols, width: w)
+                primaryCV.reloadData()
+                primaryCV.layoutIfNeeded()
+
+                if oldestFirst && !shown.isEmpty && (wasEmpty || !hasScrolledToInitialBottom || (wasNearBottom && !userHasScrolled)) {
+                    scrollToBottom(animated: false)
+                    hasScrolledToInitialBottom = true
+                } else if let anchor {
+                    restoreAnchor(anchor)
+                }
+            }
+            scheduleRangeUpdate()
+        } else {
+            // Same IDs & same layout (e.g., backup cloud badge / selection / favorite updated): update visible cells with zero flicker.
+            shown = newShown
+            if selectionChanged || badgesChanged || showCloudBadges {
+                updateVisibleCells(on: primaryCV, cols: currentCols)
+            }
+        }
+
+        if let target = position {
+            if view.bounds.height > 0 && !shown.isEmpty {
+                performJump(to: target)
+            } else {
+                pendingJumpId = target
+            }
+        }
+    }
+
+    private func applyContentInsets() {
+        guard primaryCV != nil else { return }
+        let sys = view.safeAreaInsets
+        let wantTop = max(sys.top, swiftUISafeArea.top)
+        let wantBottom = max(sys.bottom, swiftUISafeArea.bottom)
+        let wantLeft = max(sys.left, swiftUISafeArea.left)
+        let wantRight = max(sys.right, swiftUISafeArea.right)
+
+        let extra = UIEdgeInsets(
+            top: max(0, wantTop - sys.top),
+            left: max(0, wantLeft - sys.left),
+            bottom: max(0, wantBottom - sys.bottom),
+            right: max(0, wantRight - sys.right)
+        )
+
+        if primaryCV.contentInset != extra {
+            let keepBottom = oldestFirst && !userHasScrolled && !shown.isEmpty
+            primaryCV.contentInset = extra
+            primaryCV.verticalScrollIndicatorInsets = extra
+            if keepBottom && view.bounds.height > 0 {
+                scrollToBottom(animated: false)
+            }
+        }
+        if secondaryCV.contentInset != extra {
+            secondaryCV.contentInset = extra
+            secondaryCV.verticalScrollIndicatorInsets = extra
+        }
+    }
+
+    private func captureTopVisibleAnchor() -> (id: String, viewportY: CGFloat)? {
+        let visible = primaryCV.indexPathsForVisibleItems.sorted { $0.item < $1.item }
+        let safeTop = primaryCV.adjustedContentInset.top
+        for ip in visible {
+            guard ip.item < shown.count else { continue }
+            let f = primaryLayout.frameForItem(at: ip.item)
+            let vy = f.minY - primaryCV.contentOffset.y
+            if vy + f.height >= safeTop {
+                return (shown[ip.item].id, vy)
+            }
+        }
+        return nil
+    }
+
+    private func restoreAnchor(_ anchor: (id: String, viewportY: CGFloat)) {
+        guard let newIdx = shown.firstIndex(where: { $0.id == anchor.id }) else { return }
+        let f = primaryLayout.frameForItem(at: newIdx)
+        let minY = -primaryCV.adjustedContentInset.top
+        let maxY = max(minY, primaryLayout.collectionViewContentSize.height - primaryCV.bounds.height + primaryCV.adjustedContentInset.bottom)
+        let targetY = min(max(f.minY - anchor.viewportY, minY), maxY)
+        primaryCV.contentOffset = CGPoint(x: 0, y: targetY)
+    }
+
+    private func isNearBottom() -> Bool {
+        let h = primaryCV.bounds.height
+        guard h > 0 else { return true }
+        let maxY = max(-primaryCV.adjustedContentInset.top, primaryLayout.collectionViewContentSize.height - h + primaryCV.adjustedContentInset.bottom)
+        return abs(primaryCV.contentOffset.y - maxY) < 40
+    }
+
+    private func scrollToBottom(animated: Bool) {
+        let h = primaryCV.bounds.height
+        guard h > 0 else { return }
+        let minY = -primaryCV.adjustedContentInset.top
+        let maxY = max(minY, primaryLayout.collectionViewContentSize.height - h + primaryCV.adjustedContentInset.bottom)
+        primaryCV.setContentOffset(CGPoint(x: 0, y: maxY), animated: animated)
+    }
+
+    private func performJump(to id: String) {
+        if let idx = shown.firstIndex(where: { $0.id == id }) {
+            let f = primaryLayout.frameForItem(at: idx)
+            let minY = -primaryCV.adjustedContentInset.top
+            let maxY = max(minY, primaryLayout.collectionViewContentSize.height - primaryCV.bounds.height + primaryCV.adjustedContentInset.bottom)
+            let y = min(max(f.minY - primaryCV.adjustedContentInset.top, minY), maxY)
+            primaryCV.setContentOffset(CGPoint(x: 0, y: y), animated: false)
+            userHasScrolled = true
+            hasScrolledToInitialBottom = true
+            scheduleRangeUpdate()
+        }
+        DispatchQueue.main.async { [weak self] in
+            self?.onClearPosition?()
+        }
+    }
+
+    @objc private func handleRefresh(_ sender: UIRefreshControl) {
+        guard let onRefresh else {
+            sender.endRefreshing()
+            return
+        }
+        Task { @MainActor in
+            await onRefresh()
+            sender.endRefreshing()
+        }
+    }
+
+    // MARK: - Dual-Layer Continuous Pinch Engine
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+        // Allow pinch to engage even if one finger briefly started scrolling primaryCV; `.began` then cancels scrolling cleanly.
+        otherGestureRecognizer === primaryCV?.panGestureRecognizer
+    }
+
+    private func zoomTransform(scale s: CGFloat, anchor: CGPoint, moveTo target: CGPoint, viewCenter c: CGPoint) -> CGAffineTransform {
+        CGAffineTransform(
+            a: s, b: 0, c: 0, d: s,
+            tx: (target.x - c.x) - s * (anchor.x - c.x),
+            ty: (target.y - c.y) - s * (anchor.y - c.y)
+        )
+    }
+
+    /** Clamps target.x so the bottom layer (whose scale >= 1.0) covers 100% of [0, W] with ZERO black side bars. */
+    private func clampedTargetX(rawX: CGFloat, bottomScale: CGFloat, bottomAnchorX: CGFloat, width w: CGFloat) -> CGFloat {
+        let minX = w + bottomScale * (bottomAnchorX - w)
+        let maxX = bottomScale * bottomAnchorX
+        return min(max(rawX, min(minX, maxX)), max(minX, maxX))
+    }
+
+    private func prepareSecondaryLayer(targetCols: Int) {
+        let w = stageView.bounds.width
+        let h = stageView.bounds.height
+        secondaryCols = targetCols
+        secondaryCV.transform = .identity
+        secondaryCV.frame = stageView.bounds
+        secondaryLayout.configure(items: shown, cols: targetCols, width: w)
+        secondaryCV.reloadData()
+
+        // Synchronously align focalIndex in secondaryCV to primaryFocalViewport.y before first frame renders.
+        let frameB = secondaryLayout.frameForItem(at: focalIndex)
+        let minY = -secondaryCV.adjustedContentInset.top
+        let maxY = max(minY, secondaryLayout.collectionViewContentSize.height - h + secondaryCV.adjustedContentInset.bottom)
+        let idealY = frameB.midY - primaryFocalViewport.y
+        let clampedY = min(max(idealY, minY), maxY)
+        secondaryCV.contentOffset = CGPoint(x: 0, y: clampedY)
+        secondaryCV.layoutIfNeeded()
+
+        secondaryFocalViewport = CGPoint(x: frameB.midX, y: frameB.midY - clampedY)
+        secondaryCV.isHidden = false
+    }
+
+    private func promoteSecondaryToPrimary(newCols: Int) {
+        // Detach refresh control from old primary and attach to new primary.
+        let rc = refreshControl
+        primaryCV.refreshControl = nil
+
+        swap(&primaryCV, &secondaryCV)
+        swap(&primaryLayout, &secondaryLayout)
+
+        primaryCV.transform = .identity
+        primaryCV.alpha = 1.0
+        primaryCV.isHidden = false
+        primaryCV.isUserInteractionEnabled = true
+        primaryCV.refreshControl = rc
+
+        secondaryCV.transform = .identity
+        secondaryCV.alpha = 0
+        secondaryCV.isHidden = true
+        secondaryCV.isUserInteractionEnabled = false
+        secondaryCV.isScrollEnabled = false
+
+        stageView.bringSubviewToFront(primaryCV)
+        setContentScrollView(primaryCV, for: .all)
+
+        currentCols = newCols
+        fromCols = newCols
+        secondaryCols = nil
+        selectionHaptic.selectionChanged()
+        onColumnsChanged?(newCols)
+        scheduleRangeUpdate()
+    }
+
+    private func finishSettleImmediatelyIfNeeded() {
+        guard isSettling else { return }
+        primaryCV.layer.removeAllAnimations()
+        secondaryCV.layer.removeAllAnimations()
+        let finish = settleCompletion
+        settleCompletion = nil
+        isSettling = false
+        finish?()
+    }
+
+    @objc private func handlePinch(_ gr: UIPinchGestureRecognizer) {
+        guard !shown.isEmpty, stageView.bounds.width > 0, stageView.bounds.height > 0 else { return }
+
+        switch gr.state {
+        case .began:
+            finishSettleImmediatelyIfNeeded()
+            isPinching = true
+            userHasScrolled = true
+            hasScrolledToInitialBottom = true
+            primaryCV.isScrollEnabled = false
+            primaryCV.setContentOffset(primaryCV.contentOffset, animated: false)
+            selectionHaptic.prepare()
+
+            let touchInStage = gr.location(in: stageView)
+            let touchInPrimary = primaryCV.convert(touchInStage, from: stageView)
+
+            if let hit = primaryCV.indexPathForItem(at: touchInPrimary), hit.item < shown.count {
+                focalIndex = hit.item
+            } else if let nearest = primaryCV.indexPathsForVisibleItems.min(by: { a, b in
+                let fa = primaryLayout.frameForItem(at: a.item)
+                let fb = primaryLayout.frameForItem(at: b.item)
+                let da = hypot(fa.midX - touchInPrimary.x, fa.midY - touchInPrimary.y)
+                let db = hypot(fb.midX - touchInPrimary.x, fb.midY - touchInPrimary.y)
+                return da < db
+            }), nearest.item < shown.count {
+                focalIndex = nearest.item
+            } else {
+                focalIndex = max(0, min(shown.count - 1, oldestFirst ? shown.count - 1 : 0))
+            }
+
+            let frameA = primaryLayout.frameForItem(at: focalIndex)
+            primaryFocalViewport = CGPoint(
+                x: frameA.midX - primaryCV.contentOffset.x,
+                y: frameA.midY - primaryCV.contentOffset.y
+            )
+            fromCols = currentCols
+            secondaryCols = nil
+            stepStartScale = max(gr.scale, 0.01)
+            lastProgress = 0
+            lastTargetRatio = 1
+
+        case .changed:
+            guard isPinching else { return }
+            let w = stageView.bounds.width
+            let h = stageView.bounds.height
+            let viewCenter = CGPoint(x: w / 2, y: h / 2)
+
+            // Loop supports crossing multiple steps in a single continuous gesture (e.g. 13 -> 9 -> 5 -> 3 -> 1).
+            var safety = 0
+            while safety < 4 {
+                safety += 1
+                let relScale = max(gr.scale, 0.01) / max(stepStartScale, 0.01)
+                let effectiveRel = pow(relScale, pinchSensitivity)
+                let curIdx = columnSteps.firstIndex(of: fromCols) ?? 1
+
+                let desiredCols: Int?
+                if effectiveRel > 1.002 {
+                    desiredCols = curIdx > 0 ? columnSteps[curIdx - 1] : nil
+                } else if effectiveRel < 0.998 {
+                    desiredCols = curIdx < columnSteps.count - 1 ? columnSteps[curIdx + 1] : nil
+                } else {
+                    desiredCols = secondaryCols
+                }
+
+                guard let toCols = desiredCols else {
+                    // Boundary rubber-band at 1 col (max zoom-in) or 13 cols (max zoom-out).
+                    secondaryCV.isHidden = true
+                    secondaryCV.transform = .identity
+                    secondaryCols = nil
+                    lastProgress = 0
+                    let rb: CGFloat
+                    if effectiveRel > 1 {
+                        rb = 1 + 0.14 * tanh((effectiveRel - 1) * 1.4)
+                    } else {
+                        rb = 1 - 0.08 * tanh((1 - effectiveRel) * 2.0)
+                    }
+                    let txX = rb >= 1 ? clampedTargetX(rawX: primaryFocalViewport.x, bottomScale: rb, bottomAnchorX: primaryFocalViewport.x, width: w) : primaryFocalViewport.x
+                    primaryCV.alpha = 1.0
+                    primaryCV.transform = zoomTransform(
+                        scale: rb,
+                        anchor: primaryFocalViewport,
+                        moveTo: CGPoint(x: txX, y: primaryFocalViewport.y),
+                        viewCenter: viewCenter
+                    )
+                    break
+                }
+
+                if secondaryCols != toCols {
+                    prepareSecondaryLayer(targetCols: toCols)
+                }
+
+                let frameA = primaryLayout.frameForItem(at: focalIndex)
+                let frameB = secondaryLayout.frameForItem(at: focalIndex)
+                let targetRatio = frameB.width / max(frameA.width, 1)
+                let logRatio = log(targetRatio)
+                guard abs(logRatio) > 0.0001 else { break }
+
+                let rawP = log(effectiveRel) / logRatio
+                let p = min(max(rawP, 0), 1)
+                lastProgress = p
+                lastTargetRatio = targetRatio
+
+                if rawP >= 0.999 {
+                    // Seamless handoff to target step; keep pinching without lifting fingers!
+                    let consumedScale = pow(targetRatio, 1.0 / pinchSensitivity)
+                    stepStartScale *= consumedScale
+                    primaryFocalViewport = secondaryFocalViewport
+                    promoteSecondaryToPrimary(newCols: toCols)
+                    continue
+                }
+
+                let scaleA = pow(targetRatio, p)
+                let scaleB = scaleA / targetRatio
+                let easeP = p * p * (3 - 2 * p)
+
+                let rawTargetX = primaryFocalViewport.x + (secondaryFocalViewport.x - primaryFocalViewport.x) * p
+                let targetY = primaryFocalViewport.y + (secondaryFocalViewport.y - primaryFocalViewport.y) * p
+                let zoomingIn = targetRatio > 1
+
+                let targetX: CGFloat
+                if zoomingIn {
+                    // Layer A (scaleA >= 1.0) on bottom at alpha = 1.0; Layer B fades in on top.
+                    targetX = clampedTargetX(rawX: rawTargetX, bottomScale: scaleA, bottomAnchorX: primaryFocalViewport.x, width: w)
+                    stageView.bringSubviewToFront(secondaryCV)
+                    primaryCV.alpha = 1.0
+                    secondaryCV.alpha = easeP
+                } else {
+                    // Layer B (scaleB >= 1.0) on bottom at alpha = 1.0; Layer A fades out on top.
+                    targetX = clampedTargetX(rawX: rawTargetX, bottomScale: scaleB, bottomAnchorX: secondaryFocalViewport.x, width: w)
+                    stageView.bringSubviewToFront(primaryCV)
+                    secondaryCV.alpha = 1.0
+                    primaryCV.alpha = 1.0 - easeP
+                }
+
+                let targetPt = CGPoint(x: targetX, y: targetY)
+                primaryCV.transform = zoomTransform(scale: scaleA, anchor: primaryFocalViewport, moveTo: targetPt, viewCenter: viewCenter)
+                secondaryCV.transform = zoomTransform(scale: scaleB, anchor: secondaryFocalViewport, moveTo: targetPt, viewCenter: viewCenter)
+                break
+            }
+
+        case .ended, .cancelled, .failed:
+            guard isPinching else { return }
+            isPinching = false
+
+            let w = stageView.bounds.width
+            let h = stageView.bounds.height
+            let viewCenter = CGPoint(x: w / 2, y: h / 2)
+
+            guard let toCols = secondaryCols, !secondaryCV.isHidden else {
+                // Spring back from boundary rubber-band.
+                isSettling = true
+                let done = { [weak self] in
+                    guard let self else { return }
+                    self.primaryCV.transform = .identity
+                    self.primaryCV.alpha = 1.0
+                    self.primaryCV.isScrollEnabled = true
+                }
+                settleCompletion = done
+                UIView.animate(withDuration: 0.30, delay: 0, usingSpringWithDamping: 0.86, initialSpringVelocity: 0.3, options: [.allowUserInteraction, .beginFromCurrentState]) {
+                    self.primaryCV.transform = .identity
+                    self.primaryCV.alpha = 1.0
+                } completion: { [weak self] _ in
+                    guard let self, self.isSettling else { return }
+                    self.isSettling = false
+                    let cb = self.settleCompletion
+                    self.settleCompletion = nil
+                    cb?()
+                }
+                return
+            }
+
+            let zoomingIn = toCols < fromCols
+            let vel = gr.velocity
+            let shouldCommit = (gr.state == .ended) && (
+                lastProgress > 0.35 ||
+                (lastProgress > 0.08 && (zoomingIn ? vel > 0.6 : vel < -0.6))
+            )
+
+            let targetRatio = lastTargetRatio
+            isSettling = true
+
+            if shouldCommit {
+                let done = { [weak self] in
+                    guard let self else { return }
+                    self.promoteSecondaryToPrimary(newCols: toCols)
+                    self.primaryCV.isScrollEnabled = true
+                }
+                settleCompletion = done
+                let endA = zoomTransform(scale: targetRatio, anchor: primaryFocalViewport, moveTo: secondaryFocalViewport, viewCenter: viewCenter)
+                UIView.animate(withDuration: 0.34, delay: 0, usingSpringWithDamping: 0.88, initialSpringVelocity: 0.4, options: [.allowUserInteraction, .beginFromCurrentState]) {
+                    self.primaryCV.transform = endA
+                    self.secondaryCV.transform = .identity
+                    self.secondaryCV.alpha = 1.0
+                    if !zoomingIn {
+                        self.primaryCV.alpha = 0.0
+                    }
+                } completion: { [weak self] _ in
+                    guard let self, self.isSettling else { return }
+                    self.isSettling = false
+                    let cb = self.settleCompletion
+                    self.settleCompletion = nil
+                    cb?()
+                }
+            } else {
+                let done = { [weak self] in
+                    guard let self else { return }
+                    self.primaryCV.transform = .identity
+                    self.primaryCV.alpha = 1.0
+                    self.primaryCV.isScrollEnabled = true
+                    self.secondaryCV.transform = .identity
+                    self.secondaryCV.alpha = 0
+                    self.secondaryCV.isHidden = true
+                    self.secondaryCols = nil
+                }
+                settleCompletion = done
+                let endB = zoomTransform(scale: 1 / max(targetRatio, 0.01), anchor: secondaryFocalViewport, moveTo: primaryFocalViewport, viewCenter: viewCenter)
+                UIView.animate(withDuration: 0.32, delay: 0, usingSpringWithDamping: 0.88, initialSpringVelocity: 0.3, options: [.allowUserInteraction, .beginFromCurrentState]) {
+                    self.primaryCV.transform = .identity
+                    self.primaryCV.alpha = 1.0
+                    self.secondaryCV.transform = endB
+                    if zoomingIn {
+                        self.secondaryCV.alpha = 0.0
+                    }
+                } completion: { [weak self] _ in
+                    guard let self, self.isSettling else { return }
+                    self.isSettling = false
+                    let cb = self.settleCompletion
+                    self.settleCompletion = nil
+                    cb?()
+                }
+            }
+
+        default:
+            break
+        }
+    }
+
+    // MARK: - UICollectionViewDataSource & Delegate
+
+    func numberOfSections(in collectionView: UICollectionView) -> Int { 1 }
+
+    func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int {
+        shown.count
+    }
+
+    func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
+        let cell = collectionView.dequeueReusableCell(withReuseIdentifier: PhotoThumbCell.reuseId, for: indexPath) as! PhotoThumbCell
+        let layout = (collectionView === primaryCV) ? primaryLayout : secondaryLayout
+        let cols = layout.cols
+        let a = shown[indexPath.item]
+        cell.configure(
+            asset: a,
+            compact: cols >= 9,
+            highRes: cols == 1,
+            showCloudBadges: showCloudBadges,
+            selecting: selection != nil,
+            selected: selection?.contains(a.id) == true
+        )
+        return cell
+    }
+
+    func collectionView(_ collectionView: UICollectionView, viewForSupplementaryElementOfKind kind: String, at indexPath: IndexPath) -> UICollectionReusableView {
+        let view = collectionView.dequeueReusableSupplementaryView(ofKind: kind, withReuseIdentifier: PhotoSectionPillView.reuseId, for: indexPath) as! PhotoSectionPillView
+        let layout = (collectionView === primaryCV) ? primaryLayout : secondaryLayout
+        if indexPath.item < layout.pills.count {
+            let p = layout.pills[indexPath.item]
+            view.configure(year: p.yearText, month: p.monthText)
+        }
+        return view
+    }
+
+    private func updateVisibleCells(on cv: UICollectionView, cols: Int) {
+        for ip in cv.indexPathsForVisibleItems {
+            guard ip.item < shown.count, let cell = cv.cellForItem(at: ip) as? PhotoThumbCell else { continue }
+            let a = shown[ip.item]
+            cell.configure(
+                asset: a,
+                compact: cols >= 9,
+                highRes: cols == 1,
+                showCloudBadges: showCloudBadges,
+                selecting: selection != nil,
+                selected: selection?.contains(a.id) == true
+            )
+        }
+    }
+
+    func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
+        guard collectionView === primaryCV, !isPinching, indexPath.item < shown.count else { return }
+        let a = shown[indexPath.item]
+        if var sel = selection {
+            guard !a.isLocal else { return }
+            if sel.contains(a.id) { sel.remove(a.id) } else { sel.insert(a.id) }
+            if !Marks.shared.canWrite(a) { Marks.shared.readOnly.insert(a.id) }
+            selection = sel
+            onSelectionChanged?(sel)
+            if let cell = collectionView.cellForItem(at: indexPath) as? PhotoThumbCell {
+                cell.configure(
+                    asset: a,
+                    compact: currentCols >= 9,
+                    highRes: currentCols == 1,
+                    showCloudBadges: showCloudBadges,
+                    selecting: true,
+                    selected: sel.contains(a.id)
+                )
+            }
+        } else if a.isLocal {
+            onOpenLocal?(a)
+        } else {
+            onOpenViewer?(indexPath.item)
+        }
+    }
+
+    func collectionView(_ collectionView: UICollectionView, contextMenuConfigurationForItemsAt indexPaths: [IndexPath], point: CGPoint) -> UIContextMenuConfiguration? {
+        guard collectionView === primaryCV, !isPinching, let ip = indexPaths.first, ip.item < shown.count else { return nil }
+        let a = shown[ip.item]
+        guard !a.isLocal else { return nil }
+
+        return UIContextMenuConfiguration(
+            identifier: ip as NSIndexPath,
+            previewProvider: { PhotoContextPreviewController(asset: a) },
+            actionProvider: { [weak self] _ in
+                var actions: [UIMenuElement] = []
+                actions.append(UIAction(title: "分享", image: UIImage(systemName: "square.and.arrow.up")) { _ in
+                    Task { @MainActor in
+                        await attempt {
+                            if let u = Api.originalURL(a.id) {
+                                presentShare([try await Api.download(u, name: a.name)])
+                            }
+                        }
+                    }
+                })
+                let fav = Marks.shared.favs.contains(a.id)
+                actions.append(UIAction(
+                    title: fav ? "取消我的最愛" : "加入我的最愛",
+                    image: UIImage(systemName: fav ? "heart.slash" : "heart")
+                ) { _ in
+                    Task { @MainActor in await Marks.shared.toggleFav(a.id) }
+                })
+                actions.append(UIAction(title: "加入相簿", image: UIImage(systemName: "rectangle.stack.badge.plus")) { [weak self] _ in
+                    self?.onAddAlbum?(a)
+                })
+                if Marks.shared.canWrite(a) {
+                    let del = UIAction(title: "刪除", image: UIImage(systemName: "trash"), attributes: .destructive) { [weak self] _ in
+                        self?.onRequestDelete?(a)
+                    }
+                    actions.append(UIMenu(title: "", options: .displayInline, children: [del]))
+                }
+                return UIMenu(title: "", children: actions)
+            }
+        )
+    }
+
+    // MARK: - Scroll Tracking (Pagination & Visible Date Range)
+
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        guard scrollView === primaryCV else { return }
+        userHasScrolled = true
+        hasScrolledToInitialBottom = true
+    }
+
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        guard scrollView === primaryCV, !isPinching else { return }
+        scheduleRangeUpdate()
+        checkNearEnd()
+    }
+
+    private func checkNearEnd() {
+        guard !shown.isEmpty, let onNearEnd, lastNearEndCount != shown.count else { return }
+        let offsetY = primaryCV.contentOffset.y
+        let h = primaryCV.bounds.height
+        let contentH = primaryLayout.collectionViewContentSize.height
+        guard h > 0, contentH > 0 else { return }
+
+        let near: Bool
+        if oldestFirst {
+            near = offsetY < 700
+        } else {
+            near = offsetY + h > contentH - 700
+        }
+        if near {
+            lastNearEndCount = shown.count
+            onNearEnd()
+        }
+    }
+
+    private func scheduleRangeUpdate() {
+        guard onRange != nil, rangeTask == nil else { return }
+        rangeTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(120))
+            guard let self else { return }
+            self.rangeTask = nil
+            self.emitVisibleDateRange()
+        }
+    }
+
+    private func emitVisibleDateRange() {
+        guard let onRange, !shown.isEmpty else { return }
+        let insets = primaryCV.adjustedContentInset
+        let visibleRect = CGRect(
+            x: primaryCV.contentOffset.x,
+            y: primaryCV.contentOffset.y + insets.top,
+            width: primaryCV.bounds.width,
+            height: max(1, primaryCV.bounds.height - insets.top - insets.bottom)
+        )
+        var days: [String] = []
+        for ip in primaryCV.indexPathsForVisibleItems {
+            guard ip.item < shown.count else { continue }
+            let f = primaryLayout.frameForItem(at: ip.item)
+            guard f.intersects(visibleRect) else { continue }
+            if let iso = shown[ip.item].takenAt, iso.count >= 10 {
+                days.append(String(iso.prefix(10)))
+            }
+        }
+        if days.isEmpty {
+            for ip in primaryCV.indexPathsForVisibleItems where ip.item < shown.count {
+                if let iso = shown[ip.item].takenAt, iso.count >= 10 {
+                    days.append(String(iso.prefix(10)))
+                }
+            }
+        }
+        let text = formatVisibleDays(days)
+        if !text.isEmpty { onRange(text) }
+    }
+}
+
+private struct IOSPhotoGridView: UIViewControllerRepresentable {
+    let shown: [Asset]
+    let oldestFirst: Bool
+    @Binding var columns: Int
+    var selection: Binding<Set<String>?>
+    var position: Binding<String?>?
+    let showCloudBadges: Bool
+    let viewScale: CGFloat
+    let safeArea: EdgeInsets
+    let onNearEnd: (() -> Void)?
+    let onRange: ((String) -> Void)?
+    let onRefresh: (() async -> Void)?
+    let onOpenLocal: (Asset) -> Void
+    let onOpenViewer: (Int) -> Void
+    let onAddAlbum: (Asset) -> Void
+    let onRequestDelete: (Asset) -> Void
+
+    func makeUIViewController(context: Context) -> ZoomablePhotoGridController {
+        ZoomablePhotoGridController()
+    }
+
+    func updateUIViewController(_ vc: ZoomablePhotoGridController, context: Context) {
+        vc.onColumnsChanged = { next in
+            if columns != next { columns = next }
+        }
+        vc.onSelectionChanged = { next in
+            selection.wrappedValue = next
+        }
+        vc.onNearEnd = onNearEnd
+        vc.onRange = onRange
+        vc.onRefresh = onRefresh
+        vc.onOpenLocal = onOpenLocal
+        vc.onOpenViewer = onOpenViewer
+        vc.onAddAlbum = onAddAlbum
+        vc.onRequestDelete = onRequestDelete
+        vc.onClearPosition = { position?.wrappedValue = nil }
+
+        vc.applyUpdate(
+            shown: shown,
+            oldestFirst: oldestFirst,
+            columns: columns,
+            selection: selection.wrappedValue,
+            position: position?.wrappedValue,
+            showCloudBadges: showCloudBadges,
+            viewScale: viewScale,
+            safeArea: safeArea
+        )
+    }
+}
+#endif
 
 private extension View {
     @ViewBuilder func transitionSource(_ id: String, _ ns: Namespace.ID?) -> some View {
@@ -711,7 +2214,21 @@ struct FeedGrid: View {
                     } description: { Text(e) } actions: { Button("重試") { Task { await feed.reload() } } }
                 } else { empty }
             } else {
-                PhotoGrid(list: list, oldestFirst: oldestFirst, onNearEnd: { Task { await feed.more() } }, selection: selection, position: position, onRange: onRange, onZoomOut: onZoomOut, viewScale: viewScale, footer: footer)
+                PhotoGrid(
+                    list: list,
+                    oldestFirst: oldestFirst,
+                    onNearEnd: { Task { await feed.more() } },
+                    selection: selection,
+                    position: position,
+                    onRange: onRange,
+                    onZoomOut: onZoomOut,
+                    onRefresh: {
+                        await feed.refresh()
+                        await Backup.shared.look(force: true)
+                    },
+                    viewScale: viewScale,
+                    footer: footer
+                )
             }
         }
         .refreshable {

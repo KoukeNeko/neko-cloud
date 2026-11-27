@@ -284,48 +284,18 @@ enum LibraryView: Int, CaseIterable, Identifiable {
     }
 }
 
-/** The photo viewer covers whatever page opened it, with native Apple Photos solid hero flight out of & back into its tile. */
+/** The photo viewer covers whatever page opened it. */
 @Observable final class Viewer {
     static let shared = Viewer()
-
-    enum Phase: Equatable {
-        case closed
-        case opening
-        case open
-        case closing
-    }
-
     var list: [Asset] = []
     var index = 0
-    var open = false {
-        didSet {
-            if !open && phase != .closed {
-                resetState()
-            }
-        }
-    }
-    var phase: Phase = .closed
-    /** Stays true from tap until the close flight lands in the tile so the grid slot stays hollow (black/white cutout). */
-    var presenting = false
+    var open = false
+    /** Hides ViewerScreen without tearing it down while the UIKit GPU hero flight or interactive drag runs. */
+    var hidingForFlight = false
     /** The photo on screen, so closing flies solidly back into its tile. */
     var current: String?
-    /** Which PhotoGrid instance opened the viewer. */
-    var ownerId: UUID?
-    /** Window-space frame of the active photo's tile on the grid (live-synced as user swipes inside the viewer). */
-    var sourceRect: CGRect?
-    /** Window-space frame of the active photo container inside ViewerScreen. */
-    var pageRect: CGRect = .zero
-    /** Interactive downward drag-to-dismiss state while phase == .open. */
-    var isDraggingDown = false
-    var dragOffset: CGSize = .zero
-    var dragScale: CGFloat = 1.0
-    var backdropOpacity: Double = 0.0
-    /** Animated hero frame during .opening and .closing flights. */
-    var heroRect: CGRect = .zero
-    #if os(iOS)
-    /** Synchronous decoded image for zero-flash hero flight (works for both NAS and local PhotoKit assets). */
-    @ObservationIgnored var heroImage: UIImage?
-    #endif
+    /** Exact window-space frame of ZoomImage's page container inside ViewerScreen. */
+    @ObservationIgnored var pageRect: CGRect = .zero
     /** Called after the viewer removes an item (deleted or restored), so the page can drop it too. */
     var onRemove: ((Asset) -> Void)?
 
@@ -333,38 +303,59 @@ enum LibraryView: Int, CaseIterable, Identifiable {
         if let cur = current, let hit = list.first(where: { $0.id == cur }) { return hit }
         return list[safe: index]
     }
+}
 
-    func resetState() {
-        phase = .closed
-        presenting = false
-        ownerId = nil
-        sourceRect = nil
-        pageRect = .zero
-        isDraggingDown = false
-        dragOffset = .zero
-        dragScale = 1.0
-        backdropOpacity = 0
-        heroRect = .zero
-        #if os(iOS)
-        heroImage = nil
-        #endif
+func openViewer(_ list: [Asset], _ i: Int, onRemove: ((Asset) -> Void)? = nil) {
+    let v = Viewer.shared
+    v.hidingForFlight = false
+    v.list = list; v.index = i; v.current = list[safe: i]?.id; v.onRemove = onRemove; v.open = true
+}
+
+#if os(iOS)
+/**
+ * Zero-stutter 120Hz UIKit/Core Animation hero flight coordinator for Apple Photos-style transitions:
+ * - Runs open flight, interactive drag-down, and close flight purely in UIKit on the key UIWindow
+ *   (0 SwiftUI layout passes per frame, 0ms tap latency, ViewerScreen mounted AFTER open flight lands
+ *   and torn down AFTER close flight lands!).
+ * - Keeps the active tile hollow (black in dark mode / white in light mode) on ZoomablePhotoGridController
+ *   for the entire flight & viewing lifecycle, including when swiping to a different photo inside ViewerScreen.
+ */
+final class HeroFlightCoordinator {
+    static let shared = HeroFlightCoordinator()
+
+    private weak var activeGrid: ZoomablePhotoGridController?
+    private var overlayWindowView: UIView?
+    private var backdropView: UIView?
+    private var heroImageView: UIImageView?
+    private var currentSourceRect: CGRect?
+    private var currentHeroImage: UIImage?
+    private var currentAsset: Asset?
+    private var isAnimating = false
+    private var isDragging = false
+    private var dragBaseDest: CGRect = .zero
+    private var lastDragRect: CGRect = .zero
+    private var lastBackdropAlpha: CGFloat = 1.0
+
+    private init() {}
+
+    private var keyWindow: UIWindow? {
+        UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap(\.windows)
+            .first(where: \.isKeyWindow)
+            ?? UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.windows.first }.first
     }
 
-    /** Exact aspect-fit rectangle for `asset` inside `container`, preferring the decoded hero image's display aspect ratio. */
-    func destRect(in container: CGRect) -> CGRect {
+    private func aspectFitRect(for asset: Asset?, image: UIImage?, in container: CGRect) -> CGRect {
         let box = container.width > 0 && container.height > 0 ? container : CGRect(x: 0, y: 0, width: 393, height: 852)
-        var ratio: CGFloat = 1
-        #if os(iOS)
-        if let img = heroImage, img.size.width > 0, img.size.height > 0 {
+        let ratio: CGFloat
+        if let img = image, img.size.width > 0, img.size.height > 0 {
             ratio = img.size.width / img.size.height
-        } else if let a = currentAsset, let w = a.width, let h = a.height, w > 0, h > 0 {
+        } else if let a = asset, let w = a.width, let h = a.height, w > 0, h > 0 {
             ratio = CGFloat(w) / CGFloat(h)
+        } else {
+            ratio = 1
         }
-        #else
-        if let a = currentAsset, let w = a.width, let h = a.height, w > 0, h > 0 {
-            ratio = CGFloat(w) / CGFloat(h)
-        }
-        #endif
         let fitW: CGFloat
         let fitH: CGFloat
         if box.width / box.height > ratio {
@@ -382,133 +373,271 @@ enum LibraryView: Int, CaseIterable, Identifiable {
         )
     }
 
-    #if os(iOS)
-    /** Opens the viewer with solid photo flight from `sourceRect` to full-screen. */
-    func present(list: [Asset], index: Int, onRemove: ((Asset) -> Void)?, ownerId: UUID?, sourceRect: CGRect?, heroImage: UIImage?, screenBounds: CGRect) {
-        self.list = list
-        self.index = index
-        self.current = list[safe: index]?.id
-        self.onRemove = onRemove
-        self.ownerId = ownerId
-        self.sourceRect = sourceRect
-        self.heroImage = heroImage
-        self.isDraggingDown = false
-        self.dragOffset = .zero
-        self.dragScale = 1.0
-        self.presenting = true
-        self.open = true
+    private func ensureOverlay(in window: UIWindow, blocking: Bool) -> (UIView, UIView, UIImageView) {
+        if let host = overlayWindowView, let bg = backdropView, let iv = heroImageView {
+            if host.superview !== window {
+                host.frame = window.bounds
+                window.addSubview(host)
+            }
+            host.isUserInteractionEnabled = blocking
+            host.alpha = 1
+            host.isHidden = false
+            window.bringSubviewToFront(host)
+            return (host, bg, iv)
+        }
+        let host = UIView(frame: window.bounds)
+        host.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        host.backgroundColor = .clear
+        host.isUserInteractionEnabled = blocking
 
-        guard let start = sourceRect, start.width > 1, start.height > 1 else {
-            // Fallback when opened without a known tile rect (e.g. SwiftUI header grids).
-            self.heroRect = destRect(in: screenBounds)
-            self.backdropOpacity = 1
-            self.phase = .open
+        let bg = UIView(frame: host.bounds)
+        bg.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        bg.backgroundColor = .systemBackground
+        bg.alpha = 0
+        host.addSubview(bg)
+
+        let iv = UIImageView()
+        iv.contentMode = .scaleAspectFill
+        iv.clipsToBounds = true
+        host.addSubview(iv)
+
+        window.addSubview(host)
+        overlayWindowView = host
+        backdropView = bg
+        heroImageView = iv
+        return (host, bg, iv)
+    }
+
+    private func removeOverlay() {
+        overlayWindowView?.removeFromSuperview()
+        overlayWindowView = nil
+        backdropView = nil
+        heroImageView = nil
+    }
+
+    /** Instant 0ms GPU hero lift from a tapped UIKit photo tile -> mounts ViewerScreen only after landing! */
+    func present(
+        from grid: ZoomablePhotoGridController,
+        list: [Asset],
+        index: Int,
+        sourceRect: CGRect,
+        heroImage: UIImage?,
+        onRemove: ((Asset) -> Void)?
+    ) {
+        guard !isAnimating, let asset = list[safe: index], let window = keyWindow else {
+            openViewer(list, index, onRemove: onRemove)
             return
         }
+        isAnimating = true
+        isDragging = false
+        activeGrid = grid
+        currentAsset = asset
+        currentSourceRect = sourceRect
+        currentHeroImage = heroImage
 
-        self.heroRect = start
-        self.backdropOpacity = 0
-        self.phase = .opening
+        // Hollow out the original tile slot immediately (black in dark mode / white in light mode).
+        grid.setLiftedAsset(asset.id)
 
-        let target = destRect(in: pageRect.width > 0 ? pageRect : screenBounds)
-        DispatchQueue.main.async {
-            guard self.phase == .opening else { return }
-            withAnimation(.spring(response: 0.34, dampingFraction: 0.88)) {
-                self.heroRect = target
-                self.backdropOpacity = 1
-            } completion: {
-                if self.phase == .opening {
-                    self.phase = .open
-                }
+        let (host, bg, iv) = ensureOverlay(in: window, blocking: true)
+        iv.image = heroImage
+        iv.frame = sourceRect
+        bg.alpha = 0
+
+        let targetBox = Viewer.shared.pageRect.width > 0 ? Viewer.shared.pageRect : window.bounds
+        let destRect = aspectFitRect(for: asset, image: heroImage, in: targetBox)
+        host.layoutIfNeeded()
+
+        UIView.animate(
+            withDuration: 0.34,
+            delay: 0,
+            usingSpringWithDamping: 0.88,
+            initialSpringVelocity: 0.4,
+            options: [.curveEaseOut]
+        ) {
+            iv.frame = destRect
+            bg.alpha = 1
+        } completion: { [weak self] _ in
+            guard let self else { return }
+            // Mount ViewerScreen only AFTER the 120Hz GPU flight has finished so tap & flight never stutter!
+            let v = Viewer.shared
+            v.hidingForFlight = false
+            v.list = list
+            v.index = index
+            v.current = asset.id
+            v.onRemove = onRemove
+            v.open = true
+            self.lastBackdropAlpha = 1
+
+            // Fallback safety handoff in case viewerDidAppear already fired or is delayed.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { [weak self] in
+                self?.finishOpenHandoff()
             }
         }
     }
 
-    func updateDragDismiss(translation: CGSize) {
-        guard phase == .open else { return }
-        if !isDraggingDown { isDraggingDown = true }
+    /** Called from ViewerScreen.onAppear once SwiftUI has rendered frame 0 underneath the GPU hero overlay. */
+    func viewerDidAppear() {
+        DispatchQueue.main.async { [weak self] in
+            self?.finishOpenHandoff()
+        }
+    }
+
+    private func finishOpenHandoff() {
+        guard isAnimating, Viewer.shared.open, !Viewer.shared.hidingForFlight else { return }
+        isAnimating = false
+        if !isDragging {
+            removeOverlay()
+        }
+    }
+
+    /** Called by ViewerScreen when user swipes sideways to a new photo: moves cutout hole & updates sourceRect. */
+    func syncCurrentAsset(_ asset: Asset?, fallbackImage: UIImage?) {
+        currentAsset = asset
+        if let fallbackImage { currentHeroImage = fallbackImage }
+        guard let id = asset?.id, let grid = activeGrid else { return }
+        if let (rect, cellImg) = grid.syncLiftedAsset(id) {
+            currentSourceRect = rect
+            if currentHeroImage == nil, let cellImg {
+                currentHeroImage = cellImg
+            }
+        }
+    }
+
+    /** Called by ZoomImage once full-res 2560px image decodes so drag-down & close flight use crisp resolution. */
+    func updateActiveImage(_ image: UIImage) {
+        currentHeroImage = image
+        if isDragging {
+            heroImageView?.image = image
+        }
+    }
+
+    /** 120Hz interactive downward drag: pure UIKit frame + backdrop alpha, ZERO SwiftUI re-renders per frame! */
+    func updateDrag(translation: CGSize) {
+        guard !isAnimating, let window = keyWindow else { return }
+        let (_, bg, iv) = ensureOverlay(in: window, blocking: false)
+        if !isDragging {
+            isDragging = true
+            let box = Viewer.shared.pageRect.width > 0 ? Viewer.shared.pageRect : window.bounds
+            dragBaseDest = aspectFitRect(for: currentAsset, image: currentHeroImage, in: box)
+            iv.image = currentHeroImage
+            iv.frame = dragBaseDest
+            bg.alpha = 1
+            Viewer.shared.hidingForFlight = true
+        }
         let progress = min(max(translation.height / 260, 0), 1)
-        dragOffset = translation
-        dragScale = max(0.54, 1.0 - progress * 0.44)
-        backdropOpacity = Double(max(0, 1.0 - progress * 1.5))
+        let scale = max(0.54, 1.0 - progress * 0.44)
+        let alpha = max(0, 1.0 - progress * 1.55)
+        let w = dragBaseDest.width * scale
+        let h = dragBaseDest.height * scale
+        let rect = CGRect(
+            x: dragBaseDest.midX + translation.width - w / 2,
+            y: dragBaseDest.midY + translation.height - h / 2,
+            width: w,
+            height: h
+        )
+        iv.frame = rect
+        bg.alpha = alpha
+        lastDragRect = rect
+        lastBackdropAlpha = alpha
     }
 
-    func endDragDismiss(translation: CGSize, predicted: CGSize, screenBounds: CGRect) {
-        guard phase == .open else { return }
+    func endDrag(translation: CGSize, predicted: CGSize) {
+        guard isDragging else { return }
         if translation.height > 85 || predicted.height > 240 {
-            let base = destRect(in: pageRect.width > 0 ? pageRect : screenBounds)
-            let w = base.width * dragScale
-            let h = base.height * dragScale
-            let draggedRect = CGRect(
-                x: base.midX + dragOffset.width - w / 2,
-                y: base.midY + dragOffset.height - h / 2,
-                width: w,
-                height: h
-            )
-            dismissAnimated(from: draggedRect, screenBounds: screenBounds)
+            isDragging = false
+            dismiss(from: lastDragRect, startBackdropAlpha: lastBackdropAlpha)
         } else {
-            withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
-                dragOffset = .zero
-                dragScale = 1.0
-                backdropOpacity = 1.0
-            } completion: {
-                if self.phase == .open {
-                    self.isDraggingDown = false
+            isAnimating = true
+            UIView.animate(
+                withDuration: 0.30,
+                delay: 0,
+                usingSpringWithDamping: 0.86,
+                initialSpringVelocity: 0.3,
+                options: [.curveEaseOut]
+            ) {
+                self.heroImageView?.frame = self.dragBaseDest
+                self.backdropView?.alpha = 1
+            } completion: { [weak self] _ in
+                guard let self else { return }
+                self.isDragging = false
+                self.isAnimating = false
+                Viewer.shared.hidingForFlight = false
+                DispatchQueue.main.async {
+                    self.removeOverlay()
                 }
             }
         }
     }
 
-    /** Flies the solid photo cleanly from `fromRect` (or full-screen destRect) straight back into its hollowed tile. */
-    func dismissAnimated(from fromRect: CGRect? = nil, screenBounds: CGRect = .zero) {
-        guard phase == .open || phase == .opening else {
-            open = false
+    /** 120Hz solid GPU close flight straight back into the hollowed tile -> tears down ViewerScreen AFTER landing! */
+    func dismiss(from startRect: CGRect? = nil, startBackdropAlpha: CGFloat = 1.0) {
+        guard !isAnimating else { return }
+        // Refresh the target tile rect right before launching in case layout shifted.
+        if let id = Viewer.shared.current, let grid = activeGrid, let (rect, cellImg) = grid.syncLiftedAsset(id) {
+            currentSourceRect = rect
+            if currentHeroImage == nil { currentHeroImage = cellImg }
+        }
+        guard let target = currentSourceRect, target.width > 1, target.height > 1, let window = keyWindow else {
+            activeGrid?.setLiftedAsset(nil)
+            removeOverlay()
+            Viewer.shared.hidingForFlight = false
+            Viewer.shared.open = false
             return
         }
-        guard let target = sourceRect, target.width > 1, target.height > 1 else {
-            withAnimation(.easeOut(duration: 0.22)) {
-                backdropOpacity = 0
-            } completion: {
-                self.open = false
-            }
-            return
-        }
-        let start = fromRect ?? destRect(in: pageRect.width > 0 ? pageRect : screenBounds)
-        isDraggingDown = false
-        dragOffset = .zero
-        dragScale = 1.0
-        heroRect = start
-        phase = .closing
 
-        DispatchQueue.main.async {
-            guard self.phase == .closing else { return }
-            withAnimation(.spring(response: 0.32, dampingFraction: 0.88)) {
-                self.heroRect = target
-                self.backdropOpacity = 0
-            } completion: {
-                if self.phase == .closing {
-                    self.open = false
-                }
+        isAnimating = true
+        let (_, bg, iv) = ensureOverlay(in: window, blocking: true)
+        let box = Viewer.shared.pageRect.width > 0 ? Viewer.shared.pageRect : window.bounds
+        let start = startRect ?? aspectFitRect(for: currentAsset ?? Viewer.shared.currentAsset, image: currentHeroImage, in: box)
+        iv.image = currentHeroImage
+        iv.frame = start
+        bg.alpha = startBackdropAlpha
+
+        // Hide ViewerScreen immediately (keep it alive until flight lands so teardown never drops a frame!).
+        Viewer.shared.hidingForFlight = true
+
+        UIView.animate(
+            withDuration: 0.30,
+            delay: 0,
+            usingSpringWithDamping: 0.88,
+            initialSpringVelocity: 0.4,
+            options: [.curveEaseOut]
+        ) {
+            iv.frame = target
+            bg.alpha = 0
+        } completion: { [weak self] _ in
+            guard let self else { return }
+            // Unhide the UIKit cell right under the landed photo and drop the overlay seamlessly.
+            self.activeGrid?.setLiftedAsset(nil)
+            self.removeOverlay()
+            self.isAnimating = false
+            self.currentSourceRect = nil
+            self.currentHeroImage = nil
+            self.currentAsset = nil
+            self.activeGrid = nil
+
+            // Tear down ViewerScreen quietly on the next runloop tick, after the animation is 100% done!
+            DispatchQueue.main.async {
+                Viewer.shared.open = false
+                Viewer.shared.hidingForFlight = false
             }
         }
     }
-    #endif
-}
 
-func openViewer(_ list: [Asset], _ i: Int, onRemove: ((Asset) -> Void)? = nil, ownerId: UUID? = nil, sourceRect: CGRect? = nil) {
-    let v = Viewer.shared
-    #if os(iOS)
-    let screen = (UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first?.screen.bounds) ?? CGRect(x: 0, y: 0, width: 393, height: 852)
-    let a = list[safe: i]
-    let cachedImg: UIImage? = a.flatMap { asset in
-        guard !asset.isLocal, let u = Api.thumbURL(asset.id), let cg = ImageStore.shared.cached(u, maxPixel: 256) else { return nil }
-        return UIImage(cgImage: cg)
+    /** Immediate cleanup (e.g. sign-out). */
+    func reset() {
+        activeGrid?.setLiftedAsset(nil)
+        removeOverlay()
+        isAnimating = false
+        isDragging = false
+        currentSourceRect = nil
+        currentHeroImage = nil
+        currentAsset = nil
+        activeGrid = nil
+        Viewer.shared.hidingForFlight = false
     }
-    v.present(list: list, index: i, onRemove: onRemove, ownerId: ownerId, sourceRect: sourceRect, heroImage: cachedImg, screenBounds: screen)
-    #else
-    v.ownerId = ownerId; v.presenting = true; v.list = list; v.index = i; v.current = list[safe: i]?.id; v.onRemove = onRemove; v.open = true
-    #endif
 }
+#endif
 
 /** "2026年11月" */
 func monthLabel(_ d: Date) -> String {
@@ -678,7 +807,6 @@ struct PhotoGrid<Header: View>: View {
     @State private var pinchAnchor: UnitPoint = .center
     @State private var lastSteppedCols = 3
     @State private var safeInsets = EdgeInsets()
-    @State private var gridId = UUID()
     @Environment(\.photoNamespace) private var ns
 
     var body: some View {
@@ -687,10 +815,8 @@ struct PhotoGrid<Header: View>: View {
             #if os(iOS)
             if Header.self == EmptyView.self && footer == nil {
                 // Observe backup & favorite changes so UIKit visible cells refresh badges live.
+                // Intentionally does NOT observe Viewer.shared so opening/swiping/closing never re-renders the grid!
                 let _ = (Backup.shared.running, Backup.shared.finished.count, Marks.shared.favs.count)
-                let viewer = Viewer.shared
-                let isOwner = (viewer.ownerId == gridId && viewer.presenting)
-                let activeViewerId = isOwner ? viewer.current : nil
                 ZStack {
                     GeometryReader { g in
                         Color.clear
@@ -708,28 +834,10 @@ struct PhotoGrid<Header: View>: View {
                         showCloudBadges: badges,
                         viewScale: viewScale,
                         safeArea: safeInsets,
-                        viewerCurrentId: activeViewerId,
-                        viewerPresenting: isOwner,
                         onNearEnd: onNearEnd,
                         onRange: onRange,
                         onRefresh: onRefresh,
-                        onOpenViewer: { idx, windowRect, heroImg in
-                            guard idx < shown.count else { return }
-                            let screen = (UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first?.screen.bounds) ?? CGRect(x: 0, y: 0, width: 393, height: 852)
-                            Viewer.shared.present(
-                                list: shown,
-                                index: idx,
-                                onRemove: onRemove,
-                                ownerId: gridId,
-                                sourceRect: windowRect,
-                                heroImage: heroImg,
-                                screenBounds: screen
-                            )
-                        },
-                        onZoomAnchor: { _, windowRect, heroImg in
-                            Viewer.shared.sourceRect = windowRect
-                            if let heroImg { Viewer.shared.heroImage = heroImg }
-                        },
+                        onRemove: onRemove,
                         onAddAlbum: { adding = $0 },
                         onRequestDelete: { deleting = $0 }
                     )
@@ -1523,7 +1631,7 @@ private final class PhotoContextPreviewController: UIViewController {
  *   guarantees ZERO side black bars, ZERO dark dip, and ZERO upward scroll jump on every column!
  * - Continuous multi-step handoff across 1 ↔ 3 ↔ 5 ↔ 9 ↔ 13 without lifting fingers.
  */
-private final class ZoomablePhotoGridController: UIViewController, UICollectionViewDataSource, UICollectionViewDelegate, UIGestureRecognizerDelegate {
+final class ZoomablePhotoGridController: UIViewController, UICollectionViewDataSource, UICollectionViewDelegate, UIGestureRecognizerDelegate {
     private var primaryLayout = PhotoGridLayout()
     private var secondaryLayout = PhotoGridLayout()
     private var primaryCV: UICollectionView!
@@ -1548,8 +1656,7 @@ private final class ZoomablePhotoGridController: UIViewController, UICollectionV
     var onNearEnd: (() -> Void)?
     var onRange: ((String) -> Void)?
     var onRefresh: (() async -> Void)?
-    var onOpenViewer: ((Int, CGRect, UIImage?) -> Void)?
-    var onZoomAnchor: ((String, CGRect, UIImage?) -> Void)?
+    var onRemove: ((Asset) -> Void)?
     var onAddAlbum: ((Asset) -> Void)?
     var onRequestDelete: ((Asset) -> Void)?
     var onClearPosition: (() -> Void)?
@@ -1561,7 +1668,6 @@ private final class ZoomablePhotoGridController: UIViewController, UICollectionV
     private var lastLayoutSize: CGSize = .zero
     private var rangeTask: Task<Void, Never>?
     private var pendingJumpId: String?
-    private var lastSyncedViewerId: String?
     private var liftedAssetId: String?
 
     // Active dual-layer pinch state
@@ -1670,9 +1776,7 @@ private final class ZoomablePhotoGridController: UIViewController, UICollectionV
         position: String?,
         showCloudBadges: Bool,
         viewScale: CGFloat,
-        safeArea: EdgeInsets,
-        viewerCurrentId: String?,
-        viewerPresenting: Bool
+        safeArea: EdgeInsets
     ) {
         self.oldestFirst = oldestFirst
         self.swiftUISafeArea = safeArea
@@ -1749,11 +1853,9 @@ private final class ZoomablePhotoGridController: UIViewController, UICollectionV
                 pendingJumpId = target
             }
         }
-
-        syncViewerZoomAnchor(viewerCurrentId, presenting: viewerPresenting)
     }
 
-    private func setLiftedAsset(_ id: String?) {
+    func setLiftedAsset(_ id: String?) {
         guard id != liftedAssetId else { return }
         liftedAssetId = id
         for ip in primaryCV.indexPathsForVisibleItems {
@@ -1776,20 +1878,12 @@ private final class ZoomablePhotoGridController: UIViewController, UICollectionV
     }
 
     /**
-     * Keeps the grid scrolled to whichever photo the full-screen viewer is showing, keeps that cell's
-     * slot hollow (systemBackground black/white cutout) while lifted, and reports the tile's exact window
-     * frame so dismissing flies the solid photo cleanly back into its tile.
+     * Synchronously scrolls the grid if `id` is off-screen, moves the black/white cutout hole to `id`,
+     * and returns its exact window frame + decoded thumbnail for 120Hz UIKit hero fly-back.
      */
-    private func syncViewerZoomAnchor(_ id: String?, presenting: Bool) {
-        guard presenting, let id else {
-            lastSyncedViewerId = nil
-            setLiftedAsset(nil)
-            return
-        }
+    func syncLiftedAsset(_ id: String) -> (CGRect, UIImage?)? {
         setLiftedAsset(id)
-        guard id != lastSyncedViewerId, view.bounds.height > 0 else { return }
-        lastSyncedViewerId = id
-        guard let idx = shown.firstIndex(where: { $0.id == id }) else { return }
+        guard view.bounds.height > 0, let idx = shown.firstIndex(where: { $0.id == id }) else { return nil }
 
         let f = primaryLayout.frameForItem(at: idx)
         let insets = primaryCV.adjustedContentInset
@@ -1808,9 +1902,7 @@ private final class ZoomablePhotoGridController: UIViewController, UICollectionV
 
         let rect = windowRect(forItemAt: idx)
         let cellImg = (primaryCV.cellForItem(at: IndexPath(item: idx, section: 0)) as? PhotoThumbCell)?.currentImage
-        DispatchQueue.main.async { [weak self] in
-            self?.onZoomAnchor?(id, rect, cellImg)
-        }
+        return (rect, cellImg)
     }
 
     private func applyContentInsets() {
@@ -2302,9 +2394,14 @@ private final class ZoomablePhotoGridController: UIViewController, UICollectionV
         } else {
             let rect = windowRect(forItemAt: indexPath.item)
             let cellImg = (collectionView.cellForItem(at: indexPath) as? PhotoThumbCell)?.currentImage
-            lastSyncedViewerId = a.id
-            setLiftedAsset(a.id)
-            onOpenViewer?(indexPath.item, rect, cellImg)
+            HeroFlightCoordinator.shared.present(
+                from: self,
+                list: shown,
+                index: indexPath.item,
+                sourceRect: rect,
+                heroImage: cellImg,
+                onRemove: onRemove
+            )
         }
     }
 
@@ -2430,13 +2527,10 @@ private struct IOSPhotoGridView: UIViewControllerRepresentable {
     let showCloudBadges: Bool
     let viewScale: CGFloat
     let safeArea: EdgeInsets
-    let viewerCurrentId: String?
-    let viewerPresenting: Bool
     let onNearEnd: (() -> Void)?
     let onRange: ((String) -> Void)?
     let onRefresh: (() async -> Void)?
-    let onOpenViewer: (Int, CGRect, UIImage?) -> Void
-    let onZoomAnchor: (String, CGRect, UIImage?) -> Void
+    let onRemove: ((Asset) -> Void)?
     let onAddAlbum: (Asset) -> Void
     let onRequestDelete: (Asset) -> Void
 
@@ -2454,8 +2548,7 @@ private struct IOSPhotoGridView: UIViewControllerRepresentable {
         vc.onNearEnd = onNearEnd
         vc.onRange = onRange
         vc.onRefresh = onRefresh
-        vc.onOpenViewer = onOpenViewer
-        vc.onZoomAnchor = onZoomAnchor
+        vc.onRemove = onRemove
         vc.onAddAlbum = onAddAlbum
         vc.onRequestDelete = onRequestDelete
         vc.onClearPosition = { position?.wrappedValue = nil }
@@ -2468,9 +2561,7 @@ private struct IOSPhotoGridView: UIViewControllerRepresentable {
             position: position?.wrappedValue,
             showCloudBadges: showCloudBadges,
             viewScale: viewScale,
-            safeArea: safeArea,
-            viewerCurrentId: viewerCurrentId,
-            viewerPresenting: viewerPresenting
+            safeArea: safeArea
         )
     }
 }

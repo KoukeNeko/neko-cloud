@@ -35,7 +35,7 @@ struct ViewerScreen: View {
                 LazyHStack(spacing: 0) {
                     ForEach(v.list) { a in
                         Group {
-                            if a.isVideo { VideoPage(asset: a, active: a.id == position && !scrubbing && v.phase == .open) }
+                            if a.isVideo { VideoPage(asset: a, active: a.id == position && !scrubbing && !v.hidingForFlight) }
                             else if playingMotion && a.id == position, let url = Api.motionURL(a.id) { ClipPlayer(url: url) { playingMotion = false } }
                             else { ZoomImage(asset: a, active: a.id == position, zoomed: a.id == position ? $zoomed : .constant(false), light: scrubbing) }
                         }
@@ -49,7 +49,7 @@ struct ViewerScreen: View {
             .scrollTargetBehavior(.paging)
             .scrollPosition(id: $position)
             .scrollIndicators(.hidden)
-            .scrollDisabled(zoomed || v.isDraggingDown)
+            .scrollDisabled(zoomed || v.hidingForFlight)
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { rect in
                 if rect.width > 0 && rect.height > 0 { v.pageRect = rect }
             }
@@ -64,10 +64,12 @@ struct ViewerScreen: View {
                 playingMotion = false
                 v.current = position
                 #if os(iOS)
-                if let a = current, !a.isLocal, let u = Api.thumbURL(a.id),
-                   let cg = ImageStore.shared.cached(u, maxPixel: 1024) ?? ImageStore.shared.cached(u, maxPixel: 256) {
-                    v.heroImage = UIImage(cgImage: cg)
+                let fallback: UIImage? = current.flatMap { a in
+                    guard !a.isLocal, let u = Api.thumbURL(a.id),
+                          let cg = ImageStore.shared.cached(u, maxPixel: 1024) ?? ImageStore.shared.cached(u, maxPixel: 256) else { return nil }
+                    return UIImage(cgImage: cg)
                 }
+                HeroFlightCoordinator.shared.syncCurrentAsset(current, fallbackImage: fallback)
                 #endif
             }
             .safeAreaInset(edge: .bottom) {
@@ -86,7 +88,12 @@ struct ViewerScreen: View {
         }
         // As in Photos, the bar buttons take the label colour rather than the accent.
         .tint(.primary)
-        .onAppear { if position == nil { position = v.list[safe: v.index]?.id } }
+        .onAppear {
+            if position == nil { position = v.list[safe: v.index]?.id }
+            #if os(iOS)
+            HeroFlightCoordinator.shared.viewerDidAppear()
+            #endif
+        }
         .task { await marks.loadRoles() }
         #if os(macOS)
         .onKeyPress(.leftArrow) { step(-1); return .handled }
@@ -99,19 +106,17 @@ struct ViewerScreen: View {
 
     private func close() {
         #if os(iOS)
-        let screen = (UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first?.screen.bounds) ?? v.pageRect
-        v.dismissAnimated(screenBounds: screen)
+        HeroFlightCoordinator.shared.dismiss()
         #else
         v.open = false
         #endif
     }
 
     #if os(iOS)
-    /** Downward drag detaches the solid photo over the live grid & cutout hole, flying back on release. */
+    /** Downward drag detaches the solid photo via UIKit at 120Hz over the live grid & cutout hole. */
     private var dismissDrag: some Gesture {
         DragGesture(minimumDistance: 8, coordinateSpace: .global)
             .onChanged { g in
-                guard v.phase == .open else { return }
                 let dx = g.translation.width
                 let dy = g.translation.height
                 if dismissDragLocked == nil {
@@ -123,13 +128,12 @@ struct ViewerScreen: View {
                     }
                 }
                 if dismissDragLocked == true {
-                    v.updateDragDismiss(translation: g.translation)
+                    HeroFlightCoordinator.shared.updateDrag(translation: g.translation)
                 }
             }
             .onEnded { g in
                 if dismissDragLocked == true {
-                    let screen = (UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first?.screen.bounds) ?? v.pageRect
-                    v.endDragDismiss(translation: g.translation, predicted: g.predictedEndTranslation, screenBounds: screen)
+                    HeroFlightCoordinator.shared.endDrag(translation: g.translation, predicted: g.predictedEndTranslation)
                 }
                 dismissDragLocked = nil
             }
@@ -452,7 +456,7 @@ private struct ZoomImage: View {
         .onChange(of: active) {
             #if os(iOS)
             if active, let img = full ?? thumb {
-                Viewer.shared.heroImage = UIImage(cgImage: img)
+                HeroFlightCoordinator.shared.updateActiveImage(UIImage(cgImage: img))
             }
             #endif
         }
@@ -461,7 +465,7 @@ private struct ZoomImage: View {
                 let decoded = await ImageStore.shared.image(u)
                 thumb = decoded
                 #if os(iOS)
-                if active, let decoded, full == nil { Viewer.shared.heroImage = UIImage(cgImage: decoded) }
+                if active, let decoded, full == nil { HeroFlightCoordinator.shared.updateActiveImage(UIImage(cgImage: decoded)) }
                 #endif
             }
         }
@@ -473,7 +477,7 @@ private struct ZoomImage: View {
             else { decoded = nil }
             full = decoded
             #if os(iOS)
-            if active, let decoded { Viewer.shared.heroImage = UIImage(cgImage: decoded) }
+            if active, let decoded { HeroFlightCoordinator.shared.updateActiveImage(UIImage(cgImage: decoded)) }
             #endif
         }
     }

@@ -43,4 +43,4 @@ targets:
         ITSAppUsesNonExemptEncryption: false
         CFBundleLocalizations: [zh-Hant]
         BGTaskSchedulerPermittedIdentifiers: [cloud.neko.app.backup]
-        UIBackgroundModes: [processing]
+        UIBackgroundModes: [processing, audio]

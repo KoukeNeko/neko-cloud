@@ -330,7 +330,12 @@ struct PhotosScreen: View {
         #if os(iOS)
         .toolbarTitleDisplayMode(.inlineLarge) // the large title on the buttons' row, as in Photos
         #endif
-        .toolbar { ToolbarItem(placement: .primaryAction) { filterMenu } }
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                NavigationLink(value: Route.search) { Image(systemName: "magnifyingglass") }.accessibilityLabel("搜尋")
+            }
+            ToolbarItem(placement: .primaryAction) { filterMenu }
+        }
         .selectable($selection)
     }
 

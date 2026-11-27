@@ -99,6 +99,25 @@ enum ApiPaths {
     nonisolated static func publicShareFile(_ token: String, _ asset: String, _ what: String) -> String { "/s/\(token)/\(asset)/\(what)" }
     nonisolated static func publicShareDownload(_ token: String) -> String { "/s/\(token)/file" }
     nonisolated static func publicShareZip(_ token: String) -> String { "/s/\(token)/zip" }
+    nonisolated static let music = "/music"
+    nonisolated static let musicAlbums = "/music/albums"
+    nonisolated static func musicAlbum(_ id: String) -> String { "/music/albums/\(id)" }
+    nonisolated static let musicArtists = "/music/artists"
+    nonisolated static func musicArtist(_ id: String) -> String { "/music/artists/\(id)" }
+    nonisolated static let musicTracks = "/music/tracks"
+    nonisolated static func musicCover(_ id: String) -> String { "/music/tracks/\(id)/cover" }
+    nonisolated static func musicStream(_ id: String) -> String { "/music/tracks/\(id)/stream" }
+    nonisolated static func musicLyrics(_ id: String) -> String { "/music/tracks/\(id)/lyrics" }
+    nonisolated static func musicFavoritePut(_ id: String) -> String { "/music/tracks/\(id)/favorite" }
+    nonisolated static func musicFavoriteDelete(_ id: String) -> String { "/music/tracks/\(id)/favorite" }
+    nonisolated static let playlists = "/music/playlists"
+    nonisolated static let playlistCreate = "/music/playlists"
+    nonisolated static func playlist(_ id: String) -> String { "/music/playlists/\(id)" }
+    nonisolated static func playlistRename(_ id: String) -> String { "/music/playlists/\(id)" }
+    nonisolated static func playlistDelete(_ id: String) -> String { "/music/playlists/\(id)" }
+    nonisolated static func playlistAddItems(_ id: String) -> String { "/music/playlists/\(id)/items" }
+    nonisolated static func playlistReorder(_ id: String) -> String { "/music/playlists/\(id)/items" }
+    nonisolated static func playlistRemoveItem(_ id: String, _ item: String) -> String { "/music/playlists/\(id)/items/\(item)" }
 }
 
 struct User: Codable, Sendable, Hashable, Identifiable {

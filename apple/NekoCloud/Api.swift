@@ -32,6 +32,7 @@ struct ApiError: LocalizedError { let message: String; var code = 0; var errorDe
             Keychain.write(nil)
             d.removeObject(forKey: "server"); d.removeObject(forKey: "username")
         }
+        Marks.shared.reset()
         session = s
     }
 }

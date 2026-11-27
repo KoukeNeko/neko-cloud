@@ -27,6 +27,12 @@ extension EnvironmentValues {
     /** Ids of selected photos that canWrite refused. */
     var readOnly: Set<String> = []
 
+    /** Everything here belongs to one account; a new sign-in must not see the last one's. */
+    func reset() {
+        deleted = []; favs = []; favsLoaded = false
+        viewOnly = []; rolesLoaded = false; readOnly = []
+    }
+
     /** Flips a favourite at once and puts it back if the NAS refuses. */
     func toggleFav(_ id: String) async {
         let on = !favs.contains(id)

@@ -1126,8 +1126,7 @@ function wireDrops() {
     const kinds = [...new Set(items.map((i) => ext(i.type)))].slice(0, 2);
     ghost = document.createElement("div");
     ghost.className = "ghost glass follow";
-    const label = kindOf({ name: "x." + kinds[0] })[2]; // the design's 「名稱 等 N」, with the type standing in for the name
-    ghost.innerHTML = kinds.map((x) => fileIcon({ name: "x." + x })).join("") + `<span>${esc(label)}${items.length > 1 ? " 等" : ""}</span>${items.length > 1 ? `<span class="n">${items.length}</span>` : ""}`;
+    ghost.innerHTML = kinds.map((x) => fileIcon({ name: "x." + x })).join("") + `<span>${items.length} 個項目</span>`;
     document.body.append(ghost);
   };
   view.ondragenter = (ev) => {

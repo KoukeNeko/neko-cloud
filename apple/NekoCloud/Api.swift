@@ -89,9 +89,6 @@ struct ItemMembersReply: Codable, Sendable, Hashable {
         if let server = d.string(forKey: "server"), let user = d.string(forKey: "username"), let token = Keychain.read() {
             session = Session(server: server, token: token, username: user, serverId: d.string(forKey: "serverId"), lanServer: d.string(forKey: "lanServer"))
         }
-        #if DEBUG // TEMP-DEBUG
-        if let s = ProcessInfo.processInfo.environment["NEKO_SERVER"], let t = ProcessInfo.processInfo.environment["NEKO_TOKEN"] { session = Session(server: s, token: t, username: "admin") } // TEMP-DEBUG
-        #endif // TEMP-DEBUG
     }
 
     func set(_ s: Session?) {

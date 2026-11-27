@@ -102,13 +102,44 @@ enum LibraryView: Int, CaseIterable, Identifiable {
     var view = LibraryView.all
     /** The photo at the top of the All grid. */
     var position: String?
+    /** Cached months + representative cover asset IDs so switching to 年/月 is instant (0 ms). */
+    var months: [Month] = []
+    var monthCovers: [String: String] = [:]
+    private var monthsLoaded = false
 
     static func makeFeed(_ f: Int) -> Feed {
         Feed { try await Api.timeline(cursor: $0, kind: f == 1 ? "image" : f == 2 ? "video" : nil, fav: f == 3) }
     }
 
-    func jump(to month: String) async {
+    func loadMonths() async {
+        guard !monthsLoaded else { return }
+        if let list = try? await Api.months() {
+            months = list
+            monthsLoaded = true
+        }
+    }
+
+    func cover(for cursor: String) async -> String? {
+        if let hit = monthCovers[cursor] { return hit }
+        if let id = try? await Api.timeline(cursor: cursor, limit: 1).assets?.first?.id {
+            monthCovers[cursor] = id
+            return id
+        }
+        return nil
+    }
+
+    func reset() {
+        filter = 0
+        feed = Home.makeFeed(0)
         view = .all
+        position = nil
+        months = []
+        monthCovers = [:]
+        monthsLoaded = false
+    }
+
+    func jump(to month: String) async {
+        withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) { view = .all }
         if let id = await feed.loadUntil(month) { position = id }
     }
 }
@@ -138,11 +169,11 @@ func monthLabel(_ d: Date) -> String {
 
 // MARK: - Grid
 
-private let columnSteps = [3, 5, 7]
+private let columnSteps = [1, 3, 5, 7]
 
 /**
- * Square tiles as in Photos: pinch to step between 3, 5 and 7 columns (more on wide screens),
- * long-press for a menu, and with [oldestFirst] the newest photos at the bottom where it opens.
+ * Square tiles as in Photos: pinch with live visual scale feedback to step between 1, 3, 5 and 7 columns
+ * (and zoom out into Months past 7), long-press for a menu, newest photos at the bottom when [oldestFirst].
  */
 struct PhotoGrid<Header: View>: View {
     let list: [Asset]
@@ -155,6 +186,8 @@ struct PhotoGrid<Header: View>: View {
     var position: Binding<String?>? = nil
     /** The photos on screen, as the grid scrolls. */
     var onVisible: (([Asset]) -> Void)? = nil
+    /** Called when pinching out past the widest column density (e.g. 7 -> Months). */
+    var onZoomOut: (() -> Void)? = nil
     /** Below the last row, e.g. the memories under the newest photos. */
     var footer: AnyView? = nil
     @ViewBuilder var header: Header
@@ -163,6 +196,9 @@ struct PhotoGrid<Header: View>: View {
     @State private var adding: Asset?
     @State private var deleting: Asset?
     @State private var byId: [String: Asset] = [:]
+    @State private var pinchScale: CGFloat = 1.0
+    @State private var pinchAnchor: UnitPoint = .center
+    @State private var pinchHaptic = 0
     @Environment(\.photoNamespace) private var ns
 
     var body: some View {
@@ -175,6 +211,7 @@ struct PhotoGrid<Header: View>: View {
                 ForEach(Array(shown.enumerated()), id: \.element.id) { cell($0.offset, $0.element, shown) }
             }
             .scrollTargetLayout()
+            .scaleEffect(pinchScale, anchor: pinchAnchor)
             footer
         }
         .softTopEdge()
@@ -185,20 +222,49 @@ struct PhotoGrid<Header: View>: View {
         }
         .onScrollTargetVisibilityChange(idType: String.self) { ids in
             guard let onVisible, !ids.isEmpty else { return }
-            // Sample endpoints first; O(visible) lookup instead of scanning the entire timeline.
+            // O(visible) lookup instead of scanning the entire timeline.
             let visible = ids.compactMap { byId[$0] }
             if !visible.isEmpty { onVisible(visible) }
         }
         .defaultScrollAnchor(oldestFirst ? .bottom : .top)
         .defaultScrollAnchor(oldestFirst ? .bottom : nil, for: .sizeChanges) // older pages arrive above without moving what is on screen
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
-        .simultaneousGesture(MagnifyGesture().onEnded { v in
-            guard let i = columnSteps.firstIndex(of: columns) else { columns = 3; return }
-            withAnimation(.spring(duration: 0.35)) {
-                if v.magnification > 1.15, i > 0 { columns = columnSteps[i - 1] }
-                if v.magnification < 0.87, i < columnSteps.count - 1 { columns = columnSteps[i + 1] }
-            }
-        })
+        .simultaneousGesture(
+            MagnifyGesture()
+                .onChanged { v in
+                    pinchAnchor = v.startAnchor
+                    let raw = v.magnification
+                    // Smooth live zoom feedback with rubber-band resistance right under the fingers.
+                    let next: CGFloat = raw >= 1
+                        ? 1 + min(raw - 1, 0.45) * 0.72
+                        : max(0.72, 1 - (1 - raw) * 0.72)
+                    let crossedBefore = pinchScale > 1.11 || pinchScale < 0.89
+                    let crossedNow = next > 1.11 || next < 0.89
+                    if crossedNow && !crossedBefore { pinchHaptic += 1 }
+                    pinchScale = next
+                }
+                .onEnded { v in
+                    let i = columnSteps.firstIndex(of: columns) ?? 1
+                    var nextCol: Int?
+                    var zoomOut = false
+                    if v.magnification > 1.15, i > 0 {
+                        nextCol = columnSteps[i - 1]
+                    } else if v.magnification < 0.85 {
+                        if i < columnSteps.count - 1 {
+                            nextCol = columnSteps[i + 1]
+                        } else if onZoomOut != nil {
+                            zoomOut = true
+                        }
+                    }
+                    withAnimation(.spring(response: 0.34, dampingFraction: 0.84)) {
+                        pinchScale = 1.0
+                        if let nextCol { columns = nextCol }
+                    }
+                    if zoomOut { onZoomOut?() }
+                }
+        )
+        .sensoryFeedback(.selection, trigger: columns)
+        .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.6), trigger: pinchHaptic)
         .sheet(item: $adding) { AlbumPicker(ids: [$0.id]) }
         .confirmationDialog("刪除這個項目？", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible) {
             Button("刪除", role: .destructive) {
@@ -256,8 +322,9 @@ struct PhotoGrid<Header: View>: View {
 }
 extension PhotoGrid where Header == EmptyView {
     init(list: [Asset], oldestFirst: Bool = false, onNearEnd: (() -> Void)? = nil, onRemove: ((Asset) -> Void)? = nil,
-         selection: Binding<Set<String>?> = .constant(nil), position: Binding<String?>? = nil, onVisible: (([Asset]) -> Void)? = nil, footer: AnyView? = nil) {
-        self.init(list: list, oldestFirst: oldestFirst, onNearEnd: onNearEnd, onRemove: onRemove, selection: selection, position: position, onVisible: onVisible, footer: footer) { EmptyView() }
+         selection: Binding<Set<String>?> = .constant(nil), position: Binding<String?>? = nil, onVisible: (([Asset]) -> Void)? = nil,
+         onZoomOut: (() -> Void)? = nil, footer: AnyView? = nil) {
+        self.init(list: list, oldestFirst: oldestFirst, onNearEnd: onNearEnd, onRemove: onRemove, selection: selection, position: position, onVisible: onVisible, onZoomOut: onZoomOut, footer: footer) { EmptyView() }
     }
 }
 
@@ -294,6 +361,7 @@ struct FeedGrid: View {
     var oldestFirst = false
     var position: Binding<String?>? = nil
     var onVisible: (([Asset]) -> Void)? = nil
+    var onZoomOut: (() -> Void)? = nil
     var footer: AnyView? = nil
 
     var body: some View {
@@ -306,7 +374,7 @@ struct FeedGrid: View {
                     } description: { Text(e) } actions: { Button("重試") { Task { await feed.reload() } } }
                 } else { empty }
             } else {
-                PhotoGrid(list: list, oldestFirst: oldestFirst, onNearEnd: { Task { await feed.more() } }, selection: selection, position: position, onVisible: onVisible, footer: footer)
+                PhotoGrid(list: list, oldestFirst: oldestFirst, onNearEnd: { Task { await feed.more() } }, selection: selection, position: position, onVisible: onVisible, onZoomOut: onZoomOut, footer: footer)
             }
         }
         .refreshable { await feed.reload() }
@@ -325,30 +393,75 @@ struct PhotosScreen: View {
     @State private var home = Home.shared
     @State private var selection: Set<String>?
     @State private var range = VisibleDateRange()
+    @State private var zoomingIn = true
+
+    private func switchView(to next: LibraryView) {
+        guard next != home.view else { return }
+        zoomingIn = next.rawValue > home.view.rawValue
+        withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
+            home.view = next
+        }
+    }
 
     var body: some View {
-        Group {
-            if home.view == .all {
-                FeedGrid(feed: home.feed, empty: home.filter == 3
-                         ? EmptyState(icon: "heart", title: "還沒有我的最愛", message: "在相片上點愛心，就會出現在這裡。")
-                         : EmptyState(icon: "photo.on.rectangle", title: "這裡還沒有相片", message: "開啟自動備份，或在 NAS 的相片儲存空間放入相片。"),
-                         selection: $selection, oldestFirst: true, position: $home.position, onVisible: { assets in
-                             let next = dateRange(assets)
-                             if next != range.text { range.text = next }
-                         })
-                    .id(home.filter)
-            } else {
-                MonthCards(years: home.view == .years) { m in Task { await home.jump(to: m) } }
+        let isAll = home.view == .all
+        ZStack {
+            // Keep FeedGrid mounted so switching 年/月/全部 never tears down or hangs the LazyVGrid.
+            FeedGrid(feed: home.feed, empty: home.filter == 3
+                     ? EmptyState(icon: "heart", title: "還沒有我的最愛", message: "在相片上點愛心，就會出現在這裡。")
+                     : EmptyState(icon: "photo.on.rectangle", title: "這裡還沒有相片", message: "開啟自動備份，或在 NAS 的相片儲存空間放入相片。"),
+                     selection: $selection, oldestFirst: true, position: $home.position, onVisible: { assets in
+                         let next = dateRange(assets)
+                         if next != range.text { range.text = next }
+                     }, onZoomOut: {
+                         switchView(to: .months)
+                     })
+                .id(home.filter)
+                .scaleEffect(isAll ? 1.0 : 0.86)
+                .opacity(isAll ? 1.0 : 0.0)
+                .allowsHitTesting(isAll)
+
+            if home.view == .months {
+                MonthCards(
+                    years: false,
+                    onPick: { m in Task { await home.jump(to: m) } },
+                    onZoomIn: { switchView(to: .all) },
+                    onZoomOut: { switchView(to: .years) }
+                )
+                .transition(.asymmetric(
+                    insertion: .scale(scale: zoomingIn ? 0.88 : 1.14).combined(with: .opacity),
+                    removal: .scale(scale: zoomingIn ? 1.14 : 0.88).combined(with: .opacity)
+                ))
+            }
+
+            if home.view == .years {
+                MonthCards(
+                    years: true,
+                    onPick: { m in Task { await home.jump(to: m) } },
+                    onZoomIn: { switchView(to: .months) },
+                    onZoomOut: nil
+                )
+                .transition(.asymmetric(
+                    insertion: .scale(scale: 1.14).combined(with: .opacity),
+                    removal: .scale(scale: 1.14).combined(with: .opacity)
+                ))
             }
         }
         .safeAreaInset(edge: .bottom) {
             if selection == nil {
-                LibraryModePill(selection: $home.view)
-                    .padding(.bottom, 10)
+                LibraryModePill(selection: Binding(
+                    get: { home.view },
+                    set: { switchView(to: $0) }
+                ))
+                .padding(.bottom, 10)
             }
         }
-        .animation(.easeInOut(duration: 0.25), value: home.view)
-        .task { await Marks.shared.loadFavs(); await Marks.shared.loadRoles(); await Memories.shared.load() }
+        .task {
+            await Marks.shared.loadFavs()
+            await Marks.shared.loadRoles()
+            await Memories.shared.load()
+            await home.loadMonths()
+        }
         #if os(iOS)
         // As in Photos: a large title on the buttons' row, with the photos blurred behind it.
         .titleBar {
@@ -421,38 +534,54 @@ private struct PhotosTopHeader<FilterMenu: View>: View {
 }
 #endif
 
-/** Apple Photos iOS 26/27 Liquid Glass bottom pill (年 / 月 / 全部) with sliding glass highlight. */
+/** Apple Photos iOS 26/27 Liquid Glass bottom pill (年 / 月 / 全部) with tap, drag-scrub, and tactile scale feedback. */
 private struct LibraryModePill: View {
     @Binding var selection: LibraryView
     @Namespace private var ns
+    @State private var pressing = false
+    @State private var pillWidth: CGFloat = 230
 
     var body: some View {
         HStack(spacing: 2) {
             ForEach(LibraryView.allCases) { mode in
                 let active = selection == mode
-                Button {
-                    withAnimation(.spring(response: 0.3, dampingFraction: 0.82)) {
-                        selection = mode
-                    }
-                } label: {
-                    Text(mode.label)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(Color.primary.opacity(active ? 1.0 : 0.78))
-                        .frame(minWidth: 74, minHeight: 38)
-                        .background {
-                            if active {
-                                Capsule()
-                                    .fill(Color.primary.opacity(0.16))
-                                    .matchedGeometryEffect(id: "libraryModePill", in: ns)
-                            }
+                Text(mode.label)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Color.primary.opacity(active ? 1.0 : 0.78))
+                    .frame(minWidth: 74, minHeight: 38)
+                    .background {
+                        if active {
+                            Capsule()
+                                .fill(Color.primary.opacity(pressing ? 0.24 : 0.16))
+                                .scaleEffect(pressing ? 1.04 : 1.0)
+                                .matchedGeometryEffect(id: "libraryModePill", in: ns)
                         }
-                        .contentShape(.capsule)
-                }
-                .buttonStyle(.plain)
+                    }
+                    .contentShape(.capsule)
             }
         }
         .padding(4)
         .glass(.capsule)
+        .scaleEffect(pressing ? 1.04 : 1.0)
+        .animation(.spring(response: 0.24, dampingFraction: 0.75), value: pressing)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { pillWidth = max($0, 1) }
+        .gesture(
+            DragGesture(minimumDistance: 0)
+                .onChanged { v in
+                    if !pressing { pressing = true }
+                    let idx = min(max(Int((v.location.x / pillWidth) * CGFloat(LibraryView.allCases.count)), 0), LibraryView.allCases.count - 1)
+                    let target = LibraryView.allCases[idx]
+                    if target != selection { selection = target }
+                }
+                .onEnded { v in
+                    let idx = min(max(Int((v.location.x / pillWidth) * CGFloat(LibraryView.allCases.count)), 0), LibraryView.allCases.count - 1)
+                    let target = LibraryView.allCases[idx]
+                    if target != selection { selection = target }
+                    pressing = false
+                }
+        )
+        .sensoryFeedback(.selection, trigger: selection)
+        .accessibilityElement(children: .contain)
     }
 }
 
@@ -486,22 +615,27 @@ func dateRange(_ assets: [Asset]) -> String {
     return start + "～" + (a.year == b.year ? "" : "\(b.year!)年") + "\(b.month!)月\(b.day!)日"
 }
 
-/** 年 and 月: a card per year or month, oldest at the top; tapping one opens All at that month. */
+/** 年 and 月: cached cards with pinch-to-zoom feedback; tapping a card opens All at that month. */
 private struct MonthCards: View {
     let years: Bool
     let onPick: (String) -> Void
-    @State private var months: [Month] = []
+    var onZoomIn: (() -> Void)? = nil
+    var onZoomOut: (() -> Void)? = nil
+    @State private var home = Home.shared
+    @State private var pinchScale: CGFloat = 1.0
+    @State private var pinchAnchor: UnitPoint = .center
 
     private struct Card: Identifiable { let id: String; let title: String; let sub: String; let count: Int; let cursor: String; let month: String }
 
     var body: some View {
+        let months = home.months
         let cards: [Card] = years
             ? Dictionary(grouping: months, by: { String($0.month.prefix(4)) }).map { y, ms in
                 let newest = ms.max { $0.month < $1.month }!
-                return Card(id: y, title: y, sub: "", count: ms.reduce(0) { $0 + $1.count }, cursor: newest.cursor, month: newest.month)
+                return Card(id: y, title: "\(y)年", sub: "", count: ms.reduce(0) { $0 + $1.count }, cursor: newest.cursor, month: newest.month)
             }.sorted { $0.id < $1.id }
             : months.reversed().map { m in
-                Card(id: m.month, title: "\(Int(m.month.suffix(2)) ?? 0)月", sub: String(m.month.prefix(4)), count: m.count, cursor: m.cursor, month: m.month)
+                Card(id: m.month, title: "\(Int(m.month.suffix(2)) ?? 0)月", sub: "\(String(m.month.prefix(4)))年", count: m.count, cursor: m.cursor, month: m.month)
             }
         ScrollView {
             LazyVStack(spacing: 14) {
@@ -511,18 +645,38 @@ private struct MonthCards: View {
                 }
             }
             .padding(.horizontal, 16).padding(.vertical, 8)
+            .scaleEffect(pinchScale, anchor: pinchAnchor)
         }
+        .softTopEdge()
         .defaultScrollAnchor(.bottom)
-        .task { await attempt { months = try await Api.months() } }
+        .simultaneousGesture(
+            MagnifyGesture()
+                .onChanged { v in
+                    pinchAnchor = v.startAnchor
+                    let raw = v.magnification
+                    pinchScale = raw >= 1
+                        ? 1 + min(raw - 1, 0.4) * 0.7
+                        : max(0.76, 1 - (1 - raw) * 0.7)
+                }
+                .onEnded { v in
+                    withAnimation(.spring(response: 0.34, dampingFraction: 0.84)) {
+                        pinchScale = 1.0
+                    }
+                    if v.magnification > 1.15 { onZoomIn?() }
+                    else if v.magnification < 0.85 { onZoomOut?() }
+                }
+        )
+        .task { await home.loadMonths() }
     }
 
     private struct CardView: View {
         let title: String, sub: String, count: Int, cursor: String, tall: Bool
-        @State private var cover: String?
+        @State private var home = Home.shared
         var body: some View {
+            let cover = home.monthCovers[cursor]
             ZStack(alignment: .topLeading) {
-                RemoteImage(url: cover.flatMap(Api.thumbURL), maxPixel: 1024)
-                LinearGradient(colors: [.black.opacity(0.5), .clear], startPoint: .top, endPoint: .center)
+                RemoteImage(url: cover.flatMap(Api.thumbURL), maxPixel: 800)
+                LinearGradient(colors: [.black.opacity(0.48), .clear], startPoint: .top, endPoint: .center)
                 VStack(alignment: .leading, spacing: 0) {
                     if !sub.isEmpty { Text(sub).font(.subheadline.weight(.semibold)).opacity(0.85) }
                     Text(title).font(.system(size: tall ? 34 : 28, weight: .bold))
@@ -530,9 +684,9 @@ private struct MonthCards: View {
                 }
                 .foregroundStyle(.white).padding(16)
             }
-            .frame(height: tall ? 300 : 220).clipShape(.rect(cornerRadius: 20))
+            .frame(height: tall ? 300 : 220).clipShape(.rect(cornerRadius: 22))
             .contentShape(.rect)
-            .task { cover = try? await Api.timeline(cursor: cursor, limit: 1).assets?.first?.id }
+            .task(id: cursor) { _ = await home.cover(for: cursor) }
         }
     }
 }

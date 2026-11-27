@@ -108,7 +108,9 @@ struct LibScopeSection: View {
                     .disabled(on && !scope.isAll && scope.libs.count == 1)
                 }
             }
+            #if os(iOS)
             .menuActionDismissBehavior(.disabled)
+            #endif
         }
     }
 }

@@ -8,19 +8,23 @@ import MediaPlayer
 struct MiniPlayer: View {
     /** Shrunk beside the minimized tab bar: only play/pause, as in Apple Music. */
     var compact = false
+    /** Side margin. The tab bar accessory lays content out ~9pt past its visible glass, so it asks for more. */
+    var inset: CGFloat = 14
     @State private var music = Music.shared
     @State private var swipe: CGFloat = 0
     @State private var titleWidth: CGFloat = 200
 
     var body: some View {
         if let t = music.current {
-            HStack(spacing: 12) {
-                CoverArt(id: t.coverId, radius: 6, maxPixel: 128)
-                    .frame(width: 34, height: 34)
-                VStack(alignment: .leading, spacing: 1) {
+            HStack(spacing: 0) {
+                CoverArt(id: t.coverId, radius: 5, maxPixel: 128)
+                    .frame(width: 32, height: 32)
+                    .padding(.trailing, 8)
+                // Apple Music sets the artist the same size as the title, only lighter.
+                VStack(alignment: .leading, spacing: 0) {
                     titleTape(t)
                     Text(t.artist)
-                        .font(.caption)
+                        .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
@@ -38,11 +42,12 @@ struct MiniPlayer: View {
                             .font(.title3)
                             .frame(width: 30, height: 30)
                     }
+                    .padding(.leading, 14)
                     .accessibilityLabel("下一首")
                 }
             }
             .buttonStyle(.plain)
-            .padding(.horizontal, 14)
+            .padding(.horizontal, inset)
             .contentShape(.rect)
             .onTapGesture { music.showNowPlaying = true }
             .gesture(changeSong)
@@ -68,7 +73,7 @@ struct MiniPlayer: View {
     }
 
     private func title(_ s: String) -> some View {
-        Text(s).font(.subheadline.weight(.semibold)).lineLimit(1).frame(width: titleWidth, alignment: .leading)
+        Text(s).font(.subheadline.weight(.semibold)).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
     }
 
     /** The song a swipe goes to, as Music.next() and previous(restart: false) would pick it; nil when unknown. */
@@ -117,7 +122,8 @@ struct MiniPlayer: View {
 @available(iOS 26.1, *)
 struct MiniPlayerAccessory: View {
     @Environment(\.tabViewBottomAccessoryPlacement) private var placement
-    var body: some View { MiniPlayer(compact: placement == .inline) }
+    // 25 shows as Apple Music's ~16pt from the glass edge (measured from screenshots of both).
+    var body: some View { MiniPlayer(compact: placement == .inline, inset: placement == .inline ? 14 : 25) }
 }
 #endif
 

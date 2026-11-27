@@ -20,7 +20,8 @@ extension Backup.Item {
         let a = asset, video = a.mediaType == .video
         return Asset(id: source, libraryId: library, path: resource.originalFilename, kind: video ? "video" : "image", size: size,
                      takenAt: ISO8601DateFormatter().string(from: taken), width: a.pixelWidth, height: a.pixelHeight,
-                     durationMs: video ? Int64(a.duration * 1000) : nil, thumbReady: true, motion: a.mediaSubtypes.contains(.photoLive))
+                     durationMs: video ? Int64(a.duration * 1000) : nil, thumbReady: true,
+                     lat: a.location?.coordinate.latitude, lon: a.location?.coordinate.longitude, motion: a.mediaSubtypes.contains(.photoLive))
     }
 }
 

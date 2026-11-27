@@ -457,9 +457,16 @@ struct PlacesScreen: View {
     @State private var camera: MapCameraPosition = .automatic
     @State private var didFrame = false
     @State private var satellite = false
+    @AppStorage("placesSource") private var source = 0 // 0 all, 1 NAS only, 2 this device only
+
+    private var points: [Asset] {
+        let nas = source == 2 ? [] : all ?? []
+        let device = source == 1 ? [] : Backup.shared.localAssets
+        return (nas + device).filter { $0.lat != nil && $0.lon != nil && !Marks.shared.deleted.contains($0.id) }
+    }
 
     var body: some View {
-        let pts = (all ?? []).filter { $0.lat != nil && $0.lon != nil && !Marks.shared.deleted.contains($0.id) }
+        let pts = points
         let clusters = cluster(pts)
         Map(position: $camera, interactionModes: .all) {
             ForEach(clusters) { c in
@@ -493,6 +500,18 @@ struct PlacesScreen: View {
         .toolbar {
             ToolbarItem(placement: .principal) { EmptyView() } // only floating buttons over the map, as in Photos
             ToolbarItem(placement: .primaryAction) {
+                Menu {
+                    Picker("顯示", selection: $source) {
+                        Text("全部").tag(0)
+                        Text("僅 NAS").tag(1)
+                        Text("僅離線").tag(2)
+                    }
+                } label: {
+                    Image(systemName: source == 0 ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill")
+                }
+                .accessibilityLabel("篩選")
+            }
+            ToolbarItem(placement: .primaryAction) {
                 Button {
                     satellite.toggle()
                 } label: {
@@ -505,19 +524,17 @@ struct PlacesScreen: View {
             PlaceClusterScreen(cluster: cluster)
         }
         .task {
-            await attempt {
-                let loaded = try await Api.places()
-                all = loaded
-                if !didFrame {
-                    let valid = loaded.filter { $0.lat != nil && $0.lon != nil && !Marks.shared.deleted.contains($0.id) }
-                    if let initial = Self.initialRegion(for: valid) {
-                        didFrame = true
-                        region = initial
-                        camera = .region(initial)
-                    }
-                }
-            }
+            await attempt { all = try await Api.places() }
+            frame(points) // after the NAS answers or fails, so device-only photos still get a view
         }
+        .onChange(of: pts.count) { frame(points) }
+    }
+
+    private func frame(_ pts: [Asset]) {
+        guard !didFrame, let initial = Self.initialRegion(for: pts) else { return }
+        didFrame = true
+        region = initial
+        camera = .region(initial)
     }
 
     /** Computes a single initial bounding region so Map never stays in .automatic (which snaps back on zoom). */
@@ -571,7 +588,7 @@ private struct PlacePin: View {
     var body: some View {
         let side: CGFloat = 68
         VStack(spacing: 0) {
-            RemoteImage(url: Api.thumbURL(cluster.items[0].id), maxPixel: 256)
+            Thumb(asset: cluster.items[0], compact: true) // device photos load from PhotoKit
                 .frame(width: side, height: side)
                 .overlay(alignment: .bottomLeading) {
                     // As in Photos: a plain white count in the bottom-left, a soft shadow keeping it readable on light photos.

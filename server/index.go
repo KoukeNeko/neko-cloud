@@ -57,35 +57,79 @@ func copyRows(ctx context.Context, tx pgx.Tx, lib string, rows []fileRow) error 
 
 // reindex rebuilds one library's rows in a single transaction, so search never sees it half done.
 func (s *Server) reindex(ctx context.Context, l Library) error {
+	_, err := s.reindexChanged(ctx, l)
+	return err
+}
+
+// reindexChanged is reindex that also reports whether the library's files on disk differed from
+// the previous index snapshot (so periodic rescans catch external changes even when fsnotify misses).
+func (s *Server) reindexChanged(ctx context.Context, l Library) (bool, error) {
 	root, err := os.OpenRoot(l.Path)
 	if err != nil {
-		return nil // offline library: keep its last known rows
+		return false, nil // offline library: keep its last known rows
 	}
 	rows := walkIndex(root, ".")
 	root.Close()
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer tx.Rollback(ctx)
 	if err := lockIndex(ctx, tx, l.ID); err != nil {
-		return err
+		return false, err
 	}
-	if len(rows) == 0 {
+	prevRows, err := tx.Query(ctx, `SELECT rel_path, dir, size, mtime FROM file_index WHERE library_id = $1`, l.ID)
+	if err != nil {
+		return false, err
+	}
+	type snap struct {
+		dir   bool
+		size  int64
+		mtime int64
+	}
+	prev := map[string]snap{}
+	for prevRows.Next() {
+		var rel string
+		var dir bool
+		var size int64
+		var mtime time.Time
+		if err := prevRows.Scan(&rel, &dir, &size, &mtime); err != nil {
+			prevRows.Close()
+			return false, err
+		}
+		prev[rel] = snap{dir, size, mtime.UTC().UnixMicro()}
+	}
+	if err := prevRows.Err(); err != nil {
+		prevRows.Close()
+		return false, err
+	}
+	prevRows.Close()
+
+	if len(rows) == 0 && len(prev) > 0 {
 		// An empty folder where files were indexed is far likelier an unmounted disk than a
 		// library emptied behind Neko's back: keep the old rows rather than blank out search.
-		var had bool
-		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM file_index WHERE library_id = $1)`, l.ID).Scan(&had); err != nil || had {
-			return err
+		return false, nil
+	}
+	changed := len(rows) != len(prev)
+	if !changed {
+		for _, r := range rows {
+			p, ok := prev[r.rel]
+			if !ok || p.dir != r.dir || p.size != r.size || p.mtime != r.mtime.UTC().UnixMicro() {
+				changed = true
+				break
+			}
 		}
 	}
+	if !changed {
+		return false, tx.Commit(ctx)
+	}
 	if _, err := tx.Exec(ctx, `DELETE FROM file_index WHERE library_id = $1`, l.ID); err != nil {
-		return err
+		return false, err
 	}
 	if err := copyRows(ctx, tx, l.ID, rows); err != nil {
-		return err
+		return false, err
 	}
-	return tx.Commit(ctx)
+	return true, tx.Commit(ctx)
 }
 
 // indexPaths refreshes the rows for each rel (and everything under it) after a write, plus the
@@ -155,8 +199,15 @@ func (s *Server) indexLoop(ctx context.Context) {
 				return l, row.Scan(&l.ID, &l.Name, &l.Path, &l.Photos)
 			})
 			for _, l := range libs {
-				if err := s.reindex(ctx, l); err != nil && ctx.Err() == nil {
+				changed, err := s.reindexChanged(ctx, l)
+				if err != nil && ctx.Err() == nil {
 					log.Printf("reindex %s: %v", l.Name, err)
+					continue
+				}
+				if changed {
+					if err := s.enqueue(ctx, "scan_library", map[string]string{"library": l.ID}); err != nil && ctx.Err() == nil {
+						log.Printf("reindex scan %s: %v", l.Name, err)
+					}
 				}
 			}
 		}

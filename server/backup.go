@@ -364,7 +364,7 @@ func (s *Server) backupUpload(w http.ResponseWriter, r *http.Request) error {
 		}
 		keep = true
 		s.indexPaths(r.Context(), root, lib.ID, rel)
-		if lib.Photos {
+		if lib.Photos || isAudio(rel) {
 			info, err := root.Stat(rel)
 			if err != nil {
 				return err

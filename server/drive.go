@@ -390,20 +390,21 @@ func (s *Server) copyFile(w http.ResponseWriter, r *http.Request) error {
 	s.indexPaths(r.Context(), root, lib.ID, to)
 	s.setOwner(r.Context(), userOf(r).ID, lib.ID, to)
 	s.logActivity(r.Context(), userOf(r).ID, lib.ID, to, src.IsDir(), "copy", rel)
-	if lib.Photos {
-		err = fs.WalkDir(root.FS(), to, func(p string, d fs.DirEntry, err error) error {
-			if err != nil || !d.Type().IsRegular() {
-				return err
-			}
-			info, err := d.Info()
-			if err != nil {
-				return err
-			}
-			return s.trackFile(r.Context(), lib.ID, p, info)
-		})
+	err = fs.WalkDir(root.FS(), to, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || !d.Type().IsRegular() {
+			return err
+		}
+		if !lib.Photos && !isAudio(p) {
+			return nil
+		}
+		info, err := d.Info()
 		if err != nil {
 			return err
 		}
+		return s.trackFile(r.Context(), lib.ID, p, info)
+	})
+	if err != nil {
+		return err
 	}
 	info, err := root.Stat(to)
 	if err != nil {

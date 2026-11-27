@@ -183,10 +183,9 @@ func (s *Server) createLibrary(w http.ResponseWriter, r *http.Request) error {
 	}
 	l.Role = "owner"
 	s.requestReindex()
-	if l.Photos {
-		if err := s.enqueue(r.Context(), "scan_library", map[string]string{"library": l.ID}); err != nil {
-			return err
-		}
+	s.requestWatchRefresh()
+	if err := s.enqueue(r.Context(), "scan_library", map[string]string{"library": l.ID}); err != nil {
+		return err
 	}
 	writeJSON(w, 201, l)
 	return nil
@@ -216,6 +215,7 @@ func (s *Server) deleteLibrary(w http.ResponseWriter, r *http.Request) error {
 	for _, a := range ids {
 		os.Remove(s.thumbPath(a))
 	}
+	s.requestWatchRefresh()
 	w.WriteHeader(204)
 	return nil
 }

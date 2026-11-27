@@ -135,6 +135,10 @@ func (s *Server) rescanLibraries(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	s.requestReindex()
+	if tag.RowsAffected() > 0 {
+		s.wakeWorkers()
+	}
 	writeJSON(w, 202, map[string]int64{"queued": tag.RowsAffected()})
 	return nil
 }

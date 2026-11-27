@@ -127,7 +127,7 @@ func (s *Server) restoreVersion(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	if lib.Photos {
+	if lib.Photos || isAudio(rel) {
 		if err := s.trackFile(r.Context(), lib.ID, rel, info); err != nil {
 			return err
 		}

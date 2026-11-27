@@ -41,6 +41,7 @@ func (s *Server) trackFile(ctx context.Context, libID, rel string, info fs.FileI
 		INSERT INTO assets (library_id, rel_path, kind, size, mtime) VALUES ($1,$2,$3,$4,$5)
 		ON CONFLICT (library_id, rel_path) DO UPDATE SET
 			missing = false,
+			deleted_at = NULL, trash_path = NULL,
 			size = EXCLUDED.size, mtime = EXCLUDED.mtime,
 			thumb_ready = assets.thumb_ready AND assets.size = EXCLUDED.size AND assets.mtime = EXCLUDED.mtime
 		RETURNING id, NOT thumb_ready`, libID, rel, kind, info.Size(), info.ModTime().UTC().Truncate(time.Microsecond)).Scan(&id, &changed)

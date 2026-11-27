@@ -44,6 +44,8 @@ type Server struct {
 	db         *pgxpool.Pool
 	started    time.Time
 	kick       chan struct{} // wakes indexLoop early
+	watchKick  chan struct{} // wakes watchLoop when libraries change
+	jobWake    chan struct{} // wakes an idle worker immediately when a job is queued
 	limiter    *rateLimiter
 	setupToken string
 	metaMu     sync.RWMutex
@@ -102,7 +104,15 @@ func openServer(ctx context.Context, cfg Config) (*Server, error) {
 	if _, err := db.Exec(ctx, schemaSQL); err != nil {
 		return nil, err
 	}
-	s := &Server{cfg: cfg, db: db, started: time.Now(), kick: make(chan struct{}, 1), limiter: newRateLimiter()}
+	s := &Server{
+		cfg:       cfg,
+		db:        db,
+		started:   time.Now(),
+		kick:      make(chan struct{}, 1),
+		watchKick: make(chan struct{}, 1),
+		jobWake:   make(chan struct{}, 1),
+		limiter:   newRateLimiter(),
+	}
 	s.initRemoteSecurity(ctx)
 	return s, nil
 }
@@ -126,6 +136,7 @@ func main() {
 		return
 	}
 	go s.indexLoop(ctx)
+	go s.watchLoop(ctx)
 	srv := &http.Server{Addr: cfg.Listen, Handler: s.routes(), ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		<-ctx.Done()

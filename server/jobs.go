@@ -24,11 +24,24 @@ import (
 	"github.com/rwcarlsen/goexif/exif"
 )
 
+func (s *Server) wakeWorkers() {
+	if s.jobWake == nil {
+		return
+	}
+	select {
+	case s.jobWake <- struct{}{}:
+	default:
+	}
+}
+
 func (s *Server) enqueue(ctx context.Context, kind string, payload any) error {
 	b, _ := json.Marshal(payload)
 	// Skip if an identical job is already waiting.
-	_, err := s.db.Exec(ctx, `INSERT INTO jobs (kind, payload) SELECT $1, $2::jsonb
+	tag, err := s.db.Exec(ctx, `INSERT INTO jobs (kind, payload) SELECT $1, $2::jsonb
 		WHERE NOT EXISTS (SELECT 1 FROM jobs WHERE status='queued' AND kind=$1 AND payload=$2::jsonb)`, kind, b)
+	if err == nil && tag.RowsAffected() > 0 {
+		s.wakeWorkers()
+	}
 	return err
 }
 
@@ -44,6 +57,7 @@ func (s *Server) runWorkers(ctx context.Context) {
 				if worked, err := s.runOneJob(ctx); err != nil || !worked {
 					select {
 					case <-ctx.Done():
+					case <-s.jobWake:
 					case <-time.After(2 * time.Second):
 					}
 				}
@@ -126,52 +140,57 @@ func (s *Server) jobScan(ctx context.Context, libID string) error {
 	} else if err != nil {
 		return err
 	}
-	type seen struct {
-		rel  string
-		info fs.FileInfo
-	}
-	var files []seen
-	err = filepath.WalkDir(l.Path, func(p string, d fs.DirEntry, err error) error {
+	if l.Photos {
+		type seen struct {
+			rel  string
+			info fs.FileInfo
+		}
+		var files []seen
+		err = filepath.WalkDir(l.Path, func(p string, d fs.DirEntry, err error) error {
+			if err != nil {
+				if p == l.Path {
+					return err
+				}
+				return nil // unreadable subfolder: skip, keep scanning
+			}
+			if d.IsDir() {
+				if p != l.Path && skipDir(d.Name()) {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			if mediaKind(d.Name()) == "" || !d.Type().IsRegular() {
+				return nil
+			}
+			info, err := d.Info()
+			if err != nil {
+				return nil
+			}
+			rel, _ := filepath.Rel(l.Path, p)
+			files = append(files, seen{filepath.ToSlash(rel), info})
+			return nil
+		})
 		if err != nil {
-			if p == l.Path {
+			return err
+		}
+		paths := make([]string, len(files))
+		for i, f := range files {
+			paths[i] = f.rel
+		}
+		if _, err := s.db.Exec(ctx, `UPDATE assets SET missing = true WHERE library_id=$1 AND NOT missing AND deleted_at IS NULL AND NOT (rel_path = ANY($2))`, l.ID, paths); err != nil {
+			return err
+		}
+		for _, f := range files {
+			if err := s.trackFile(ctx, l.ID, f.rel, f.info); err != nil {
 				return err
 			}
-			return nil // unreadable subfolder: skip, keep scanning
-		}
-		if d.IsDir() {
-			if p != l.Path && skipDir(d.Name()) {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if mediaKind(d.Name()) == "" || !d.Type().IsRegular() {
-			return nil
-		}
-		info, err := d.Info()
-		if err != nil {
-			return nil
-		}
-		rel, _ := filepath.Rel(l.Path, p)
-		files = append(files, seen{filepath.ToSlash(rel), info})
-		return nil
-	})
-	if err != nil {
-		return err
-	}
-	paths := make([]string, len(files))
-	for i, f := range files {
-		paths[i] = f.rel
-	}
-	if _, err := s.db.Exec(ctx, `UPDATE assets SET missing = true WHERE library_id=$1 AND NOT missing AND deleted_at IS NULL AND NOT (rel_path = ANY($2))`, l.ID, paths); err != nil {
-		return err
-	}
-	for _, f := range files {
-		if err := s.trackFile(ctx, l.ID, f.rel, f.info); err != nil {
-			return err
 		}
 	}
 	if err := s.scanMusic(ctx, l); err != nil { // music.go
 		return err
+	}
+	if !l.Photos {
+		return nil
 	}
 	// Rows indexed before locations were stored: read just their location.
 	rows, err := s.db.Query(ctx, `SELECT id FROM assets WHERE library_id=$1 AND thumb_ready AND NOT geo_checked AND NOT missing AND deleted_at IS NULL`, l.ID)

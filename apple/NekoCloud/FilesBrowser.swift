@@ -807,12 +807,17 @@ struct DriveScreen: View {
     }
 
     private func uploadFiles(_ urls: [URL]) async {
+        var uploaded = 0
+        var hasAudio = false
+        let audioExts: Set<String> = ["mp3", "flac", "m4a", "aac", "alac", "ogg", "oga", "opus", "wav", "aif", "aiff", "dsf"]
         for (i, u) in urls.enumerated() {
             uploading = "正在上傳 \(u.lastPathComponent)（\(i + 1) / \(urls.count)）"
             let ok = u.startAccessingSecurityScopedResource()
             defer { if ok { u.stopAccessingSecurityScopedResource() } }
             do {
                 _ = try await Api.upload(lib, join(u.lastPathComponent), file: u, rename: true)
+                uploaded += 1
+                if audioExts.contains(u.pathExtension.lowercased()) { hasAudio = true }
             } catch {
                 Toast.shared.show(error.localizedDescription)
                 break
@@ -820,9 +825,13 @@ struct DriveScreen: View {
         }
         uploading = nil
         await load()
+        if uploaded > 0 {
+            refreshAfterUpload(includeAudio: hasAudio)
+        }
     }
 
     private func uploadPhotos(_ items: [PhotosPickerItem]) async {
+        var uploaded = 0
         for (i, item) in items.enumerated() {
             uploading = "正在上傳相片（\(i + 1) / \(items.count)）"
             do {
@@ -831,6 +840,7 @@ struct DriveScreen: View {
                     let stamp = Int(Date().timeIntervalSince1970)
                     let name = "IMG_\(stamp)_\(i + 1).\(ext)"
                     _ = try await Api.uploadData(lib, join(name), data: data, rename: true)
+                    uploaded += 1
                 }
             } catch {
                 Toast.shared.show(error.localizedDescription)
@@ -839,6 +849,22 @@ struct DriveScreen: View {
         }
         uploading = nil
         await load()
+        if uploaded > 0 {
+            refreshAfterUpload(includeAudio: false)
+        }
+    }
+
+    /** After manual upload into a storage space, sync Recents, Photos timeline (now + after server indexing) and Music cache. */
+    private func refreshAfterUpload(includeAudio: Bool) {
+        FilesCache.shared.recent = nil
+        if includeAudio {
+            MusicCache.shared.summary = nil
+        }
+        Task {
+            await Home.shared.feed.refresh()
+            try? await Task.sleep(for: .seconds(2))
+            await Home.shared.feed.refresh()
+        }
     }
 }
 

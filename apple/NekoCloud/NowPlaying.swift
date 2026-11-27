@@ -1,24 +1,42 @@
 import SwiftUI
+import AVFoundation
+import AVKit
+import MediaPlayer
 
-/** The bar above the tabs while something is queued; tap it for Now Playing. */
+// MARK: - Mini Player (matches Apple Music floating bar)
+
 struct MiniPlayer: View {
     @State private var music = Music.shared
 
     var body: some View {
         if let t = music.current {
-            HStack(spacing: 10) {
-                CoverArt(id: t.coverId, radius: 6, maxPixel: 128).frame(width: 32, height: 32)
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(t.title).font(.subheadline.weight(.medium)).lineLimit(1)
-                    Text(t.artist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            HStack(spacing: 12) {
+                CoverArt(id: t.coverId, radius: 6, maxPixel: 128)
+                    .frame(width: 34, height: 34)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(t.title)
+                        .font(.subheadline.weight(.semibold))
+                        .lineLimit(1)
+                    Text(t.artist)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
                 Spacer(minLength: 8)
-                Button { music.toggle() } label: { Image(systemName: music.playing ? "pause.fill" : "play.fill").frame(width: 30, height: 30) }
-                    .accessibilityLabel(music.playing ? "暫停" : "播放")
-                Button { music.next() } label: { Image(systemName: "forward.fill").frame(width: 30, height: 30) }
-                    .accessibilityLabel("下一首")
+                Button { music.toggle() } label: {
+                    Image(systemName: music.playing ? "pause.fill" : "play.fill")
+                        .font(.title3)
+                        .frame(width: 30, height: 30)
+                }
+                .accessibilityLabel(music.playing ? "暫停" : "播放")
+
+                Button { music.next() } label: {
+                    Image(systemName: "forward.fill")
+                        .font(.title3)
+                        .frame(width: 30, height: 30)
+                }
+                .accessibilityLabel("下一首")
             }
-            .font(.title3)
             .buttonStyle(.plain)
             .padding(.horizontal, 14)
             .contentShape(.rect)
@@ -28,162 +46,593 @@ struct MiniPlayer: View {
     }
 }
 
-/** Now Playing: the cover (or lyrics, or Up Next), the song, a scrubber and the controls. */
+// MARK: - Now Playing Sheet (matches Apple Music iOS 26 IMG_2884 / IMG_2885 / IMG_2886)
+
 struct NowPlayingScreen: View {
     enum Pane { case cover, lyrics, queue }
+
     @State private var music = Music.shared
     @State private var pane = Pane.cover
     @State private var scrub: Double?
     @State private var adding = false
+    @State private var ambient = Color(red: 0.10, green: 0.16, blue: 0.12)
 
     var body: some View {
-        VStack(spacing: 18) {
+        ZStack {
+            ambientBackdrop
             if let t = music.current {
-                Group {
-                    switch pane {
-                    case .cover:
-                        CoverArt(id: t.coverId, radius: 14, maxPixel: 1200)
-                            .shadow(color: .black.opacity(0.25), radius: 20, y: 10)
-                            .scaleEffect(music.playing ? 1 : 0.86)
-                            .animation(.spring(duration: 0.4), value: music.playing)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    case .lyrics: LyricsPane()
-                    case .queue: UpNextPane()
-                    }
-                }
-                .frame(maxHeight: .infinity)
+                VStack(spacing: 0) {
+                    // Top drag grabber
+                    Capsule()
+                        .fill(.white.opacity(0.32))
+                        .frame(width: 38, height: 5)
+                        .padding(.top, 10)
+                        .padding(.bottom, pane == .cover ? 18 : 14)
 
-                HStack(alignment: .center, spacing: 12) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(t.title).font(.title3.bold()).lineLimit(1)
-                        Text(t.artist).font(.title3).foregroundStyle(.secondary).lineLimit(1)
+                    // Compact header shown in Lyrics & Up Next modes (IMG_2884 & IMG_2885)
+                    if pane != .cover {
+                        compactTrackHeader(t)
+                            .padding(.bottom, 14)
+                            .transition(.opacity)
                     }
-                    Spacer()
-                    let fav = music.favs.contains(t.id)
-                    Button { Task { await music.toggleFav(t.id) } } label: { Image(systemName: fav ? "heart.fill" : "heart").foregroundStyle(fav ? Color.pink : .primary) }
-                        .accessibilityLabel(fav ? "取消我的最愛" : "加入我的最愛")
-                    Menu {
-                        Button("加入播放清單", systemImage: "text.badge.plus") { adding = true }
-                    } label: { Image(systemName: "ellipsis.circle") }
-                        .accessibilityLabel("更多")
-                }
-                .font(.title2)
-                .buttonStyle(.plain)
 
-                VStack(spacing: 4) {
-                    Slider(value: Binding(get: { scrub ?? music.elapsed }, set: { scrub = $0 }), in: 0...max(music.duration, 1)) { editing in
-                        if !editing, let s = scrub { music.seek(to: s); scrub = nil }
+                    // Main content area: Cover OR Lyrics OR Up Next Queue
+                    Group {
+                        switch pane {
+                        case .cover:
+                            coverHero(t)
+                        case .lyrics:
+                            LyricsPane()
+                        case .queue:
+                            UpNextPane()
+                        }
                     }
-                    let at = scrub ?? music.elapsed
-                    HStack {
-                        Text(fmtDuration(Int64(at * 1000)))
-                        Spacer()
-                        Text("-" + fmtDuration(Int64(max(music.duration - at, 0) * 1000)))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                    // Bottom player controls stack (shared cleanly across all 3 panes)
+                    VStack(spacing: 18) {
+                        if pane == .cover {
+                            largeTrackHeader(t)
+                                .padding(.top, 8)
+                        }
+
+                        scrubberSection(t)
+                        transportControls
+                        volumeBar
+                        bottomModeBar
                     }
-                    .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                    .padding(.top, 10)
+                    .padding(.bottom, 10)
                 }
-
-                HStack(spacing: 50) {
-                    Button { music.previous() } label: { Image(systemName: "backward.fill") }.accessibilityLabel("上一首")
-                    Button { music.toggle() } label: { Image(systemName: music.playing ? "pause.fill" : "play.fill").font(.system(size: 46)).frame(width: 56) }
-                        .accessibilityLabel(music.playing ? "暫停" : "播放")
-                    Button { music.next() } label: { Image(systemName: "forward.fill") }.accessibilityLabel("下一首")
+                .padding(.horizontal, 26)
+                .task(id: t.coverId) {
+                    ambient = await MusicCache.shared.ambientColor(for: t.coverId)
                 }
-                .font(.largeTitle)
-                .buttonStyle(.plain)
-                .contentTransition(.symbolEffect(.replace))
-
-                HStack {
-                    toggle("shuffle", "隨機播放", music.shuffle) { music.setShuffle(!music.shuffle) }
-                    Spacer()
-                    toggle("quote.bubble", "歌詞", pane == .lyrics) { withAnimation { pane = pane == .lyrics ? .cover : .lyrics } }
-                    Spacer()
-                    toggle("list.bullet", "待播清單", pane == .queue) { withAnimation { pane = pane == .queue ? .cover : .queue } }
-                    Spacer()
-                    toggle(music.repeatMode == .one ? "repeat.1" : "repeat", "重複播放", music.repeatMode != .off) { music.cycleRepeat() }
-                }
-                .font(.title3)
-                .padding(.horizontal, 12)
             }
         }
-        .padding(.horizontal, 28).padding(.top, 36).padding(.bottom, 12)
-        .presentationDragIndicator(.visible)
-        .sheet(isPresented: $adding) { if let t = music.current { PlaylistPicker(trackIds: [t.id]) } }
-        .onChange(of: music.current == nil) { if music.current == nil { music.showNowPlaying = false } }
+        .preferredColorScheme(.dark)
+        .presentationDragIndicator(.hidden)
+        .sheet(isPresented: $adding) {
+            if let t = music.current { PlaylistPicker(trackIds: [t.id]) }
+        }
+        .onChange(of: music.current == nil) {
+            if music.current == nil { music.showNowPlaying = false }
+        }
     }
 
-    private func toggle(_ icon: String, _ label: String, _ on: Bool, _ action: @escaping () -> Void) -> some View {
+    // MARK: - Ambient Blurred Artwork Background
+
+    private var ambientBackdrop: some View {
+        ZStack {
+            Color.black
+            if let coverId = music.current?.coverId, let url = Api.coverURL(coverId) {
+                RemoteImage(url: url, maxPixel: 256)
+                    .scaleEffect(1.8)
+                    .blur(radius: 72)
+                    .saturation(1.35)
+                    .opacity(0.68)
+                    .animation(.easeInOut(duration: 0.7), value: coverId)
+            }
+            LinearGradient(
+                colors: [ambient.opacity(0.45), .black.opacity(0.55), .black.opacity(0.72)],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        }
+        .ignoresSafeArea()
+    }
+
+    // MARK: - Cover Hero & Track Headers
+
+    private func coverHero(_ t: Track) -> some View {
+        CoverArt(id: t.coverId, radius: 14, maxPixel: 1200)
+            .shadow(color: .black.opacity(0.42), radius: 26, y: 14)
+            .scaleEffect(music.playing ? 1.0 : 0.84)
+            .animation(.spring(response: 0.45, dampingFraction: 0.78), value: music.playing)
+            .frame(maxWidth: 340, maxHeight: 340)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func compactTrackHeader(_ t: Track) -> some View {
+        HStack(spacing: 12) {
+            Button {
+                withAnimation(.spring(duration: 0.35)) { pane = .cover }
+            } label: {
+                CoverArt(id: t.coverId, radius: 8, maxPixel: 200)
+                    .frame(width: 52, height: 52)
+                    .shadow(color: .black.opacity(0.3), radius: 6, y: 2)
+            }
+            .buttonStyle(.plain)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(t.title)
+                    .font(.headline)
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                Text(t.artist)
+                    .font(.subheadline)
+                    .foregroundStyle(.white.opacity(0.65))
+                    .lineLimit(1)
+            }
+
+            Spacer(minLength: 8)
+            trackActionButtons(t)
+        }
+    }
+
+    private func largeTrackHeader(_ t: Track) -> some View {
+        HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(t.title)
+                    .font(.title3.bold())
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                Text(t.artist)
+                    .font(.body)
+                    .foregroundStyle(.white.opacity(0.68))
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            trackActionButtons(t)
+        }
+    }
+
+    private func trackActionButtons(_ t: Track) -> some View {
+        let fav = music.favs.contains(t.id)
+        return HStack(spacing: 12) {
+            Button { Task { await music.toggleFav(t.id) } } label: {
+                Image(systemName: fav ? "star.fill" : "star")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 32, height: 32)
+                    .background(.white.opacity(0.14), in: .circle)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(fav ? "取消喜好項目" : "加入喜好項目")
+
+            Menu {
+                Button(fav ? "取消喜好項目" : "加入喜好項目", systemImage: fav ? "star.slash" : "star") {
+                    Task { await music.toggleFav(t.id) }
+                }
+                Button("加入播放清單", systemImage: "text.badge.plus") { adding = true }
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 32, height: 32)
+                    .background(.white.opacity(0.14), in: .circle)
+            }
+            .accessibilityLabel("更多")
+        }
+    }
+
+    // MARK: - Apple Music Thin Pill Scrubber + Lossless Badge (IMG_2884 & IMG_2885)
+
+    private func scrubberSection(_ t: Track) -> some View {
+        let dur = max(music.duration, 1)
+        let at = scrub ?? music.elapsed
+        let lossless = losslessLabel(codec: t.codec, bitDepth: t.bitDepth, sampleRate: t.sampleRate)
+        let badge = lossless ?? (t.codec.isEmpty ? nil : t.codec)
+
+        return VStack(spacing: 8) {
+            AppleMusicBar(
+                value: Binding(get: { at / dur }, set: { scrub = $0 * dur }),
+                onEnd: {
+                    if let s = scrub { music.seek(to: s); scrub = nil }
+                }
+            )
+
+            HStack {
+                Text(fmtDuration(Int64(at * 1000)))
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.white.opacity(0.55))
+                Spacer()
+                if let badge {
+                    HStack(spacing: 4) {
+                        if lossless != nil {
+                            Image(systemName: "waveform")
+                                .font(.caption2.weight(.semibold))
+                        }
+                        Text(badge)
+                            .font(.caption2.weight(.semibold))
+                    }
+                    .foregroundStyle(.white.opacity(0.78))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(.white.opacity(0.12), in: .rect(cornerRadius: 6))
+                }
+                Spacer()
+                Text("-" + fmtDuration(Int64(max(dur - at, 0) * 1000)))
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.white.opacity(0.55))
+            }
+        }
+    }
+
+    // MARK: - Transport Controls
+
+    private var transportControls: some View {
+        HStack(spacing: 54) {
+            Button { music.previous() } label: {
+                Image(systemName: "backward.fill")
+                    .font(.system(size: 30))
+                    .foregroundStyle(.white)
+            }
+            .accessibilityLabel("上一首")
+
+            Button { music.toggle() } label: {
+                Image(systemName: music.playing ? "pause.fill" : "play.fill")
+                    .font(.system(size: 46))
+                    .foregroundStyle(.white)
+                    .frame(width: 56, height: 50)
+            }
+            .accessibilityLabel(music.playing ? "暫停" : "播放")
+
+            Button { music.next() } label: {
+                Image(systemName: "forward.fill")
+                    .font(.system(size: 30))
+                    .foregroundStyle(.white)
+            }
+            .accessibilityLabel("下一首")
+        }
+        .buttonStyle(.plain)
+        .contentTransition(.symbolEffect(.replace))
+        .padding(.vertical, 4)
+    }
+
+    // MARK: - Volume Bar & Bottom 3-Button Bar (Lyrics / AirPlay / Queue)
+
+    private var volumeBar: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "speaker.fill")
+                .font(.caption2)
+                .foregroundStyle(.white.opacity(0.55))
+            SystemVolumeBar()
+                .frame(height: 22)
+            Image(systemName: "speaker.wave.3.fill")
+                .font(.caption2)
+                .foregroundStyle(.white.opacity(0.55))
+        }
+    }
+
+    private var bottomModeBar: some View {
+        HStack {
+            bottomToggle(icon: "quote.bubble", label: "歌詞", active: pane == .lyrics) {
+                withAnimation(.spring(duration: 0.35)) { pane = pane == .lyrics ? .cover : .lyrics }
+            }
+            Spacer()
+            AirPlayRouteButton()
+                .frame(width: 38, height: 38)
+            Spacer()
+            bottomToggle(icon: "list.bullet", label: "待播清單", active: pane == .queue) {
+                withAnimation(.spring(duration: 0.35)) { pane = pane == .queue ? .cover : .queue }
+            }
+        }
+        .padding(.horizontal, 26)
+        .padding(.top, 2)
+    }
+
+    private func bottomToggle(icon: String, label: String, active: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: icon).frame(width: 40, height: 34)
-                .foregroundStyle(on ? Color.accent : .secondary)
-                .background(on ? Color.accent.opacity(0.15) : .clear, in: .rect(cornerRadius: 8))
+            Image(systemName: icon)
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundStyle(active ? Color.black : Color.white.opacity(0.75))
+                .frame(width: 38, height: 38)
+                .background(active ? Color.white.opacity(0.78) : Color.clear, in: .circle)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
-        .accessibilityAddTraits(on ? .isSelected : [])
+        .accessibilityAddTraits(active ? .isSelected : [])
     }
 }
 
-/** Synced lyrics follow the song (tap a line to jump there); plain lyrics just scroll. */
+// MARK: - Sleek Capsule Scrubber Bar
+
+private struct AppleMusicBar: View {
+    @Binding var value: Double
+    var onEnd: () -> Void = {}
+    @State private var dragging = false
+
+    var body: some View {
+        GeometryReader { g in
+            let clamped = min(max(value, 0), 1)
+            let h: CGFloat = dragging ? 11 : 7
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(.white.opacity(0.22))
+                    .frame(height: h)
+                Capsule()
+                    .fill(.white.opacity(dragging ? 0.95 : 0.78))
+                    .frame(width: max(h, g.size.width * clamped), height: h)
+            }
+            .frame(maxHeight: .infinity)
+            .contentShape(.rect)
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { v in
+                        if !dragging { withAnimation(.easeOut(duration: 0.15)) { dragging = true } }
+                        value = min(max(v.location.x / max(g.size.width, 1), 0), 1)
+                    }
+                    .onEnded { _ in
+                        withAnimation(.easeOut(duration: 0.15)) { dragging = false }
+                        onEnd()
+                    }
+            )
+        }
+        .frame(height: 18)
+    }
+}
+
+// MARK: - Native AirPlay Route Picker (IMG_2886)
+
+private struct AirPlayRouteButton: View {
+    var body: some View {
+        #if os(iOS)
+        IOSAirPlayPicker()
+        #else
+        Image(systemName: "airplayaudio")
+            .font(.system(size: 18, weight: .semibold))
+            .foregroundStyle(.white.opacity(0.75))
+        #endif
+    }
+}
+
+#if os(iOS)
+private struct IOSAirPlayPicker: UIViewRepresentable {
+    func makeUIView(context: Context) -> AVRoutePickerView {
+        let v = AVRoutePickerView()
+        v.tintColor = UIColor.white.withAlphaComponent(0.75)
+        v.activeTintColor = UIColor.white
+        v.prioritizesVideoDevices = false
+        return v
+    }
+    func updateUIView(_ uiView: AVRoutePickerView, context: Context) {}
+}
+#endif
+
+// MARK: - System Volume Bar (controls iPhone hardware volume cleanly on iOS)
+
+private struct SystemVolumeBar: View {
+    #if os(iOS)
+    @State private var volume: Double = Double(AVAudioSession.sharedInstance().outputVolume)
+    @State private var volumeSlider: UISlider?
+
+    var body: some View {
+        ZStack {
+            HiddenVolumeBridge { slider in volumeSlider = slider }
+                .frame(width: 1, height: 1)
+                .opacity(0.001)
+            AppleMusicBar(
+                value: Binding(
+                    get: { volume },
+                    set: { next in
+                        volume = next
+                        volumeSlider?.value = Float(next)
+                    }
+                )
+            )
+        }
+        .onAppear {
+            volume = Double(AVAudioSession.sharedInstance().outputVolume)
+        }
+    }
+    #else
+    @State private var volume = 0.75
+    var body: some View {
+        AppleMusicBar(value: $volume)
+    }
+    #endif
+}
+
+#if os(iOS)
+private struct HiddenVolumeBridge: UIViewRepresentable {
+    let onSlider: (UISlider) -> Void
+    func makeUIView(context: Context) -> MPVolumeView {
+        let v = MPVolumeView(frame: .zero)
+        v.alpha = 0.01
+        if let s = v.subviews.compactMap({ $0 as? UISlider }).first {
+            Task { @MainActor in onSlider(s) }
+        }
+        return v
+    }
+    func updateUIView(_ uiView: MPVolumeView, context: Context) {}
+}
+#endif
+
+// MARK: - Synced Lyrics Pane (matches Apple Music IMG_2884)
+
 private struct LyricsPane: View {
     @State private var music = Music.shared
 
     var body: some View {
         if let l = music.lyrics, !l.lines.isEmpty {
             let cur = l.current(at: music.elapsed)
+            let beforeFirst = l.synced && cur == nil
             ScrollViewReader { proxy in
                 ScrollView {
-                    VStack(alignment: .leading, spacing: l.synced ? 20 : 6) {
+                    VStack(alignment: .leading, spacing: l.synced ? 22 : 10) {
+                        if beforeFirst {
+                            HStack(spacing: 8) {
+                                ForEach(0..<3, id: \.self) { i in
+                                    Circle()
+                                        .fill(.white.opacity(i == 0 ? 0.85 : 0.3))
+                                        .frame(width: 10, height: 10)
+                                }
+                            }
+                            .padding(.bottom, 6)
+                        }
                         ForEach(l.lines) { line in
+                            let active = !l.synced || line.id == cur
                             Text(line.text.isEmpty ? "♪" : line.text)
-                                .font(l.synced ? .title2.bold() : .body)
-                                .foregroundStyle(!l.synced || line.id == cur ? .primary : .secondary)
+                                .font(l.synced ? .system(size: 28, weight: .bold) : .title3.weight(.semibold))
+                                .foregroundStyle(active ? .white : .white.opacity(0.32))
+                                .scaleEffect(active ? 1.0 : 0.97, anchor: .leading)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .contentShape(.rect)
                                 .onTapGesture { if let t = line.time { music.seek(to: t) } }
+                                .animation(.easeInOut(duration: 0.3), value: active)
                                 .id(line.id)
                         }
                     }
-                    .padding(.vertical, l.synced ? 140 : 8)
+                    .padding(.vertical, l.synced ? 120 : 16)
                 }
                 .scrollIndicators(.hidden)
-                .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.12), .init(color: .black, location: 0.88), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
-                .onChange(of: cur, initial: true) { withAnimation(.easeInOut(duration: 0.4)) { proxy.scrollTo(cur, anchor: .center) } }
+                .mask(
+                    LinearGradient(
+                        stops: [
+                            .init(color: .clear, location: 0),
+                            .init(color: .black, location: 0.08),
+                            .init(color: .black, location: 0.86),
+                            .init(color: .clear, location: 1)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                )
+                .onChange(of: cur, initial: true) {
+                    guard let cur else { return }
+                    withAnimation(.spring(response: 0.45, dampingFraction: 0.86)) {
+                        proxy.scrollTo(cur, anchor: .center)
+                    }
+                }
             }
         } else {
-            ContentUnavailableView(music.lyrics == nil ? "載入歌詞中" : "沒有歌詞", systemImage: "quote.bubble")
+            VStack(spacing: 10) {
+                Image(systemName: "quote.bubble")
+                    .font(.largeTitle)
+                    .foregroundStyle(.white.opacity(0.4))
+                Text(music.lyrics == nil ? "載入歌詞中…" : "沒有歌詞")
+                    .font(.headline)
+                    .foregroundStyle(.white.opacity(0.6))
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 }
+
+// MARK: - Up Next Queue Pane (matches Apple Music IMG_2885)
 
 private struct UpNextPane: View {
     @State private var music = Music.shared
 
     var body: some View {
         let next = Array(music.upNext)
-        if next.isEmpty {
-            ContentUnavailableView("沒有待播歌曲", systemImage: "list.bullet")
-        } else {
-            List {
-                Section("待播清單") {
+        VStack(alignment: .leading, spacing: 14) {
+            // Pill mode toggles row: Shuffle, Repeat, AutoPlay (∞) — IMG_2885
+            HStack(spacing: 12) {
+                queuePill(icon: "shuffle", label: "隨機播放", on: music.shuffle) {
+                    music.setShuffle(!music.shuffle)
+                }
+                queuePill(icon: music.repeatMode == .one ? "repeat.1" : "repeat", label: "重複播放", on: music.repeatMode != .off) {
+                    music.cycleRepeat()
+                }
+                queuePill(icon: "infinity", label: "自動播放", on: music.autoPlay) {
+                    music.autoPlay.toggle()
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text("繼續播放")
+                    .font(.headline)
+                    .foregroundStyle(.white)
+                Text(music.autoPlay ? "播完清單後自動播放相似音樂" : "待播清單中共有 \(next.count) 首歌曲")
+                    .font(.caption)
+                    .foregroundStyle(.white.opacity(0.6))
+            }
+
+            if next.isEmpty {
+                VStack(spacing: 8) {
+                    Image(systemName: music.autoPlay ? "infinity" : "list.bullet")
+                        .font(.title2)
+                        .foregroundStyle(.white.opacity(0.4))
+                    Text(music.autoPlay ? "這首歌結束後將自動接續播放" : "沒有待播歌曲")
+                        .font(.subheadline)
+                        .foregroundStyle(.white.opacity(0.6))
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                List {
                     ForEach(Array(next.enumerated()), id: \.offset) { i, t in
-                        Button { music.jump(toUpNext: i) } label: {
-                            HStack(spacing: 12) {
-                                CoverArt(id: t.coverId, radius: 6, maxPixel: 128).frame(width: 40, height: 40)
-                                VStack(alignment: .leading) {
-                                    Text(t.title).lineLimit(1)
-                                    Text(t.artist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        HStack(spacing: 12) {
+                            Button { music.jump(toUpNext: i) } label: {
+                                HStack(spacing: 12) {
+                                    CoverArt(id: t.coverId, radius: 6, maxPixel: 128)
+                                        .frame(width: 44, height: 44)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(t.title)
+                                            .font(.body)
+                                            .foregroundStyle(.white)
+                                            .lineLimit(1)
+                                        Text(t.artist)
+                                            .font(.caption)
+                                            .foregroundStyle(.white.opacity(0.6))
+                                            .lineLimit(1)
+                                    }
+                                    Spacer(minLength: 4)
                                 }
+                                .contentShape(.rect)
                             }
+                            .buttonStyle(.plain)
+
+                            Image(systemName: "line.3.horizontal")
+                                .font(.body)
+                                .foregroundStyle(.white.opacity(0.45))
                         }
-                        .foregroundStyle(.primary)
+                        .listRowBackground(Color.clear)
+                        .listRowInsets(EdgeInsets(top: 5, leading: 0, bottom: 5, trailing: 0))
+                        .listRowSeparatorTint(.white.opacity(0.12))
                     }
                     .onMove { music.moveUpNext($0, to: $1) }
                     .onDelete { music.removeUpNext($0) }
                 }
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
+                .mask(
+                    LinearGradient(
+                        stops: [
+                            .init(color: .black, location: 0),
+                            .init(color: .black, location: 0.90),
+                            .init(color: .clear, location: 1)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                )
             }
-            .listStyle(.plain)
-            .scrollContentBackground(.hidden)
         }
+    }
+
+    private func queuePill(icon: String, label: String, on: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.body.weight(.semibold))
+                .foregroundStyle(on ? Color.black : Color.white)
+                .frame(maxWidth: .infinity)
+                .frame(height: 36)
+                .background(on ? Color.white.opacity(0.75) : Color.white.opacity(0.14), in: .capsule)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 }

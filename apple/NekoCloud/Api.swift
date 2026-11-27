@@ -105,6 +105,7 @@ struct ItemMembersReply: Codable, Sendable, Hashable {
         Marks.shared.reset()
         Memories.shared.reset()
         FilesCache.shared.reset()
+        MusicCache.shared.reset()
         session = s
         Task { await LanRoute.refresh() }
     }

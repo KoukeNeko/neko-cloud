@@ -111,10 +111,75 @@ func formatBadge(codec: String, bitDepth: Int, sampleRate: Int) -> String {
     return "\(codec) \(bitDepth)/\(k.truncatingRemainder(dividingBy: 1) == 0 ? String(Int(k)) : String(format: "%.1f", k))"
 }
 
+/** True for lossless codecs (FLAC, ALAC, WAV, AIFF, DSF). */
+func isLosslessCodec(_ codec: String) -> Bool {
+    let c = codec.uppercased()
+    return c.contains("FLAC") || c.contains("ALAC") || c.contains("WAV") || c.contains("PCM") || c.contains("AIF") || c.contains("DSD") || c.contains("DSF")
+}
+
+/** Apple Music-style lossless label: "高解析度無損", "無損", or codec name. */
+func losslessLabel(codec: String, bitDepth: Int, sampleRate: Int) -> String? {
+    guard isLosslessCodec(codec) else { return nil }
+    if bitDepth >= 24 && sampleRate > 48000 { return "高解析度無損" }
+    return "無損"
+}
+
 /** "1 小時 12 分" or "24 分" */
 func totalLength(_ ms: Int64) -> String {
     let m = Int(ms / 60000)
-    return m >= 60 ? "\(m / 60) 小時 \(m % 60) 分" : "\(m) 分"
+    return m >= 60 ? "\(m / 60) 小時 \(m % 60) 分" : "\(max(m, 1)) 分"
+}
+
+/** Average color of a CGImage for subtle ambient album/player gradients. */
+nonisolated func dominantColor(from cg: CGImage) -> Color {
+    var pixel = [UInt8](repeating: 0, count: 4)
+    guard let ctx = CGContext(
+        data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+        space: CGColorSpaceCreateDeviceRGB(),
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+    ) else { return Color(white: 0.14) }
+    ctx.interpolationQuality = .low
+    ctx.draw(cg, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+    let r = Double(pixel[0]) / 255
+    let g = Double(pixel[1]) / 255
+    let b = Double(pixel[2]) / 255
+    return Color(red: r, green: g, blue: b)
+}
+
+// MARK: - In-Memory Cache (instant Apple Music navigation, zero flash)
+
+@Observable final class MusicCache {
+    static let shared = MusicCache()
+    var summary: MusicSummary?
+    var albums: [MusicAlbum] = []
+    var artists: [MusicArtist] = []
+    var tracks: [Track] = []
+    var playlists: [Playlist] = []
+    var albumDetails: [String: MusicAlbumDetail] = [:]
+    var artistDetails: [String: MusicArtistDetail] = [:]
+    var coverColors: [String: Color] = [:]
+
+    func ambientColor(for coverId: String?) async -> Color {
+        guard let id = coverId else { return Color(white: 0.14) }
+        if let hit = coverColors[id] { return hit }
+        guard let url = Api.coverURL(id), let cg = await ImageStore.shared.image(url, maxPixel: 120) else {
+            return Color(white: 0.14)
+        }
+        let c = dominantColor(from: cg)
+        coverColors[id] = c
+        return c
+    }
+
+    func reset() {
+        summary = nil
+        albums = []
+        artists = []
+        tracks = []
+        playlists = []
+        albumDetails = [:]
+        artistDetails = [:]
+        coverColors = [:]
+    }
 }
 
 // MARK: - Lyrics
@@ -166,6 +231,7 @@ nonisolated func parseLRC(_ s: String) -> [Lyrics.Line] {
     private(set) var duration = 0.0
     private(set) var shuffle = false
     var repeatMode = Repeat.off
+    var autoPlay = true
     private(set) var lyrics: Lyrics?
     var showNowPlaying = false
 
@@ -275,6 +341,16 @@ nonisolated func parseLRC(_ s: String) -> [Lyrics.Line] {
         queue.remove(atOffsets: IndexSet(offsets.map { $0 + index + 1 }))
     }
 
+    /** Inserts [track] right after the currently playing song. */
+    func playNext(_ track: Track) {
+        if queue.isEmpty {
+            play([track])
+        } else {
+            queue.insert(track, at: min(index + 1, queue.count))
+            Toast.shared.show("已加入插播下一首")
+        }
+    }
+
     /** Jumps to a song in Up Next. */
     func jump(toUpNext offset: Int) {
         index += offset + 1
@@ -290,10 +366,21 @@ nonisolated func parseLRC(_ s: String) -> [Lyrics.Line] {
 
     private func advance(auto: Bool) {
         if auto && repeatMode == .one { seek(to: 0); player.play(); return }
-        if index + 1 < queue.count { index += 1 }
-        else if repeatMode != .off && !queue.isEmpty { index = 0 }
-        else { player.pause(); seek(to: 0); return }
-        load()
+        if index + 1 < queue.count { index += 1; load(); return }
+        if repeatMode != .off && !queue.isEmpty { index = 0; load(); return }
+        if autoPlay {
+            let played = Set(queue.map(\.id))
+            let pool = MusicCache.shared.tracks.filter { !played.contains($0.id) }.shuffled()
+            if !pool.isEmpty {
+                let extra = Array(pool.prefix(15))
+                queue.append(contentsOf: extra)
+                given.append(contentsOf: extra)
+                index += 1
+                load()
+                return
+            }
+        }
+        player.pause(); seek(to: 0)
     }
 
     private func load() {

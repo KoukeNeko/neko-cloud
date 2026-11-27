@@ -1,6 +1,31 @@
 import SwiftUI
 
-enum TrackListKind: Hashable { case all, recent, favorites }
+enum TrackListKind: Hashable { case all, recent, favorites, lossless }
+
+private enum AudioFormatFilter: String, CaseIterable, Identifiable {
+    case all = "全部"
+    case hiRes = "高解析度"
+    case lossless = "無損"
+    case flac = "FLAC"
+    case alac = "ALAC"
+    case pcm = "WAV / AIFF"
+    case dsd = "DSD"
+
+    var id: Self { self }
+
+    func matches(codec: String, bitDepth: Int, sampleRate: Int) -> Bool {
+        let c = codec.uppercased()
+        switch self {
+        case .all: return true
+        case .hiRes: return isHiResAudio(codec: codec, bitDepth: bitDepth, sampleRate: sampleRate)
+        case .lossless: return isLosslessCodec(codec)
+        case .flac: return c.contains("FLAC")
+        case .alac: return c.contains("ALAC")
+        case .pcm: return c.contains("WAV") || c.contains("AIF") || c.contains("PCM")
+        case .dsd: return c.contains("DSD") || c.contains("DSF")
+        }
+    }
+}
 
 private enum MusicTabMode: String, CaseIterable {
     case library = "資料庫"
@@ -192,6 +217,8 @@ struct MusicScreen: View {
                     libraryRow(icon: "music.note", title: "歌曲", route: .musicTracks(.all))
                     libraryDivider
                     libraryRow(icon: "star", title: "我的最愛", route: .musicTracks(.favorites))
+                    libraryDivider
+                    libraryRow(icon: "waveform", title: "高解析度與無損", route: .musicTracks(.lossless))
                     libraryDivider
                 }
                 .padding(.top, 4)
@@ -676,10 +703,20 @@ struct MusicAlbumsScreen: View {
 
     @State private var cache = MusicCache.shared
     @AppStorage("music.sort.albums") private var sort = Sort.recent
+    @State private var formatFilter: AudioFormatFilter = .all
     @State private var q = ""
+
+    private var availableFilters: [AudioFormatFilter] {
+        AudioFormatFilter.allCases.filter { f in
+            f == .all || cache.albums.contains { f.matches(codec: $0.codec, bitDepth: $0.bitDepth, sampleRate: $0.sampleRate) }
+        }
+    }
 
     private var shown: [MusicAlbum] {
         var list = cache.albums
+        if formatFilter != .all {
+            list = list.filter { formatFilter.matches(codec: $0.codec, bitDepth: $0.bitDepth, sampleRate: $0.sampleRate) }
+        }
         let trimmed = q.trimmingCharacters(in: .whitespaces).lowercased()
         if !trimmed.isEmpty {
             list = list.filter { $0.title.lowercased().contains(trimmed) || $0.artist.lowercased().contains(trimmed) }
@@ -693,10 +730,15 @@ struct MusicAlbumsScreen: View {
 
     var body: some View {
         ScrollView {
-            AlbumTwoColumnGrid(albums: shown)
-                .padding(.horizontal, 20) // Apple Music's margin
-                .padding(.top, 8)
-                .padding(.bottom, 32)
+            VStack(alignment: .leading, spacing: 12) {
+                if availableFilters.count > 1 {
+                    FormatFilterBar(options: availableFilters, selection: $formatFilter)
+                }
+                AlbumTwoColumnGrid(albums: shown)
+                    .padding(.horizontal, 20) // Apple Music's margin
+            }
+            .padding(.top, 8)
+            .padding(.bottom, 32)
         }
         .overlay {
             if shown.isEmpty {
@@ -766,7 +808,7 @@ struct TrackRow: View {
                             .lineLimit(1)
                             .foregroundStyle(on ? Color.accent : .primary)
                         if number == nil {
-                            HStack(spacing: 4) {
+                            HStack(spacing: 5) {
                                 if fav {
                                     Image(systemName: "star.fill")
                                         .font(.system(size: 9))
@@ -776,6 +818,15 @@ struct TrackRow: View {
                                     .font(.subheadline)
                                     .foregroundStyle(.secondary)
                                     .lineLimit(1)
+                                if isLosslessCodec(track.codec), let spec = shortRateSpec(bitDepth: track.bitDepth, sampleRate: track.sampleRate) {
+                                    let hiRes = isHiResAudio(codec: track.codec, bitDepth: track.bitDepth, sampleRate: track.sampleRate)
+                                    Text(hiRes ? "Hi-Res \(spec)" : "\(track.codec) \(spec)")
+                                        .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                                        .foregroundStyle(hiRes ? Color.orange : .secondary)
+                                        .padding(.horizontal, 5)
+                                        .padding(.vertical, 1.5)
+                                        .background((hiRes ? Color.orange : Color.secondary).opacity(0.14), in: .capsule)
+                                }
                             }
                         }
                     }
@@ -1211,6 +1262,7 @@ struct TrackListScreen: View {
     @State private var tracks: [Track]?
     @State private var music = Music.shared
     @State private var q = ""
+    @State private var formatFilter: AudioFormatFilter = .all
     @AppStorage("music.sort.tracks") private var sort = Sort.title
     @Environment(\.colorScheme) private var scheme
 
@@ -1229,17 +1281,34 @@ struct TrackListScreen: View {
         case .all: "歌曲"
         case .recent: "最近加入"
         case .favorites: "我的最愛"
+        case .lossless: "高解析度與無損"
         }
     }
 
     var body: some View {
-        let base = kind == .favorites ? (tracks ?? []).filter { music.favs.contains($0.id) } : (tracks ?? [])
+        let base: [Track] = switch kind {
+        case .favorites: (tracks ?? []).filter { music.favs.contains($0.id) }
+        case .lossless: (tracks ?? []).filter { isLosslessCodec($0.codec) }
+        default: tracks ?? []
+        }
+        let availableFilters = AudioFormatFilter.allCases.filter { f in
+            if kind == .lossless && f == .lossless { return false }
+            return f == .all || base.contains { f.matches(codec: $0.codec, bitDepth: $0.bitDepth, sampleRate: $0.sampleRate) }
+        }
+        let filteredByFormat = formatFilter == .all ? base : base.filter {
+            formatFilter.matches(codec: $0.codec, bitDepth: $0.bitDepth, sampleRate: $0.sampleRate)
+        }
         let trimmed = q.trimmingCharacters(in: .whitespaces).lowercased()
-        let shown = sorted(trimmed.isEmpty ? base : base.filter {
+        let shown = sorted(trimmed.isEmpty ? filteredByFormat : filteredByFormat.filter {
             $0.title.lowercased().contains(trimmed) || $0.artist.lowercased().contains(trimmed) || $0.album.lowercased().contains(trimmed)
         })
 
         List {
+            if availableFilters.count > 1 {
+                FormatFilterBar(options: availableFilters, selection: $formatFilter)
+                    .listRowSeparator(.hidden)
+                    .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+            }
             if !shown.isEmpty {
                 HStack(spacing: 12) {
                     Button { music.play(shown) } label: {
@@ -1274,6 +1343,8 @@ struct TrackListScreen: View {
                     ContentUnavailableView.search(text: q)
                 } else if kind == .favorites {
                     EmptyState(icon: "star", title: "沒有我的最愛", message: "在歌曲上點星號，就會出現在這裡。")
+                } else if kind == .lossless {
+                    EmptyState(icon: "waveform", title: "沒有無損音檔", message: "放入 FLAC、ALAC、WAV、AIFF 或 DSD 音樂檔就會出現在這裡。")
                 } else {
                     EmptyState(icon: "music.note", title: "沒有音樂", message: "")
                 }
@@ -1303,11 +1374,39 @@ struct TrackListScreen: View {
                 let all = try await Api.tracks().sorted { $0.addedAt > $1.addedAt }
                 MusicCache.shared.tracks = all
                 tracks = all
-            case .all:
+            case .all, .lossless:
                 let all = try await Api.tracks()
                 MusicCache.shared.tracks = all.sorted { $0.addedAt > $1.addedAt }
                 tracks = all.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
             }
+        }
+    }
+}
+
+private struct FormatFilterBar: View {
+    let options: [AudioFormatFilter]
+    @Binding var selection: AudioFormatFilter
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(options) { f in
+                    let on = selection == f
+                    Button {
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) { selection = f }
+                    } label: {
+                        Text(f.rawValue)
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(on ? (scheme == .dark ? Color.black : Color.white) : .primary)
+                            .padding(.horizontal, 13)
+                            .padding(.vertical, 6)
+                            .background(on ? (scheme == .dark ? Color.white : Color.primary) : Color.secondary.opacity(0.14), in: .capsule)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 20)
         }
     }
 }

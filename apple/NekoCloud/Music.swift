@@ -122,11 +122,96 @@ func isLosslessCodec(_ codec: String) -> Bool {
     return c.contains("FLAC") || c.contains("ALAC") || c.contains("WAV") || c.contains("PCM") || c.contains("AIF") || c.contains("DSD") || c.contains("DSF")
 }
 
+/** True for Hi-Res Lossless (24-bit+ above 48 kHz, >= 88.2 kHz, or DSD). */
+func isHiResAudio(codec: String, bitDepth: Int, sampleRate: Int) -> Bool {
+    guard isLosslessCodec(codec) else { return false }
+    let c = codec.uppercased()
+    if c.contains("DSD") || c.contains("DSF") { return true }
+    return (bitDepth >= 24 && sampleRate > 48000) || sampleRate >= 88200
+}
+
 /** Apple Music-style lossless label: "高解析度無損", "無損", or codec name. */
 func losslessLabel(codec: String, bitDepth: Int, sampleRate: Int) -> String? {
     guard isLosslessCodec(codec) else { return nil }
-    if bitDepth >= 24 && sampleRate > 48000 { return "高解析度無損" }
+    if isHiResAudio(codec: codec, bitDepth: bitDepth, sampleRate: sampleRate) { return "高解析度無損" }
     return "無損"
+}
+
+/** Compact audiophile spec pill, e.g. "24/96" or "16/44.1". */
+func shortRateSpec(bitDepth: Int, sampleRate: Int) -> String? {
+    guard sampleRate > 0 else { return nil }
+    let k = Double(sampleRate) / 1000
+    let rate = k.truncatingRemainder(dividingBy: 1) == 0 ? String(Int(k)) : String(format: "%.1f", k)
+    return bitDepth > 0 ? "\(bitDepth)/\(rate)" : "\(rate)k"
+}
+
+/** Detailed technical audio string, e.g. "FLAC · 24-bit / 96 kHz · 2,845 kbps". */
+func detailedAudioSpec(_ t: Track) -> String {
+    var parts: [String] = []
+    if !t.codec.isEmpty { parts.append(t.codec) }
+    if t.bitDepth > 0 && t.sampleRate > 0 {
+        let k = Double(t.sampleRate) / 1000
+        let rate = k.truncatingRemainder(dividingBy: 1) == 0 ? "\(Int(k)) kHz" : String(format: "%.1f kHz", k)
+        parts.append("\(t.bitDepth)-bit / \(rate)")
+    } else if t.sampleRate > 0 {
+        let k = Double(t.sampleRate) / 1000
+        let rate = k.truncatingRemainder(dividingBy: 1) == 0 ? "\(Int(k)) kHz" : String(format: "%.1f kHz", k)
+        parts.append(rate)
+    }
+    if t.bitrate > 0 { parts.append("\(t.bitrate.formatted()) kbps") }
+    return parts.joined(separator: " · ")
+}
+
+enum AudioPortKind: Equatable, Sendable {
+    case usbDAC, wiredHeadphones, bluetooth, airplay, speaker, other
+
+    var icon: String {
+        switch self {
+        case .usbDAC: "cable.connector"
+        case .wiredHeadphones: "headphones"
+        case .bluetooth: "airpodspro"
+        case .airplay: "airplayaudio"
+        case .speaker: "speaker.wave.2"
+        case .other: "hifispeaker"
+        }
+    }
+
+    var isWiredDirect: Bool { self == .usbDAC || self == .wiredHeadphones }
+}
+
+struct AudioRouteInfo: Equatable, Sendable {
+    var portName: String
+    var portKind: AudioPortKind
+    var sampleRate: Double
+    var channels: Int
+    var ioBufferMs: Double
+
+    static let fallback = AudioRouteInfo(portName: "系統音訊輸出", portKind: .other, sampleRate: 0, channels: 2, ioBufferMs: 0)
+}
+
+enum SignalQuality: Equatable, Sendable {
+    case bitPerfect
+    case losslessResampled
+    case bluetoothCompressed
+    case lossy
+
+    var title: String {
+        switch self {
+        case .bitPerfect: "無損直通"
+        case .losslessResampled: "無損"
+        case .bluetoothCompressed: "藍牙壓縮傳輸"
+        case .lossy: "標準音質"
+        }
+    }
+
+    var color: Color {
+        switch self {
+        case .bitPerfect: Color(red: 0.20, green: 0.84, blue: 0.45)
+        case .losslessResampled: Color(red: 0.35, green: 0.78, blue: 0.98)
+        case .bluetoothCompressed: Color(red: 1.0, green: 0.65, blue: 0.15)
+        case .lossy: Color.white.opacity(0.55)
+        }
+    }
 }
 
 /** "1 小時 12 分" or "24 分" */
@@ -235,30 +320,83 @@ nonisolated func parseLRC(_ s: String) -> [Lyrics.Line] {
     private(set) var elapsed = 0.0
     private(set) var duration = 0.0
     private(set) var shuffle = false
-    var repeatMode = Repeat.off
+    var repeatMode = Repeat.off { didSet { syncGaplessQueue() } }
     var autoPlay = true
     private(set) var lyrics: Lyrics?
     var showNowPlaying = false
 
-    @ObservationIgnored private let player = AVPlayer()
+    // Audiophile controls & live telemetry
+    var gapless: Bool {
+        didSet {
+            UserDefaults.standard.set(gapless, forKey: "music.gapless")
+            syncGaplessQueue()
+        }
+    }
+    var sampleRateMatching: Bool {
+        didSet {
+            UserDefaults.standard.set(sampleRateMatching, forKey: "music.sampleRateMatching")
+            applyPreferredSampleRate()
+        }
+    }
+    var playbackRate: Float = 1.0 {
+        didSet {
+            applyPlaybackRate()
+        }
+    }
+    private(set) var abStart: Double?
+    private(set) var abEnd: Double?
+    private(set) var sleepEndDate: Date?
+    private(set) var sleepAfterTrack = false
+    private(set) var sleepRemaining: Int = 0
+    private(set) var audioRoute: AudioRouteInfo = .fallback
+    private(set) var gaplessPreloaded = false
+
+    @ObservationIgnored private let player = AVQueuePlayer()
     @ObservationIgnored private var observers: [Any] = []
     @ObservationIgnored private var statusObservation: NSKeyValueObservation?
+    @ObservationIgnored private var itemObservation: NSKeyValueObservation?
+    @ObservationIgnored private var preloadedItem: (trackId: String, item: AVPlayerItem)?
 
     var current: Track? { queue[safe: index] }
     var upNext: ArraySlice<Track> { queue.isEmpty ? [] : queue[(index + 1)...] }
+    var hasActiveSleepTimer: Bool { sleepAfterTrack || sleepEndDate != nil }
+    var hasActiveABLoop: Bool { abStart != nil || abEnd != nil }
 
     private init() {
+        let d = UserDefaults.standard
+        gapless = d.object(forKey: "music.gapless") as? Bool ?? true
+        sampleRateMatching = d.object(forKey: "music.sampleRateMatching") as? Bool ?? true
         assert(parseLRC("[ar:x]\n[00:01.50][01:02]a\nb").map(\.time) == [1.5, 62])
-        observers.append(player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.25, preferredTimescale: 600), queue: .main) { [weak self] t in
-            MainActor.assumeIsolated { self?.elapsed = t.seconds.isFinite ? t.seconds : 0 }
+        observers.append(player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.15, preferredTimescale: 600), queue: .main) { [weak self] t in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                let sec = t.seconds.isFinite ? t.seconds : 0
+                self.elapsed = sec
+                if let a = self.abStart, let b = self.abEnd, b > a + 0.4, sec >= b {
+                    self.seek(to: a)
+                }
+                self.tickSleepTimer()
+            }
         })
         observers.append(NotificationCenter.default.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification, object: nil, queue: .main) { [weak self] n in
             let item = n.object as? AVPlayerItem
             MainActor.assumeIsolated {
                 guard let self, item === self.player.currentItem else { return }
+                if self.sleepAfterTrack {
+                    self.finishSleepTimer()
+                    return
+                }
                 self.advance(auto: true)
             }
         })
+        #if os(iOS)
+        observers.append(NotificationCenter.default.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.refreshAudioRoute()
+                self?.applyPreferredSampleRate()
+            }
+        })
+        #endif
         // System callbacks may arrive off the main thread, so none of them inherits the main actor.
         statusObservation = player.observe(\.timeControlStatus) { @Sendable [weak self] p, _ in
             let on = p.timeControlStatus != .paused
@@ -268,6 +406,13 @@ nonisolated func parseLRC(_ s: String) -> [Lyrics.Line] {
                 self.publishNowPlaying()
             }
         }
+        itemObservation = player.observe(\.currentItem, options: [.new]) { @Sendable [weak self] _, _ in
+            Task { @MainActor in
+                guard let self, let pre = self.preloadedItem, self.player.currentItem === pre.item else { return }
+                self.handleGaplessAdvance(toTrackId: pre.trackId)
+            }
+        }
+        refreshAudioRoute()
         setupRemoteCommands()
     }
 
@@ -301,7 +446,14 @@ nonisolated func parseLRC(_ s: String) -> [Lyrics.Line] {
 
     func toggle() {
         guard current != nil else { return }
-        if playing { player.pause() } else { activateSession(); player.play() }
+        if playing {
+            player.pause()
+        } else {
+            activateSession()
+            applyPreferredSampleRate()
+            player.play()
+            if playbackRate != 1.0 { player.rate = playbackRate }
+        }
     }
 
     func next() { advance(auto: false) }
@@ -317,10 +469,153 @@ nonisolated func parseLRC(_ s: String) -> [Lyrics.Line] {
     }
 
     func seek(to t: Double) {
-        elapsed = t
-        player.seek(to: CMTime(seconds: t, preferredTimescale: 600)) { @Sendable [weak self] _ in
+        let clamped = min(max(t, 0), max(duration, 0))
+        elapsed = clamped
+        player.seek(to: CMTime(seconds: clamped, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { @Sendable [weak self] _ in
             Task { @MainActor in self?.publishNowPlaying() }
         }
+    }
+
+    func nudge(by delta: Double) {
+        seek(to: elapsed + delta)
+    }
+
+    // ---- A-B passage loop ----
+
+    func setLoopA() {
+        abStart = elapsed
+        if let b = abEnd, b <= elapsed + 0.4 { abEnd = nil }
+    }
+
+    func setLoopB() {
+        let now = elapsed
+        if let a = abStart, now > a + 0.4 {
+            abEnd = now
+            seek(to: a)
+        } else {
+            abStart = now
+            abEnd = nil
+        }
+    }
+
+    func clearLoop() {
+        abStart = nil
+        abEnd = nil
+    }
+
+    // ---- sleep timer ----
+
+    func setSleepTimer(minutes: Int?) {
+        sleepAfterTrack = false
+        if let m = minutes, m > 0 {
+            sleepEndDate = Date.now.addingTimeInterval(TimeInterval(m * 60))
+            sleepRemaining = m * 60
+            Toast.shared.show("將在 \(m) 分鐘後停止播放")
+        } else {
+            sleepEndDate = nil
+            sleepRemaining = 0
+        }
+        syncGaplessQueue()
+    }
+
+    func setSleepAfterCurrentTrack() {
+        sleepEndDate = nil
+        sleepRemaining = 0
+        sleepAfterTrack = true
+        syncGaplessQueue()
+        Toast.shared.show("播完這首後將停止播放")
+    }
+
+    func clearSleepTimer() {
+        sleepEndDate = nil
+        sleepAfterTrack = false
+        sleepRemaining = 0
+        syncGaplessQueue()
+    }
+
+    private func tickSleepTimer() {
+        guard let end = sleepEndDate else { return }
+        let left = Int(ceil(end.timeIntervalSinceNow))
+        if left <= 0 {
+            finishSleepTimer()
+        } else if left != sleepRemaining {
+            sleepRemaining = left
+        }
+    }
+
+    private func finishSleepTimer() {
+        sleepEndDate = nil
+        sleepAfterTrack = false
+        sleepRemaining = 0
+        player.pause()
+        Toast.shared.show("睡眠定時已停止播放")
+    }
+
+    // ---- signal path diagnostics ----
+
+    func signalQuality(for track: Track) -> SignalQuality {
+        guard isLosslessCodec(track.codec) else { return .lossy }
+        if audioRoute.portKind == .bluetooth { return .bluetoothCompressed }
+        if playbackRate != 1.0 { return .losslessResampled }
+        #if os(iOS)
+        if audioRoute.portKind.isWiredDirect, track.sampleRate > 0, audioRoute.sampleRate > 0,
+           abs(audioRoute.sampleRate - Double(track.sampleRate)) < 150 {
+            return .bitPerfect
+        }
+        if audioRoute.portKind == .usbDAC && (track.sampleRate == 0 || audioRoute.sampleRate == 0) {
+            return .bitPerfect
+        }
+        return .losslessResampled
+        #else
+        return .bitPerfect
+        #endif
+    }
+
+    func refreshAudioRoute() {
+        #if os(iOS)
+        let s = AVAudioSession.sharedInstance()
+        let out = s.currentRoute.outputs.first
+        let kind: AudioPortKind
+        if let portType = out?.portType {
+            switch portType {
+            case .usbAudio: kind = .usbDAC
+            case .headphones, .headsetMic, .lineOut: kind = .wiredHeadphones
+            case .bluetoothA2DP, .bluetoothHFP, .bluetoothLE: kind = .bluetooth
+            case .airPlay: kind = .airplay
+            case .builtInSpeaker, .builtInReceiver: kind = .speaker
+            default: kind = .other
+            }
+        } else {
+            kind = .speaker
+        }
+        let name = out?.portName ?? "iPhone 揚聲器"
+        audioRoute = AudioRouteInfo(
+            portName: name,
+            portKind: kind,
+            sampleRate: s.sampleRate,
+            channels: max(s.outputNumberOfChannels, 2),
+            ioBufferMs: s.ioBufferDuration * 1000
+        )
+        #else
+        audioRoute = AudioRouteInfo(portName: "macOS 音訊輸出", portKind: .other, sampleRate: Double(current?.sampleRate ?? 48000), channels: 2, ioBufferMs: 0)
+        #endif
+    }
+
+    private func applyPreferredSampleRate() {
+        #if os(iOS)
+        let s = AVAudioSession.sharedInstance()
+        if sampleRateMatching, let sr = current?.sampleRate, sr > 0 {
+            try? s.setPreferredSampleRate(Double(sr))
+        } else {
+            try? s.setPreferredSampleRate(0)
+        }
+        refreshAudioRoute()
+        #endif
+    }
+
+    private func applyPlaybackRate() {
+        player.currentItem?.audioTimePitchAlgorithm = playbackRate == 1.0 ? .timeDomain : .spectral
+        if playing { player.rate = playbackRate }
     }
 
     func setShuffle(_ on: Bool) {
@@ -335,6 +630,7 @@ nonisolated func parseLRC(_ s: String) -> [Lyrics.Line] {
             queue = given.filter { kept.contains($0.id) }
             index = queue.firstIndex { $0.id == cur.id } ?? 0
         }
+        syncGaplessQueue()
     }
 
     func cycleRepeat() { repeatMode = repeatMode == .off ? .all : repeatMode == .all ? .one : .off }
@@ -343,10 +639,12 @@ nonisolated func parseLRC(_ s: String) -> [Lyrics.Line] {
     func moveUpNext(_ offsets: IndexSet, to: Int) {
         let base = index + 1
         queue.move(fromOffsets: IndexSet(offsets.map { $0 + base }), toOffset: to + base)
+        syncGaplessQueue()
     }
 
     func removeUpNext(_ offsets: IndexSet) {
         queue.remove(atOffsets: IndexSet(offsets.map { $0 + index + 1 }))
+        syncGaplessQueue()
     }
 
     /** Inserts [track] right after the currently playing song. */
@@ -355,6 +653,7 @@ nonisolated func parseLRC(_ s: String) -> [Lyrics.Line] {
             play([track])
         } else {
             queue.insert(track, at: min(index + 1, queue.count))
+            syncGaplessQueue()
             Toast.shared.show("已加入插播下一首")
         }
     }
@@ -367,9 +666,74 @@ nonisolated func parseLRC(_ s: String) -> [Lyrics.Line] {
 
     func stop() {
         player.pause()
-        player.replaceCurrentItem(with: nil)
+        player.removeAllItems()
+        preloadedItem = nil
+        gaplessPreloaded = false
+        clearLoop()
+        clearSleepTimer()
         queue = []; given = []; index = 0; elapsed = 0; duration = 0; lyrics = nil; showNowPlaying = false; favs = []
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+    }
+
+    private func nextTrackForGapless() -> Track? {
+        guard gapless, !sleepAfterTrack, repeatMode != .one else { return nil }
+        if index + 1 < queue.count { return queue[index + 1] }
+        if repeatMode == .all, !queue.isEmpty { return queue[0] }
+        return nil
+    }
+
+    private func syncGaplessQueue() {
+        guard let curItem = player.currentItem else {
+            preloadedItem = nil
+            gaplessPreloaded = false
+            return
+        }
+        // Remove any previously queued items after the currently playing item.
+        for item in player.items() where item !== curItem {
+            player.remove(item)
+        }
+        preloadedItem = nil
+        gaplessPreloaded = false
+
+        guard let nextTrack = nextTrackForGapless(),
+              let url = try? Api.url(ApiPaths.musicStream(nextTrack.id)) else { return }
+        let nextItem = authorizedItem(url)
+        nextItem.audioTimePitchAlgorithm = playbackRate == 1.0 ? .timeDomain : .spectral
+        if player.canInsert(nextItem, after: curItem) {
+            player.insert(nextItem, after: curItem)
+            preloadedItem = (nextTrack.id, nextItem)
+            gaplessPreloaded = true
+        }
+    }
+
+    private func handleGaplessAdvance(toTrackId id: String) {
+        preloadedItem = nil
+        gaplessPreloaded = false
+        clearLoop()
+        if sleepAfterTrack {
+            finishSleepTimer()
+            return
+        }
+        if index + 1 < queue.count, queue[index + 1].id == id {
+            index += 1
+        } else if repeatMode == .all, queue.first?.id == id {
+            index = 0
+        } else if let found = queue.firstIndex(where: { $0.id == id }) {
+            index = found
+        }
+        guard let t = current else { return }
+        elapsed = 0
+        duration = Double(t.durationMs) / 1000
+        lyrics = nil
+        applyPreferredSampleRate()
+        applyPlaybackRate()
+        publishNowPlaying()
+        syncGaplessQueue()
+        Task { await loadArtwork(t) }
+        Task {
+            let l = try? await Api.lyrics(t.id)
+            if current?.id == t.id { lyrics = l }
+        }
     }
 
     private func advance(auto: Bool) {
@@ -393,13 +757,22 @@ nonisolated func parseLRC(_ s: String) -> [Lyrics.Line] {
 
     private func load() {
         guard let t = current, let url = try? Api.url(ApiPaths.musicStream(t.id)) else { return }
-        player.replaceCurrentItem(with: authorizedItem(url))
+        clearLoop()
+        preloadedItem = nil
+        gaplessPreloaded = false
+        player.removeAllItems()
+        let item = authorizedItem(url)
+        item.audioTimePitchAlgorithm = playbackRate == 1.0 ? .timeDomain : .spectral
+        player.insert(item, after: nil)
         elapsed = 0
         duration = Double(t.durationMs) / 1000
         lyrics = nil
         activateSession()
+        applyPreferredSampleRate()
         player.play()
+        if playbackRate != 1.0 { player.rate = playbackRate }
         publishNowPlaying()
+        syncGaplessQueue()
         Task { await loadArtwork(t) }
         Task {
             let l = try? await Api.lyrics(t.id)

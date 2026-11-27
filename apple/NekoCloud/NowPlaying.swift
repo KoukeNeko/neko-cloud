@@ -159,6 +159,7 @@ struct NowPlayingScreen: View {
     @State private var pane = Pane.cover
     @State private var scrub: Double?
     @State private var adding = false
+    @State private var showSignalPath = false
     @State private var ambient = Color(red: 0.10, green: 0.16, blue: 0.12)
     @State private var drag: CGFloat = 0
     @State private var coverSwipe: CGFloat = 0
@@ -259,6 +260,11 @@ struct NowPlayingScreen: View {
         .onAppear { drag = 0 }
         .sheet(isPresented: $adding) {
             if let t = music.current { PlaylistPicker(trackIds: [t.id]) }
+        }
+        .sheet(isPresented: $showSignalPath) {
+            if let t = music.current {
+                SignalPathSheet(track: t)
+            }
         }
         .onChange(of: music.current == nil) {
             if music.current == nil { music.showNowPlaying = false }
@@ -521,6 +527,21 @@ struct NowPlayingScreen: View {
                     Task { await music.toggleFav(t.id) }
                 }
                 Button("加入播放清單", systemImage: "text.badge.plus") { adding = true }
+                Divider()
+                Button("訊號路徑與發燒設定", systemImage: "waveform.path.ecg") {
+                    music.refreshAudioRoute()
+                    showSignalPath = true
+                }
+                Menu("睡眠定時器", systemImage: "moon.zzz") {
+                    Button("播完這首停止") { music.setSleepAfterCurrentTrack() }
+                    Button("15 分鐘") { music.setSleepTimer(minutes: 15) }
+                    Button("30 分鐘") { music.setSleepTimer(minutes: 30) }
+                    Button("60 分鐘") { music.setSleepTimer(minutes: 60) }
+                    if music.hasActiveSleepTimer {
+                        Divider()
+                        Button("關閉定時器", role: .destructive) { music.clearSleepTimer() }
+                    }
+                }
             } label: {
                 Image(systemName: "ellipsis")
                     .font(.system(size: 15, weight: .semibold))
@@ -532,42 +553,111 @@ struct NowPlayingScreen: View {
         }
     }
 
-    // MARK: - Apple Music Thin Pill Scrubber + Lossless Badge (IMG_2884 & IMG_2885)
+    // MARK: - Apple Music Thin Pill Scrubber + Interactive Signal Path Badge
 
     private func scrubberSection(_ t: Track) -> some View {
         let dur = max(music.duration, 1)
         let at = scrub ?? music.elapsed
         let lossless = losslessLabel(codec: t.codec, bitDepth: t.bitDepth, sampleRate: t.sampleRate)
-        let badge = lossless ?? (t.codec.isEmpty ? nil : t.codec)
+        let spec = shortRateSpec(bitDepth: t.bitDepth, sampleRate: t.sampleRate)
+        let quality = music.signalQuality(for: t)
+        let primaryLabel = lossless ?? (t.codec.isEmpty ? "音質資訊" : t.codec)
 
         return VStack(spacing: 8) {
             AppleMusicBar(
                 value: Binding(get: { at / dur }, set: { scrub = $0 * dur }),
+                loopStart: music.abStart.map { min(max($0 / dur, 0), 1) },
+                loopEnd: music.abEnd.map { min(max($0 / dur, 0), 1) },
                 onEnd: {
                     if let s = scrub { music.seek(to: s); scrub = nil }
                 }
             )
 
-            HStack {
+            HStack(spacing: 6) {
                 Text(fmtDuration(Int64(at * 1000)))
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(.white.opacity(0.55))
-                Spacer()
-                if let badge {
-                    HStack(spacing: 4) {
+                Spacer(minLength: 4)
+
+                // Interactive Roon-style Signal Path pill
+                Button {
+                    music.refreshAudioRoute()
+                    showSignalPath = true
+                } label: {
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(quality.color)
+                            .frame(width: 6, height: 6)
                         if lossless != nil {
                             Image(systemName: "waveform")
                                 .font(.caption2.weight(.semibold))
                         }
-                        Text(badge)
+                        Text(primaryLabel)
                             .font(.caption2.weight(.semibold))
+                        if let spec, isLosslessCodec(t.codec) {
+                            Text(spec)
+                                .font(.caption2.monospacedDigit())
+                                .foregroundStyle(.white.opacity(0.62))
+                        }
                     }
-                    .foregroundStyle(.white.opacity(0.78))
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(.white.opacity(0.12), in: .rect(cornerRadius: 6))
+                    .foregroundStyle(.white.opacity(0.88))
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 3.5)
+                    .background(.white.opacity(0.13), in: .capsule)
                 }
-                Spacer()
+                .buttonStyle(.plain)
+                .accessibilityLabel("檢視訊號路徑與發燒設定")
+
+                if music.hasActiveABLoop {
+                    Button { music.clearLoop() } label: {
+                        HStack(spacing: 3) {
+                            Text(music.abEnd != nil ? "A↔B" : "A…")
+                                .font(.caption2.weight(.bold).monospacedDigit())
+                            Image(systemName: "xmark")
+                                .font(.system(size: 8, weight: .bold))
+                        }
+                        .foregroundStyle(.black)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3.5)
+                        .background(Color.white.opacity(0.88), in: .capsule)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("取消 A-B 循環")
+                }
+
+                if music.playbackRate != 1.0 {
+                    Button { showSignalPath = true } label: {
+                        Text(String(format: "%.2gx", music.playbackRate))
+                            .font(.caption2.weight(.semibold).monospacedDigit())
+                            .foregroundStyle(.white.opacity(0.88))
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3.5)
+                            .background(.white.opacity(0.16), in: .capsule)
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                if music.hasActiveSleepTimer {
+                    Button { showSignalPath = true } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: "moon.zzz.fill")
+                                .font(.system(size: 9))
+                            if music.sleepAfterTrack {
+                                Text("本曲止")
+                            } else {
+                                Text(fmtDuration(Int64(music.sleepRemaining) * 1000))
+                            }
+                        }
+                        .font(.caption2.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(.white.opacity(0.88))
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3.5)
+                        .background(.white.opacity(0.16), in: .capsule)
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                Spacer(minLength: 4)
                 Text("-" + fmtDuration(Int64(max(dur - at, 0) * 1000)))
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(.white.opacity(0.55))
@@ -656,6 +746,8 @@ struct NowPlayingScreen: View {
 
 private struct AppleMusicBar: View {
     @Binding var value: Double
+    var loopStart: Double? = nil
+    var loopEnd: Double? = nil
     var onEnd: () -> Void = {}
     @State private var dragging = false
 
@@ -667,6 +759,15 @@ private struct AppleMusicBar: View {
                 Capsule()
                     .fill(.white.opacity(0.22))
                     .frame(height: h)
+                if let a = loopStart {
+                    let b = loopEnd ?? max(a, clamped)
+                    let x = g.size.width * min(a, b)
+                    let w = max(4, g.size.width * abs(b - a))
+                    Capsule()
+                        .fill(Color(red: 0.20, green: 0.84, blue: 0.45).opacity(0.55))
+                        .frame(width: w, height: h)
+                        .offset(x: x)
+                }
                 Capsule()
                     .fill(.white.opacity(dragging ? 0.95 : 0.78))
                     .frame(width: max(h, g.size.width * clamped), height: h)
@@ -686,6 +787,337 @@ private struct AppleMusicBar: View {
             )
         }
         .frame(height: 18)
+    }
+}
+
+// MARK: - Audiophile Signal Path & Playback Controls Sheet
+
+private struct SignalPathSheet: View {
+    let track: Track
+    @State private var music = Music.shared
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        let quality = music.signalQuality(for: track)
+        let route = music.audioRoute
+        let isLAN = LanRoute.lan != nil
+        let hwRateText = route.sampleRate > 0 ? formatHz(route.sampleRate) : "自動"
+        let srcRateText = track.sampleRate > 0 ? formatHz(Double(track.sampleRate)) : "未知"
+
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    // Honest quality verdict banner
+                    HStack(spacing: 12) {
+                        Circle()
+                            .fill(quality.color)
+                            .frame(width: 12, height: 12)
+                            .shadow(color: quality.color.opacity(0.6), radius: 6)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(quality.title)
+                                .font(.headline)
+                            Text(verdictSubtitle(quality: quality, route: route, srcRateText: srcRateText, hwRateText: hwRateText))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                    }
+                    .padding(14)
+                    .background(.white.opacity(0.08), in: .rect(cornerRadius: 16))
+
+                    // Roon-style 3-node vertical signal chain
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text("訊號路徑")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .padding(.bottom, 12)
+
+                        signalNode(
+                            icon: "doc.badge.gearshape",
+                            dotColor: isLosslessCodec(track.codec) ? Color(red: 0.20, green: 0.84, blue: 0.45) : .secondary,
+                            title: "來源檔案",
+                            primary: detailedAudioSpec(track).isEmpty ? "音訊檔案" : detailedAudioSpec(track),
+                            secondary: isLAN ? "NAS 區網直連（無轉碼串流）" : "NAS 外網原檔串流（無轉碼）",
+                            connectedBelow: true
+                        )
+
+                        signalNode(
+                            icon: "cpu",
+                            dotColor: music.playbackRate == 1.0 ? Color(red: 0.20, green: 0.84, blue: 0.45) : Color(red: 1.0, green: 0.65, blue: 0.15),
+                            title: "播放與解碼引擎",
+                            primary: enginePrimary(srcRateText: srcRateText, hwRateText: hwRateText),
+                            secondary: engineSecondary,
+                            connectedBelow: true
+                        )
+
+                        signalNode(
+                            icon: route.portKind.icon,
+                            dotColor: quality.color,
+                            title: "輸出裝置",
+                            primary: route.portName,
+                            secondary: outputSecondary(route: route, hwRateText: hwRateText),
+                            connectedBelow: false
+                        )
+                    }
+                    .padding(16)
+                    .background(.white.opacity(0.06), in: .rect(cornerRadius: 16))
+
+                    // A-B Passage Loop (for headphone/DAC auditioning)
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack {
+                            Label("A-B 段落試聽循環", systemImage: "repeat")
+                                .font(.subheadline.weight(.semibold))
+                            Spacer()
+                            if let a = music.abStart {
+                                Text(music.abEnd.map { "\(fmtDuration(Int64(a * 1000))) → \(fmtDuration(Int64($0 * 1000)))" } ?? "起點 \(fmtDuration(Int64(a * 1000)))")
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(Color(red: 0.20, green: 0.84, blue: 0.45))
+                            }
+                        }
+
+                        HStack(spacing: 10) {
+                            Button { music.setLoopA() } label: {
+                                Text(music.abStart == nil ? "設起點 A" : "重設 A")
+                                    .font(.subheadline.weight(.semibold))
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 9)
+                                    .background(.white.opacity(music.abStart != nil ? 0.22 : 0.10), in: .capsule)
+                            }
+                            .buttonStyle(.plain)
+
+                            Button { music.setLoopB() } label: {
+                                Text(music.abEnd == nil ? "設終點 B" : "重設 B")
+                                    .font(.subheadline.weight(.semibold))
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 9)
+                                    .background(.white.opacity(music.abEnd != nil ? 0.22 : 0.10), in: .capsule)
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(music.abStart == nil)
+                            .opacity(music.abStart == nil ? 0.45 : 1)
+
+                            if music.hasActiveABLoop {
+                                Button { music.clearLoop() } label: {
+                                    Image(systemName: "xmark")
+                                        .font(.subheadline.weight(.semibold))
+                                        .frame(width: 38, height: 36)
+                                        .background(.white.opacity(0.14), in: .circle)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("清除循環")
+                            }
+                        }
+
+                        HStack(spacing: 10) {
+                            Button { music.nudge(by: -5) } label: {
+                                Label("-5 秒", systemImage: "gobackward.5")
+                                    .font(.caption.weight(.semibold))
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 7)
+                                    .background(.white.opacity(0.08), in: .capsule)
+                            }
+                            .buttonStyle(.plain)
+                            Button { music.nudge(by: 5) } label: {
+                                Label("+5 秒", systemImage: "goforward.5")
+                                    .font(.caption.weight(.semibold))
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 7)
+                                    .background(.white.opacity(0.08), in: .capsule)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(16)
+                    .background(.white.opacity(0.06), in: .rect(cornerRadius: 16))
+
+                    // Playback preferences (Gapless, Sample Rate Matching, Playback Rate, Sleep Timer)
+                    VStack(alignment: .leading, spacing: 14) {
+                        Toggle(isOn: $music.gapless) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("無縫播放（Gapless）")
+                                    .font(.subheadline.weight(.medium))
+                                Text("預載下一首曲目，現場與古典樂章銜接零間隙")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+
+                        #if os(iOS)
+                        Divider().opacity(0.25)
+                        Toggle(isOn: $music.sampleRateMatching) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("自動對齊硬體取樣率")
+                                    .font(.subheadline.weight(.medium))
+                                Text("外接 USB DAC 時請求切換至音檔原生取樣率")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        #endif
+
+                        Divider().opacity(0.25)
+
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack {
+                                Text("播放速度")
+                                    .font(.subheadline.weight(.medium))
+                                Spacer()
+                                if music.playbackRate != 1.0 {
+                                    Text("會經過時間伸縮處理")
+                                        .font(.caption2)
+                                        .foregroundStyle(.orange)
+                                }
+                            }
+                            Picker("播放速度", selection: $music.playbackRate) {
+                                Text("0.75x").tag(Float(0.75))
+                                Text("1.0x").tag(Float(1.0))
+                                Text("1.25x").tag(Float(1.25))
+                                Text("1.5x").tag(Float(1.5))
+                            }
+                            .pickerStyle(.segmented)
+                            .labelsHidden()
+                        }
+
+                        Divider().opacity(0.25)
+
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack {
+                                Label("睡眠定時器", systemImage: "moon.zzz")
+                                    .font(.subheadline.weight(.medium))
+                                Spacer()
+                                if music.sleepAfterTrack {
+                                    Text("播完這首停止")
+                                        .font(.caption.monospacedDigit())
+                                        .foregroundStyle(.secondary)
+                                } else if music.sleepEndDate != nil {
+                                    Text("剩餘 \(fmtDuration(Int64(music.sleepRemaining) * 1000))")
+                                        .font(.caption.monospacedDigit())
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                            HStack(spacing: 8) {
+                                sleepChip("關閉", active: !music.hasActiveSleepTimer) { music.clearSleepTimer() }
+                                sleepChip("本曲止", active: music.sleepAfterTrack) { music.setSleepAfterCurrentTrack() }
+                                sleepChip("15分", active: false) { music.setSleepTimer(minutes: 15) }
+                                sleepChip("30分", active: false) { music.setSleepTimer(minutes: 30) }
+                                sleepChip("60分", active: false) { music.setSleepTimer(minutes: 60) }
+                            }
+                        }
+                    }
+                    .padding(16)
+                    .background(.white.opacity(0.06), in: .rect(cornerRadius: 16))
+                }
+                .padding(16)
+            }
+            .navigationTitle("訊號路徑與音質")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { dismiss() }
+                }
+            }
+        }
+        .preferredColorScheme(.dark)
+        .presentationDetents([.medium, .large])
+        .onAppear { music.refreshAudioRoute() }
+    }
+
+    private func signalNode(icon: String, dotColor: Color, title: String, primary: String, secondary: String, connectedBelow: Bool) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            VStack(spacing: 0) {
+                ZStack {
+                    Circle()
+                        .fill(dotColor.opacity(0.18))
+                        .frame(width: 30, height: 30)
+                    Image(systemName: icon)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(dotColor)
+                }
+                if connectedBelow {
+                    Rectangle()
+                        .fill(.white.opacity(0.18))
+                        .frame(width: 1.5, height: 28)
+                }
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Text(primary)
+                    .font(.subheadline.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(.white)
+                Text(secondary)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.bottom, connectedBelow ? 10 : 0)
+            Spacer(minLength: 0)
+        }
+    }
+
+    private func sleepChip(_ title: String, active: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(active ? .black : .white.opacity(0.85))
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 7)
+                .background(active ? Color.white : Color.white.opacity(0.10), in: .capsule)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func formatHz(_ hz: Double) -> String {
+        let k = hz / 1000
+        return k.truncatingRemainder(dividingBy: 1) == 0 ? "\(Int(k)) kHz" : String(format: "%.1f kHz", k)
+    }
+
+    private func verdictSubtitle(quality: SignalQuality, route: AudioRouteInfo, srcRateText: String, hwRateText: String) -> String {
+        switch quality {
+        case .bitPerfect:
+            return "來源與輸出取樣率一致（\(hwRateText)），未經額外 DSP 改動。"
+        case .losslessResampled:
+            if music.playbackRate != 1.0 {
+                return "正在以 \(String(format: "%.2gx", music.playbackRate)) 播放，已啟用時間伸縮。"
+            }
+            return "無損音檔經系統混音器輸出（來源 \(srcRateText) → 硬體 \(hwRateText)）。"
+        case .bluetoothCompressed:
+            return "藍牙（\(route.portName)）會重新壓縮無損音訊；改接有線或 USB DAC 可獲最佳音質。"
+        case .lossy:
+            return "音檔本身為有損壓縮格式（\(track.codec.isEmpty ? "Lossy" : track.codec)）。"
+        }
+    }
+
+    private func enginePrimary(srcRateText: String, hwRateText: String) -> String {
+        if music.playbackRate != 1.0 {
+            return "倍速 DSP · \(String(format: "%.2gx", music.playbackRate))"
+        }
+        #if os(iOS)
+        if track.sampleRate > 0 && music.audioRoute.sampleRate > 0 {
+            if abs(music.audioRoute.sampleRate - Double(track.sampleRate)) < 150 {
+                return "原生取樣率對齊（\(hwRateText)）"
+            }
+            return "CoreAudio 重取樣（\(srcRateText) → \(hwRateText)）"
+        }
+        #endif
+        return "直通解碼（無額外 EQ / DSP）"
+    }
+
+    private var engineSecondary: String {
+        if music.gapless {
+            return music.gaplessPreloaded ? "無縫播放開啟 · 下一首已預載" : "無縫播放開啟"
+        }
+        return "無縫播放已關閉"
+    }
+
+    private func outputSecondary(route: AudioRouteInfo, hwRateText: String) -> String {
+        var parts = [hwRateText, "\(route.channels) ch"]
+        if route.ioBufferMs > 0 {
+            parts.append(String(format: "緩衝 %.1f ms", route.ioBufferMs))
+        }
+        return parts.joined(separator: " · ")
     }
 }
 

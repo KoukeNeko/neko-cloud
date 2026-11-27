@@ -82,32 +82,41 @@ struct LocalImage: View {
     }
 }
 
-/** Opens a photo or video that is only on this device. The NAS viewer cannot: it asks the NAS for the file. */
-struct LocalViewer: View {
-    let asset: Asset
-    @Environment(\.dismiss) private var dismiss
-    @State private var player: AVPlayer?
+/** What the viewer needs for a device photo, in place of the NAS's thumb, original and video URLs. */
+enum LocalMedia {
+    /** The photo's bytes decoded like a NAS original (ImageIO applies the EXIF orientation), for zooming. */
+    nonisolated static func cgImage(_ id: String, maxPixel: Int) async -> CGImage? {
+        guard let a = LocalImage.asset(id) else { return nil }
+        let opts = PHImageRequestOptions()
+        opts.deliveryMode = .highQualityFormat
+        opts.isNetworkAccessAllowed = true
+        let data: Data? = await withCheckedContinuation { c in
+            PHImageManager.default().requestImageDataAndOrientation(for: a, options: opts) { d, _, _, _ in c.resume(returning: d) }
+        }
+        guard let data else { return nil }
+        return await ImageStore.decode(data, maxPixel: maxPixel)
+    }
 
-    var body: some View {
-        ZStack(alignment: .topTrailing) {
-            Color.black.ignoresSafeArea()
-            if asset.isVideo {
-                if let player { VideoPlayer(player: player) }
-            } else {
-                LocalImage(id: asset.id, maxPixel: 2560, fit: true).background(Color.black)
-            }
-            Button { dismiss() } label: { Image(systemName: "xmark.circle.fill").font(.title).symbolRenderingMode(.palette).foregroundStyle(.white, .black.opacity(0.5)) }
-                .padding().accessibilityLabel("關閉")
+    static func player(_ id: String) async -> AVPlayer? {
+        guard let a = LocalImage.asset(id) else { return nil }
+        let opts = PHVideoRequestOptions()
+        opts.isNetworkAccessAllowed = true
+        let item: AVPlayerItem? = await withCheckedContinuation { c in
+            PHImageManager.default().requestPlayerItem(forVideo: a, options: opts) { item, _ in c.resume(returning: item) }
         }
-        .task {
-            guard asset.isVideo, let a = LocalImage.asset(asset.id) else { return }
-            let opts = PHVideoRequestOptions()
-            opts.isNetworkAccessAllowed = true
-            player = await withCheckedContinuation { c in
-                PHImageManager.default().requestPlayerItem(forVideo: a, options: opts) { item, _ in c.resume(returning: item.map { AVPlayer(playerItem: $0) }) }
-            }
-            player?.play()
-        }
-        .onDisappear { player?.pause() }
+        return item.map { AVPlayer(playerItem: $0) }
+    }
+
+    /** The original file in a temporary folder, for sharing. */
+    static func file(_ id: String) async throws -> URL {
+        guard let a = LocalImage.asset(id), let r = PHAssetResource.assetResources(for: a).first(where: { $0.type == .photo || $0.type == .video })
+        else { throw ApiError(message: "找不到這張相片") }
+        let dir = FileManager.default.temporaryDirectory.appending(path: "share-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let file = dir.appending(path: r.originalFilename)
+        let opts = PHAssetResourceRequestOptions()
+        opts.isNetworkAccessAllowed = true
+        try await PHAssetResourceManager.default().writeData(for: r, toFile: file, options: opts)
+        return file
     }
 }

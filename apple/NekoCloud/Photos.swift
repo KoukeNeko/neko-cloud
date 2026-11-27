@@ -463,8 +463,6 @@ struct PhotoGrid<Header: View>: View {
     @State private var width: CGFloat = 402
     @State private var adding: Asset?
     @State private var deleting: Asset?
-    /** A photo that is only on this device; the NAS viewer cannot open it. */
-    @State private var opening: Asset?
     @Environment(\.cloudBadges) private var badges
     @State private var tracker = VisibleDayTracker()
     /** Continuous visible column density while pinching (nil when settled); always scaled >= 1.0 so edges never show black bars. */
@@ -507,7 +505,6 @@ struct PhotoGrid<Header: View>: View {
                         onNearEnd: onNearEnd,
                         onRange: onRange,
                         onRefresh: onRefresh,
-                        onOpenLocal: { opening = $0 },
                         onOpenViewer: { idx, rect in
                             guard idx < shown.count else { return }
                             let id = shown[idx].id
@@ -545,9 +542,7 @@ struct PhotoGrid<Header: View>: View {
             swiftUIGrid(shown: shown)
             #endif
         }
-        .sheet(item: $adding) { AlbumPicker(ids: [$0.id]) }
-        .sheet(item: $opening) { LocalViewer(asset: $0) } // not fullScreenCover: that is iOS only
-        .confirmationDialog("刪除這個項目？", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible) {
+        .sheet(item: $adding) { AlbumPicker(ids: [$0.id]) }        .confirmationDialog("刪除這個項目？", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible) {
             Button("刪除", role: .destructive) {
                 guard let a = deleting else { return }
                 Task { await attempt { try await Api.deletePhoto(a.id); Marks.shared.deleted.insert(a.id); onRemove?(a) } }
@@ -704,8 +699,6 @@ struct PhotoGrid<Header: View>: View {
                     if sel.contains(a.id) { sel.remove(a.id) } else { sel.insert(a.id) }
                     if !Marks.shared.canWrite(a) { Marks.shared.readOnly.insert(a.id) } // the selection bar only sees ids
                     selection.wrappedValue = sel
-                } else if a.isLocal {
-                    opening = a
                 } else if let i = shown.firstIndex(where: { $0.id == a.id }) {
                     openViewer(shown, i, onRemove: onRemove)
                 }
@@ -1344,7 +1337,6 @@ private final class ZoomablePhotoGridController: UIViewController, UICollectionV
     var onNearEnd: (() -> Void)?
     var onRange: ((String) -> Void)?
     var onRefresh: (() async -> Void)?
-    var onOpenLocal: ((Asset) -> Void)?
     var onOpenViewer: ((Int, CGRect) -> Void)?
     var onZoomAnchor: ((String, CGRect) -> Void)?
     var onAddAlbum: ((Asset) -> Void)?
@@ -2076,8 +2068,6 @@ private final class ZoomablePhotoGridController: UIViewController, UICollectionV
                     selected: sel.contains(a.id)
                 )
             }
-        } else if a.isLocal {
-            onOpenLocal?(a)
         } else {
             let rect = viewportRect(forItemAt: indexPath.item)
             lastSyncedViewerId = a.id
@@ -2211,7 +2201,6 @@ private struct IOSPhotoGridView: UIViewControllerRepresentable {
     let onNearEnd: (() -> Void)?
     let onRange: ((String) -> Void)?
     let onRefresh: (() async -> Void)?
-    let onOpenLocal: (Asset) -> Void
     let onOpenViewer: (Int, CGRect) -> Void
     let onZoomAnchor: (String, CGRect) -> Void
     let onAddAlbum: (Asset) -> Void
@@ -2231,7 +2220,6 @@ private struct IOSPhotoGridView: UIViewControllerRepresentable {
         vc.onNearEnd = onNearEnd
         vc.onRange = onRange
         vc.onRefresh = onRefresh
-        vc.onOpenLocal = onOpenLocal
         vc.onOpenViewer = onOpenViewer
         vc.onZoomAnchor = onZoomAnchor
         vc.onAddAlbum = onAddAlbum

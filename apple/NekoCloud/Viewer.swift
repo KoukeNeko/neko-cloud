@@ -98,10 +98,10 @@ struct ViewerScreen: View {
         }
         ToolbarItem(placement: .primaryAction) {
             Menu {
-                if a.deletedAt == nil {
+                if a.deletedAt == nil && !a.isLocal {
                     Button("加入相簿", systemImage: "rectangle.stack.badge.plus") { picking = true }
                 }
-                if a.motion == true && !a.isVideo {
+                if a.motion == true && !a.isVideo && !a.isLocal { // the clip comes from the NAS
                     Button(playingMotion ? "停止動態" : "播放動態", systemImage: "livephoto") { playingMotion.toggle() }
                 }
                 Button("資訊", systemImage: "info.circle") { info = true }
@@ -124,14 +124,17 @@ struct ViewerScreen: View {
             } else {
                 Button { Task { await share(a) } } label: { Image(systemName: "square.and.arrow.up") }.accessibilityLabel("分享").disabled(sharing)
                 Spacer()
-                let fav = marks.favs.contains(a.id)
-                Button { Task { await marks.toggleFav(a.id) } } label: { Image(systemName: fav ? "heart.fill" : "heart") }.accessibilityLabel(fav ? "取消我的最愛" : "加入我的最愛")
+                // A device photo is not on the NAS, so favourites, edits and delete (all NAS actions) do not apply.
+                if !a.isLocal {
+                    let fav = marks.favs.contains(a.id)
+                    Button { Task { await marks.toggleFav(a.id) } } label: { Image(systemName: fav ? "heart.fill" : "heart") }.accessibilityLabel(fav ? "取消我的最愛" : "加入我的最愛")
+                }
                 Button { info = true } label: { Image(systemName: "info.circle") }.accessibilityLabel("資訊")
-                if marks.canWrite(a) && !a.isVideo {
+                if marks.canWrite(a) && !a.isVideo && !a.isLocal {
                     Button { editing = a } label: { Image(systemName: "slider.horizontal.3") }.accessibilityLabel("編輯")
                 }
                 Spacer()
-                if marks.canWrite(a) {
+                if marks.canWrite(a) && !a.isLocal {
                     ViewerDeleteButton(permanent: false) { Task { await delete(a) } }
                 }
             }
@@ -163,8 +166,9 @@ struct ViewerScreen: View {
     }
 
     private func share(_ a: Asset) async {
-        guard let url = Api.originalURL(a.id) else { return }
         sharing = true; defer { sharing = false }
+        if a.isLocal { return await attempt { presentShare([try await LocalMedia.file(a.id)]) } }
+        guard let url = Api.originalURL(a.id) else { return }
         await attempt { presentShare([try await Api.download(url, name: a.name)]) }
     }
 }
@@ -241,7 +245,7 @@ private struct Filmstrip: View {
             LazyHStack(spacing: stripGap) {
                 ForEach(Array(list.enumerated()), id: \.element.id) { i, a in
                     let isOpen = (i == openAt)
-                    RemoteImage(url: Api.thumbURL(a.id), maxPixel: 160)
+                    Thumb(asset: a, maxPixel: 160, compact: true) // compact: no overlays at this size
                         .frame(width: isOpen ? openWidth(a) : stripW, height: stripH)
                         .clipShape(.rect(cornerRadius: 4))
                         .frame(width: stripW)
@@ -377,11 +381,13 @@ private struct ZoomImage: View {
         }
         .onChange(of: zoomed) { if !zoomed && scale != 1 { withAnimation { reset() } } }
         .task(id: asset.id) {
-            if let u = Api.thumbURL(asset.id) { thumb = await ImageStore.shared.image(u) }
+            if asset.isLocal { thumb = await LocalMedia.cgImage(asset.id, maxPixel: 512) }
+            else if let u = Api.thumbURL(asset.id) { thumb = await ImageStore.shared.image(u) }
         }
         .task(id: "\(asset.id)-\(light)") {
             guard !light, full == nil else { return }
-            if let u = Api.originalURL(asset.id) { full = await ImageStore.shared.image(u, maxPixel: 2560, disk: false) }
+            if asset.isLocal { full = await LocalMedia.cgImage(asset.id, maxPixel: 2560) }
+            else if let u = Api.originalURL(asset.id) { full = await ImageStore.shared.image(u, maxPixel: 2560, disk: false) }
         }
     }
 
@@ -405,11 +411,16 @@ private struct VideoPage: View {
 
     var body: some View {
         ZStack {
-            RemoteImage(url: Api.thumbURL(asset.id), fit: true).background(Color.black)
+            if asset.isLocal { LocalImage(id: asset.id, fit: true).background(Color.black) }
+            else { RemoteImage(url: Api.thumbURL(asset.id), fit: true).background(Color.black) }
             if let player { VideoPlayer(player: player) }
         }
         .onChange(of: active, initial: true) {
             if active {
+                if player == nil, asset.isLocal {
+                    Task { player = await LocalMedia.player(asset.id); if active { player?.play() } }
+                    return
+                }
                 if player == nil, let url = Api.originalURL(asset.id) { player = authorizedPlayer(url) }
                 player?.play()
             } else { player?.pause() }
@@ -442,7 +453,8 @@ private struct InfoSheet: View {
             List {
                 Section {
                     LabeledContent("名稱", value: asset.name)
-                    LabeledContent("在 NAS 上的位置", value: asset.folder.isEmpty ? "（根目錄）" : asset.folder)
+                    if asset.isLocal { LabeledContent("位置", value: "只在這台裝置上") }
+                    else { LabeledContent("在 NAS 上的位置", value: asset.folder.isEmpty ? "（根目錄）" : asset.folder) }
                     if let d = asset.date { LabeledContent("拍攝時間", value: d.formatted(date: .long, time: .shortened)) }
                     LabeledContent("大小", value: fmtBytes(asset.size))
                     if let w = asset.width, let h = asset.height { LabeledContent("尺寸", value: "\(w) × \(h)") }

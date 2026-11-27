@@ -87,7 +87,7 @@
     drop() {
       plain();
       mainEl.insertAdjacentHTML("beforeend", `<div class="drop"><div><div class="big"><span class="i">cloud_upload</span></div><h2>放開就上傳到「文件」</h2><p>家用 NAS / 文件 · 剩餘 1.29 TB</p></div></div>`);
-      overlay(`<div class="ghost glass">${ft("img")}${ft("pdf")}年終聚餐.mov 等<span class="n">3</span></div>`);
+      overlay(`<div class="ghost glass">${ft("img")}${ft("pdf")}3 個項目</div>`); // browsers hide file names until drop, so the chip shows the count
     },
 
     search() {

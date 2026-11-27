@@ -444,12 +444,16 @@ struct MusicScreen: View {
             async let ar = Api.musicArtists()
             async let t = Api.tracks()
             let (sum, albs, arts, trks) = try await (s, a, ar, t)
-            cache.summary = sum
-            LibScope.music.offered = (sum.libraries ?? []).map { .init(id: $0.id, name: $0.name, count: $0.tracks) }
-            cache.albums = albs
-            cache.artists = arts
-            cache.tracks = trks.sorted { $0.addedAt > $1.addedAt }
-            error = nil
+            // Only what changed: re-laying out every row as a pull-to-refresh ends made the page snap back
+            // instead of easing up, since @Observable reports even an equal value.
+            let offered = (sum.libraries ?? []).map { LibScope.Offer(id: $0.id, name: $0.name, count: $0.tracks) }
+            let sorted = trks.sorted { $0.addedAt > $1.addedAt }
+            if cache.summary != sum { cache.summary = sum }
+            if LibScope.music.offered != offered { LibScope.music.offered = offered }
+            if cache.albums != albs { cache.albums = albs }
+            if cache.artists != arts { cache.artists = arts }
+            if cache.tracks != sorted { cache.tracks = sorted }
+            if error != nil { error = nil }
         } catch is CancellationError {
         } catch {
             self.error = error.localizedDescription

@@ -274,7 +274,7 @@ nonisolated func parseLRC(_ s: String) -> [Lyrics.Line] {
     // ---- favourites ----
 
     func loadFavs() async {
-        if let list = try? await Api.tracks(fav: true) { favs = Set(list.map(\.id)) }
+        if let list = try? await Api.tracks(fav: true), Set(list.map(\.id)) != favs { favs = Set(list.map(\.id)) }
     }
 
     func toggleFav(_ id: String) async {

@@ -120,4 +120,12 @@ enum LocalMedia {
         try await PHAssetResourceManager.default().writeData(for: r, toFile: file, options: opts)
         return file
     }
+
+    /** Deletes a device photo from the system Photo Library (iOS prompts the user natively). */
+    static func delete(_ id: String) async throws {
+        guard let a = LocalImage.asset(id) else { throw ApiError(message: "找不到這張相片") }
+        try await PHPhotoLibrary.shared().performChanges {
+            PHAssetChangeRequest.deleteAssets([a] as NSArray)
+        }
+    }
 }

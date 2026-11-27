@@ -51,6 +51,43 @@ import UIKit
         finished = []
     }
 
+    /** Removes a deleted device photo from the local list immediately. */
+    func removeLocal(_ source: String) {
+        let base = source.hasSuffix(":live") ? String(source.dropLast(5)) : source
+        local.removeAll { $0.source == base || $0.source == "\(base):live" }
+        finished.remove(base)
+        finished.remove("\(base):live")
+    }
+
+    /** Immediately backs up a single device photo (including its Live Photo paired video) to the NAS. */
+    func backupOne(_ source: String) async throws {
+        if library.isEmpty {
+            let libs = try await Api.libraries()
+            if let pick = libs.first(where: \.photos) ?? libs.first {
+                library = pick.id
+            } else {
+                throw ApiError(message: "請先在帳號 → 相片備份選擇備份位置")
+            }
+        }
+        try await syncDevice()
+        let base = source.hasSuffix(":live") ? String(source.dropLast(5)) : source
+        var targets = local.filter { $0.source == base || $0.source == "\(base):live" }
+        if targets.isEmpty, let ph = LocalImage.asset(base) {
+            targets = Self.items(for: ph)
+        }
+        guard !targets.isEmpty else { throw ApiError(message: "找不到這張本機相片") }
+
+        for item in targets {
+            uploading = item.source
+            defer { if uploading == item.source { uploading = nil } }
+            let file = try await Self.export(item)
+            defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+            try await Api.backupUpload(deviceId, source: item.source, name: item.resource.originalFilename, file: file, taken: item.taken)
+            finished.insert(item.source)
+        }
+        if let p = pending, p > 0 { pending = p - 1 }
+    }
+
     private init() {
         enabled = d.bool(forKey: "backup.enabled")
         library = d.string(forKey: "backup.library") ?? ""
@@ -149,16 +186,22 @@ import UIKit
         opts.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
         var out: [Item] = []
         PHAsset.fetchAssets(with: opts).enumerateObjects { a, _, _ in
-            let rs = PHAssetResource.assetResources(for: a)
-            let taken = a.creationDate ?? .now
-            let main = rs.first { $0.type == .photo || $0.type == .video } ?? rs.first
-            let paired = rs.first { $0.type == .pairedVideo }
-            for (r, tag) in [(main, ""), (paired, ":live")] {
-                guard let r else { continue }
-                // fileSize is not public API, but has been readable by KVC on every iOS release with PhotoKit resources.
-                let size = (r.value(forKey: "fileSize") as? NSNumber)?.int64Value ?? 0
-                out.append(Item(source: "ph:\(a.localIdentifier)\(tag)", size: size, taken: taken, resource: r, asset: a))
-            }
+            out.append(contentsOf: items(for: a))
+        }
+        return out
+    }
+
+    nonisolated private static func items(for a: PHAsset) -> [Item] {
+        let rs = PHAssetResource.assetResources(for: a)
+        let taken = a.creationDate ?? .now
+        let main = rs.first { $0.type == .photo || $0.type == .video } ?? rs.first
+        let paired = rs.first { $0.type == .pairedVideo }
+        var out: [Item] = []
+        for (r, tag) in [(main, ""), (paired, ":live")] {
+            guard let r else { continue }
+            // fileSize is not public API, but has been readable by KVC on every iOS release with PhotoKit resources.
+            let size = (r.value(forKey: "fileSize") as? NSNumber)?.int64Value ?? 0
+            out.append(Item(source: "ph:\(a.localIdentifier)\(tag)", size: size, taken: taken, resource: r, asset: a))
         }
         return out
     }

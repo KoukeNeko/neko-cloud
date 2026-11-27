@@ -18,6 +18,7 @@ struct ViewerScreen: View {
     @State private var info = false
     @State private var picking = false
     @State private var sharing = false
+    @State private var backingUp = false
     @State private var playingMotion = false
     @State private var editing: Asset?
 
@@ -233,8 +234,14 @@ struct ViewerScreen: View {
             } else {
                 Button { Task { await share(a) } } label: { Image(systemName: "square.and.arrow.up") }.accessibilityLabel("分享").disabled(sharing)
                 Spacer()
-                // A device photo is not on the NAS, so favourites, edits and delete (all NAS actions) do not apply.
-                if !a.isLocal {
+                if a.isLocal {
+                    let cloud = Backup.shared.cloud(a.id)
+                    Button { Task { await backupLocal(a) } } label: {
+                        Image(systemName: cloud == .synced ? "checkmark.icloud.fill" : "icloud.and.arrow.up")
+                    }
+                    .accessibilityLabel(cloud == .synced ? "已備份到 NAS" : "立即備份到 NAS")
+                    .disabled(backingUp || cloud == .uploading || cloud == .synced)
+                } else {
                     let fav = marks.favs.contains(a.id)
                     Button { Task { await marks.toggleFav(a.id) } } label: { Image(systemName: fav ? "heart.fill" : "heart") }.accessibilityLabel(fav ? "取消我的最愛" : "加入我的最愛")
                 }
@@ -243,7 +250,10 @@ struct ViewerScreen: View {
                     Button { editing = a } label: { Image(systemName: "slider.horizontal.3") }.accessibilityLabel("編輯")
                 }
                 Spacer()
-                if marks.canWrite(a) && !a.isLocal {
+                if a.isLocal {
+                    Button { Task { await deleteLocal(a) } } label: { Image(systemName: "trash") }
+                        .accessibilityLabel("從此裝置刪除")
+                } else if marks.canWrite(a) {
                     ViewerDeleteButton(permanent: false) { Task { await delete(a) } }
                 }
             }
@@ -270,6 +280,28 @@ struct ViewerScreen: View {
             try await Api.deletePhoto(a.id, permanent: a.deletedAt != nil)
             marks.deleted.insert(a.id)
             remove(a)
+        }
+    }
+
+    private func backupLocal(_ a: Asset) async {
+        backingUp = true
+        defer { backingUp = false }
+        await attempt {
+            try await Backup.shared.backupOne(a.id)
+            Toast.shared.show("已備份到 NAS")
+        }
+    }
+
+    private func deleteLocal(_ a: Asset) async {
+        do {
+            try await LocalMedia.delete(a.id)
+            Backup.shared.removeLocal(a.id)
+            remove(a)
+        } catch let e as NSError where e.domain == "PHPhotosErrorDomain" && e.code == 3072 {
+            // User cancelled the native iOS PhotoKit delete confirmation.
+        } catch is CancellationError {
+        } catch {
+            Toast.shared.show(error.localizedDescription)
         }
     }
 

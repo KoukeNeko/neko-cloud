@@ -39,10 +39,10 @@ struct CloudBadge: View {
 
 #if os(iOS)
 typealias LocalPic = UIImage
-extension Image { init(local p: LocalPic) { self.init(uiImage: p) } }
+extension Image { nonisolated init(local p: LocalPic) { self.init(uiImage: p) } }
 #else
 typealias LocalPic = NSImage
-extension Image { init(local p: LocalPic) { self.init(nsImage: p) } }
+extension Image { nonisolated init(local p: LocalPic) { self.init(nsImage: p) } }
 #endif
 
 private nonisolated final class RequestBox: @unchecked Sendable { var id = PHInvalidImageRequestID }

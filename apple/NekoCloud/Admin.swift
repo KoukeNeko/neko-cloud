@@ -1,0 +1,902 @@
+import SwiftUI
+import CoreImage.CIFilterBuiltins
+
+// MARK: - Models (the /api/admin/* contract, hand-written like the other admin-only shapes)
+
+struct AdminStore: Codable, Sendable, Hashable, Identifiable {
+    let id: String
+    let name: String
+    let path: String
+    var available = false
+    var total: Int64 = 0
+    var free: Int64 = 0
+    var assets = 0
+    var used: Int64 { max(total - free, 0) }
+    var fraction: Double { total > 0 ? Double(used) / Double(total) : 0 }
+}
+
+struct AdminCounts: Codable, Sendable, Hashable {
+    var users = 0, libraries = 0, assets = 0, missing = 0
+}
+
+struct AdminSystem: Codable, Sendable, Hashable {
+    var version = "", os = "", startedAt = "", database = ""
+    var counts = AdminCounts()
+    var jobs: [String: Int] = [:]
+    var storage: [AdminStore] = []
+    var failed: Int { jobs["failed"] ?? 0 }
+    var queued: Int { jobs["queued"] ?? 0 }
+    var offline: [AdminStore] { storage.filter { !$0.available } }
+    /** What needs a person: each unreachable storage, plus the failed jobs as one item. */
+    var problems: Int { offline.count + (failed > 0 ? 1 : 0) }
+}
+
+struct AdminUser: Codable, Sendable, Hashable, Identifiable {
+    let id: String
+    let username: String
+    var isAdmin = false
+    var createdAt = ""
+    var lastLogin: String? = nil
+}
+
+struct AdminJob: Codable, Sendable, Hashable, Identifiable {
+    let id: Int64
+    var kind = ""
+    var status = ""
+    var attempts = 0
+    var error = ""
+    var updatedAt = ""
+}
+
+struct AdminSession: Codable, Sendable, Hashable, Identifiable {
+    let id: String
+    var username = ""
+    var deviceName = ""
+    var platform = ""
+    var lastSeenAt = ""
+    var current = false
+}
+
+struct AdminConnect: Codable, Sendable, Hashable {
+    var mode = "standard"
+    var funnelUrl = "", wanUrl = "", lanUrl = ""
+    var requireApproval = true
+    var adminLanOnly = false
+    var publicURL: String { mode == "funnel" ? funnelUrl : wanUrl }
+}
+
+struct AdminFunnel: Codable, Sendable, Hashable {
+    var tailscale = "", dnsName = "", funnel = "", publicDns = "", https = "", error = ""
+}
+
+struct AdminPairCreated: Codable, Sendable, Hashable {
+    let id: String
+    let uri: String
+    var expiresAt = ""
+}
+
+struct AdminPair: Codable, Sendable, Hashable {
+    let id: String
+    var status = ""
+    var username = ""
+    var deviceName = ""
+    var platform = ""
+    var verifyCode = ""
+    var expiresAt = ""
+    /** "482917" read aloud as "482 917". */
+    var spacedCode: String { verifyCode.count == 6 ? "\(verifyCode.prefix(3)) \(verifyCode.suffix(3))" : verifyCode }
+}
+
+private struct Probe: Decodable { var ok = false, error = "", latencyMs = 0 }
+private struct Retried: Decodable { var retried = 0 }
+
+// MARK: - Model
+
+@Observable final class AdminModel {
+    var system: AdminSystem?
+    var jobs: [AdminJob]?
+    var users: [AdminUser]?
+    var sessions: [AdminSession]?
+    var connect: AdminConnect?
+    var funnel: AdminFunnel?
+    var pairId: String?
+    var pair: AdminPair?
+    var jobFilter = JobFilter.all
+
+    enum JobFilter: String, CaseIterable, Identifiable {
+        case all = "全部", failed = "失敗", active = "進行中", done = "完成"
+        var id: Self { self }
+    }
+
+    func count(_ f: JobFilter) -> Int { (jobs ?? []).filter { matches($0, f) }.count }
+    func matches(_ j: AdminJob, _ f: JobFilter) -> Bool {
+        switch f {
+        case .all: true
+        case .failed: j.status == "failed"
+        case .active: j.status == "running" || j.status == "queued"
+        case .done: j.status == "done"
+        }
+    }
+
+    // Background refreshes stay quiet; failures surface when a person acts.
+    func loadSystem() async { if let v: AdminSystem = try? await Api.get("/admin/system") { system = v } }
+    func loadJobs() async { if let v: [AdminJob] = try? await Api.get("/admin/jobs") { jobs = v } }
+    func loadUsers() async { if let v: [AdminUser] = try? await Api.get("/admin/users") { users = v } }
+    func loadSessions() async { if let v: [AdminSession] = try? await Api.get("/admin/sessions") { sessions = v } }
+    func loadConnect() async {
+        if let v: AdminConnect = try? await Api.get("/admin/connect") { connect = v }
+        if connect?.mode == "funnel", let f: AdminFunnel = try? await Api.get("/admin/connect/funnel") { funnel = f }
+    }
+    func loadAll() async {
+        async let a: Void = loadSystem()
+        async let b: Void = loadJobs()
+        async let c: Void = loadUsers()
+        async let d: Void = loadSessions()
+        async let e: Void = loadConnect()
+        _ = await (a, b, c, d, e)
+    }
+
+    func retryFailed() async {
+        await attempt {
+            let r: Retried = try JSONDecoder().decode(Retried.self, from: try await Api.sendData("POST", "/admin/jobs/retry"))
+            Toast.shared.show("已重新排入 \(r.retried) 個工作")
+            await loadJobs(); await loadSystem()
+        }
+    }
+
+    func putConnect(_ body: [String: Any]) async {
+        await attempt {
+            connect = try JSONDecoder().decode(AdminConnect.self, from: try await Api.sendData("PUT", "/admin/connect", body))
+            await loadConnect()
+        }
+    }
+
+    /** Watches a pairing code so the 連線 page can show the device that scanned it. */
+    func pollPair() async {
+        guard let id = pairId else { return }
+        guard let p: AdminPair = try? await Api.get("/pair/\(id)") else { return }
+        pair = p
+        switch p.status {
+        case "approved": Toast.shared.show("\(p.deviceName.isEmpty ? "新裝置" : p.deviceName) 已登入"); pairId = nil; pair = nil; await loadSessions()
+        case "rejected", "expired": pairId = nil; pair = nil
+        default: break
+        }
+    }
+
+    func decide(_ p: AdminPair, approve: Bool) async {
+        await attempt {
+            try await Api.send("POST", "/pair/\(p.id)/\(approve ? "approve" : "reject")")
+            pairId = nil; pair = nil
+            if approve { await loadSessions() }
+        }
+    }
+}
+
+// MARK: - Shell
+
+/** The administrator's own full-screen shell: five native tabs and a close button back to the app. */
+struct AdminShell: View {
+    private enum Page: Hashable { case overview, storage, connect, users, jobs }
+    @State private var m = AdminModel()
+    @State private var page = Page.overview
+
+    var body: some View {
+        TabView(selection: $page) {
+            Tab("總覽", systemImage: "chart.bar.xaxis", value: Page.overview) {
+                NavigationStack { OverviewPage(m: m, showFailed: { m.jobFilter = .failed; page = .jobs }, showStorage: { page = .storage }) }
+            }
+            Tab("儲存", systemImage: "externaldrive", value: Page.storage) { NavigationStack { StoragePage(m: m) } }
+            Tab("連線", systemImage: "network", value: Page.connect) { NavigationStack { ConnectPage(m: m) } }
+                .badge(m.pair?.status == "pending" ? 1 : 0)
+            Tab("使用者", systemImage: "person.2", value: Page.users) { NavigationStack { UsersPage(m: m) } }
+            Tab("工作", systemImage: "list.bullet.rectangle", value: Page.jobs) { NavigationStack { JobsPage(m: m) } }
+                .badge(m.system?.failed ?? 0)
+        }
+        .task {
+            await m.loadAll()
+            var tick = 0
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(2))
+                await m.pollPair()
+                tick += 1
+                if tick % 3 == 0 { await m.loadSystem(); await m.loadJobs() }
+            }
+        }
+    }
+}
+
+private extension View {
+    /** A large-title page with the close button every admin page carries. */
+    func adminPage(_ title: String) -> some View { modifier(AdminPageBar(title: title)) }
+
+    func grouped() -> some View {
+        #if os(iOS)
+        listStyle(.insetGrouped)
+        #else
+        self
+        #endif
+    }
+}
+
+private struct AdminPageBar: ViewModifier {
+    let title: String
+    @Environment(\.dismiss) private var dismiss
+    func body(content: Content) -> some View {
+        content.navigationTitle(title).toolbar {
+            ToolbarItem(placement: .cancellationAction) { Button("關閉", systemImage: "xmark") { dismiss() } }
+        }
+    }
+}
+
+private struct Pill: View {
+    let text: String, color: Color
+    var body: some View {
+        Text(text).font(.footnote.weight(.semibold)).foregroundStyle(color)
+            .padding(.horizontal, 10).padding(.vertical, 3).background(color.opacity(0.15), in: .capsule)
+    }
+}
+
+/** An app-wide icon tile, like Settings draws. */
+private struct Tile: View {
+    let icon: String, color: Color
+    var body: some View {
+        Image(systemName: icon).font(.system(size: 16)).foregroundStyle(.white)
+            .frame(width: 32, height: 32).background(color.gradient, in: .rect(cornerRadius: 8))
+    }
+}
+
+/** The 24-cell capacity bar the web admin uses. */
+private struct Meter: View {
+    let fraction: Double
+    var body: some View {
+        let on = Int((fraction * 24).rounded())
+        let color: Color = fraction > 0.95 ? .red : fraction > 0.85 ? .orange : .accent
+        HStack(spacing: 2) {
+            ForEach(0..<24, id: \.self) { RoundedRectangle(cornerRadius: 2).fill($0 < on ? color : Color.secondary.opacity(0.25)) }
+        }
+        .frame(height: 9).accessibilityElement().accessibilityLabel("已使用 \(Int(fraction * 100))%")
+    }
+}
+
+private struct StoreRow: View {
+    let store: AdminStore
+    var chevron = true
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                Circle().fill(store.available ? Color.green : Color.red).frame(width: 9, height: 9)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(store.name).font(.headline)
+                    Text(store.path).font(.footnote.monospaced()).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+                if chevron { Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary) }
+            }
+            if store.available {
+                Meter(fraction: store.fraction)
+                HStack {
+                    Text("\(Text(fmtBytes(store.used)).fontWeight(.semibold).foregroundStyle(.primary)) / \(fmtBytes(store.total))")
+                    Spacer()
+                    Text("\(store.assets.formatted()) 張相片與影片")
+                }.font(.footnote).foregroundStyle(.secondary)
+            } else {
+                Text("資料夾無法存取，請確認磁碟已掛載。").font(.subheadline).foregroundStyle(.secondary)
+            }
+        }
+        .padding(.vertical, 4).contentShape(.rect)
+    }
+}
+
+private func ago(_ s: String?) -> String {
+    guard let d = s.flatMap(parseDate) else { return "" }
+    let f = RelativeDateTimeFormatter()
+    f.locale = Locale(identifier: "zh_TW"); f.unitsStyle = .short
+    return f.localizedString(for: d, relativeTo: .now)
+}
+
+private func copyText(_ s: String) {
+    #if os(iOS)
+    UIPasteboard.general.string = s
+    #else
+    NSPasteboard.general.clearContents(); NSPasteboard.general.setString(s, forType: .string)
+    #endif
+    Toast.shared.show("已複製")
+}
+
+// MARK: - 總覽
+
+private struct OverviewPage: View {
+    let m: AdminModel
+    let showFailed: () -> Void
+    let showStorage: () -> Void
+
+    var body: some View {
+        let sys = m.system
+        let problems = sys?.problems ?? 0
+        List {
+            if let sys {
+                Section {
+                    VStack(alignment: .leading, spacing: 16) {
+                        HStack(spacing: 14) {
+                            Image(systemName: problems > 0 ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                                .font(.system(size: 28)).foregroundStyle(problems > 0 ? .orange : .green)
+                                .frame(width: 56, height: 56).background((problems > 0 ? Color.orange : .green).opacity(0.15), in: .rect(cornerRadius: 18))
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(problems > 0 ? "有 \(problems) 件事需要處理" : "運作正常").font(.title3.bold())
+                                Text(summary(sys)).font(.subheadline).foregroundStyle(.secondary)
+                            }
+                        }
+                        if sys.failed > 0 {
+                            Button { Task { await m.retryFailed() } } label: {
+                                Label("重試 \(sys.failed) 個失敗的工作", systemImage: "arrow.clockwise").frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.borderedProminent).controlSize(.large).buttonBorderShape(.capsule)
+                        }
+                    }
+                    .padding(.vertical, 6)
+                }
+                if problems > 0 {
+                    Section("需要處理") {
+                        ForEach(sys.offline) { s in
+                            Button(action: showStorage) {
+                                HStack(spacing: 12) {
+                                    Tile(icon: "externaldrive.badge.xmark", color: .red)
+                                    VStack(alignment: .leading) {
+                                        Text("\(s.name) 無法存取").foregroundStyle(.primary)
+                                        Text(s.path).font(.footnote.monospaced()).foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
+                                    Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                                }
+                            }
+                        }
+                        ForEach((m.jobs ?? []).filter { $0.status == "failed" }.prefix(2)) { j in
+                            HStack(alignment: .top, spacing: 12) {
+                                Tile(icon: "exclamationmark.circle.fill", color: .orange)
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text("\(jobName(j.kind)) \(Text("#\(j.id)").font(.subheadline.monospaced()).foregroundStyle(.secondary))")
+                                    if !j.error.isEmpty { Text(j.error).font(.footnote.monospaced()).foregroundStyle(.secondary).lineLimit(3) }
+                                }
+                            }
+                        }
+                        if sys.failed > 0 { Button("查看全部 \(sys.failed) 個失敗的工作", action: showFailed) }
+                    }
+                }
+                Section {
+                    ForEach(sys.storage) { s in Button(action: showStorage) { StoreRow(store: s) }.buttonStyle(.plain) }
+                } header: { HStack { Text("儲存空間"); Spacer(); Text("\(sys.storage.count) 個") } }
+                if problems == 0 {
+                    Section("狀態") {
+                        Grid(horizontalSpacing: 0, verticalSpacing: 0) {
+                            GridRow { readout("相片與影片", sys.counts.assets); readout("排隊中", sys.queued) }
+                            Divider()
+                            GridRow { readout("失敗的工作", sys.failed); readout("使用者", sys.counts.users) }
+                        }
+                    }
+                }
+            }
+        }
+        .grouped()
+        .overlay { if m.system == nil { ProgressView() } }
+        .adminPage("總覽")
+        .refreshable { await m.loadSystem(); await m.loadJobs() }
+    }
+
+    private func readout(_ title: String, _ n: Int) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(title).font(.footnote).foregroundStyle(.secondary)
+            Text(n.formatted()).font(.title.weight(.semibold)).monospacedDigit()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 10)
+    }
+
+    private func summary(_ s: AdminSystem) -> String {
+        if s.problems == 0 { return "儲存空間、背景程式與工作佇列都沒有問題。" }
+        var parts = s.offline.map { "「\($0.name)」無法存取" }
+        if s.failed > 0 { parts.append("\(s.failed) 個工作失敗") }
+        return parts.joined(separator: " · ")
+    }
+}
+
+private func jobName(_ kind: String) -> String {
+    ["scan_library": "掃描儲存空間", "index_asset": "建立縮圖與索引", "index_track": "讀取音樂資訊", "geo_asset": "查詢地點", "ml_asset": "辨識相片內容"][kind] ?? kind
+}
+
+// MARK: - 儲存
+
+private struct StoragePage: View {
+    let m: AdminModel
+    @State private var menu: AdminStore?
+    @State private var removing: AdminStore?
+    @State private var adding = false
+
+    var body: some View {
+        List {
+            Section {
+                ForEach(m.system?.storage ?? []) { s in Button { menu = s } label: { StoreRow(store: s) }.buttonStyle(.plain) }
+            } header: {
+                Text("每個儲存空間對應伺服器上的一個資料夾，Neko Cloud 不會搬動或改寫裡面的檔案。").textCase(nil).font(.footnote)
+            } footer: { Text("點一下儲存空間可重新掃描或移除。") }
+        }
+        .grouped()
+        .overlay { if m.system == nil { ProgressView() } else if m.system?.storage.isEmpty == true { EmptyState(icon: "externaldrive", title: "還沒有儲存空間", message: "按右上角的 + 加入伺服器上的資料夾。") } }
+        .adminPage("儲存空間")
+        .toolbar { ToolbarItem(placement: .primaryAction) { Button("新增儲存空間", systemImage: "plus") { adding = true } } }
+        .refreshable { await m.loadSystem() }
+        .sheet(isPresented: $adding) { AddStoreSheet(m: m) }
+        .confirmationDialog(menu?.name ?? "", isPresented: Binding(get: { menu != nil }, set: { if !$0 { menu = nil } }), titleVisibility: .visible, presenting: menu) { s in
+            Button("重新掃描") { Task { await scan(s) } }
+            Button("移除儲存空間…", role: .destructive) { removing = s }
+            Button("取消", role: .cancel) {}
+        } message: { Text($0.path) }
+        .confirmationDialog("移除 \(removing?.name ?? "")？", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible, presenting: removing) { s in
+            Button("移除", role: .destructive) { Task { await remove(s) } }
+            Button("取消", role: .cancel) {}
+        } message: { _ in Text("只會從 Neko Cloud 移除，伺服器上的檔案不受影響。") }
+    }
+
+    private func scan(_ s: AdminStore) async {
+        await attempt { try await Api.send("POST", "/admin/libraries/\(s.id)/scan"); Toast.shared.show("已開始掃描 \(s.name)"); await m.loadJobs() }
+    }
+
+    private func remove(_ s: AdminStore) async {
+        await attempt { try await Api.send("DELETE", "/admin/libraries/\(s.id)"); Toast.shared.show("已移除 \(s.name)"); await m.loadSystem() }
+    }
+}
+
+private struct AddStoreSheet: View {
+    let m: AdminModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var name = ""
+    @State private var path = ""
+    @State private var owner = ""
+    @State private var photos = true
+    @State private var error: String?
+    @State private var busy = false
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("名稱", text: $name)
+                    HStack {
+                        TextField("資料夾路徑", text: $path).font(.body.monospaced())
+                            #if os(iOS)
+                            .textInputAutocapitalization(.never).keyboardType(.URL)
+                            #endif
+                            .autocorrectionDisabled()
+                        if error != nil { Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.red) }
+                    }
+                } footer: {
+                    if let error { Text(error).foregroundStyle(.red) }
+                }
+                Section {
+                    Picker("擁有者", selection: $owner) {
+                        Text("只有管理員").tag("")
+                        ForEach(m.users ?? []) { Text($0.username).tag($0.id) }
+                    }
+                    Toggle("索引相片與影片", isOn: $photos)
+                } footer: { Text("伺服器上的資料夾路徑，例如 /media/photos。Neko Cloud 只會索引，不會搬動檔案。") }
+            }
+            .formStyle(.grouped)
+            .navigationTitle("新增儲存空間")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("新增") { Task { await add() } }
+                        .disabled(busy || name.trimmingCharacters(in: .whitespaces).isEmpty || path.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+            }
+            .interactiveDismissDisabled(busy)
+            .task { if m.users == nil { await m.loadUsers() } }
+        }
+        .presentationDetents([.medium, .large])
+    }
+
+    private func add() async {
+        busy = true; error = nil
+        defer { busy = false }
+        do {
+            try await Api.send("POST", "/admin/libraries", ["name": name, "path": path, "photos": photos, "owner": owner])
+            await m.loadSystem()
+            Toast.shared.show(photos ? "已加入，開始掃描" : "已加入")
+            dismiss()
+        } catch is CancellationError {} catch { self.error = error.localizedDescription }
+    }
+}
+
+// MARK: - 連線與裝置
+
+private struct ConnectPage: View {
+    let m: AdminModel
+    @State private var pairing = false
+    @State private var editing = false
+    @State private var draft = ""
+    @State private var revoke: AdminSession?
+
+    var body: some View {
+        let c = m.connect
+        List {
+            if let p = m.pair, p.status == "pending" { pending(p) }
+            if let c {
+                Section {
+                    Picker("連線方式", selection: Binding(get: { c.mode }, set: { v in Task { await m.putConnect(["mode": v]) } })) {
+                        Text("Tailscale Funnel").tag("funnel")
+                        Text("一般標準連線").tag("standard")
+                    }
+                    .pickerStyle(.segmented).labelsHidden()
+                } header: { Text("連線方式") } footer: {
+                    Text(c.mode == "funnel" ? "免買網域、免開 Port，經 Tailscale 對外。" : "DuckDNS、自己的網域或純區網。")
+                }
+                Section {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 10) {
+                            Circle().fill(c.publicURL.isEmpty ? Color.secondary : .green).frame(width: 9, height: 9)
+                            Text(c.publicURL.isEmpty ? "尚未設定外網網址" : c.publicURL).font(.callout.monospaced().weight(.semibold)).textSelection(.enabled)
+                        }
+                        if c.mode == "standard", c.publicURL.hasPrefix("https://") {
+                            Label("不經第三方中繼", systemImage: "lock.fill").font(.footnote.weight(.semibold)).foregroundStyle(.green)
+                        }
+                    }
+                    if !c.lanUrl.isEmpty { LabeledContent("區網直連位址") { Text(c.lanUrl.replacingOccurrences(of: "http://", with: "")).font(.callout.monospaced()) } }
+                    if !c.publicURL.isEmpty { Button("複製網址") { copyText(c.publicURL) } }
+                    Button("檢測連線") { Task { await probe(c) } }
+                    Button("更改網址…") { draft = c.publicURL; editing = true }
+                }
+                if c.mode == "funnel", let f = m.funnel { funnelSection(f) }
+                Section {
+                    toggle("新裝置掃碼需由網頁核准", "掃碼後還要按「核准」才會登入", c.requireApproval, "requireApproval")
+                    toggle("管理介面僅限區網存取", "外網只開放一般 App 與公開分享連結", c.adminLanOnly, "adminLanOnly")
+                } header: { Text("安全防護") }
+            }
+            Section {
+                ForEach(m.sessions ?? []) { s in
+                    HStack(spacing: 12) {
+                        Tile(icon: icon(s.platform), color: .gray)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(s.deviceName.isEmpty ? "已登入裝置" : s.deviceName)
+                            Text([s.username, s.current ? "這支裝置" : ago(s.lastSeenAt)].joined(separator: " · ")).font(.footnote).foregroundStyle(.secondary)
+                        }
+                    }
+                    .swipeActions { if !s.current { Button("登出", role: .destructive) { revoke = s } } }
+                }
+            } header: { Text("已登入裝置（\(m.sessions?.count ?? 0)）") } footer: { Text("向左滑動可登出裝置。閒置 30 天自動過期。") }
+        }
+        .grouped()
+        .adminPage("連線與裝置")
+        .toolbar { ToolbarItem(placement: .primaryAction) { Button("掃碼配對新裝置", systemImage: "qrcode") { pairing = true } } }
+        .refreshable { await m.loadConnect(); await m.loadSessions() }
+        .sheet(isPresented: $pairing) { PairSheet(m: m) }
+        .alert("更改網址", isPresented: $editing) {
+            TextField("https://", text: $draft)
+                #if os(iOS)
+                .textInputAutocapitalization(.never).keyboardType(.URL)
+                #endif
+            Button("儲存") { Task { await m.putConnect([m.connect?.mode == "funnel" ? "funnelUrl" : "wanUrl": draft]) } }
+            Button("取消", role: .cancel) {}
+        } message: { Text("外網網址需以 https:// 開頭，留空代表不設定。") }
+        .confirmationDialog("登出 \(revoke?.deviceName ?? "")？", isPresented: Binding(get: { revoke != nil }, set: { if !$0 { revoke = nil } }), titleVisibility: .visible, presenting: revoke) { s in
+            Button("登出裝置", role: .destructive) {
+                Task { await attempt { try await Api.send("DELETE", "/admin/sessions/\(s.id)"); await m.loadSessions() } }
+            }
+            Button("取消", role: .cancel) {}
+        } message: { _ in Text("這支裝置需要重新登入。") }
+    }
+
+    private func pending(_ p: AdminPair) -> some View {
+        Section {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 12) {
+                    Tile(icon: icon(p.platform), color: .orange)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("\(p.deviceName.isEmpty ? "新裝置" : p.deviceName) 想要登入").font(.headline)
+                        Text("以 \(p.username) 的帳號 · 驗證碼 \(Text(p.spacedCode).font(.subheadline.monospaced()).foregroundStyle(.primary))").font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
+                HStack(spacing: 8) {
+                    Button { Task { await m.decide(p, approve: false) } } label: { Text("拒絕").frame(maxWidth: .infinity) }.buttonStyle(.bordered)
+                    Button { Task { await m.decide(p, approve: true) } } label: { Label("核准並登入", systemImage: "checkmark").frame(maxWidth: .infinity) }.buttonStyle(.borderedProminent)
+                }
+                .controlSize(.large).buttonBorderShape(.capsule)
+            }
+            .padding(.vertical, 4)
+        }
+        .listRowBackground(Color.orange.opacity(0.15))
+    }
+
+    private func funnelSection(_ f: AdminFunnel) -> some View {
+        Section("Tailscale") {
+            LabeledContent("Tailscale", value: ["ok": "已連線", "missing": "未安裝", "logged_out": "尚未登入", "stopped": "已停止"][f.tailscale] ?? f.tailscale)
+            LabeledContent("Funnel", value: ["on": "已開啟", "off": "未開啟", "wrong_target": "指向錯誤", "unknown": "未知"][f.funnel] ?? f.funnel)
+            if f.tailscale == "logged_out" { Button("登入 Tailscale") { Task { await funnelAction("login") } } }
+            if f.tailscale == "stopped" { Button("啟動 Tailscale") { Task { await funnelAction("up") } } }
+            if f.tailscale == "ok", f.funnel != "on" { Button("開啟 Funnel") { Task { await funnelAction("enable") } } }
+            if !f.error.isEmpty { Text(f.error).font(.footnote).foregroundStyle(.red) }
+        }
+    }
+
+    private func funnelAction(_ a: String) async {
+        await attempt { try await Api.send("POST", "/admin/connect/funnel/\(a)"); Toast.shared.show("已送出"); await m.loadConnect() }
+    }
+
+    private func toggle(_ title: String, _ sub: String, _ on: Bool, _ key: String) -> some View {
+        Toggle(isOn: Binding(get: { on }, set: { v in Task { await m.putConnect([key: v]) } })) {
+            VStack(alignment: .leading) { Text(title); Text(sub).font(.footnote).foregroundStyle(.secondary) }
+        }
+    }
+
+    private func probe(_ c: AdminConnect) async {
+        await attempt {
+            let r = try JSONDecoder().decode(Probe.self, from: try await Api.sendData("POST", "/admin/connect/probe", ["url": c.publicURL]))
+            Toast.shared.show(r.ok ? "連線正常（\(r.latencyMs) ms）" : r.error)
+        }
+    }
+
+    private func icon(_ platform: String) -> String {
+        let p = platform.lowercased()
+        if p.contains("win") { return "desktopcomputer" }
+        if p.contains("mac") { return "laptopcomputer" }
+        if p.contains("ipad") || p.contains("tablet") { return "ipad" }
+        return "iphone"
+    }
+}
+
+/** A QR code a new device scans to sign in; the device then shows up on the 連線 page for approval. */
+private struct PairSheet: View {
+    let m: AdminModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var created: AdminPairCreated?
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 18) {
+                Text("在手機的 Neko Cloud 選「掃描配對」，對準下面的 QR Code。").font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                if let created, let img = qr(created.uri) {
+                    img.interpolation(.none).resizable().scaledToFit().frame(width: 232, height: 232)
+                        .padding(16).background(.white, in: .rect(cornerRadius: 28))
+                    if let p = m.pair, !p.verifyCode.isEmpty {
+                        Text(p.spacedCode).font(.system(size: 26, weight: .semibold, design: .monospaced)).tracking(3)
+                    }
+                    if let exp = parseDate(created.expiresAt) {
+                        TimelineView(.periodic(from: .now, by: 1)) { ctx in
+                            let left = max(Int(exp.timeIntervalSince(ctx.date)), 0)
+                            Text(left > 0 ? "\(left / 60) 分 \(left % 60) 秒後失效 · 只能使用一次" : "已失效，請關閉後重新產生")
+                                .font(.footnote).foregroundStyle(.secondary).monospacedDigit()
+                        }
+                    }
+                } else {
+                    ProgressView().frame(height: 232)
+                }
+                Spacer()
+            }
+            .padding(.top, 8).padding(.horizontal, 24)
+            .navigationTitle("掃碼配對新裝置")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
+            .task {
+                await attempt {
+                    let c = try JSONDecoder().decode(AdminPairCreated.self, from: try await Api.sendData("POST", "/pair/create", [:]))
+                    created = c; m.pairId = c.id
+                }
+            }
+        }
+        .presentationDetents([.large])
+    }
+
+    private func qr(_ s: String) -> Image? {
+        let f = CIFilter.qrCodeGenerator()
+        f.message = Data(s.utf8); f.correctionLevel = "M"
+        guard let out = f.outputImage?.transformed(by: .init(scaleX: 10, y: 10)), let cg = CIContext().createCGImage(out, from: out.extent) else { return nil }
+        return Image(decorative: cg, scale: 1)
+    }
+}
+
+// MARK: - 使用者
+
+private struct UsersPage: View {
+    let m: AdminModel
+    @State private var adding = false
+    @State private var resetting: AdminUser?
+    @State private var password = ""
+    @State private var deleting: AdminUser?
+
+    var body: some View {
+        let me = Auth.shared.session?.username
+        List {
+            Section {
+                ForEach(m.users ?? []) { u in
+                    HStack(spacing: 12) {
+                        Text(u.username.prefix(1).uppercased()).font(.system(size: 18, weight: .semibold)).foregroundStyle(.white)
+                            .frame(width: 40, height: 40).background(u.isAdmin ? AnyShapeStyle(Color.accent.gradient) : AnyShapeStyle(Color.gray.gradient), in: .circle)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(u.username + (u.username == me ? "（你）" : ""))
+                            Text("\(u.isAdmin ? "管理員" : "一般使用者") · \(u.lastLogin.map { "最近登入 \(ago($0))" } ?? "從未登入")").font(.footnote).foregroundStyle(.secondary)
+                        }
+                    }
+                    .swipeActions {
+                        if u.username != me { Button("刪除", systemImage: "trash", role: .destructive) { deleting = u } }
+                        Button("重設密碼", systemImage: "key") { password = ""; resetting = u }.tint(.gray)
+                    }
+                }
+            } footer: { Text("向左滑動可重設密碼或刪除帳號。") }
+        }
+        .grouped()
+        .overlay { if m.users == nil { ProgressView() } }
+        .adminPage("使用者")
+        .toolbar { ToolbarItem(placement: .primaryAction) { Button("新增使用者", systemImage: "person.badge.plus") { adding = true } } }
+        .refreshable { await m.loadUsers() }
+        .sheet(isPresented: $adding) { AddUserSheet(m: m) }
+        .alert("重設 \(resetting?.username ?? "") 的密碼", isPresented: Binding(get: { resetting != nil }, set: { if !$0 { resetting = nil } })) {
+            SecureField("新密碼", text: $password)
+            Button("重設") {
+                if let u = resetting { Task { await attempt { try await Api.send("POST", "/admin/users/\(u.id)/password", ["password": password]); Toast.shared.show("已重設密碼") } } }
+            }
+            Button("取消", role: .cancel) {}
+        } message: { Text("對方下次登入要使用新密碼。") }
+        .confirmationDialog("刪除 \(deleting?.username ?? "")？", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible, presenting: deleting) { u in
+            Button("刪除帳號", role: .destructive) {
+                Task { await attempt { try await Api.send("DELETE", "/admin/users/\(u.id)"); await m.loadUsers(); await m.loadSystem() } }
+            }
+            Button("取消", role: .cancel) {}
+        } message: { _ in Text("這個帳號的相簿也會一起刪除，無法復原。儲存空間裡的檔案不受影響。") }
+    }
+}
+
+private struct AddUserSheet: View {
+    let m: AdminModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var username = ""
+    @State private var password = ""
+    @State private var admin = false
+    @State private var error: String?
+    @State private var busy = false
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("使用者名稱", text: $username)
+                        #if os(iOS)
+                        .textInputAutocapitalization(.never)
+                        #endif
+                        .autocorrectionDisabled()
+                    SecureField("密碼", text: $password)
+                } footer: { if let error { Text(error).foregroundStyle(.red) } }
+                Section { Toggle("管理員", isOn: $admin) } footer: { Text("管理員可以使用伺服器管理。") }
+            }
+            .formStyle(.grouped)
+            .navigationTitle("新增使用者")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("新增") { Task { await add() } }.disabled(busy || username.trimmingCharacters(in: .whitespaces).isEmpty || password.isEmpty)
+                }
+            }
+            .interactiveDismissDisabled(busy)
+        }
+        .presentationDetents([.medium])
+    }
+
+    private func add() async {
+        busy = true; error = nil
+        defer { busy = false }
+        do {
+            try await Api.send("POST", "/admin/users", ["username": username, "password": password, "isAdmin": admin])
+            await m.loadUsers(); await m.loadSystem()
+            dismiss()
+        } catch is CancellationError {} catch { self.error = error.localizedDescription }
+    }
+}
+
+// MARK: - 工作佇列
+
+private struct JobsPage: View {
+    @Bindable var m: AdminModel
+
+    var body: some View {
+        let shown = (m.jobs ?? []).filter { m.matches($0, m.jobFilter) }
+        List {
+            Section {
+                Picker("篩選", selection: $m.jobFilter) {
+                    ForEach(AdminModel.JobFilter.allCases) { Text("\($0.rawValue) \(m.count($0))").tag($0) }
+                }
+                .pickerStyle(.segmented).labelsHidden()
+                .listRowBackground(Color.clear).listRowInsets(EdgeInsets())
+            }
+            if m.count(.failed) > 0 {
+                Section {
+                    Button { Task { await m.retryFailed() } } label: {
+                        Label("重試 \(m.count(.failed)) 個失敗的工作", systemImage: "arrow.clockwise").frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent).controlSize(.large).buttonBorderShape(.capsule)
+                    .listRowBackground(Color.clear).listRowInsets(EdgeInsets())
+                }
+            }
+            Section {
+                ForEach(shown) { j in row(j) }
+            } footer: { Text("失敗的工作會自動重試 3 次。") }
+        }
+        .grouped()
+        .overlay { if m.jobs == nil { ProgressView() } else if shown.isEmpty { EmptyState(icon: "checkmark.circle", title: "沒有工作", message: "") } }
+        .adminPage("工作佇列")
+        .refreshable { await m.loadJobs(); await m.loadSystem() }
+    }
+
+    private func row(_ j: AdminJob) -> some View {
+        let (label, color): (String, Color) = switch j.status {
+        case "running": ("執行中", .orange)
+        case "queued": ("排隊中", .orange)
+        case "failed": ("失敗", .red)
+        default: ("完成", .green)
+        }
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text("\(jobName(j.kind)) \(Text("#\(j.id)").font(.subheadline.monospaced()).foregroundStyle(.secondary))")
+                Spacer()
+                Pill(text: label, color: color)
+            }
+            Text("嘗試 \(j.attempts) 次 · \(ago(j.updatedAt))").font(.footnote).foregroundStyle(.secondary)
+            if !j.error.isEmpty {
+                Text(j.error).font(.footnote.monospaced()).foregroundStyle(.red)
+                    .padding(8).frame(maxWidth: .infinity, alignment: .leading).background(Color.red.opacity(0.12), in: .rect(cornerRadius: 10))
+            }
+        }
+        .padding(.vertical, 4)
+    }
+}
+
+// MARK: - Entry from the account page
+
+extension View {
+    /** Opens the admin shell full screen (a sheet on the Mac). */
+    @ViewBuilder func adminCover(isPresented: Binding<Bool>) -> some View {
+        #if os(iOS)
+        fullScreenCover(isPresented: isPresented) { AdminShell() }
+        #else
+        sheet(isPresented: isPresented) { AdminShell().frame(minWidth: 520, minHeight: 640) }
+        #endif
+    }
+}
+
+/** The 伺服器管理 row; only administrators get it, with the failed-job count as a badge. */
+struct AdminEntry: View {
+    @State private var isAdmin = false
+    @State private var failed = 0
+    @State private var open = false
+
+    var body: some View {
+        Group {
+            if isAdmin {
+                Section {
+                    Button { open = true } label: {
+                        HStack(spacing: 12) {
+                            Tile(icon: "server.rack", color: .gray)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text("伺服器管理").foregroundStyle(.primary)
+                                Text("儲存空間、連線與裝置、使用者").font(.footnote).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            if failed > 0 { Text("\(failed)").font(.subheadline.weight(.semibold)).foregroundStyle(.white).padding(.horizontal, 7).frame(minWidth: 22, minHeight: 22).background(.red, in: .capsule) }
+                            Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                        }
+                    }
+                } footer: { Text("只有管理員看得到這一列。") }
+            }
+        }
+        .adminCover(isPresented: $open)
+        .task {
+            guard let me: User = try? await Api.get(ApiPaths.me), me.isAdmin == true else { return }
+            isAdmin = true
+            failed = (try? await (Api.get("/admin/system") as AdminSystem).failed) ?? 0
+        }
+        .onChange(of: open) { if !open { Task { failed = (try? await (Api.get("/admin/system") as AdminSystem).failed) ?? 0 } } }
+    }
+}

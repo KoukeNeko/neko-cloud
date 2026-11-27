@@ -377,6 +377,7 @@ struct AccountScreen: View {
                     }
                 }
             }
+            AdminEntry()
             Section {
                 Button("清除縮圖快取") { ImageStore.shared.clear(); Toast.shared.show("已清除縮圖快取") }
                 Button("登出", role: .destructive) { confirm = true }

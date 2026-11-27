@@ -80,7 +80,9 @@ struct Root: View {
     @State private var music = Music.shared
     @State private var home = Home.shared
     @State private var tab = 0
-    @State private var paths = Array(repeating: NavigationPath(), count: 5)
+    @State private var paths = Array(repeating: [Route](), count: 5)
+    /** Pages the Files tab went back from, newest last, for its forward button. */
+    @State private var filesForward: [Route] = []
     @Namespace private var photoNS
     @Environment(\.scenePhase) private var phase
 
@@ -93,7 +95,7 @@ struct Root: View {
                     Tab("相片", systemImage: "photo.on.rectangle.angled", value: 0) { stack(0) { PhotosScreen() } }
                     Tab("相簿", systemImage: "rectangle.stack", value: 1) { stack(1) { AlbumsScreen(path: $paths[1]) } }
                     Tab("音樂", systemImage: "music.note", value: 2) { stack(2) { MusicScreen() } }
-                    Tab("檔案", systemImage: "folder", value: 3) { stack(3) { FilesScreen(path: $paths[3]) } }
+                    Tab("檔案", systemImage: "folder", value: 3) { stack(3) { FilesScreen(path: $paths[3]).toolbar { filesHistory(root: true) } } }
                     Tab(value: 4, role: .search) { stack(4) { SearchScreen() } }
                 }
                 .tabViewStyle(.sidebarAdaptable)
@@ -120,17 +122,53 @@ struct Root: View {
         }
         .animation(.easeInOut(duration: 0.3), value: auth.session == nil)
         .animation(.easeOut(duration: 0.2), value: toast.message)
-        .onChange(of: auth.session) { if auth.session == nil { paths = Array(repeating: NavigationPath(), count: 5); tab = 0; viewer.open = false; music.stop() } }
+        .onChange(of: auth.session) { if auth.session == nil { paths = Array(repeating: [], count: 5); filesForward = []; tab = 0; viewer.open = false; music.stop() } }
         .onChange(of: phase) { if phase == .active && auth.session != nil { Task { await Backup.shared.runIfEnabled() } } }
+        .onChange(of: paths[3]) { old, new in
+            if new.count < old.count, old.starts(with: new) {
+                filesForward += old[new.count...].reversed()
+            } else if new.count > old.count, new.starts(with: old) {
+                // Going forward walks the saved pages; going anywhere else forgets them, as a browser does.
+                for r in new[old.count...] {
+                    if filesForward.last == r { filesForward.removeLast() } else { filesForward = []; break }
+                }
+            } else {
+                filesForward = []
+            }
+        }
     }
 
     private func stack<V: View>(_ i: Int, @ViewBuilder _ root: () -> V) -> some View {
         NavigationStack(path: $paths[i]) {
-            root().navigationDestination(for: Route.self) { destination($0, $paths[i]) }
+            root().navigationDestination(for: Route.self) { r in
+                if i == 3 {
+                    destination(r, $paths[i]).toolbar { filesHistory(root: false) }
+                } else {
+                    destination(r, $paths[i])
+                }
+            }
         }
     }
 
-    @ViewBuilder private func destination(_ r: Route, _ path: Binding<NavigationPath>) -> some View {
+    /**
+     * The Files app's back/forward pair. The root draws both in one glass capsule; pushed pages keep the
+     * system back button (so edge-swipe back still works) and add forward beside it when there is one.
+     */
+    @ToolbarContentBuilder private func filesHistory(root: Bool) -> some ToolbarContent {
+        ToolbarItemGroup(placement: .navigation) {
+            if root {
+                Button("上一頁", systemImage: "chevron.left") { paths[3].removeLast() }.disabled(paths[3].isEmpty)
+            }
+            if root || !filesForward.isEmpty {
+                Button("下一頁", systemImage: "chevron.right") {
+                    if let r = filesForward.last { paths[3].append(r) }
+                }
+                .disabled(filesForward.isEmpty)
+            }
+        }
+    }
+
+    @ViewBuilder private func destination(_ r: Route, _ path: Binding<[Route]>) -> some View {
         switch r {
         case .account: AccountScreen()
         case .favorites:

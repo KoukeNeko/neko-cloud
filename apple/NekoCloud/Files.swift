@@ -653,7 +653,7 @@ struct FileListRow: View {
 // MARK: - Browse Home (Apple iOS Files "瀏覽" Screen)
 
 struct FilesScreen: View {
-    @Binding var path: NavigationPath
+    @Binding var path: [Route]
     @State private var cache = FilesCache.shared
     @State private var query = ""
     @State private var searchHits: [Entry]?
@@ -690,7 +690,7 @@ struct FilesScreen: View {
                 ContentUnavailableView.search(text: query)
             }
         }
-        .navigationTitle("瀏覽")
+        .navigationTitle("檔案")
         #if os(iOS)
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "搜尋")
         #else

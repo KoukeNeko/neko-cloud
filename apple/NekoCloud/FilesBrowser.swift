@@ -8,7 +8,7 @@ import UniformTypeIdentifiers
 struct DriveScreen: View {
     @State var lib: String
     let dir: String
-    @Binding var path: NavigationPath
+    @Binding var path: [Route]
 
     @AppStorage("files.viewMode") private var viewModeRaw = FilesViewMode.list.rawValue
     @AppStorage("files.sort") private var sortRaw = FilesSort.name.rawValue
@@ -46,7 +46,7 @@ struct DriveScreen: View {
     @State private var infoEntry: Entry?
     @State private var sharingLibrary = false
 
-    init(lib: String, dir: String, path: Binding<NavigationPath>) {
+    init(lib: String, dir: String, path: Binding<[Route]>) {
         self._lib = State(initialValue: lib)
         self.dir = dir
         self._path = path
@@ -849,7 +849,7 @@ extension Entry: Identifiable {
 // MARK: - Recents Screen (Apple iOS Files "最近項目")
 
 struct RecentFilesScreen: View {
-    @Binding var path: NavigationPath
+    @Binding var path: [Route]
     @AppStorage("files.viewMode") private var viewModeRaw = FilesViewMode.list.rawValue
     @State private var cache = FilesCache.shared
     @State private var query = ""

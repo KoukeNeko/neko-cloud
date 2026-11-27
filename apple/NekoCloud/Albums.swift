@@ -9,7 +9,7 @@ private let tile: CGFloat = 135
  * media types and utilities, each a section that can be folded away.
  */
 struct AlbumsScreen: View {
-    @Binding var path: NavigationPath
+    @Binding var path: [Route]
     @State private var albums: [Album]?
     @State private var smart = Collections()
     @State private var people: [Person] = []

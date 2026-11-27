@@ -356,6 +356,7 @@ struct LoginScreen: View {
 struct AccountScreen: View {
     @State private var confirm = false
     @State private var backup = Backup.shared
+    @State private var admin = AdminAccess()
     var body: some View {
         let s = Auth.shared.session
         Form {
@@ -377,7 +378,9 @@ struct AccountScreen: View {
                     }
                 }
             }
-            AdminEntry()
+            if admin.isAdmin {
+                AdminEntry(failed: admin.failed) { admin.open = true }
+            }
             Section {
                 Button("清除縮圖快取") { ImageStore.shared.clear(); Toast.shared.show("已清除縮圖快取") }
                 Button("登出", role: .destructive) { confirm = true }
@@ -385,6 +388,9 @@ struct AccountScreen: View {
         }
         .formStyle(.grouped)
         .navigationTitle("帳號")
+        .adminCover(isPresented: $admin.open)
+        .task(id: s?.token) { await admin.refresh() }
+        .onChange(of: admin.open) { if !admin.open { Task { await admin.refreshFailed() } } }
         .confirmationDialog("登出？", isPresented: $confirm, titleVisibility: .visible) {
             Button("登出", role: .destructive) {
                 Task { try? await Api.send("POST", "/logout"); ImageStore.shared.clear(); Auth.shared.set(nil) }

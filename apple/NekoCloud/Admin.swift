@@ -211,7 +211,7 @@ struct AdminShell: View {
 
 private extension View {
     /** A large-title page with the close button every admin page carries. */
-    func adminPage(_ title: String) -> some View { modifier(AdminPageBar(title: title)) }
+    func adminPage(_ title: String, subtitle: String? = nil) -> some View { modifier(AdminPageBar(title: title, subtitle: subtitle)) }
 
     func grouped() -> some View {
         #if os(iOS)
@@ -224,11 +224,13 @@ private extension View {
 
 private struct AdminPageBar: ViewModifier {
     let title: String
+    let subtitle: String?
     @Environment(\.dismiss) private var dismiss
     func body(content: Content) -> some View {
-        content.navigationTitle(title).toolbar {
+        let page = content.navigationTitle(title).toolbar {
             ToolbarItem(placement: .cancellationAction) { Button("關閉", systemImage: "xmark") { dismiss() } }
         }
+        if #available(iOS 26, macOS 11, *), let subtitle { page.navigationSubtitle(subtitle) } else { page }
     }
 }
 
@@ -243,9 +245,10 @@ private struct Pill: View {
 /** An app-wide icon tile, like Settings draws. */
 private struct Tile: View {
     let icon: String, color: Color
+    var size: CGFloat = 32
     var body: some View {
-        Image(systemName: icon).font(.system(size: 16)).foregroundStyle(.white)
-            .frame(width: 32, height: 32).background(color.gradient, in: .rect(cornerRadius: 8))
+        Image(systemName: icon).font(.system(size: size / 2)).foregroundStyle(.white)
+            .frame(width: size, height: size).background(color.gradient, in: .rect(cornerRadius: size / 4))
     }
 }
 
@@ -354,7 +357,7 @@ private struct OverviewPage: View {
                                 }
                             }
                         }
-                        ForEach((m.jobs ?? []).filter { $0.status == "failed" }.prefix(2)) { j in
+                        ForEach((m.jobs ?? []).filter { $0.status == "failed" }.prefix(1)) { j in
                             HStack(alignment: .top, spacing: 12) {
                                 Tile(icon: "exclamationmark.circle.fill", color: .orange)
                                 VStack(alignment: .leading, spacing: 4) {
@@ -363,7 +366,15 @@ private struct OverviewPage: View {
                                 }
                             }
                         }
-                        if sys.failed > 0 { Button("查看全部 \(sys.failed) 個失敗的工作", action: showFailed) }
+                        if sys.failed > 0 {
+                            Button(action: showFailed) {
+                                HStack {
+                                    Text("查看全部 \(sys.failed) 個失敗的工作")
+                                    Spacer()
+                                    Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                                }
+                            }
+                        }
                     }
                 }
                 Section {
@@ -382,7 +393,7 @@ private struct OverviewPage: View {
         }
         .grouped()
         .overlay { if m.system == nil { ProgressView() } }
-        .adminPage("總覽")
+        .adminPage("總覽", subtitle: sys.map { "\($0.database) · \($0.os)\(uptime($0))" })
         .refreshable { await m.loadSystem(); await m.loadJobs() }
     }
 
@@ -392,6 +403,14 @@ private struct OverviewPage: View {
             Text(n.formatted()).font(.title.weight(.semibold)).monospacedDigit()
         }
         .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 10)
+    }
+
+    private func uptime(_ s: AdminSystem) -> String {
+        guard let start = parseDate(s.startedAt) else { return "" }
+        let f = DateComponentsFormatter()
+        f.allowedUnits = [.day, .hour, .minute]; f.maximumUnitCount = 1; f.unitsStyle = .full
+        f.calendar = Calendar(identifier: .gregorian); f.calendar?.locale = Locale(identifier: "zh_TW")
+        return f.string(from: start, to: .now).map { " · 已運作 \($0)" } ?? ""
     }
 
     private func summary(_ s: AdminSystem) -> String {
@@ -559,7 +578,7 @@ private struct ConnectPage: View {
             Section {
                 ForEach(m.sessions ?? []) { s in
                     HStack(spacing: 12) {
-                        Tile(icon: icon(s.platform), color: .gray)
+                        Tile(icon: icon(s.platform), color: .gray, size: 40)
                         VStack(alignment: .leading, spacing: 1) {
                             Text(s.deviceName.isEmpty ? "已登入裝置" : s.deviceName)
                             Text([s.username, s.current ? "這支裝置" : ago(s.lastSeenAt)].joined(separator: " · ")).font(.footnote).foregroundStyle(.secondary)
@@ -570,7 +589,10 @@ private struct ConnectPage: View {
             } header: { Text("已登入裝置（\(m.sessions?.count ?? 0)）") } footer: { Text("向左滑動可登出裝置。閒置 30 天自動過期。") }
         }
         .grouped()
-        .adminPage("連線與裝置")
+        .adminPage("連線與裝置", subtitle: c.map { c in
+            let host = URL(string: c.publicURL)?.host() ?? ""
+            return (c.mode == "funnel" ? "Tailscale Funnel" : "一般標準連線") + (host.isEmpty ? "" : "（\(host)）")
+        })
         .toolbar { ToolbarItem(placement: .primaryAction) { Button("掃碼配對新裝置", systemImage: "qrcode") { pairing = true } } }
         .refreshable { await m.loadConnect(); await m.loadSessions() }
         .sheet(isPresented: $pairing) { PairSheet(m: m) }
@@ -594,7 +616,7 @@ private struct ConnectPage: View {
         Section {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 12) {
-                    Tile(icon: icon(p.platform), color: .orange)
+                    Tile(icon: icon(p.platform), color: .orange, size: 40)
                     VStack(alignment: .leading, spacing: 1) {
                         Text("\(p.deviceName.isEmpty ? "新裝置" : p.deviceName) 想要登入").font(.headline)
                         Text("以 \(p.username) 的帳號 · 驗證碼 \(Text(p.spacedCode).font(.subheadline.monospaced()).foregroundStyle(.primary))").font(.footnote).foregroundStyle(.secondary)
@@ -718,7 +740,7 @@ private struct UsersPage: View {
                         Text(u.username.prefix(1).uppercased()).font(.system(size: 18, weight: .semibold)).foregroundStyle(.white)
                             .frame(width: 40, height: 40).background(u.isAdmin ? AnyShapeStyle(Color.accent.gradient) : AnyShapeStyle(Color.gray.gradient), in: .circle)
                         VStack(alignment: .leading, spacing: 1) {
-                            Text(u.username + (u.username == me ? "（你）" : ""))
+                            Text("\(u.username)\(Text(u.username == me ? "（你）" : "").foregroundStyle(.secondary))")
                             Text("\(u.isAdmin ? "管理員" : "一般使用者") · \(u.lastLogin.map { "最近登入 \(ago($0))" } ?? "從未登入")").font(.footnote).foregroundStyle(.secondary)
                         }
                     }
@@ -731,7 +753,7 @@ private struct UsersPage: View {
         }
         .grouped()
         .overlay { if m.users == nil { ProgressView() } }
-        .adminPage("使用者")
+        .adminPage("使用者", subtitle: m.users.map { "\($0.count) 個帳號" })
         .toolbar { ToolbarItem(placement: .primaryAction) { Button("新增使用者", systemImage: "person.badge.plus") { adding = true } } }
         .refreshable { await m.loadUsers() }
         .sheet(isPresented: $adding) { AddUserSheet(m: m) }
@@ -830,7 +852,7 @@ private struct JobsPage: View {
         }
         .grouped()
         .overlay { if m.jobs == nil { ProgressView() } else if shown.isEmpty { EmptyState(icon: "checkmark.circle", title: "沒有工作", message: "") } }
-        .adminPage("工作佇列")
+        .adminPage("工作佇列", subtitle: "掃描與縮圖在背景執行")
         .refreshable { await m.loadJobs(); await m.loadSystem() }
     }
 
@@ -870,37 +892,45 @@ extension View {
     }
 }
 
+@Observable final class AdminAccess {
+    var isAdmin = false
+    var failed = 0
+    var open = false
+
+    func refresh() async {
+        guard let me: User = try? await Api.get(ApiPaths.me), me.isAdmin == true else {
+            isAdmin = false
+            failed = 0
+            return
+        }
+        isAdmin = true
+        await refreshFailed()
+    }
+
+    func refreshFailed() async {
+        failed = (try? await (Api.get("/admin/system") as AdminSystem).failed) ?? 0
+    }
+}
+
 /** The 伺服器管理 row; only administrators get it, with the failed-job count as a badge. */
 struct AdminEntry: View {
-    @State private var isAdmin = false
-    @State private var failed = 0
-    @State private var open = false
+    let failed: Int
+    let open: () -> Void
 
     var body: some View {
-        Group {
-            if isAdmin {
-                Section {
-                    Button { open = true } label: {
-                        HStack(spacing: 12) {
-                            Tile(icon: "server.rack", color: .gray)
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text("伺服器管理").foregroundStyle(.primary)
-                                Text("儲存空間、連線與裝置、使用者").font(.footnote).foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            if failed > 0 { Text("\(failed)").font(.subheadline.weight(.semibold)).foregroundStyle(.white).padding(.horizontal, 7).frame(minWidth: 22, minHeight: 22).background(.red, in: .capsule) }
-                            Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
-                        }
+        Section {
+            Button(action: open) {
+                HStack(spacing: 12) {
+                    Tile(icon: "server.rack", color: .gray)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("伺服器管理").foregroundStyle(.primary)
+                        Text("儲存空間、連線與裝置、使用者").font(.footnote).foregroundStyle(.secondary)
                     }
-                } footer: { Text("只有管理員看得到這一列。") }
+                    Spacer()
+                    if failed > 0 { Text("\(failed)").font(.subheadline.weight(.semibold)).foregroundStyle(.white).padding(.horizontal, 7).frame(minWidth: 22, minHeight: 22).background(.red, in: .capsule) }
+                    Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                }
             }
-        }
-        .adminCover(isPresented: $open)
-        .task {
-            guard let me: User = try? await Api.get(ApiPaths.me), me.isAdmin == true else { return }
-            isAdmin = true
-            failed = (try? await (Api.get("/admin/system") as AdminSystem).failed) ?? 0
-        }
-        .onChange(of: open) { if !open { Task { failed = (try? await (Api.get("/admin/system") as AdminSystem).failed) ?? 0 } } }
+        } footer: { Text("只有管理員看得到這一列。") }
     }
 }

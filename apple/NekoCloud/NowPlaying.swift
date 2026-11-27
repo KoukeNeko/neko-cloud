@@ -130,11 +130,12 @@ struct MiniPlayerAccessory: View {
 // MARK: - Full-Page Now Playing Screen
 
 extension View {
-    /** Full-page Now Playing presentation (never a bottom sheet) on both iOS and macOS. */
+    /** Full-page Now Playing presentation (edge-to-edge, never a bottom sheet) on both iOS and macOS. */
     @ViewBuilder func nowPlayingCover(isPresented: Binding<Bool>) -> some View {
         #if os(iOS)
         fullScreenCover(isPresented: isPresented) {
             NowPlayingScreen()
+                .presentationBackground(.clear)
         }
         #else
         ZStack {
@@ -158,13 +159,32 @@ struct NowPlayingScreen: View {
     @State private var scrub: Double?
     @State private var adding = false
     @State private var ambient = Color(red: 0.10, green: 0.16, blue: 0.12)
+    @State private var drag: CGFloat = 0
 
     var body: some View {
         ZStack {
             ambientBackdrop
             if let t = music.current {
                 VStack(spacing: 0) {
-                    // Full-page top bar (replaces bottom-sheet drag grabber)
+                    #if os(iOS)
+                    // Apple Music top drag grabber handle: pull down to close smoothly.
+                    Capsule()
+                        .fill(.white.opacity(0.32))
+                        .frame(width: 56, height: 5)
+                        .padding(.top, 6)
+                        .padding(.bottom, pane == .cover ? 18 : 14)
+                        .frame(maxWidth: .infinity)
+                        .contentShape(.rect)
+                        .gesture(closeDrag)
+
+                    if pane != .cover {
+                        compactTrackHeader(t)
+                            .padding(.bottom, 14)
+                            .contentShape(.rect)
+                            .gesture(closeDrag)
+                            .transition(.opacity)
+                    }
+                    #else
                     if pane == .cover {
                         HStack(spacing: 12) {
                             closeButton
@@ -187,6 +207,7 @@ struct NowPlayingScreen: View {
                         .padding(.bottom, 14)
                         .transition(.opacity)
                     }
+                    #endif
 
                     // Main content area: Cover OR Lyrics OR Up Next Queue
                     Group {
@@ -200,6 +221,10 @@ struct NowPlayingScreen: View {
                         }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    #if os(iOS)
+                    .contentShape(.rect)
+                    .gesture(closeDrag, isEnabled: pane == .cover)
+                    #endif
 
                     // Bottom player controls stack (shared cleanly across all 3 panes)
                     VStack(spacing: 18) {
@@ -226,7 +251,11 @@ struct NowPlayingScreen: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // Strictly clips the blurred ambient backdrop inside the playback page bounds (never leaks onto pages behind it).
+        .mask { RoundedRectangle(cornerRadius: drag > 0 ? 55 : 0, style: .continuous).ignoresSafeArea() }
+        .offset(y: drag)
         .preferredColorScheme(.dark)
+        .onAppear { drag = 0 }
         .sheet(isPresented: $adding) {
             if let t = music.current { PlaylistPicker(trackIds: [t.id]) }
         }
@@ -235,6 +264,20 @@ struct NowPlayingScreen: View {
         }
     }
 
+    #if os(iOS)
+    /** Pull down from the grabber handle, header, or cover to dismiss smoothly like Apple Music. */
+    private var closeDrag: some Gesture {
+        DragGesture(minimumDistance: 8, coordinateSpace: .global)
+            .onChanged { drag = max(0, $0.translation.height) }
+            .onEnded { v in
+                if v.translation.height > 140 || v.predictedEndTranslation.height > 420 {
+                    music.showNowPlaying = false
+                } else {
+                    withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) { drag = 0 }
+                }
+            }
+    }
+    #else
     private var closeButton: some View {
         Button { music.showNowPlaying = false } label: {
             Image(systemName: "chevron.down")
@@ -247,25 +290,31 @@ struct NowPlayingScreen: View {
         .keyboardShortcut(.escape, modifiers: [])
         .accessibilityLabel("關閉")
     }
+    #endif
 
     // MARK: - Ambient Blurred Artwork Background
 
     private var ambientBackdrop: some View {
-        ZStack {
-            Color.black
-            if let coverId = music.current?.coverId, let url = Api.coverURL(coverId) {
-                RemoteImage(url: url, maxPixel: 256)
-                    .scaleEffect(1.8)
-                    .blur(radius: 72)
-                    .saturation(1.35)
-                    .opacity(0.68)
-                    .animation(.easeInOut(duration: 0.7), value: coverId)
+        GeometryReader { g in
+            ZStack {
+                Color.black
+                if let coverId = music.current?.coverId, let url = Api.coverURL(coverId) {
+                    RemoteImage(url: url, maxPixel: 256)
+                        .frame(width: g.size.width, height: g.size.height)
+                        .scaleEffect(1.8)
+                        .blur(radius: 72)
+                        .saturation(1.35)
+                        .opacity(0.68)
+                        .animation(.easeInOut(duration: 0.7), value: coverId)
+                }
+                LinearGradient(
+                    colors: [ambient.opacity(0.45), .black.opacity(0.55), .black.opacity(0.72)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
             }
-            LinearGradient(
-                colors: [ambient.opacity(0.45), .black.opacity(0.55), .black.opacity(0.72)],
-                startPoint: .top,
-                endPoint: .bottom
-            )
+            .frame(width: g.size.width, height: g.size.height)
+            .clipped()
         }
         .ignoresSafeArea()
     }

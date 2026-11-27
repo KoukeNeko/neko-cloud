@@ -22,6 +22,11 @@ import UIKit
     var enabled: Bool { didSet { d.set(enabled, forKey: "backup.enabled") } }
     var library: String { didSet { d.set(library, forKey: "backup.library") } }
     var deviceName: String { didSet { d.set(deviceName, forKey: "backup.name") } }
+    /** Inside the library; empty means the default folder for this device. */
+    var folder: String { didSet { d.set(folder, forKey: "backup.folder") } }
+    var byMonth: Bool { didSet { d.set(byMonth, forKey: "backup.byMonth") } }
+    var rename: Bool { didSet { d.set(rename, forKey: "backup.rename") } }
+    var defaultFolder: String { defaultBackupFolder(platform: Self.platform, name: deviceName) }
     let deviceId: String
 
     var running = false
@@ -43,6 +48,24 @@ import UIKit
             d.set(deviceId, forKey: "backup.device")
         }
         lastRun = d.object(forKey: "backup.last") as? Date
+        folder = d.string(forKey: "backup.folder") ?? ""
+        byMonth = d.object(forKey: "backup.byMonth") as? Bool ?? true
+        rename = d.object(forKey: "backup.rename") as? Bool ?? true
+    }
+
+    /** Sends this device's rules to the NAS, which places every upload by them. */
+    func syncDevice() async throws {
+        guard !library.isEmpty else { return }
+        try await Api.putDevice(deviceId, name: deviceName, library: library, folder: folder, byMonth: byMonth, rename: rename)
+    }
+
+    /** "家用 NAS › 手機備份/iPhone › 2026 › 11 › IMG_20261127_093000.jpg" */
+    func preview(libraryName: String) -> String {
+        let now = Date.now, c = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute, .second], from: now)
+        var parts = [libraryName.isEmpty ? "（未選擇）" : libraryName] + (folder.isEmpty ? defaultFolder : folder).split(separator: "/").map(String.init)
+        if byMonth { parts += [String(format: "%04d", c.year!), String(format: "%02d", c.month!)] }
+        parts.append(rename ? String(format: "IMG_%04d%02d%02d_%02d%02d%02d.jpg", c.year!, c.month!, c.day!, c.hour!, c.minute!, c.second!) : "IMG_0001.HEIC")
+        return parts.joined(separator: " › ")
     }
 
     func runIfEnabled() async { if enabled && !library.isEmpty { await run() } }
@@ -54,7 +77,7 @@ import UIKit
         let status = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
         guard status == .authorized || status == .limited else { error = "沒有存取相片的權限"; return }
         do {
-            try await Api.putDevice(deviceId, name: deviceName, library: library, folder: "", byMonth: true, rename: true)
+            try await syncDevice()
             let items = await Self.items()
             total = items.count
             var missing: [Item] = []
@@ -137,8 +160,6 @@ import UIKit
 struct BackupScreen: View {
     @State private var b = Backup.shared
     @State private var libs: [Library] = []
-    @State private var naming = false
-    @State private var name = ""
 
     var body: some View {
         Form {
@@ -156,13 +177,11 @@ struct BackupScreen: View {
             }
             Section {
                 Toggle("自動備份", isOn: $b.enabled)
-                Picker("備份到", selection: $b.library) {
-                    if b.library.isEmpty { Text("未選擇").tag("") }
-                    ForEach(libs) { Text($0.name).tag($0.id) }
+                NavigationLink(value: Route.backupTarget) {
+                    LabeledContent("備份位置", value: libs.first { $0.id == b.library }.map { "\($0.name) › \(b.folder.isEmpty ? b.defaultFolder : b.folder)" } ?? "未選擇")
                 }
-                Button { name = b.deviceName; naming = true } label: { LabeledContent("裝置名稱", value: b.deviceName) }.foregroundStyle(.primary)
             } footer: {
-                Text("新的相片會放在「\(defaultBackupFolder(platform: Backup.platform, name: b.deviceName))」，依拍攝日期分年／月資料夾並改名。裝置上的檔案不會被刪除。")
+                Text("裝置上的檔案不會被刪除。")
             }
         }
         .formStyle(.grouped)
@@ -178,14 +197,6 @@ struct BackupScreen: View {
             #endif
             if b.enabled { Task { await b.run() } }
         }
-        .alert("裝置名稱", isPresented: $naming) {
-            TextField("裝置名稱", text: $name)
-            Button("儲存") {
-                if let err = validateDeviceName(name) { Toast.shared.show(err) }
-                else { b.deviceName = name.trimmingCharacters(in: .whitespacesAndNewlines) }
-            }
-            Button("取消", role: .cancel) {}
-        }
     }
 
     private var status: String {
@@ -194,4 +205,88 @@ struct BackupScreen: View {
         if let p = b.pending { return p == 0 ? "已全部備份" : "剩 \(p) 項等待備份" }
         return b.enabled ? "自動備份已開啟" : "自動備份已關閉"
     }
+}
+
+/** Where backups land: library, default or own folder, year/month folders, renaming by date. */
+struct BackupTargetScreen: View {
+    @State private var b = Backup.shared
+    @State private var libs: [Library] = []
+    @State private var naming = false
+    @State private var editingFolder = false
+    @State private var text = ""
+
+    var body: some View {
+        let libName = libs.first { $0.id == b.library }?.name ?? ""
+        Form {
+            Section("新相片會存到") {
+                Label(b.preview(libraryName: libName), systemImage: "folder.fill").font(.callout)
+            }
+            Section("這台裝置") {
+                Button { text = b.deviceName; naming = true } label: { LabeledContent("裝置名稱", value: b.deviceName) }.foregroundStyle(.primary)
+            }
+            Section("備份到") {
+                Picker("儲存空間", selection: $b.library) {
+                    if b.library.isEmpty { Text("未選擇").tag("") }
+                    ForEach(libs) { Text($0.name).tag($0.id) }
+                }
+                Button { b.folder = ""; sync() } label: {
+                    HStack {
+                        VStack(alignment: .leading) { Text("預設資料夾"); Text(b.defaultFolder).font(.caption).foregroundStyle(.secondary) }
+                        Spacer()
+                        if b.folder.isEmpty { Image(systemName: "checkmark").foregroundStyle(Color.accent) }
+                    }
+                }
+                .foregroundStyle(.primary)
+                .accessibilityAddTraits(b.folder.isEmpty ? .isSelected : [])
+                Button { text = b.folder.isEmpty ? b.defaultFolder : b.folder; editingFolder = true } label: {
+                    HStack {
+                        VStack(alignment: .leading) { Text("自訂"); Text(b.folder.isEmpty ? "未設定" : b.folder).font(.caption).foregroundStyle(.secondary) }
+                        Spacer()
+                        if !b.folder.isEmpty { Image(systemName: "checkmark").foregroundStyle(Color.accent) }
+                    }
+                }
+                .foregroundStyle(.primary)
+                .accessibilityAddTraits(b.folder.isEmpty ? [] : .isSelected)
+            }
+            Section {
+                Toggle(isOn: $b.byMonth) { Text("自動建立年／月資料夾"); Text("依拍攝日期放進 2026 › 11 這樣的資料夾") }
+                Toggle(isOn: $b.rename) { Text("依拍攝日期改名"); Text("例如 IMG_20261126_095412.jpg，同一秒的會加上 _1、_2") }
+            } header: { Text("整理方式") } footer: {
+                Text("更改只影響之後備份的檔案，已經在 NAS 上的不會搬動。")
+            }
+        }
+        .formStyle(.grouped)
+        .navigationTitle("備份位置")
+        .task { await attempt { libs = try await Api.libraries() } }
+        .onChange(of: b.library) { sync() }
+        .onChange(of: b.byMonth) { sync() }
+        .onChange(of: b.rename) { sync() }
+        .alert("裝置名稱", isPresented: $naming) {
+            TextField("裝置名稱", text: $text)
+            Button("儲存") {
+                if let err = validateDeviceName(text) { Toast.shared.show(err) }
+                else { b.deviceName = text.trimmingCharacters(in: .whitespacesAndNewlines); sync() }
+            }
+            Button("取消", role: .cancel) {}
+        } message: { Text("會用在預設資料夾的名稱，方便在 NAS 上分辨是哪台裝置。") }
+        .alert("自訂資料夾", isPresented: $editingFolder) {
+            TextField("資料夾", text: $text)
+            Button("儲存") {
+                if let err = validateBackupFolder(text) { Toast.shared.show(err) }
+                else { b.folder = text.trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "/")); sync() }
+            }
+            Button("取消", role: .cancel) {}
+        } message: { Text("儲存空間裡的路徑，用 / 分隔，例如 相片/小明。") }
+    }
+
+    private func sync() { Task { await attempt { try await b.syncDevice() } } }
+}
+
+/** The folder rule nekod applies: no \\ : * ? " < > | and no leading dot. Returns nil if valid. */
+func validateBackupFolder(_ s: String) -> String? {
+    let t = s.trimmingCharacters(in: .whitespaces)
+    if t.isEmpty || t.hasPrefix(".") || t.contains(where: { "\\:*?\"<>|".contains($0) }) {
+        return "不能有 \\ : * ? \" < > |，也不能以 . 開頭"
+    }
+    return nil
 }

@@ -258,6 +258,9 @@ struct BackupScreen: View {
                     }
                 }.padding(.vertical, 4)
                 Button("立即備份") { Task { await b.run() } }.disabled(b.running || b.library.isEmpty)
+                NavigationLink(value: Route.backupItems) {
+                    LabeledContent("尚未備份的項目", value: "\(b.localAssets.count) 項")
+                }
             }
             Section {
                 Toggle("自動備份", isOn: $b.enabled)
@@ -296,6 +299,23 @@ struct BackupScreen: View {
         if b.library.isEmpty { return "還沒有選擇備份位置" }
         if let p = b.pending { return p == 0 ? "已全部備份" : "剩 \(p) 項等待備份" }
         return b.enabled ? "自動備份已開啟" : "自動備份已關閉"
+    }
+}
+
+/** Every device photo the NAS lacks, each with its cloud: waiting, being sent now, or sent this run. */
+struct BackupItemsScreen: View {
+    @State private var b = Backup.shared
+
+    var body: some View {
+        Group {
+            if b.localAssets.isEmpty && !b.running {
+                EmptyState(icon: "checkmark.icloud", title: "沒有尚未備份的項目", message: "這台裝置上的相片和影片都已經在 NAS 上。")
+            } else {
+                PhotoGrid(list: b.localAssets).environment(\.cloudBadges, true)
+            }
+        }
+        .navigationTitle("尚未備份的項目")
+        .task { await b.look() } // fills the list if nothing has scanned yet this session
     }
 }
 

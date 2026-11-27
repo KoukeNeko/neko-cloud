@@ -33,7 +33,7 @@ struct AlbumsScreen: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
                 if !onThisDay.isEmpty {
-                    Shelf(title: "回憶") {
+                    Shelf(title: "回憶", route: .memories) {
                         ForEach(onThisDay, id: \.self) { i in
                             Button { memories.open = i } label: { MemoryTile(memory: memories.list[i]) }
                         }
@@ -260,23 +260,54 @@ private struct CoverTile: View {
     }
 }
 
-/** A memory, large, as Photos shows them first. */
+/** A memory, large, as Photos shows them first; [big] fills the width with a play button, as on the 回憶 page. */
 private struct MemoryTile: View {
     let memory: Memory
+    var big = false
     var body: some View {
         let assets = memory.assets ?? []
-        RemoteImage(url: (assets.first { !$0.isVideo } ?? assets.first).flatMap { Api.thumbURL($0.id) }, maxPixel: 1024)
-            .frame(width: 270, height: 270)
+        Color.clear
+            .aspectRatio(1, contentMode: .fit)
+            .frame(width: big ? nil : 270)
+            .overlay { RemoteImage(url: (assets.first { !$0.isVideo } ?? assets.first).flatMap { Api.thumbURL($0.id) }, maxPixel: 1024) }
             .overlay { LinearGradient(colors: [.clear, .black.opacity(0.6)], startPoint: .center, endPoint: .bottom) }
             .overlay(alignment: .bottomLeading) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(memory.title).font(.title2.bold()).lineLimit(2)
+                    Text(memory.title).font(big ? .title.bold() : .title2.bold()).lineLimit(2)
                     Text(memory.subtitle).font(.subheadline).opacity(0.9)
                 }
-                .foregroundStyle(.white).padding(16)
+                .foregroundStyle(.white).padding(big ? 24 : 16).padding(.trailing, big ? 56 : 0)
+            }
+            .overlay(alignment: .bottomTrailing) {
+                if big {
+                    Image(systemName: "play.fill").font(.title2).foregroundStyle(.white)
+                        .frame(width: 50, height: 50).glass(.circle).padding(18)
+                }
             }
             .clipShape(.rect(cornerRadius: 26))
             .contentShape(.rect)
+    }
+}
+
+/** Every memory, one wide card each, as Photos' Memories page; tapping one plays it. */
+struct MemoriesScreen: View {
+    @State private var memories = Memories.shared
+    var body: some View {
+        ScrollView {
+            LazyVStack(spacing: 20) {
+                ForEach(memories.list.indices, id: \.self) { i in
+                    Button { memories.open = i } label: { MemoryTile(memory: memories.list[i], big: true) }
+                        .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 16).padding(.vertical, 8)
+        }
+        .overlay { if memories.list.isEmpty { EmptyState(icon: "sparkles.rectangle.stack", title: "還沒有回憶", message: "相片多一些之後，就會自動整理出回憶。") } }
+        .navigationTitle("回憶")
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+        .task { await memories.load() }
     }
 }
 

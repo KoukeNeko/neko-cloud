@@ -324,17 +324,25 @@ fun FilesScreen(nav: NavHostController) {
                     SectionTitle("儲存空間", action = if (total > 0) "共 ${fmtBytes(used)} / ${fmtBytes(total)}" else null)
                     BoxWithConstraints {
                         val w = (maxWidth - 40.dp) / 2
-                        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(Modifier.horizontalScroll(rememberScrollState()).height(IntrinsicSize.Max).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             libs.forEachIndexed { i, l ->
                                 val tint = libTints[i % libTints.size]
-                                Column(Modifier.width(w).clip(RoundedCornerShape(24.dp)).background(cs.surfaceContainer).clickable { nav.navigate(driveRoute(l.id)) }.padding(16.dp)) {
+                                Column(Modifier.width(w).fillMaxHeight().clip(RoundedCornerShape(24.dp)).background(cs.surfaceContainer).clickable { nav.navigate(driveRoute(l.id)) }.padding(16.dp)) {
                                     Tinted(if (l.photos) Icons.Outlined.PhotoLibrary else Icons.Outlined.Folder, tint,
                                         (if (i % 2 == 0) MaterialShapes.Cookie9Sided else MaterialShapes.Clover4Leaf).toShape(), 48.dp)
                                     Text(l.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 14.dp))
                                     if (l.total > 0) {
-                                        Text("${fmtBytes(l.total - l.free)} / ${fmtBytes(l.total)}", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                                        Text("${fmtBytes(l.total - l.free)} / ${fmtBytes(l.total)}", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Spacer(Modifier.weight(1f))
                                         LinearWavyProgressIndicator(progress = { (l.total - l.free).toFloat() / l.total }, Modifier.fillMaxWidth().padding(top = 12.dp), color = tint)
-                                    } else Text(if (l.photos) "相片庫" else "資料夾", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                                    } else {
+                                        Text(if (l.photos) "相片庫" else "資料夾", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Spacer(Modifier.weight(1f))
+                                        Row(Modifier.padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            Box(Modifier.size(6.dp).clip(CircleShape).background(Color(0xFFE8A33A)))
+                                            Text("無法讀取容量", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
+                                    }
                                 }
                             }
                         }

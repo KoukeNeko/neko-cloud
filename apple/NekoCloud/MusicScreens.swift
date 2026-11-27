@@ -675,7 +675,7 @@ struct MusicAlbumsScreen: View {
     }
 
     @State private var cache = MusicCache.shared
-    @State private var sort = Sort.recent
+    @AppStorage("music.sort.albums") private var sort = Sort.recent
     @State private var q = ""
 
     private var shown: [MusicAlbum] {
@@ -694,7 +694,7 @@ struct MusicAlbumsScreen: View {
     var body: some View {
         ScrollView {
             AlbumTwoColumnGrid(albums: shown)
-                .padding(.horizontal, 16)
+                .padding(.horizontal, 20) // Apple Music's margin
                 .padding(.top, 8)
                 .padding(.bottom, 32)
         }
@@ -706,18 +706,7 @@ struct MusicAlbumsScreen: View {
         }
         .navigationTitle("專輯")
         .searchable(text: $q, prompt: "在專輯中搜尋")
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Menu {
-                    Picker("排序方式", selection: $sort) {
-                        ForEach(Sort.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                    }
-                } label: {
-                    Image(systemName: "arrow.up.arrow.down")
-                }
-                .accessibilityLabel("排序")
-            }
-        }
+        .toolbar { ToolbarItem(placement: .primaryAction) { SortMenu(sort: $sort) } }
         .task {
             if cache.albums.isEmpty {
                 await attempt { cache.albums = try await Api.musicAlbums() }
@@ -765,8 +754,10 @@ struct TrackRow: View {
                             .frame(width: 24, alignment: .center)
                         }
                     } else {
-                        CoverArt(id: track.coverId, radius: 6, maxPixel: 128)
-                            .frame(width: 46, height: 46)
+                        // Apple Music's song row: 48pt artwork, 12pt to the text, artist alone underneath.
+                        CoverArt(id: track.coverId, radius: 5, maxPixel: 144)
+                            .frame(width: 48, height: 48)
+                            .padding(.trailing, 2)
                     }
 
                     VStack(alignment: .leading, spacing: 2) {
@@ -781,8 +772,8 @@ struct TrackRow: View {
                                         .font(.system(size: 9))
                                         .foregroundStyle(.secondary)
                                 }
-                                Text("\(track.artist) · \(fmtDuration(track.durationMs))")
-                                    .font(.caption)
+                                Text(track.artist)
+                                    .font(.subheadline)
                                     .foregroundStyle(.secondary)
                                     .lineLimit(1)
                             }
@@ -835,7 +826,26 @@ struct TrackRows: View {
     var body: some View {
         ForEach(Array(tracks.enumerated()), id: \.offset) { i, t in
             TrackRow(track: t, number: numbered ? t.track : nil) { Music.shared.play(tracks, at: i) }
+                .listRowInsets(numbered ? nil : musicRowInsets)
         }
+    }
+}
+
+/** Apple Music's list rows: 20pt margins, 4pt above and below the artwork. */
+let musicRowInsets = EdgeInsets(top: 4, leading: 20, bottom: 4, trailing: 12)
+
+/** Apple Music's sort button: a menu of the orders this list offers, remembered per list. */
+struct SortMenu<S: Hashable & RawRepresentable & CaseIterable>: View where S.RawValue == String, S.AllCases: RandomAccessCollection {
+    @Binding var sort: S
+    var body: some View {
+        Menu {
+            Picker("排序方式", selection: $sort) {
+                ForEach(S.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }
+        } label: {
+            Image(systemName: "line.3.horizontal.decrease")
+        }
+        .accessibilityLabel("排序")
     }
 }
 
@@ -1137,32 +1147,41 @@ struct MusicArtistScreen: View {
 }
 
 struct MusicArtistsScreen: View {
+    enum Sort: String, CaseIterable {
+        case name = "名稱"
+        case albums = "專輯數量"
+        case tracks = "歌曲數量"
+    }
+
     @State private var cache = MusicCache.shared
     @State private var loaded = false
     @State private var q = ""
+    @AppStorage("music.sort.artists") private var sort = Sort.name
 
     private var shown: [MusicArtist] {
         let trimmed = q.trimmingCharacters(in: .whitespaces).lowercased()
-        guard !trimmed.isEmpty else { return cache.artists }
-        return cache.artists.filter { $0.name.lowercased().contains(trimmed) }
+        let list = trimmed.isEmpty ? cache.artists : cache.artists.filter { $0.name.lowercased().contains(trimmed) }
+        switch sort {
+        case .name: return list.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        case .albums: return list.sorted { ($0.albums, $0.tracks) > ($1.albums, $1.tracks) }
+        case .tracks: return list.sorted { ($0.tracks, $0.albums) > ($1.tracks, $1.albums) }
+        }
     }
 
     var body: some View {
         List(shown) { a in
             NavigationLink(value: Route.musicArtist(a.id)) {
                 HStack(spacing: 12) {
-                    CoverArt(id: a.coverId, radius: 26, maxPixel: 200)
-                        .frame(width: 52, height: 52)
+                    CoverArt(id: a.coverId, radius: 24, maxPixel: 200)
+                        .frame(width: 48, height: 48)
                         .clipShape(.circle)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(a.name).font(.body)
-                        Text("\(a.albums) 張專輯 · \(a.tracks) 首").font(.caption).foregroundStyle(.secondary)
-                    }
+                    Text(a.name).font(.body).lineLimit(2)
                 }
-                .padding(.vertical, 2)
             }
+            .listRowInsets(musicRowInsets)
         }
         .listStyle(.plain)
+        .toolbar { ToolbarItem(placement: .primaryAction) { SortMenu(sort: $sort) } }
         .overlay {
             if loaded && shown.isEmpty {
                 if !q.isEmpty { ContentUnavailableView.search(text: q) }
@@ -1181,11 +1200,29 @@ struct MusicArtistsScreen: View {
 // MARK: - Songs / Recent / Favorites Track List
 
 struct TrackListScreen: View {
+    enum Sort: String, CaseIterable {
+        case title = "標題"
+        case artist = "演出者"
+        case album = "專輯"
+        case recent = "最近加入"
+    }
+
     let kind: TrackListKind
     @State private var tracks: [Track]?
     @State private var music = Music.shared
     @State private var q = ""
+    @AppStorage("music.sort.tracks") private var sort = Sort.title
     @Environment(\.colorScheme) private var scheme
+
+    private func sorted(_ list: [Track]) -> [Track] {
+        let by: (KeyPath<Track, String>) -> [Track] = { k in list.sorted { $0[keyPath: k].localizedStandardCompare($1[keyPath: k]) == .orderedAscending } }
+        switch kind == .recent ? Sort.recent : sort {
+        case .title: return by(\.title)
+        case .artist: return by(\.artist)
+        case .album: return by(\.album)
+        case .recent: return list.sorted { $0.addedAt > $1.addedAt }
+        }
+    }
 
     private var titleText: String {
         switch kind {
@@ -1198,9 +1235,9 @@ struct TrackListScreen: View {
     var body: some View {
         let base = kind == .favorites ? (tracks ?? []).filter { music.favs.contains($0.id) } : (tracks ?? [])
         let trimmed = q.trimmingCharacters(in: .whitespaces).lowercased()
-        let shown = trimmed.isEmpty ? base : base.filter {
+        let shown = sorted(trimmed.isEmpty ? base : base.filter {
             $0.title.lowercased().contains(trimmed) || $0.artist.lowercased().contains(trimmed) || $0.album.lowercased().contains(trimmed)
-        }
+        })
 
         List {
             if !shown.isEmpty {
@@ -1223,6 +1260,7 @@ struct TrackListScreen: View {
                     .buttonStyle(.plain)
                 }
                 .listRowSeparator(.hidden)
+                .listRowInsets(EdgeInsets(top: 4, leading: 20, bottom: 12, trailing: 20))
 
                 TrackRows(tracks: shown)
             }
@@ -1242,6 +1280,10 @@ struct TrackListScreen: View {
             }
         }
         .navigationTitle(titleText)
+        .toolbar {
+            // 最近加入 is itself an order.
+            if kind != .recent { ToolbarItem(placement: .primaryAction) { SortMenu(sort: $sort) } }
+        }
         .searchable(text: $q, prompt: "在\(titleText)中搜尋")
         .refreshable { await load() }
         .task {
@@ -1273,8 +1315,23 @@ struct TrackListScreen: View {
 // MARK: - Playlists
 
 struct PlaylistsScreen: View {
+    enum Sort: String, CaseIterable {
+        case updated = "最近更新"
+        case name = "名稱"
+        case tracks = "歌曲數量"
+    }
+
     @State private var cache = MusicCache.shared
+    @AppStorage("music.sort.playlists") private var sort = Sort.updated
     @State private var loaded = false
+
+    private var shown: [Playlist] {
+        switch sort {
+        case .updated: cache.playlists.sorted { $0.updatedAt > $1.updatedAt }
+        case .name: cache.playlists.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        case .tracks: cache.playlists.sorted { $0.tracks > $1.tracks }
+        }
+    }
     @State private var naming = false
     @State private var name = ""
     @State private var renaming: Playlist?
@@ -1282,8 +1339,9 @@ struct PlaylistsScreen: View {
 
     var body: some View {
         List {
-            ForEach(cache.playlists) { p in
+            ForEach(shown) { p in
                 NavigationLink(value: Route.playlist(p.id)) { PlaylistRow(p: p) }
+                    .listRowInsets(musicRowInsets)
                     .contextMenu {
                         Button("重新命名", systemImage: "pencil") { name = p.name; renaming = p }
                         Button("刪除", systemImage: "trash", role: .destructive) { deleting = p }
@@ -1302,6 +1360,7 @@ struct PlaylistsScreen: View {
             ToolbarItem(placement: .primaryAction) {
                 Button { name = ""; naming = true } label: { Image(systemName: "plus") }.accessibilityLabel("新增播放清單")
             }
+            ToolbarItem(placement: .primaryAction) { SortMenu(sort: $sort) }
         }
         .refreshable { await load() }
         .task { await load() }
@@ -1330,14 +1389,14 @@ struct PlaylistsScreen: View {
 private struct PlaylistRow: View {
     let p: Playlist
     var body: some View {
-        HStack(spacing: 12) {
-            CoverArt(id: p.coverId, radius: 8, maxPixel: 200).frame(width: 56, height: 56)
+        // Apple Music's playlist rows use larger artwork than song rows.
+        HStack(spacing: 14) {
+            CoverArt(id: p.coverId, radius: 6, maxPixel: 200).frame(width: 64, height: 64)
             VStack(alignment: .leading, spacing: 2) {
                 Text(p.name).font(.body).lineLimit(1)
-                Text("\(p.tracks) 首 · \(totalLength(p.durationMs))").font(.caption).foregroundStyle(.secondary)
+                Text("\(p.tracks) 首 · \(totalLength(p.durationMs))").font(.subheadline).foregroundStyle(.secondary)
             }
         }
-        .padding(.vertical, 2)
     }
 }
 

@@ -1047,9 +1047,9 @@ async function renderSearch(view, query) {
 // ---- 地點 ----
 
 // MapLibre with OpenFreeMap's vector styles, as on Android: no API key, and only the map area shown is
-// fetched from the internet; photos stay on the NAS. Loaded on first use, pinned and integrity-checked
-// because the page holds the session token.
-const MAPLIBRE = "https://unpkg.com/maplibre-gl@5.6.0/dist/maplibre-gl";
+// fetched from the internet; photos stay on the NAS. MapLibre itself is served by nekod (vendor/, still
+// integrity-checked); without internet the map falls back to a bundled Natural Earth world outline.
+const MAPLIBRE = "vendor/maplibre-gl";
 const MAPLIBRE_SRI = {
   js: "sha384-GfxBM9x46BaAFxtCq39Fxir8fNZ4VDnwgfi6Kzi5/F1tAFsm0amuuV8kd+Pxzuf/",
   css: "sha384-Nq6PQ+9vJPvw7U/VfDELyrWoGQMsy0gi6QShhaSrGzkpF5KkM40csg2leky+YMTd",
@@ -1065,10 +1065,23 @@ function loadMapLibre() {
   });
   return maplibreLoad;
 }
-const mapStyle = () => {
-  const t = document.documentElement.dataset.theme || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
-  return "https://tiles.openfreemap.org/styles/" + (t === "dark" ? "dark" : "liberty");
-};
+const TILES = "https://tiles.openfreemap.org/styles/";
+let tilesOnline = null; // probed once per page load
+async function mapStyle() {
+  const dark = (document.documentElement.dataset.theme || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light")) === "dark";
+  tilesOnline ??= fetch(TILES + "liberty", { signal: AbortSignal.timeout(3000) }).then((r) => r.ok, () => false);
+  if (await tilesOnline) return TILES + (dark ? "dark" : "liberty");
+  const [water, land, line] = dark ? ["#1c2023", "#2e2c2a", "#45423e"] : ["#cddfe8", "#f1eee8", "#c8c1b6"];
+  return {
+    version: 8,
+    sources: { world: { type: "geojson", data: new URL("vendor/world.geojson", location.href).href, attribution: "Natural Earth" } },
+    layers: [
+      { id: "water", type: "background", paint: { "background-color": water } },
+      { id: "land", type: "fill", source: "world", paint: { "fill-color": land } },
+      { id: "borders", type: "line", source: "world", paint: { "line-color": line, "line-width": 0.6 } },
+    ],
+  };
+}
 // A map pin: the place's photo in a white frame, with how many photos it stands for.
 function pinEl(a, n, small) {
   const el = document.createElement("button");
@@ -1158,13 +1171,14 @@ async function renderPlaces(view) {
   const box = $("#plcMap", view);
   let gl;
   try { gl = await loadMapLibre(); } catch {
-    if (gen === nav.gen) box.innerHTML = `<div class="ph-map-off">${icon("cloud_off")}地圖需要網路連線，右側仍可依地點瀏覽</div>`;
+    if (gen === nav.gen) box.innerHTML = `<div class="ph-map-off">${icon("cloud_off")}地圖載入失敗，右側仍可依地點瀏覽</div>`;
     return;
   }
+  const style = await mapStyle();
   if (gen !== nav.gen || !box.isConnected) return;
-  const map = (placesMap = new gl.Map({ container: box, style: mapStyle(), attributionControl: { compact: true }, dragRotate: false, pitchWithRotate: false }));
+  const map = (placesMap = new gl.Map({ container: box, style, attributionControl: { compact: true }, dragRotate: false, pitchWithRotate: false }));
   map.touchZoomRotate.disableRotation(); // keep north up, like Android
-  themeWatch = new MutationObserver(() => map.setStyle(mapStyle()));
+  themeWatch = new MutationObserver(() => mapStyle().then((s) => map.setStyle(s)));
   themeWatch.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
   $("#zIn", view).onclick = () => map.zoomIn();
   $("#zOut", view).onclick = () => map.zoomOut();
@@ -1701,12 +1715,13 @@ function openViewer(list, startIndex, { onChange = () => {}, deleted = false } =
 async function drawMiniMap(box, a) {
   let gl;
   try { gl = await loadMapLibre(); } catch {
-    box.innerHTML = `<div class="ph-map-off">${icon("cloud_off")}地圖需要網路連線</div>`;
+    box.innerHTML = `<div class="ph-map-off">${icon("cloud_off")}地圖載入失敗</div>`;
     return;
   }
+  const style = await mapStyle();
   if (!box.isConnected) return;
   miniMap?.remove();
-  miniMap = new gl.Map({ container: box, style: mapStyle(), center: [a.lon, a.lat], zoom: 11, interactive: false, attributionControl: false });
+  miniMap = new gl.Map({ container: box, style, center: [a.lon, a.lat], zoom: 11, interactive: false, attributionControl: false });
   new gl.Marker({ element: pinEl(a, 1, true), anchor: "bottom" }).setLngLat([a.lon, a.lat]).addTo(miniMap);
   box.onclick = () => window.open(`https://www.openstreetmap.org/?mlat=${a.lat}&mlon=${a.lon}#map=15/${a.lat}/${a.lon}`, "_blank", "noopener");
   box.title = "在 OpenStreetMap 開啟";

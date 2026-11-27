@@ -225,8 +225,8 @@ func (s *Server) routes() http.Handler {
 	web, _ := fs.Sub(webFS, "web")
 	static := http.FileServerFS(web)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasPrefix(r.URL.Path, "/fonts/") && strings.HasSuffix(r.URL.Path, ".woff2") {
-			w.Header().Set("Cache-Control", "public, max-age=2592000") // 3 MB icon font: no-cache would refetch it on every load
+		if (strings.HasPrefix(r.URL.Path, "/fonts/") && strings.HasSuffix(r.URL.Path, ".woff2")) || strings.HasPrefix(r.URL.Path, "/vendor/") {
+			w.Header().Set("Cache-Control", "public, max-age=2592000") // MB-sized, versioned third-party files: no-cache would refetch them on every load
 		} else {
 			w.Header().Set("Cache-Control", "no-cache") // embedded files have no mtime; without this, upgrades show stale UI
 		}

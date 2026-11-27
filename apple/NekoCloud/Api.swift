@@ -12,6 +12,72 @@ import UIKit
 /** Who can open a library; owner nil means only admins own it. Not in the contract yet, so hand-written. */
 struct ApiError: LocalizedError { let message: String; var code = 0; var errorDescription: String? { message } }
 
+struct FileSearchReply: Codable, Sendable, Hashable {
+    var entries: [Entry]? = nil
+    var truncated: Bool? = nil
+}
+
+struct TrashListing: Codable, Sendable, Hashable {
+    var entries: [TrashItem]? = nil
+}
+
+struct SharedFileItem: Codable, Sendable, Hashable, Identifiable {
+    let kind: String // library, item, or album
+    var lib: String? = nil
+    var libName: String? = nil
+    var path: String? = nil
+    var album: String? = nil
+    let name: String
+    var dir: Bool = false
+    var size: Int64 = 0
+    var items: Int? = nil
+    var mtime: String? = nil
+    var asset: String? = nil
+    var by: String = ""
+    var at: String = ""
+    var id: String { "\(kind):\(lib ?? ""):\(path ?? ""):\(album ?? ""):\(name)" }
+}
+
+struct SharedListing: Codable, Sendable, Hashable {
+    var entries: [SharedFileItem]? = nil
+}
+
+struct FileActivityItem: Codable, Sendable, Hashable, Identifiable {
+    let by: String
+    var mine: Bool = false
+    let action: String
+    var detail: String? = nil
+    let lib: String
+    let path: String
+    var dir: Bool = false
+    let at: String
+    var id: String { "\(at)-\(action)-\(by)-\(path)" }
+}
+
+struct FileActivityListing: Codable, Sendable, Hashable {
+    var entries: [FileActivityItem]? = nil
+}
+
+struct ItemLibraryUser: Codable, Sendable, Hashable, Identifiable {
+    let username: String
+    var canEdit: Bool = false
+    var id: String { username }
+}
+
+struct ItemShareMember: Codable, Sendable, Hashable, Identifiable {
+    let id: String
+    let username: String
+    var by: String = ""
+    var at: String = ""
+}
+
+struct ItemMembersReply: Codable, Sendable, Hashable {
+    var owner: String? = nil
+    var library: String? = nil
+    var libraryUsers: [ItemLibraryUser]? = nil
+    var members: [ItemShareMember]? = nil
+}
+
 /** The signed-in session. The token lives in the Keychain; the server and name in UserDefaults. */
 @Observable final class Auth {
     static let shared = Auth()
@@ -311,10 +377,16 @@ enum Api {
     static func shares() async throws -> [Share] { try await get(ApiPaths.shares) }
     static func deleteShare(_ token: String) async throws { try await send("DELETE", ApiPaths.shareDelete(token)) }
     // url: the server's public link (Funnel/WAN), so it works outside the LAN; older servers omit it.
-    static func shareURL(_ s: Share) -> URL? { s.url.isEmpty ? Auth.shared.session.flatMap { URL(string: $0.server + s.path) } : URL(string: s.url) }
-    /** Creates a public link for an album or some photos; [days] 0 means it never expires. */
-    static func createShare(albumId: String? = nil, ids: [String] = [], days: Int = 0) async throws -> URL? {
-        var body: [String: Any] = albumId != nil ? ["albumId": albumId!] : ["ids": ids]
+    static func shareURL(_ s: Share) -> URL? {
+        let u = s.url ?? ""
+        return u.isEmpty ? Auth.shared.session.flatMap { URL(string: $0.server + s.path) } : URL(string: u)
+    }
+    /** Creates a public link for an album, photos, or a file/folder; [days] 0 means it never expires. */
+    static func createShare(albumId: String? = nil, ids: [String] = [], lib: String? = nil, path: String? = nil, days: Int = 0) async throws -> URL? {
+        var body: [String: Any]
+        if let lib, let path { body = ["lib": lib, "path": path] }
+        else if let albumId { body = ["albumId": albumId] }
+        else { body = ["ids": ids] }
         if days > 0 { body["days"] = days }
         return shareURL(try JSONDecoder().decode(Share.self, from: try await sendData("POST", ApiPaths.shareCreate, body)))
     }
@@ -339,19 +411,73 @@ enum Api {
     static func putLibraryMember(_ lib: String, _ user: String, canEdit: Bool) async throws { try await send("PUT", ApiPaths.libraryMemberPut(lib), ["username": user, "canEdit": canEdit]) }
     static func removeLibraryMember(_ lib: String, _ userId: String) async throws { try await send("DELETE", ApiPaths.libraryMemberDelete(lib, userId)) }
     static func list(_ lib: String, _ path: String) async throws -> [Entry] { try await (get(ApiPaths.files, ["lib": lib, "path": path]) as Listing).entries ?? [] }
+    static func stat(_ lib: String, _ path: String) async throws -> Entry { try await get(ApiPaths.fileStat, ["lib": lib, "path": path]) }
     static func mkdir(_ lib: String, _ path: String) async throws { try await send("POST", ApiPaths.fileMkdir, ["lib": lib, "path": path]) }
     static func move(_ lib: String, from: String, to: String) async throws { try await send("POST", ApiPaths.fileMove, ["lib": lib, "from": from, "to": to]) }
-    static func deleteFile(_ lib: String, _ path: String) async throws { try await send("DELETE", ApiPaths.fileDelete, nil, ["lib": lib, "path": path]) }
+    static func copyFile(_ lib: String, _ path: String) async throws -> Entry {
+        try JSONDecoder().decode(Entry.self, from: try await sendData("POST", ApiPaths.fileCopy, ["lib": lib, "path": path]))
+    }
+    static func deleteFile(_ lib: String, _ path: String, permanent: Bool = false) async throws {
+        try await send("DELETE", ApiPaths.fileDelete, nil, ["lib": lib, "path": path, "permanent": permanent ? "1" : nil])
+    }
     static func downloadURL(_ lib: String, _ path: String) -> URL? { try? url(ApiPaths.fileDownload, ["lib": lib, "path": path]) }
+    static func zipURL(_ lib: String, paths: [String]) -> URL? {
+        guard let s = Auth.shared.session, var c = URLComponents(string: s.server + NekoRules.apiPrefix + ApiPaths.fileZip) else { return nil }
+        c.queryItems = [URLQueryItem(name: "lib", value: lib)] + paths.map { URLQueryItem(name: "path", value: $0) }
+        return c.url
+    }
+    static func searchFiles(_ q: String, lib: String? = nil) async throws -> FileSearchReply {
+        try await get(ApiPaths.fileSearch, ["q": q, "lib": lib])
+    }
+    static func recentFiles() async throws -> [Entry] { try await (get(ApiPaths.fileRecent) as Listing).entries ?? [] }
+    static func starredFiles() async throws -> [Entry] { try await (get(ApiPaths.fileStarred) as Listing).entries ?? [] }
+    static func setFileStarred(_ lib: String, _ path: String, _ on: Bool) async throws {
+        if on { try await send("PUT", ApiPaths.fileStar, ["lib": lib, "path": path]) }
+        else { try await send("DELETE", ApiPaths.fileUnstar, nil, ["lib": lib, "path": path]) }
+    }
+    static func trashFiles() async throws -> [TrashItem] { try await (get(ApiPaths.fileTrash) as TrashListing).entries ?? [] }
+    static func restoreFile(_ lib: String, _ path: String) async throws { try await send("POST", ApiPaths.fileRestore, ["lib": lib, "path": path]) }
+    static func emptyFileTrash() async throws { try await send("DELETE", ApiPaths.fileTrashEmpty) }
+    static func fileOpened(_ lib: String, _ path: String) async { try? await send("POST", ApiPaths.fileOpened, ["lib": lib, "path": path]) }
+    static func sharedWithMe() async throws -> [SharedFileItem] { try await (get(ApiPaths.filesSharedWithMe) as SharedListing).entries ?? [] }
+    static func fileVersions(_ lib: String, _ path: String) async throws -> [Entry] {
+        try await (get(ApiPaths.fileVersions, ["lib": lib, "path": path]) as Listing).entries ?? []
+    }
+    static func restoreFileVersion(_ lib: String, _ path: String, version: String) async throws {
+        try await send("POST", ApiPaths.fileVersionRestore, ["lib": lib, "path": path, "version": version])
+    }
+    static func fileActivity(_ lib: String, _ path: String) async throws -> [FileActivityItem] {
+        try await (get(ApiPaths.fileActivity, ["lib": lib, "path": path]) as FileActivityListing).entries ?? []
+    }
+    static func fileMembers(_ lib: String, _ path: String) async throws -> ItemMembersReply {
+        try await get(ApiPaths.fileMembers, ["lib": lib, "path": path])
+    }
+    static func addFileMember(_ lib: String, _ path: String, username: String) async throws {
+        try await send("PUT", ApiPaths.fileMemberAdd, ["lib": lib, "path": path, "username": username])
+    }
+    static func removeFileMember(_ lib: String, _ path: String, userId: String) async throws {
+        try await send("DELETE", ApiPaths.fileMemberRemove, nil, ["lib": lib, "path": path, "user": userId])
+    }
 
-    /** Uploads a file; returns false when the server already has that path (409). */
-    static func upload(_ lib: String, _ path: String, file: URL) async throws -> Bool {
-        var r = request(try url(ApiPaths.fileUpload, ["lib": lib, "path": path, "overwrite": "0"]), method: "PUT")
+    /** Uploads a file; with [rename] true keeps both on conflict, else returns false on 409. */
+    static func upload(_ lib: String, _ path: String, file: URL, rename: Bool = false) async throws -> Bool {
+        var r = request(try url(ApiPaths.fileUpload, ["lib": lib, "path": path, "overwrite": "0", "rename": rename ? "1" : nil]), method: "PUT")
         if let m = try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate {
             r.setValue(String(Int64(m.timeIntervalSince1970 * 1000)), forHTTPHeaderField: "X-Mtime")
         }
         let resp: URLResponse
         do { (_, resp) = try await http.upload(for: r, fromFile: file) } catch { throw offline(error) }
+        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        if code == 409 { return false }
+        guard (200..<300).contains(code) else { throw ApiError(message: "上傳失敗（\(code)）", code: code) }
+        return true
+    }
+
+    /** Uploads in-memory data (e.g. from PhotosPicker). */
+    static func uploadData(_ lib: String, _ path: String, data: Data, rename: Bool = true) async throws -> Bool {
+        var r = request(try url(ApiPaths.fileUpload, ["lib": lib, "path": path, "overwrite": "0", "rename": rename ? "1" : nil]), method: "PUT")
+        let resp: URLResponse
+        do { (_, resp) = try await http.upload(for: r, from: data) } catch { throw offline(error) }
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
         if code == 409 { return false }
         guard (200..<300).contains(code) else { throw ApiError(message: "上傳失敗（\(code)）", code: code) }

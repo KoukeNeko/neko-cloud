@@ -2,324 +2,847 @@ import SwiftUI
 import QuickLook
 import UniformTypeIdentifiers
 
+// MARK: - View / Sort / Group Preferences (mirrors Apple iOS Files app)
+
+enum FilesViewMode: String, CaseIterable {
+    case grid, list
+    var label: String { self == .grid ? "圖像" : "列表" }
+    var icon: String { self == .grid ? "square.grid.2x2" : "list.bullet" }
+}
+
+enum FilesSort: String, CaseIterable {
+    case name, kind, date, size
+    var label: String {
+        switch self {
+        case .name: "名稱"
+        case .kind: "種類"
+        case .date: "日期"
+        case .size: "大小"
+        }
+    }
+}
+
+enum FilesGrouping: String, CaseIterable {
+    case none, kind, date, size
+    var label: String {
+        switch self {
+        case .none: "無"
+        case .kind: "種類"
+        case .date: "日期"
+        case .size: "大小"
+        }
+    }
+}
+
+// MARK: - File Type & Metadata Helpers
+
 /** The icon and tint for a file by its extension. */
 func iconFor(_ name: String) -> (String, Color) {
-    switch (name as NSString).pathExtension.lowercased() {
-    case "jpg", "jpeg", "png", "heic", "gif", "webp", "dng", "arw", "cr2", "cr3", "nef", "raf": ("photo", .green)
-    case "mp4", "mov", "mkv", "avi", "m4v": ("film", .purple)
-    case "mp3", "m4a", "flac", "wav", "aac": ("music.note", .pink)
-    case "zip", "7z", "rar", "tar", "gz": ("doc.zipper", .orange)
-    case "pdf", "doc", "docx", "txt", "md", "pages", "xls", "xlsx", "ppt", "pptx", "key", "numbers": ("doc.text", .accent)
-    default: ("doc", .gray)
+    switch fileExtension(name) {
+    case "jpg", "jpeg", "png", "heic", "heif", "gif", "webp", "tif", "tiff", "avif", "dng", "arw", "cr2", "cr3", "nef", "raf":
+        ("photo", .green)
+    case "mp4", "mov", "mkv", "avi", "m4v", "webm":
+        ("film", .purple)
+    case "mp3", "m4a", "flac", "wav", "aac", "ogg", "alac":
+        ("music.note", .pink)
+    case "zip", "7z", "rar", "tar", "gz", "bz2", "xz", "dmg", "iso":
+        ("doc.zipper", .orange)
+    case "pdf":
+        ("doc.richtext", .red)
+    case "xls", "xlsx", "csv", "numbers":
+        ("tablecells", .green)
+    case "ppt", "pptx", "key":
+        ("play.rectangle", .orange)
+    case "doc", "docx", "pages", "rtf", "txt", "md":
+        ("doc.text", .blue)
+    case "swift", "go", "kt", "rs", "js", "ts", "tsx", "jsx", "py", "json", "yaml", "yml", "xml", "html", "css", "sh", "sql":
+        ("chevron.left.forwardslash.chevron.right", .indigo)
+    default:
+        ("doc", .gray)
     }
 }
 
-private struct FileRow: View {
-    let e: Entry
-    var subtitle: String? = nil
+func fileExtension(_ name: String) -> String {
+    (name as NSString).pathExtension.lowercased()
+}
+
+func isImageFileName(_ name: String) -> Bool {
+    NekoRules.imageExtensions.contains("." + fileExtension(name))
+}
+
+func isVideoFileName(_ name: String) -> Bool {
+    NekoRules.videoExtensions.contains("." + fileExtension(name))
+}
+
+func fileKindLabel(_ e: Entry) -> String {
+    if e.dir { return "資料夾" }
+    let ext = fileExtension(e.name)
+    switch ext {
+    case "jpg", "jpeg": return "JPEG 影像"
+    case "png": return "PNG 影像"
+    case "heic", "heif": return "HEIF 影像"
+    case "gif": return "GIF 影像"
+    case "webp": return "WebP 影像"
+    case "dng", "arw", "cr2", "cr3", "nef", "raf": return "RAW 影像"
+    case "mp4", "m4v": return "MPEG-4 影片"
+    case "mov": return "QuickTime 影片"
+    case "mkv", "avi", "webm": return "影片"
+    case "mp3": return "MP3 音訊"
+    case "m4a", "aac": return "Apple MPEG-4 音訊"
+    case "flac", "wav", "alac": return "無損音訊"
+    case "pdf": return "PDF 文件"
+    case "doc", "docx": return "Word 文件"
+    case "xls", "xlsx": return "Excel 試算表"
+    case "ppt", "pptx": return "PowerPoint 簡報"
+    case "pages": return "Pages 文件"
+    case "numbers": return "Numbers 試算表"
+    case "key": return "Keynote 簡報"
+    case "txt": return "純文字文件"
+    case "md": return "Markdown 文件"
+    case "zip", "7z", "rar", "tar", "gz": return "ZIP 封存檔"
+    case "": return "文件"
+    default: return "\(ext.uppercased()) 檔案"
+    }
+}
+
+func fileKindGroup(_ e: Entry) -> String {
+    if e.dir { return "資料夾" }
+    let ext = fileExtension(e.name)
+    if isImageFileName(e.name) { return "影像" }
+    if isVideoFileName(e.name) { return "影片" }
+    switch ext {
+    case "mp3", "m4a", "flac", "wav", "aac", "ogg", "alac": return "音訊"
+    case "pdf", "doc", "docx", "pages", "rtf", "txt", "md", "xls", "xlsx", "csv", "numbers", "ppt", "pptx", "key": return "文件"
+    case "zip", "7z", "rar", "tar", "gz", "bz2", "xz", "dmg", "iso": return "封存檔"
+    default: return "其他"
+    }
+}
+
+func fileDateGroup(_ date: Date?) -> String {
+    guard let date else { return "更早" }
+    let cal = Calendar.current
+    if cal.isDateInToday(date) { return "今天" }
+    if cal.isDateInYesterday(date) { return "昨天" }
+    if let week = cal.date(byAdding: .day, value: -7, to: .now), date >= week { return "過去 7 天" }
+    if let month = cal.date(byAdding: .day, value: -30, to: .now), date >= month { return "過去 30 天" }
+    return monthLabel(date)
+}
+
+func fileSizeGroup(_ e: Entry) -> String {
+    if e.dir { return "資料夾" }
+    switch e.size {
+    case ..<1_000_000: return "小於 1 MB"
+    case 1_000_000..<100_000_000: return "1 MB – 100 MB"
+    case 100_000_000..<1_000_000_000: return "100 MB – 1 GB"
+    default: return "大於 1 GB"
+    }
+}
+
+func fileShortDate(_ iso: String) -> String {
+    guard let d = parseDate(iso) else { return "" }
+    let cal = Calendar.current
+    if cal.isDateInToday(d) { return d.formatted(date: .omitted, time: .shortened) }
+    if cal.isDateInYesterday(d) { return "昨天" }
+    let c = cal.dateComponents([.year, .month, .day], from: d)
+    if c.year == cal.component(.year, from: .now) { return "\(c.month!)/\(c.day!)" }
+    return "\(c.year!)/\(c.month!)/\(c.day!)"
+}
+
+func fileSubtitle(_ e: Entry) -> String {
+    let date = fileShortDate(e.mtime)
+    if e.dir {
+        if let n = e.items {
+            return date.isEmpty ? "\(n) 個項目" : "\(date)  ·  \(n) 個項目"
+        }
+        return date.isEmpty ? "資料夾" : date
+    }
+    let sz = fmtBytes(e.size)
+    return date.isEmpty ? sz : "\(date)  ·  \(sz)"
+}
+
+func fileGridSubtitle(_ e: Entry, sort: FilesSort) -> String {
+    if e.dir {
+        if let n = e.items { return "\(n) 個項目" }
+        return fileShortDate(e.mtime)
+    }
+    switch sort {
+    case .size: return fmtBytes(e.size)
+    case .date: return fileShortDate(e.mtime)
+    default: return "\(fileShortDate(e.mtime)) · \(fmtBytes(e.size))"
+    }
+}
+
+struct EntryGroup: Identifiable {
+    let id: String
+    let title: String
+    let entries: [Entry]
+}
+
+func sortEntries(_ list: [Entry], by sort: FilesSort, ascending: Bool, foldersFirst: Bool) -> [Entry] {
+    list.sorted { a, b in
+        if foldersFirst && a.dir != b.dir { return a.dir }
+        let cmp: ComparisonResult
+        switch sort {
+        case .name:
+            cmp = a.name.localizedStandardCompare(b.name)
+        case .kind:
+            let ka = fileKindLabel(a), kb = fileKindLabel(b)
+            cmp = ka == kb ? a.name.localizedStandardCompare(b.name) : ka.localizedStandardCompare(kb)
+        case .date:
+            let da = a.mtime, db = b.mtime
+            cmp = da == db ? a.name.localizedStandardCompare(b.name) : (da < db ? .orderedAscending : .orderedDescending)
+        case .size:
+            if a.size == b.size { cmp = a.name.localizedStandardCompare(b.name) }
+            else { cmp = a.size < b.size ? .orderedAscending : .orderedDescending }
+        }
+        return ascending ? cmp == .orderedAscending : cmp == .orderedDescending
+    }
+}
+
+func groupEntries(_ sorted: [Entry], by grouping: FilesGrouping) -> [EntryGroup] {
+    guard grouping != .none else { return [EntryGroup(id: "", title: "", entries: sorted)] }
+    var order: [String] = []
+    var buckets: [String: [Entry]] = [:]
+    for e in sorted {
+        let key: String
+        switch grouping {
+        case .none: key = ""
+        case .kind: key = fileKindGroup(e)
+        case .date: key = fileDateGroup(parseDate(e.mtime))
+        case .size: key = fileSizeGroup(e)
+        }
+        if buckets[key] == nil { order.append(key) }
+        buckets[key, default: []].append(e)
+    }
+    return order.map { EntryGroup(id: $0, title: $0, entries: buckets[$0] ?? []) }
+}
+
+func parentPath(of path: String) -> String {
+    guard let idx = path.lastIndex(of: "/") else { return "" }
+    return String(path[..<idx])
+}
+
+func breadcrumbLabel(libName: String, path: String) -> String {
+    let parent = parentPath(of: path)
+    if parent.isEmpty { return libName }
+    return ([libName] + parent.split(separator: "/").map(String.init)).joined(separator: " › ")
+}
+
+// MARK: - Apple iOS Files Iconic Graphics
+
+/** Apple iOS Files blue folder icon with rounded back tab, layered gradient body and crisp lighting. */
+struct IOSFolderIcon: View {
+    var size: CGFloat = 68
+    var shared = false
+    var isPhoto = false
+
+    private static let tabColor = Color(red: 0.25, green: 0.66, blue: 0.96)
+    private static let bodyTop = Color(red: 0.42, green: 0.79, blue: 1.0)
+    private static let bodyBottom = Color(red: 0.16, green: 0.56, blue: 0.94)
+
     var body: some View {
-        let (icon, tint) = e.dir ? ("folder.fill", Color.accent) : iconFor(e.name)
-        HStack(spacing: 12) {
-            Image(systemName: icon).font(.title3).foregroundStyle(tint).frame(width: 32)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(e.name).lineLimit(1)
-                if let subtitle { Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+        let w = size
+        let h = size * 0.80
+        let r = max(3, size * 0.10)
+        ZStack(alignment: .bottom) {
+            // Back tab + folder backplate
+            VStack(alignment: .leading, spacing: 0) {
+                UnevenRoundedRectangle(
+                    topLeadingRadius: r * 0.9,
+                    bottomLeadingRadius: 0,
+                    bottomTrailingRadius: 0,
+                    topTrailingRadius: r * 0.9
+                )
+                .fill(Self.tabColor)
+                .frame(width: w * 0.42, height: h * 0.20)
+                RoundedRectangle(cornerRadius: r)
+                    .fill(Self.tabColor)
+                    .frame(width: w, height: h * 0.86)
+                    .offset(y: -h * 0.06)
             }
+            .frame(width: w, height: h, alignment: .topLeading)
+
+            // Front flap with iOS sky-blue gradient + subtle top specular line
+            RoundedRectangle(cornerRadius: r)
+                .fill(LinearGradient(colors: [Self.bodyTop, Self.bodyBottom], startPoint: .top, endPoint: .bottom))
+                .overlay(alignment: .top) {
+                    RoundedRectangle(cornerRadius: r)
+                        .stroke(.white.opacity(0.32), lineWidth: max(0.5, size * 0.015))
+                        .mask(VStack(spacing: 0) { Color.white.frame(height: 3); Color.clear })
+                }
+                .overlay {
+                    if shared {
+                        Image(systemName: "person.2.fill")
+                            .font(.system(size: size * 0.28, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.65))
+                    } else if isPhoto {
+                        Image(systemName: "photo")
+                            .font(.system(size: size * 0.28, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.65))
+                    }
+                }
+                .frame(width: w, height: h * 0.77)
+                .shadow(color: .black.opacity(0.14), radius: max(1, size * 0.04), y: max(0.5, size * 0.02))
+        }
+        .frame(width: w, height: h)
+    }
+}
+
+/** Apple iOS Files paper document icon with subtle folded corner, type glyph and extension label. */
+struct IOSDocumentCard: View {
+    let name: String
+    var size: CGFloat = 68
+
+    var body: some View {
+        let (icon, tint) = iconFor(name)
+        let ext = fileExtension(name).uppercased()
+        let w = size * 0.80
+        let h = size
+        let r = max(4, size * 0.11)
+        let fold = max(7, size * 0.22)
+
+        ZStack {
+            RoundedRectangle(cornerRadius: r)
+                .fill(Color.filesPaper)
+                .overlay(
+                    RoundedRectangle(cornerRadius: r)
+                        .stroke(Color.primary.opacity(0.10), lineWidth: 0.75)
+                )
+                .shadow(color: .black.opacity(0.10), radius: max(1.5, size * 0.04), y: max(1, size * 0.025))
+
+            VStack(spacing: max(2, size * 0.05)) {
+                Image(systemName: icon)
+                    .font(.system(size: size * 0.32, weight: .medium))
+                    .foregroundStyle(tint)
+                if !ext.isEmpty && size >= 48 {
+                    Text(String(ext.prefix(5)))
+                        .font(.system(size: max(8, size * 0.13), weight: .bold, design: .rounded))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+            .padding(.top, size >= 48 ? size * 0.06 : 0)
+        }
+        .overlay(alignment: .topTrailing) {
+            Path { p in
+                p.move(to: CGPoint(x: 0, y: 0))
+                p.addLine(to: CGPoint(x: fold, y: fold))
+                p.addLine(to: CGPoint(x: 0, y: fold))
+                p.closeSubpath()
+            }
+            .fill(Color.primary.opacity(0.08))
+            .frame(width: fold, height: fold)
+            .clipShape(.rect(cornerRadius: r * 0.35))
+        }
+        .frame(width: w, height: h)
+    }
+}
+
+private extension Color {
+    static let filesPaper: Color = {
+        #if os(iOS)
+        Color(uiColor: .secondarySystemGroupedBackground)
+        #else
+        Color(nsColor: .controlBackgroundColor)
+        #endif
+    }()
+}
+
+/** Unified file/folder visual for Grid, List and Inspector headers. */
+struct FileItemGraphic: View {
+    let entry: Entry
+    let lib: String
+    var size: CGFloat = 68
+
+    var body: some View {
+        if entry.dir {
+            IOSFolderIcon(size: size, shared: entry.shared == true)
+        } else if let asset = entry.asset, !asset.isEmpty {
+            mediaThumb(url: Api.thumbURL(asset))
+        } else if isImageFileName(entry.name), let url = Api.downloadURL(lib, entry.path) {
+            mediaThumb(url: url)
+        } else {
+            IOSDocumentCard(name: entry.name, size: size)
         }
     }
+
+    private func mediaThumb(url: URL?) -> some View {
+        let r = max(6, size * 0.12)
+        return RemoteImage(url: url, maxPixel: size > 80 ? 512 : 256)
+            .frame(width: size, height: size)
+            .clipShape(.rect(cornerRadius: r))
+            .overlay(
+                RoundedRectangle(cornerRadius: r)
+                    .stroke(Color.primary.opacity(0.10), lineWidth: 0.5)
+            )
+            .overlay(alignment: .bottomTrailing) {
+                if isVideoFileName(entry.name) {
+                    Image(systemName: "play.circle.fill")
+                        .font(.system(size: max(12, size * 0.24)))
+                        .foregroundStyle(.white)
+                        .shadow(radius: 2)
+                        .padding(max(3, size * 0.06))
+                }
+            }
+            .shadow(color: .black.opacity(0.10), radius: max(1, size * 0.04), y: max(0.5, size * 0.02))
+    }
 }
 
-private struct Hit: Hashable { let lib: Library; let e: Entry }
+/** iOS Files Grid cell (Icon view). */
+struct FileGridCell: View {
+    let entry: Entry
+    let lib: String
+    let subtitle: String
+    var selecting = false
+    var selected = false
+
+    var body: some View {
+        VStack(spacing: 6) {
+            ZStack(alignment: .bottomTrailing) {
+                FileItemGraphic(entry: entry, lib: lib, size: 74)
+                    .frame(width: 82, height: 78)
+                    .opacity(selecting && selected ? 0.82 : 1)
+
+                if selecting {
+                    Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                        .font(.title3)
+                        .symbolRenderingMode(.palette)
+                        .foregroundStyle(selected ? Color.white : Color.secondary, selected ? Color.accent : Color.filesPaper.opacity(0.9))
+                        .shadow(color: .black.opacity(0.18), radius: 2, y: 1)
+                        .offset(x: 4, y: 4)
+                } else if entry.starred == true {
+                    Image(systemName: "star.fill")
+                        .font(.caption2)
+                        .foregroundStyle(.white)
+                        .padding(4)
+                        .background(Color.orange, in: .circle)
+                        .shadow(radius: 1.5)
+                        .offset(x: 2, y: 2)
+                }
+            }
+
+            VStack(spacing: 2) {
+                Text(entry.name)
+                    .font(.footnote)
+                    .foregroundStyle(selected ? Color.white : Color.primary)
+                    .lineLimit(2)
+                    .truncationMode(.middle)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(selected ? Color.accent : .clear, in: .rect(cornerRadius: 5))
+
+                if !subtitle.isEmpty {
+                    Text(subtitle)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .top)
+        .padding(.vertical, 6)
+        .contentShape(.rect)
+    }
+}
+
+/** iOS Files List row. */
+struct FileListRow: View {
+    let entry: Entry
+    let lib: String
+    var subtitle: String? = nil
+    var selecting = false
+    var selected = false
+    var showChevron = false
+
+    var body: some View {
+        HStack(spacing: 12) {
+            if selecting {
+                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                    .font(.title3)
+                    .foregroundStyle(selected ? Color.accent : Color.secondary)
+                    .frame(width: 24)
+            }
+
+            FileItemGraphic(entry: entry, lib: lib, size: 42)
+                .frame(width: 44, height: 44)
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(entry.name)
+                    .font(.body)
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+
+                HStack(spacing: 5) {
+                    Text(subtitle ?? fileSubtitle(entry))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    if entry.starred == true {
+                        Image(systemName: "star.fill")
+                            .font(.caption2)
+                            .foregroundStyle(.orange)
+                    }
+                    if entry.shared == true {
+                        Image(systemName: "person.2.fill")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+
+            Spacer(minLength: 4)
+
+            if showChevron && entry.dir && !selecting {
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+            }
+        }
+        .padding(.vertical, 3)
+        .contentShape(.rect)
+    }
+}
+
+// MARK: - Browse Home (Apple iOS Files "瀏覽" Screen)
 
 struct FilesScreen: View {
+    @Binding var path: NavigationPath
     @State private var libs: [Library] = []
+    @State private var starred: [Entry] = []
+    @State private var trashCount = 0
     @State private var query = ""
-    @State private var hits: [Hit]?
+    @State private var searchHits: [Entry]?
+    @State private var searchTruncated = false
     @State private var searching = false
     @State private var preview: URL?
+    @State private var infoTarget: (lib: String, libName: String, entry: Entry, canWrite: Bool)?
+    @State private var locationsExpanded = true
+    @State private var favoritesExpanded = true
+    @State private var loaded = false
+
+    private var libMap: [String: Library] {
+        Dictionary(uniqueKeysWithValues: libs.map { ($0.id, $0) })
+    }
 
     var body: some View {
         List {
-            if let hits {
-                Section(searching ? "搜尋中…" : "找到 \(hits.count) 項") {
-                    ForEach(hits, id: \.self) { h in
-                        let where_ = ([h.lib.name] + h.e.path.split(separator: "/").dropLast().map(String.init)).joined(separator: " › ")
-                        if h.e.dir {
-                            NavigationLink(value: Route.drive(lib: h.lib.id, dir: h.e.path)) { FileRow(e: h.e, subtitle: where_) }
-                        } else {
-                            Button { open(h.lib, h.e) } label: { FileRow(e: h.e, subtitle: where_) }.foregroundStyle(.primary)
-                        }
-                    }
-                }
-            } else if !libs.isEmpty {
-                // Libraries on one disk share its numbers; count each disk once.
-                let disks = Dictionary(grouping: libs.filter { ($0.total ?? 0) > 0 }, by: { "\($0.total!)-\($0.free ?? 0)" }).values.map { $0[0] }
-                let total = disks.reduce(0) { $0 + ($1.total ?? 0) }, used = total - disks.reduce(0) { $0 + ($1.free ?? 0) }
-                Section {
-                    ForEach(libs) { l in
-                        NavigationLink(value: Route.drive(lib: l.id, dir: "")) {
-                            VStack(alignment: .leading, spacing: 6) {
-                                Label(l.name, systemImage: l.photos ? "photo.on.rectangle" : "externaldrive")
-                                if let t = l.total, t > 0 {
-                                    ProgressView(value: Double(t - (l.free ?? 0)), total: Double(t))
-                                    Text("\(fmtBytes(t - (l.free ?? 0))) / \(fmtBytes(t))").font(.caption).foregroundStyle(.secondary)
-                                }
-                            }.padding(.vertical, 4)
-                        }
-                    }
-                } header: {
-                    Text("儲存空間")
-                } footer: {
-                    if total > 0 { Text("共 \(fmtBytes(used)) / \(fmtBytes(total))") }
-                }
-            }
-        }
-        .overlay { if hits?.isEmpty == true && !searching { ContentUnavailableView.search(text: query) } }
-        .navigationTitle("檔案")
-        .searchable(text: $query, prompt: "在 NAS 上搜尋檔案")
-        .toolbar { ToolbarItem(placement: .primaryAction) { AccountButton() } }
-        .task { await attempt { libs = try await Api.libraries() } }
-        .refreshable { await attempt { libs = try await Api.libraries() } }
-        // shortcut: search walks folders from the device (up to 300 per library), names only; a server search endpoint would scale to big drives.
-        .task(id: query) {
-            let q = query.trimmingCharacters(in: .whitespaces).lowercased()
-            guard !q.isEmpty else { hits = nil; searching = false; return }
-            try? await Task.sleep(for: .milliseconds(300))
-            guard !Task.isCancelled else { return }
-            searching = true; defer { searching = false }
-            var found: [Hit] = []
-            hits = []
-            for l in libs {
-                var queue = ["."], walked = 0
-                while !queue.isEmpty && walked < 300 && !Task.isCancelled {
-                    walked += 1
-                    guard let es = try? await Api.list(l.id, queue.removeFirst()) else { continue }
-                    for e in es where !e.name.hasPrefix(".neko") {
-                        if e.dir { queue.append(e.path) }
-                        if e.name.lowercased().contains(q) { found.append(Hit(lib: l, e: e)) }
-                    }
-                    hits = found
-                }
-            }
-        }
-        .quickLookPreview($preview)
-    }
-
-    private func open(_ l: Library, _ e: Entry) {
-        Task { await attempt { if let u = Api.downloadURL(l.id, e.path) { preview = try await Api.download(u, name: e.name) } } }
-    }
-}
-
-/** One folder of a library, with the library switcher, upload, new folder, rename and delete. */
-struct DriveScreen: View {
-    @State var lib: String
-    let dir: String
-    @State private var libs: [Library] = []
-    @State private var entries: [Entry]?
-    @State private var error: String?
-    @State private var preview: URL?
-    @State private var importing = false
-    @State private var naming = false
-    @State private var newName = ""
-    @State private var renaming: Entry?
-    @State private var deleting: Entry?
-    @State private var uploading: String?
-    @State private var sharing = false
-
-    private var libName: String { libs.first { $0.id == lib }?.name ?? "" }
-    private var role: String? { libs.first { $0.id == lib }?.role }
-    private var canWrite: Bool { role != "view" } // nil: an older server without roles
-    private var here: String { dir.isEmpty ? "." : dir }
-
-    var body: some View {
-        let list = (entries ?? []).filter { !$0.name.hasPrefix(".neko") }.sorted { ($0.dir ? 0 : 1, $0.name.lowercased()) < ($1.dir ? 0 : 1, $1.name.lowercased()) }
-        List {
-            if let uploading { Label(uploading, systemImage: "arrow.up.circle").foregroundStyle(Color.accent) }
-            ForEach(list, id: \.path) { e in row(e) }
-        }
-        .overlay { emptyState(list.isEmpty) }
-        .navigationTitle(dir.isEmpty ? libName : String(dir.split(separator: "/").last ?? ""))
-        .task(id: lib) { await load() }
-        .refreshable { await load() }
-        .quickLookPreview($preview)
-        .fileImporter(isPresented: $importing, allowedContentTypes: [.item], allowsMultipleSelection: true) { r in
-            if case .success(let urls) = r { Task { await upload(urls) } }
-        }
-        .toolbar { toolbar }
-        .sheet(isPresented: $sharing) { LibraryMembersSheet(lib: lib, name: libName) }
-        .alert("新資料夾", isPresented: $naming) {
-            TextField("資料夾名稱", text: $newName)
-            Button("建立") { let n = newName; Task { await attempt { try await Api.mkdir(lib, join(n)); await load() } } }
-            Button("取消", role: .cancel) {}
-        }
-        .alert("重新命名", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
-            TextField("名稱", text: $newName)
-            Button("儲存") {
-                guard let e = renaming else { return }
-                let n = newName
-                Task { await attempt { try await Api.move(lib, from: e.path, to: join(n)); await load() } }
-            }
-            Button("取消", role: .cancel) {}
-        }
-        .confirmationDialog("刪除「\(deleting?.name ?? "")」？", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible) {
-            Button("刪除", role: .destructive) {
-                guard let e = deleting else { return }
-                Task { await attempt { try await Api.deleteFile(lib, e.path); await load(); Toast.shared.show("已移到垃圾桶") } }
-            }
-            Button("取消", role: .cancel) {}
-        } message: { Text("會移到儲存空間的 .neko-trash 資料夾。") }
-    }
-
-    @ToolbarContentBuilder private var toolbar: some ToolbarContent {
-        ToolbarItemGroup(placement: .primaryAction) {
-            if dir.isEmpty && libs.count > 1 {
-                Menu {
-                    Picker("切換儲存空間", selection: $lib) { ForEach(libs) { Text($0.name).tag($0.id) } }
-                } label: { Image(systemName: "externaldrive") }.accessibilityLabel("切換儲存空間")
-            }
-            #if os(iOS) // on a Mac the files live in Finder; sharing is managed on the web
-            if role == "owner" {
-                Button { sharing = true } label: { Image(systemName: "person.2") }.accessibilityLabel("共用")
-            }
-            #endif
-            if canWrite {
-                Menu {
-                    Button("上傳檔案", systemImage: "arrow.up.doc") { importing = true }
-                    Button("新資料夾", systemImage: "folder.badge.plus") { newName = ""; naming = true }
-                } label: { Image(systemName: "plus") }.accessibilityLabel("新增")
-            }
-        }
-    }
-
-    @ViewBuilder private func emptyState(_ none: Bool) -> some View {
-        if let error, entries == nil {
-            EmptyState(icon: "exclamationmark.triangle", title: "無法開啟這個資料夾", message: error)
-        } else if entries != nil && none {
-            EmptyState(icon: "folder", title: "這個資料夾是空的", message: canWrite ? "按「新增」上傳檔案或建立資料夾。" : "")
-        }
-    }
-
-    private func row(_ e: Entry) -> some View {
-        Group {
-            if e.dir {
-                NavigationLink(value: Route.drive(lib: lib, dir: e.path)) { FileRow(e: e) }
+            if let hits = searchHits {
+                searchResultsSection(hits)
             } else {
-                Button { open(e) } label: {
-                    FileRow(e: e, subtitle: "\(fmtBytes(e.size)) · \(parseDate(e.mtime)?.formatted(date: .abbreviated, time: .omitted) ?? "")")
-                }.foregroundStyle(.primary)
+                quickAccessSection
+                locationsSection
+                favoritesSection
             }
         }
-        .contextMenu {
-            if !e.dir { Button("分享", systemImage: "square.and.arrow.up") { Task { await share(e) } } }
-            if canWrite {
-                Button("重新命名", systemImage: "pencil") { newName = e.name; renaming = e }
-                Button("刪除", systemImage: "trash", role: .destructive) { deleting = e }
+        .listStyle(.sidebar)
+        .overlay {
+            if searchHits?.isEmpty == true && !searching {
+                ContentUnavailableView.search(text: query)
             }
         }
-        .swipeActions { if canWrite { Button("刪除", systemImage: "trash", role: .destructive) { deleting = e } } }
-    }
-
-    private func join(_ name: String) -> String { dir.isEmpty ? name : dir + "/" + name }
-
-    private func load() async {
-        if libs.isEmpty { libs = (try? await Api.libraries()) ?? [] }
-        do { entries = try await Api.list(lib, here); error = nil } catch is CancellationError {} catch { self.error = error.localizedDescription; entries = nil }
-    }
-
-    private func open(_ e: Entry) {
-        Task { await attempt { if let u = Api.downloadURL(lib, e.path) { preview = try await Api.download(u, name: e.name) } } }
-    }
-
-    private func share(_ e: Entry) async {
-        await attempt { if let u = Api.downloadURL(lib, e.path) { presentShare([try await Api.download(u, name: e.name)]) } }
-    }
-
-    private func upload(_ urls: [URL]) async {
-        var skipped = 0
-        for (i, u) in urls.enumerated() {
-            uploading = "上傳到 \(libName) · \(i + 1) / \(urls.count)"
-            let ok = u.startAccessingSecurityScopedResource()
-            defer { if ok { u.stopAccessingSecurityScopedResource() } }
-            do { if try await !Api.upload(lib, join(u.lastPathComponent), file: u) { skipped += 1 } } catch { Toast.shared.show(error.localizedDescription); break }
+        .navigationTitle("瀏覽")
+        .searchable(text: $query, prompt: "搜尋")
+        .toolbar { browseToolbar }
+        .task { await loadAll() }
+        .refreshable { await loadAll() }
+        .task(id: query) { await runSearch() }
+        .quickLookPreview($preview)
+        .sheet(isPresented: Binding(get: { infoTarget != nil }, set: { if !$0 { infoTarget = nil } })) {
+            if let t = infoTarget {
+                FileInfoSheet(lib: t.lib, libName: t.libName, entry: t.entry, canWrite: t.canWrite) {
+                    Task { await loadAll() }
+                }
+            }
         }
-        uploading = nil
-        if skipped > 0 { Toast.shared.show("\(skipped) 個檔案已經存在，沒有上傳") }
-        await load()
     }
-}
 
-/** Who else can open a library, for its owner: change a member's level, remove them, or add someone. */
-struct LibraryMembersSheet: View {
-    let lib: String
-    let name: String
-    @Environment(\.dismiss) private var dismiss
-    @State private var data: LibraryMembers?
-    @State private var users: [String] = []
-    @State private var adding = ""
-    @State private var addEdit = false
+    @ToolbarContentBuilder private var browseToolbar: some ToolbarContent {
+        ToolbarItemGroup(placement: .primaryAction) {
+            Menu {
+                Button("分享連結", systemImage: "link") {
+                    path.append(Route.shares)
+                }
+                Button("重新整理", systemImage: "arrow.clockwise") {
+                    Task { await loadAll() }
+                }
+            } label: {
+                Image(systemName: "ellipsis.circle")
+            }
+            .accessibilityLabel("更多")
 
-    private var members: [LibraryMember] { data?.members ?? [] }
-    private var candidates: [String] { users.filter { u in u != data?.owner && !members.contains { $0.username == u } } }
+            AccountButton()
+        }
+    }
 
-    var body: some View {
-        NavigationStack {
-            List {
-                if let data {
-                    Section {
-                        HStack(spacing: 12) {
-                            Avatar(name: data.owner ?? "管理員")
-                            Text(data.owner ?? "管理員")
-                            Spacer()
-                            Text("擁有者").foregroundStyle(.secondary)
-                        }
-                        ForEach(members) { m in
-                            HStack(spacing: 12) {
-                                Avatar(name: m.username)
-                                Picker(m.username, selection: Binding(get: { m.canEdit }, set: { v in Task { await put(m.username, v) } })) {
-                                    Text("可以檢視").tag(false)
-                                    Text("可以編輯").tag(true)
+    @ViewBuilder private var quickAccessSection: some View {
+        Section {
+            NavigationLink(value: Route.filesRecent) {
+                Label {
+                    Text("最近項目")
+                } icon: {
+                    Image(systemName: "clock")
+                        .foregroundStyle(Color.accent)
+                }
+            }
+            NavigationLink(value: Route.filesShared) {
+                Label {
+                    Text("共享")
+                } icon: {
+                    Image(systemName: "folder.badge.person.crop")
+                        .foregroundStyle(Color.accent)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var locationsSection: some View {
+        // Libraries on one disk share its numbers; count each disk once.
+        let disks = Dictionary(grouping: libs.filter { ($0.total ?? 0) > 0 }, by: { "\($0.total!)-\($0.free ?? 0)" }).values.map { $0[0] }
+        let total = disks.reduce(0) { $0 + ($1.total ?? 0) }
+        let used = total - disks.reduce(0) { $0 + ($1.free ?? 0) }
+
+        Section(isExpanded: $locationsExpanded) {
+            ForEach(libs) { l in
+                NavigationLink(value: Route.drive(lib: l.id, dir: "")) {
+                    HStack(spacing: 12) {
+                        Image(systemName: l.photos ? "photo.on.rectangle.angled" : "externaldrive.fill")
+                            .font(.body)
+                            .foregroundStyle(Color.accent)
+                            .frame(width: 24)
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 6) {
+                                Text(l.name)
+                                    .lineLimit(1)
+                                if l.role == "view" {
+                                    Text("唯讀")
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                        .padding(.horizontal, 5)
+                                        .padding(.vertical, 1)
+                                        .background(.quaternary, in: .capsule)
                                 }
                             }
-                            .contextMenu { Button("移除", systemImage: "person.badge.minus", role: .destructive) { Task { await remove(m) } } }
-                            .swipeActions { Button("移除", systemImage: "person.badge.minus", role: .destructive) { Task { await remove(m) } } }
+                            if let t = l.total, t > 0 {
+                                Text("可用空間 \(fmtBytes(l.free ?? 0)) / 共 \(fmtBytes(t))")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
                         }
                     }
-                    Section("加入成員") {
-                        Picker("使用者", selection: $adding) {
-                            if candidates.isEmpty { Text("沒有其他使用者").tag("") }
-                            ForEach(candidates, id: \.self) { Text($0).tag($0) }
-                        }
-                        Picker("權限", selection: $addEdit) {
-                            Text("可以檢視").tag(false)
-                            Text("可以編輯").tag(true)
-                        }
-                        Button("加入") { Task { await put(adding, addEdit) } }.disabled(adding.isEmpty)
-                    }
-                    .disabled(candidates.isEmpty)
+                    .padding(.vertical, 2)
                 }
             }
-            .navigationTitle("共用「\(name)」")
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
-            .task { await load() }
+
+            NavigationLink(value: Route.filesTrash) {
+                HStack {
+                    Label {
+                        Text("最近刪除")
+                    } icon: {
+                        Image(systemName: "trash")
+                            .foregroundStyle(Color.accent)
+                    }
+                    Spacer()
+                    if trashCount > 0 {
+                        Text("\(trashCount)")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            if total > 0 {
+                HStack(spacing: 8) {
+                    Image(systemName: "internaldrive")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .frame(width: 24)
+                    Text("NAS 已使用 \(fmtBytes(used))，共 \(fmtBytes(total))")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .listRowBackground(Color.clear)
+            }
+        } header: {
+            Text("位置")
+                .font(.title3.bold())
+                .foregroundStyle(.primary)
+                .textCase(nil)
         }
     }
 
-    private func load() async {
+    @ViewBuilder private var favoritesSection: some View {
+        Section(isExpanded: $favoritesExpanded) {
+            if starred.isEmpty {
+                if loaded {
+                    Label("長按資料夾或檔案並選擇「喜好項目」", systemImage: "star")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+            } else {
+                ForEach(starred, id: \.self) { e in
+                    let libId = e.lib ?? ""
+                    let libName = libMap[libId]?.name ?? ""
+                    let whereText = breadcrumbLabel(libName: libName, path: e.path)
+                    Group {
+                        if e.dir {
+                            NavigationLink(value: Route.drive(lib: libId, dir: e.path)) {
+                                favoriteRow(e, subtitle: whereText)
+                            }
+                        } else {
+                            Button { openEntry(libId, e) } label: {
+                                favoriteRow(e, subtitle: whereText)
+                            }
+                            .foregroundStyle(.primary)
+                        }
+                    }
+                    .contextMenu {
+                        Button("取得資訊", systemImage: "info.circle") {
+                            infoTarget = (libId, libName, e, libMap[libId]?.role != "view")
+                        }
+                        if !e.dir {
+                            Button("分享", systemImage: "square.and.arrow.up") {
+                                Task { await shareEntry(libId, e) }
+                            }
+                        }
+                        Button("從喜好項目移除", systemImage: "star.slash", role: .destructive) {
+                            Task { await unstar(libId, e) }
+                        }
+                    }
+                    .swipeActions {
+                        Button("移除", systemImage: "star.slash", role: .destructive) {
+                            Task { await unstar(libId, e) }
+                        }
+                    }
+                }
+            }
+        } header: {
+            Text("喜好項目")
+                .font(.title3.bold())
+                .foregroundStyle(.primary)
+                .textCase(nil)
+        }
+    }
+
+    private func favoriteRow(_ e: Entry, subtitle: String) -> some View {
+        let (icon, tint) = e.dir ? ("folder.fill", Color.accent) : iconFor(e.name)
+        return HStack(spacing: 12) {
+            Image(systemName: icon)
+                .font(.body)
+                .foregroundStyle(tint)
+                .frame(width: 24)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(e.name)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                if !subtitle.isEmpty {
+                    Text(subtitle)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+        }
+        .padding(.vertical, 1)
+    }
+
+    @ViewBuilder private func searchResultsSection(_ hits: [Entry]) -> some View {
+        Section {
+            ForEach(hits, id: \.self) { e in
+                let libId = e.lib ?? ""
+                let libName = libMap[libId]?.name ?? ""
+                let whereText = breadcrumbLabel(libName: libName, path: e.path)
+                let sub = e.dir ? whereText : "\(whereText)  ·  \(fmtBytes(e.size))"
+                Group {
+                    if e.dir {
+                        NavigationLink(value: Route.drive(lib: libId, dir: e.path)) {
+                            FileListRow(entry: e, lib: libId, subtitle: sub)
+                        }
+                    } else {
+                        Button { openEntry(libId, e) } label: {
+                            FileListRow(entry: e, lib: libId, subtitle: sub)
+                        }
+                        .foregroundStyle(.primary)
+                    }
+                }
+                .contextMenu {
+                    Button("取得資訊", systemImage: "info.circle") {
+                        infoTarget = (libId, libName, e, libMap[libId]?.role != "view")
+                    }
+                    if !e.dir {
+                        Button("分享", systemImage: "square.and.arrow.up") {
+                            Task { await shareEntry(libId, e) }
+                        }
+                    }
+                    let isStarred = e.starred == true
+                    Button(isStarred ? "從喜好項目移除" : "加入喜好項目", systemImage: isStarred ? "star.slash" : "star") {
+                        Task {
+                            await attempt {
+                                try await Api.setFileStarred(libId, e.path, !isStarred)
+                                await loadAll()
+                            }
+                        }
+                    }
+                }
+            }
+        } header: {
+            Text(searching ? "搜尋中…" : searchTruncated ? "找到超過 \(hits.count) 個項目" : "找到 \(hits.count) 個項目")
+        }
+    }
+
+    private func loadAll() async {
+        async let fetchedLibs = try? Api.libraries()
+        async let fetchedStars = try? Api.starredFiles()
+        async let fetchedTrash = try? Api.trashFiles()
+        if let l = await fetchedLibs { libs = l }
+        if let s = await fetchedStars { starred = s }
+        if let t = await fetchedTrash { trashCount = t.count }
+        loaded = true
+    }
+
+    private func runSearch() async {
+        let q = query.trimmingCharacters(in: .whitespaces)
+        guard !q.isEmpty else { searchHits = nil; searchTruncated = false; searching = false; return }
+        try? await Task.sleep(for: .milliseconds(250))
+        guard !Task.isCancelled else { return }
+        searching = true
+        defer { searching = false }
+        do {
+            let reply = try await Api.searchFiles(q)
+            if !Task.isCancelled {
+                searchHits = reply.entries ?? []
+                searchTruncated = reply.truncated == true
+            }
+        } catch is CancellationError {
+        } catch {
+            Toast.shared.show(error.localizedDescription)
+        }
+    }
+
+    private func openEntry(_ libId: String, _ e: Entry) {
+        Task {
+            await attempt {
+                if let u = Api.downloadURL(libId, e.path) {
+                    preview = try await Api.download(u, name: e.name)
+                    await Api.fileOpened(libId, e.path)
+                }
+            }
+        }
+    }
+
+    private func shareEntry(_ libId: String, _ e: Entry) async {
         await attempt {
-            data = try await Api.libraryMembers(lib)
-            users = try await Api.users()
-            if !candidates.contains(adding) { adding = candidates.first ?? "" }
+            if let u = Api.downloadURL(libId, e.path) {
+                presentShare([try await Api.download(u, name: e.name)])
+            }
         }
     }
 
-    private func put(_ user: String, _ canEdit: Bool) async {
-        await attempt { try await Api.putLibraryMember(lib, user, canEdit: canEdit); await load() }
-    }
-
-    private func remove(_ m: LibraryMember) async {
-        await attempt { try await Api.removeLibraryMember(lib, m.id); await load() }
+    private func unstar(_ libId: String, _ e: Entry) async {
+        await attempt {
+            try await Api.setFileStarred(libId, e.path, false)
+            starred.removeAll { $0.lib == libId && $0.path == e.path }
+        }
     }
 }

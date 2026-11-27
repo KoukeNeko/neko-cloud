@@ -1,4 +1,6 @@
-/* Self-hosted copies of Google Fonts (Figtree: OFL 1.1, Material Symbols: Apache 2.0); regenerate with scratch fonts.mjs. */
+/* Self-hosted copies of Google Fonts (Figtree: OFL 1.1, Material Symbols: Apache 2.0).
+   symbols-0.woff2 holds only the icons in icons.txt: a new icon name must be added there and the font re-downloaded
+   (Google Fonts css2 with &icon_names=<sorted list>), or it shows as text. */
 /* latin-ext */
 @font-face {
   font-family: 'Figtree';

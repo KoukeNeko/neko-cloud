@@ -1,0 +1,102 @@
+[
+  {
+    "file": "page-funnel-1440x900.png",
+    "state": null,
+    "size": "1440x900",
+    "zoom": 1,
+    "group": "funnel",
+    "animationWaitMs": 0,
+    "issues": [],
+    "lint": []
+  },
+  {
+    "file": "page-standard-1440x900.png",
+    "state": null,
+    "size": "1440x900",
+    "zoom": 1,
+    "group": "standard",
+    "animationWaitMs": 0,
+    "issues": [],
+    "lint": []
+  },
+  {
+    "file": "page-qr-dialog-1440x900.png",
+    "state": null,
+    "size": "1440x900",
+    "zoom": 1,
+    "group": "qr-dialog",
+    "animationWaitMs": 0,
+    "issues": [],
+    "lint": []
+  },
+  {
+    "file": "page-qr-approve-1440x900.png",
+    "state": null,
+    "size": "1440x900",
+    "zoom": 1,
+    "group": "qr-approve",
+    "animationWaitMs": 0,
+    "issues": [],
+    "lint": []
+  },
+  {
+    "file": "page-dark-1440x900.png",
+    "state": null,
+    "size": "1440x900",
+    "zoom": 1,
+    "group": "dark",
+    "animationWaitMs": 0,
+    "issues": [],
+    "lint": []
+  },
+  {
+    "file": "page-funnel-390x844.png",
+    "state": null,
+    "size": "390x844",
+    "zoom": 1,
+    "group": "funnel",
+    "animationWaitMs": 0,
+    "issues": [],
+    "lint": []
+  },
+  {
+    "file": "page-standard-390x844.png",
+    "state": null,
+    "size": "390x844",
+    "zoom": 1,
+    "group": "standard",
+    "animationWaitMs": 0,
+    "issues": [],
+    "lint": []
+  },
+  {
+    "file": "page-qr-dialog-390x844.png",
+    "state": null,
+    "size": "390x844",
+    "zoom": 1,
+    "group": "qr-dialog",
+    "animationWaitMs": 0,
+    "issues": [],
+    "lint": []
+  },
+  {
+    "file": "page-qr-approve-390x844.png",
+    "state": null,
+    "size": "390x844",
+    "zoom": 1,
+    "group": "qr-approve",
+    "animationWaitMs": 0,
+    "issues": [],
+    "lint": []
+  },
+  {
+    "file": "page-dark-390x844.png",
+    "state": null,
+    "size": "390x844",
+    "zoom": 1,
+    "group": "dark",
+    "animationWaitMs": 0,
+    "issues": [],
+    "lint": []
+  }
+]

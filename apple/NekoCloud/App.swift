@@ -68,6 +68,7 @@ enum Route: Hashable {
     case place(String)
     case folder(lib: String, dir: String, title: String)
     case drive(lib: String, dir: String)
+    case filesRecent, filesShared, filesTrash
 }
 
 struct Root: View {
@@ -87,7 +88,7 @@ struct Root: View {
                 TabView(selection: $tab) {
                     Tab("相片", systemImage: "photo.on.rectangle.angled", value: 0) { stack(0) { PhotosScreen() } }
                     Tab("相簿", systemImage: "rectangle.stack", value: 1) { stack(1) { AlbumsScreen(path: $paths[1]) } }
-                    Tab("檔案", systemImage: "folder", value: 2) { stack(2) { FilesScreen() } }
+                    Tab("檔案", systemImage: "folder", value: 2) { stack(2) { FilesScreen(path: $paths[2]) } }
                     Tab("備份", systemImage: "icloud.and.arrow.up", value: 3) { stack(3) { BackupScreen() } }
                     Tab("搜尋", systemImage: "magnifyingglass", value: 4, role: .search) { stack(4) { SearchScreen() } }
                 }
@@ -137,6 +138,9 @@ struct Root: View {
                        feed: Feed { try await Api.timeline(cursor: $0, place: name) })
         case .folder(let lib, let dir, let title): FolderScreen(lib: lib, dir: dir, title: title)
         case .drive(let lib, let dir): DriveScreen(lib: lib, dir: dir)
+        case .filesRecent: RecentFilesScreen(path: path)
+        case .filesShared: SharedFilesScreen()
+        case .filesTrash: FileTrashScreen()
         }
     }
 }

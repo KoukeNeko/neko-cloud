@@ -1,0 +1,74 @@
+[
+  {
+    "file": "stitch.png",
+    "width": 1040,
+    "height": 980,
+    "columns": 3,
+    "crop": {
+      "x": 0,
+      "y": 0,
+      "width": 320,
+      "height": 900
+    },
+    "items": [
+      {
+        "naturalWidth": 1440,
+        "naturalHeight": 900,
+        "scale": 1,
+        "renderScale": 1,
+        "sourceCrop": {
+          "x": 0,
+          "y": 0,
+          "width": 320,
+          "height": 900
+        },
+        "width": 320,
+        "height": 900,
+        "labelHeight": 32,
+        "x": 24,
+        "y": 24,
+        "label": "檔案",
+        "labelY": 932
+      },
+      {
+        "naturalWidth": 1440,
+        "naturalHeight": 900,
+        "scale": 1,
+        "renderScale": 1,
+        "sourceCrop": {
+          "x": 0,
+          "y": 0,
+          "width": 320,
+          "height": 900
+        },
+        "width": 320,
+        "height": 900,
+        "labelHeight": 32,
+        "x": 360,
+        "y": 24,
+        "label": "相片",
+        "labelY": 932
+      },
+      {
+        "naturalWidth": 1440,
+        "naturalHeight": 900,
+        "scale": 1,
+        "renderScale": 1,
+        "sourceCrop": {
+          "x": 0,
+          "y": 0,
+          "width": 320,
+          "height": 900
+        },
+        "width": 320,
+        "height": 900,
+        "labelHeight": 32,
+        "x": 696,
+        "y": 24,
+        "label": "音樂",
+        "labelY": 932
+      }
+    ],
+    "issues": []
+  }
+]

@@ -1,0 +1,74 @@
+[
+  {
+    "file": "stitch.png",
+    "width": 920,
+    "height": 980,
+    "columns": 3,
+    "crop": {
+      "x": 0,
+      "y": 0,
+      "width": 280,
+      "height": 900
+    },
+    "items": [
+      {
+        "naturalWidth": 1440,
+        "naturalHeight": 900,
+        "scale": 1,
+        "renderScale": 1,
+        "sourceCrop": {
+          "x": 0,
+          "y": 0,
+          "width": 280,
+          "height": 900
+        },
+        "width": 280,
+        "height": 900,
+        "labelHeight": 32,
+        "x": 24,
+        "y": 24,
+        "label": "之前",
+        "labelY": 932
+      },
+      {
+        "naturalWidth": 1440,
+        "naturalHeight": 900,
+        "scale": 1,
+        "renderScale": 1,
+        "sourceCrop": {
+          "x": 0,
+          "y": 0,
+          "width": 280,
+          "height": 900
+        },
+        "width": 280,
+        "height": 900,
+        "labelHeight": 32,
+        "x": 320,
+        "y": 24,
+        "label": "之後：檔案",
+        "labelY": 932
+      },
+      {
+        "naturalWidth": 1440,
+        "naturalHeight": 900,
+        "scale": 1,
+        "renderScale": 1,
+        "sourceCrop": {
+          "x": 0,
+          "y": 0,
+          "width": 280,
+          "height": 900
+        },
+        "width": 280,
+        "height": 900,
+        "labelHeight": 32,
+        "x": 616,
+        "y": 24,
+        "label": "之後：相片",
+        "labelY": 932
+      }
+    ],
+    "issues": []
+  }
+]

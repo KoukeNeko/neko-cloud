@@ -8,6 +8,8 @@
 
 /* Begin PBXBuildFile section */
 		23007DAA5CE520A29A917DB3 /* Files.swift in Sources */ = {isa = PBXBuildFile; fileRef = 622B18B836BF3DB9BA21282D /* Files.swift */; };
+		23007DAB5CE520A29A917DB4 /* FilesBrowser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 622B18B936BF3DB9BA21282E /* FilesBrowser.swift */; };
+		23007DAC5CE520A29A917DB5 /* FilesSheets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 622B18BA36BF3DB9BA21282F /* FilesSheets.swift */; };
 		2B6DA212D5DEA85D7D58A31D /* Photos.swift in Sources */ = {isa = PBXBuildFile; fileRef = 03FC9C9D68036C833DF67FCC /* Photos.swift */; };
 		3CA2D0854B249A95B80D01CF /* Manage.swift in Sources */ = {isa = PBXBuildFile; fileRef = D65BF9F7F23230AF36DCF0C5 /* Manage.swift */; };
 		5BDFC99DE2009B35BC63B92C /* Api.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0347475090136DFAB0F2B98 /* Api.swift */; };
@@ -28,6 +30,8 @@
 		435D7A4839559F72D2F6B61C /* App.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App.swift; sourceTree = "<group>"; };
 		52C5501ED0D898D5DFD31387 /* Albums.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Albums.swift; sourceTree = "<group>"; };
 		622B18B836BF3DB9BA21282D /* Files.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Files.swift; sourceTree = "<group>"; };
+		622B18B936BF3DB9BA21282E /* FilesBrowser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilesBrowser.swift; sourceTree = "<group>"; };
+		622B18BA36BF3DB9BA21282F /* FilesSheets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilesSheets.swift; sourceTree = "<group>"; };
 		7D0B1E63325BBAD33FF5F6FD /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		A2E2BE9291FA0EEBCD2D15A2 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
 		A4030DEF6E3D687B92BF751F /* Viewer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Viewer.swift; sourceTree = "<group>"; };
@@ -55,6 +59,8 @@
 				435D7A4839559F72D2F6B61C /* App.swift */,
 				D66B5D924ABB51F718B73641 /* Backup.swift */,
 				622B18B836BF3DB9BA21282D /* Files.swift */,
+				622B18B936BF3DB9BA21282E /* FilesBrowser.swift */,
+				622B18BA36BF3DB9BA21282F /* FilesSheets.swift */,
 				F2ECF74CC74671EA41D0EC6A /* Images.swift */,
 				7D0B1E63325BBAD33FF5F6FD /* Info.plist */,
 				D65BF9F7F23230AF36DCF0C5 /* Manage.swift */,
@@ -139,6 +145,8 @@
 				7472F6F2B261D96BE1713805 /* App.swift in Sources */,
 				961B10ACC8227E4D1FE12AEC /* Backup.swift in Sources */,
 				23007DAA5CE520A29A917DB3 /* Files.swift in Sources */,
+				23007DAB5CE520A29A917DB4 /* FilesBrowser.swift in Sources */,
+				23007DAC5CE520A29A917DB5 /* FilesSheets.swift in Sources */,
 				76BC321949266A9E9F5B3BFB /* Images.swift in Sources */,
 				3CA2D0854B249A95B80D01CF /* Manage.swift in Sources */,
 				B1C2D3E4F5A60718293A4B5C /* NekoCore.swift in Sources */,

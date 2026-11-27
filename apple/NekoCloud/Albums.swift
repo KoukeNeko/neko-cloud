@@ -456,7 +456,7 @@ struct PlacesScreen: View {
     @State private var picked: PlaceCluster?
     @State private var camera: MapCameraPosition = .automatic
     @State private var didFrame = false
-    @State private var satellite = false
+    @AppStorage("placesSatellite") private var satellite = false
     @AppStorage("placesSource") private var source = 0 // 0 all, 1 NAS only, 2 this device only
 
     private var points: [Asset] {

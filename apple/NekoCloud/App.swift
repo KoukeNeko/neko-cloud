@@ -78,6 +78,7 @@ struct Root: View {
     @State private var viewer = Viewer.shared
     @State private var toast = Toast.shared
     @State private var music = Music.shared
+    @State private var home = Home.shared
     @State private var tab = 0
     @State private var paths = Array(repeating: NavigationPath(), count: 5)
     @Namespace private var photoNS
@@ -99,7 +100,10 @@ struct Root: View {
                 .detachedSearchTab()
                 .minimizeTabBarOnScroll()
                 .tint(tab == 2 ? Color.musicAccent : nil)
-                .miniPlayer(music.current != nil)
+                .bottomBarAccessory(
+                    showPhotosPill: tab == 0 && paths[0].isEmpty && !home.selecting,
+                    showMiniPlayer: music.current != nil
+                )
                 .sheet(isPresented: $music.showNowPlaying) { NowPlayingScreen() }
                 .environment(\.photoNamespace, photoNS)
                 .viewerCover(isPresented: $viewer.open, from: viewer.current, in: photoNS)
@@ -188,16 +192,26 @@ private extension View {
         #endif
     }
 
-    /** The playing song above the tab bar (iOS 26), or along the bottom elsewhere. */
-    @ViewBuilder func miniPlayer(_ on: Bool) -> some View {
+    /**
+     * Native iOS 26/27 bottom accessory: shows the Photos 年/月/全部 pill on the Photos root (so it smoothly
+     * collapses between the minimized tab icon and search circle just like Apple Photos / Apple Music),
+     * or the MiniPlayer everywhere else while music is playing.
+     */
+    @ViewBuilder func bottomBarAccessory(showPhotosPill: Bool, showMiniPlayer: Bool) -> some View {
         #if os(iOS)
         if #available(iOS 26.1, *) {
-            tabViewBottomAccessory(isEnabled: on) { MiniPlayer() }
+            tabViewBottomAccessory(isEnabled: showPhotosPill || showMiniPlayer) {
+                if showPhotosPill {
+                    LibraryModePill(inAccessory: true)
+                } else if showMiniPlayer {
+                    MiniPlayer()
+                }
+            }
         } else {
-            safeAreaInset(edge: .bottom) { if on { MiniPlayer().padding(.vertical, 10).background(.bar) } }
+            safeAreaInset(edge: .bottom) { if showMiniPlayer { MiniPlayer().padding(.vertical, 10).background(.bar) } }
         }
         #else
-        safeAreaInset(edge: .bottom) { if on { MiniPlayer().padding(.vertical, 8).background(.bar) } }
+        safeAreaInset(edge: .bottom) { if showMiniPlayer { MiniPlayer().padding(.vertical, 8).background(.bar) } }
         #endif
     }
 

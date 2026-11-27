@@ -100,7 +100,9 @@ enum LibraryView: Int, CaseIterable, Identifiable {
     var filter = 0 { didSet { if filter != oldValue { feed = Home.makeFeed(filter); position = nil } } }
     var feed = Home.makeFeed(0)
     var view = LibraryView.all
-    /** The photo at the top of the All grid. */
+    var zoomingIn = true
+    var selecting = false
+    /** One-shot scroll target for jumping from a month card. */
     var position: String?
     /** Cached months + representative cover asset IDs so switching to 年/月 is instant (0 ms). */
     var months: [Month] = []
@@ -109,6 +111,14 @@ enum LibraryView: Int, CaseIterable, Identifiable {
 
     static func makeFeed(_ f: Int) -> Feed {
         Feed { try await Api.timeline(cursor: $0, kind: f == 1 ? "image" : f == 2 ? "video" : nil, fav: f == 3) }
+    }
+
+    func switchView(to next: LibraryView) {
+        guard next != view else { return }
+        zoomingIn = next.rawValue > view.rawValue
+        withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
+            view = next
+        }
     }
 
     func loadMonths() async {
@@ -132,6 +142,8 @@ enum LibraryView: Int, CaseIterable, Identifiable {
         filter = 0
         feed = Home.makeFeed(0)
         view = .all
+        zoomingIn = true
+        selecting = false
         position = nil
         months = []
         monthCovers = [:]
@@ -139,7 +151,7 @@ enum LibraryView: Int, CaseIterable, Identifiable {
     }
 
     func jump(to month: String) async {
-        withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) { view = .all }
+        switchView(to: .all)
         if let id = await feed.loadUntil(month) { position = id }
     }
 }
@@ -171,12 +183,14 @@ func monthLabel(_ d: Date) -> String {
 
 private let columnSteps = [1, 3, 5, 7]
 
-/** Non-observed tracker that coalesces visible day updates so fast scrolling never triggers grid re-renders. */
+/** Non-observed tracker that coalesces visible day updates and records currently visible IDs for pinch previews. */
 private final class VisibleDayTracker {
     private var visibleDays: [String: String] = [:]
+    private var visibleIds: Set<String> = []
     private var pendingTask: Task<Void, Never>?
 
     func appeared(_ id: String, takenAt: String?, onRange: ((String) -> Void)?) {
+        visibleIds.insert(id)
         guard onRange != nil else { return }
         if let day = dayPrefix(takenAt) {
             visibleDays[id] = day
@@ -185,14 +199,27 @@ private final class VisibleDayTracker {
     }
 
     func disappeared(_ id: String, onRange: ((String) -> Void)?) {
+        visibleIds.remove(id)
         guard onRange != nil else { return }
         if visibleDays.removeValue(forKey: id) != nil {
             schedule(onRange)
         }
     }
 
+    /** Returns a compact ~48-item slice around what's currently visible on screen for progressive pinch cross-fade. */
+    func previewWindow(in shown: [Asset], oldestFirst: Bool, count: Int = 48) -> [Asset] {
+        guard !shown.isEmpty else { return [] }
+        if shown.count <= count { return shown }
+        if let firstIdx = shown.firstIndex(where: { visibleIds.contains($0.id) }) {
+            let start = max(0, min(firstIdx, shown.count - count))
+            return Array(shown[start..<min(start + count, shown.count)])
+        }
+        return oldestFirst ? Array(shown.suffix(count)) : Array(shown.prefix(count))
+    }
+
     func reset() {
         visibleDays.removeAll()
+        visibleIds.removeAll()
         pendingTask?.cancel()
         pendingTask = nil
     }
@@ -253,8 +280,11 @@ struct PhotoGrid<Header: View>: View {
     @State private var adding: Asset?
     @State private var deleting: Asset?
     @State private var tracker = VisibleDayTracker()
-    @State private var pinchScale: CGFloat = 1.0
+    @State private var pinchProgress: CGFloat = 0
+    @State private var pinchTargetCols: Int?
+    @State private var pinchZoomOutMonths = false
     @State private var pinchAnchor: UnitPoint = .center
+    @State private var pinchPreviewAssets: [Asset] = []
     @State private var pinchHaptic = 0
     @Environment(\.photoNamespace) private var ns
 
@@ -264,24 +294,62 @@ struct PhotoGrid<Header: View>: View {
         let edgeId: String? = oldestFirst ? shown.first?.id : shown.last?.id
         // Tiles keep their iPhone size on wider screens, so an iPad or Mac shows more columns.
         let n = max(columns, Int(width / (402 / CGFloat(columns))))
-        ScrollViewReader { proxy in
-            ScrollView {
-                header
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 2), count: n), spacing: 2) {
-                    ForEach(shown) { a in
-                        cell(a, shown: shown, triggerId: triggerId, edgeId: edgeId)
+        let p = pinchProgress
+        let curScale: CGFloat = {
+            if let target = pinchTargetCols, p > 0.001 {
+                let ratio = min(max(CGFloat(columns) / CGFloat(target), 0.56), 1.8)
+                return 1.0 + (ratio - 1.0) * p
+            }
+            if pinchZoomOutMonths && p > 0.001 {
+                return 1.0 - 0.22 * p
+            }
+            return 1.0
+        }()
+        let curOpacity: Double = {
+            if pinchTargetCols != nil && p > 0.001 { return Double(1.0 - p) }
+            if pinchZoomOutMonths && p > 0.001 { return Double(1.0 - 0.65 * p) }
+            return 1.0
+        }()
+
+        ZStack {
+            ScrollViewReader { proxy in
+                ScrollView {
+                    header
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 2), count: n), spacing: 2) {
+                        ForEach(shown) { a in
+                            cell(a, shown: shown, triggerId: triggerId, edgeId: edgeId)
+                        }
+                    }
+                    .scaleEffect(curScale, anchor: pinchAnchor)
+                    .opacity(curOpacity)
+                    footer
+                }
+                .softTopEdge()
+                .defaultScrollAnchor(oldestFirst ? .bottom : .top)
+                .defaultScrollAnchor(oldestFirst ? .bottom : nil, for: .sizeChanges) // older pages arrive above without moving what is on screen
+                .onChange(of: position?.wrappedValue) {
+                    guard let target = position?.wrappedValue else { return }
+                    proxy.scrollTo(target, anchor: .top)
+                    position?.wrappedValue = nil
+                }
+            }
+
+            // Progressive Apple Photos cross-fade overlay: smoothly morphs into the target column density while pinching.
+            if let target = pinchTargetCols, p > 0.001, !pinchPreviewAssets.isEmpty {
+                let targetN = max(target, Int(width / (402 / CGFloat(target))))
+                let invRatio = min(max(CGFloat(target) / CGFloat(columns), 0.56), 1.8)
+                let targetScale = 1.0 + (invRatio - 1.0) * (1.0 - p)
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 2), count: targetN), spacing: 2) {
+                    ForEach(pinchPreviewAssets) { a in
+                        Color.clear.aspectRatio(1, contentMode: .fit)
+                            .overlay { Thumb(asset: a) }
+                            .clipped()
                     }
                 }
-                .scaleEffect(pinchScale, anchor: pinchAnchor)
-                footer
-            }
-            .softTopEdge()
-            .defaultScrollAnchor(oldestFirst ? .bottom : .top)
-            .defaultScrollAnchor(oldestFirst ? .bottom : nil, for: .sizeChanges) // older pages arrive above without moving what is on screen
-            .onChange(of: position?.wrappedValue) {
-                guard let target = position?.wrappedValue else { return }
-                proxy.scrollTo(target, anchor: .top)
-                position?.wrappedValue = nil
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: oldestFirst ? .bottom : .top)
+                .scaleEffect(targetScale, anchor: pinchAnchor)
+                .opacity(Double(p))
+                .allowsHitTesting(false)
             }
         }
         .onDisappear { tracker.reset() }
@@ -291,33 +359,70 @@ struct PhotoGrid<Header: View>: View {
                 .onChanged { v in
                     pinchAnchor = v.startAnchor
                     let raw = v.magnification
-                    // Smooth live zoom feedback with rubber-band resistance right under the fingers.
-                    let next: CGFloat = raw >= 1
-                        ? 1 + min(raw - 1, 0.45) * 0.72
-                        : max(0.72, 1 - (1 - raw) * 0.72)
-                    let crossedBefore = pinchScale > 1.11 || pinchScale < 0.89
-                    let crossedNow = next > 1.11 || next < 0.89
-                    if crossedNow && !crossedBefore { pinchHaptic += 1 }
-                    pinchScale = next
-                }
-                .onEnded { v in
                     let i = columnSteps.firstIndex(of: columns) ?? 1
-                    var nextCol: Int?
-                    var zoomOut = false
-                    if v.magnification > 1.15, i > 0 {
-                        nextCol = columnSteps[i - 1]
-                    } else if v.magnification < 0.85 {
+                    let wasCommitted = pinchProgress >= 0.34
+                    if raw > 1.01, i > 0 {
+                        let target = columnSteps[i - 1]
+                        if pinchTargetCols != target {
+                            pinchTargetCols = target
+                            pinchZoomOutMonths = false
+                            pinchPreviewAssets = tracker.previewWindow(in: shown, oldestFirst: oldestFirst)
+                        }
+                        pinchProgress = min(max((raw - 1.0) / 0.55, 0), 1)
+                    } else if raw < 0.99 {
                         if i < columnSteps.count - 1 {
-                            nextCol = columnSteps[i + 1]
+                            let target = columnSteps[i + 1]
+                            if pinchTargetCols != target {
+                                pinchTargetCols = target
+                                pinchZoomOutMonths = false
+                                pinchPreviewAssets = tracker.previewWindow(in: shown, oldestFirst: oldestFirst)
+                            }
+                            pinchProgress = min(max((1.0 - raw) / 0.38, 0), 1)
                         } else if onZoomOut != nil {
-                            zoomOut = true
+                            pinchTargetCols = nil
+                            pinchZoomOutMonths = true
+                            pinchProgress = min(max((1.0 - raw) / 0.38, 0), 1)
                         }
                     }
-                    withAnimation(.spring(response: 0.34, dampingFraction: 0.84)) {
-                        pinchScale = 1.0
-                        if let nextCol { columns = nextCol }
+                    if pinchProgress >= 0.34 && !wasCommitted { pinchHaptic += 1 }
+                }
+                .onEnded { _ in
+                    if pinchZoomOutMonths {
+                        let commit = pinchProgress >= 0.34
+                        if commit {
+                            pinchProgress = 0
+                            pinchZoomOutMonths = false
+                            onZoomOut?()
+                        } else {
+                            withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+                                pinchProgress = 0
+                            } completion: {
+                                pinchZoomOutMonths = false
+                            }
+                        }
+                        return
                     }
-                    if zoomOut { onZoomOut?() }
+                    guard let target = pinchTargetCols else {
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) { pinchProgress = 0 }
+                        return
+                    }
+                    if pinchProgress >= 0.32 {
+                        withAnimation(.easeOut(duration: 0.2)) {
+                            pinchProgress = 1.0
+                        } completion: {
+                            columns = target
+                            pinchTargetCols = nil
+                            pinchProgress = 0
+                            pinchPreviewAssets = []
+                        }
+                    } else {
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+                            pinchProgress = 0
+                        } completion: {
+                            pinchTargetCols = nil
+                            pinchPreviewAssets = []
+                        }
+                    }
                 }
         )
         .sensoryFeedback(.selection, trigger: columns)
@@ -455,15 +560,6 @@ struct PhotosScreen: View {
     @State private var home = Home.shared
     @State private var selection: Set<String>?
     @State private var range = VisibleDateRange()
-    @State private var zoomingIn = true
-
-    private func switchView(to next: LibraryView) {
-        guard next != home.view else { return }
-        zoomingIn = next.rawValue > home.view.rawValue
-        withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
-            home.view = next
-        }
-    }
 
     var body: some View {
         let isAll = home.view == .all
@@ -475,7 +571,7 @@ struct PhotosScreen: View {
                      selection: $selection, oldestFirst: true, position: $home.position, onRange: { next in
                          if next != range.text { range.text = next }
                      }, onZoomOut: {
-                         switchView(to: .months)
+                         home.switchView(to: .months)
                      })
                 .id(home.filter)
                 .scaleEffect(isAll ? 1.0 : 0.86)
@@ -486,12 +582,12 @@ struct PhotosScreen: View {
                 MonthCards(
                     years: false,
                     onPick: { m in Task { await home.jump(to: m) } },
-                    onZoomIn: { switchView(to: .all) },
-                    onZoomOut: { switchView(to: .years) }
+                    onZoomIn: { home.switchView(to: .all) },
+                    onZoomOut: { home.switchView(to: .years) }
                 )
                 .transition(.asymmetric(
-                    insertion: .scale(scale: zoomingIn ? 0.88 : 1.14).combined(with: .opacity),
-                    removal: .scale(scale: zoomingIn ? 1.14 : 0.88).combined(with: .opacity)
+                    insertion: .scale(scale: home.zoomingIn ? 0.88 : 1.14).combined(with: .opacity),
+                    removal: .scale(scale: home.zoomingIn ? 1.14 : 0.88).combined(with: .opacity)
                 ))
             }
 
@@ -499,7 +595,7 @@ struct PhotosScreen: View {
                 MonthCards(
                     years: true,
                     onPick: { m in Task { await home.jump(to: m) } },
-                    onZoomIn: { switchView(to: .months) },
+                    onZoomIn: { home.switchView(to: .months) },
                     onZoomOut: nil
                 )
                 .transition(.asymmetric(
@@ -508,15 +604,9 @@ struct PhotosScreen: View {
                 ))
             }
         }
-        .safeAreaInset(edge: .bottom) {
-            if selection == nil {
-                LibraryModePill(selection: Binding(
-                    get: { home.view },
-                    set: { switchView(to: $0) }
-                ))
-                .padding(.bottom, 10)
-            }
-        }
+        .photosFallbackPill(show: selection == nil)
+        .onChange(of: selection != nil) { home.selecting = (selection != nil) }
+        .onDisappear { home.selecting = false }
         .task {
             await Marks.shared.loadFavs()
             await Marks.shared.loadRoles()
@@ -595,36 +685,58 @@ private struct PhotosTopHeader<FilterMenu: View>: View {
 }
 #endif
 
-/** Apple Photos iOS 26/27 Liquid Glass bottom pill (年 / 月 / 全部) with tap, drag-scrub, and tactile scale feedback. */
-private struct LibraryModePill: View {
-    @Binding var selection: LibraryView
+private extension View {
+    /** Fallback pill on macOS and iOS < 26.1; on iOS 26.1+, App.swift hosts LibraryModePill in tabViewBottomAccessory. */
+    @ViewBuilder func photosFallbackPill(show: Bool) -> some View {
+        #if os(iOS)
+        if #available(iOS 26.1, *) {
+            self
+        } else {
+            safeAreaInset(edge: .bottom) {
+                if show { LibraryModePill().padding(.bottom, 10) }
+            }
+        }
+        #else
+        safeAreaInset(edge: .bottom) {
+            if show { LibraryModePill().padding(.bottom, 10) }
+        }
+        #endif
+    }
+}
+
+/**
+ * Apple Photos iOS 26/27 Liquid Glass pill (年 / 月 / 全部) with tap, drag-scrub, and tactile feedback.
+ * When hosted inside tabViewBottomAccessory (`inAccessory: true`), the system provides the outer Liquid Glass
+ * capsule and morphs it smoothly down between the minimized tab icon and search circle on scroll.
+ */
+struct LibraryModePill: View {
+    var inAccessory = false
+    @State private var home = Home.shared
     @Namespace private var ns
     @State private var pressing = false
-    @State private var pillWidth: CGFloat = 230
+    @State private var pillWidth: CGFloat = 220
 
     var body: some View {
-        HStack(spacing: 2) {
+        let bar = HStack(spacing: 2) {
             ForEach(LibraryView.allCases) { mode in
-                let active = selection == mode
+                let active = home.view == mode
                 Text(mode.label)
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(Color.primary.opacity(active ? 1.0 : 0.78))
-                    .frame(minWidth: 74, minHeight: 38)
+                    .foregroundStyle(Color.primary.opacity(active ? 1.0 : 0.76))
+                    .frame(maxWidth: inAccessory ? .infinity : nil, minHeight: 36, maxHeight: inAccessory ? .infinity : nil)
+                    .frame(minWidth: inAccessory ? 0 : 74)
                     .background {
                         if active {
                             Capsule()
                                 .fill(Color.primary.opacity(pressing ? 0.24 : 0.16))
-                                .scaleEffect(pressing ? 1.04 : 1.0)
+                                .scaleEffect(pressing ? 1.03 : 1.0)
                                 .matchedGeometryEffect(id: "libraryModePill", in: ns)
                         }
                     }
                     .contentShape(.capsule)
             }
         }
-        .padding(4)
-        .glass(.capsule)
-        .scaleEffect(pressing ? 1.04 : 1.0)
-        .animation(.spring(response: 0.24, dampingFraction: 0.75), value: pressing)
+        .padding(inAccessory ? 3 : 4)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { pillWidth = max($0, 1) }
         .gesture(
             DragGesture(minimumDistance: 0)
@@ -632,17 +744,26 @@ private struct LibraryModePill: View {
                     if !pressing { pressing = true }
                     let idx = min(max(Int((v.location.x / pillWidth) * CGFloat(LibraryView.allCases.count)), 0), LibraryView.allCases.count - 1)
                     let target = LibraryView.allCases[idx]
-                    if target != selection { selection = target }
+                    if target != home.view { home.switchView(to: target) }
                 }
                 .onEnded { v in
                     let idx = min(max(Int((v.location.x / pillWidth) * CGFloat(LibraryView.allCases.count)), 0), LibraryView.allCases.count - 1)
                     let target = LibraryView.allCases[idx]
-                    if target != selection { selection = target }
+                    if target != home.view { home.switchView(to: target) }
                     pressing = false
                 }
         )
-        .sensoryFeedback(.selection, trigger: selection)
+        .sensoryFeedback(.selection, trigger: home.view)
         .accessibilityElement(children: .contain)
+
+        if inAccessory {
+            bar
+        } else {
+            bar
+                .glass(.capsule)
+                .scaleEffect(pressing ? 1.04 : 1.0)
+                .animation(.spring(response: 0.24, dampingFraction: 0.75), value: pressing)
+        }
     }
 }
 
@@ -707,6 +828,7 @@ private struct MonthCards: View {
             }
             .padding(.horizontal, 16).padding(.vertical, 8)
             .scaleEffect(pinchScale, anchor: pinchAnchor)
+            .opacity(Double(1.0 - min(abs(pinchScale - 1.0) * 1.4, 0.45)))
         }
         .softTopEdge()
         .defaultScrollAnchor(.bottom)

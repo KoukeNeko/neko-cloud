@@ -52,8 +52,18 @@ extension View {
     /** iOS: the player covers the whole screen up to the top edge, as in Apple Music, and is pulled down to close. */
     @ViewBuilder func nowPlayingCover(isPresented: Binding<Bool>) -> some View {
         #if os(iOS)
+        let shown = isPresented.wrappedValue
+        ZStack {
+            Color.black.ignoresSafeArea()
+            // As behind Apple Music's player, the app sinks back into a smaller rounded card on black while the
+            // player is up, so pulling the player down shows it waiting there.
+            animation(.spring(response: 0.42, dampingFraction: 0.9)) {
+                $0.scaleEffect(shown ? 0.9 : 1)
+                    .mask { RoundedRectangle(cornerRadius: shown ? 40 : 0, style: .continuous).ignoresSafeArea() }
+            }
+        }
         // Clear, so the app shows behind the player while it is dragged down.
-        fullScreenCover(isPresented: isPresented) { NowPlayingScreen().presentationBackground(.clear) }
+        .fullScreenCover(isPresented: isPresented) { NowPlayingScreen().presentationBackground(.clear) }
         #else
         sheet(isPresented: isPresented) { NowPlayingScreen() }
         #endif

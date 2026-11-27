@@ -52,6 +52,17 @@ struct AccountButton: View {
     }
 }
 
+extension View {
+    /** Liquid Glass behind a floating control, or a material before iOS 26 and macOS 26. */
+    @ViewBuilder func glass<S: Shape>(_ shape: S) -> some View {
+        if #available(iOS 26, macOS 26, *) {
+            glassEffect(.regular.interactive(), in: shape).contentShape(shape)
+        } else {
+            background(.ultraThinMaterial, in: shape).contentShape(shape)
+        }
+    }
+}
+
 /** Shows an error from any page as a short message at the bottom. */
 @Observable final class Toast {
     static let shared = Toast()

@@ -1,14 +1,15 @@
 import SwiftUI
 
 extension View {
-    /** 選取 in the toolbar; while selecting, a bottom bar to share, add to an album, make a link, or delete (or remove from [albumId]). */
-    func selectable(_ selection: Binding<Set<String>?>, albumId: String? = nil, onRemoved: (([String]) -> Void)? = nil) -> some View {
-        modifier(SelectionActions(selection: selection, albumId: albumId, onRemoved: onRemoved))
+    /** 選取 in the toolbar (unless the page draws its own, [toggle] false); while selecting, a bottom bar to share, add to an album, make a link, or delete (or remove from [albumId]). */
+    func selectable(_ selection: Binding<Set<String>?>, toggle: Bool = true, albumId: String? = nil, onRemoved: (([String]) -> Void)? = nil) -> some View {
+        modifier(SelectionActions(selection: selection, toggle: toggle, albumId: albumId, onRemoved: onRemoved))
     }
 }
 
 private struct SelectionActions: ViewModifier {
     @Binding var selection: Set<String>?
+    let toggle: Bool
     let albumId: String?
     let onRemoved: (([String]) -> Void)?
     @State private var confirm = false
@@ -19,8 +20,10 @@ private struct SelectionActions: ViewModifier {
         let ids = Array(selection ?? [])
         content
             .toolbar {
-                ToolbarItem(placement: .primaryAction) {
-                    Button(selection == nil ? "選取" : "完成") { selection = selection == nil ? [] : nil }
+                if toggle {
+                    ToolbarItem(placement: .primaryAction) {
+                        Button(selection == nil ? "選取" : "完成") { selection = selection == nil ? [] : nil }
+                    }
                 }
                 if selection != nil {
                     #if os(iOS)

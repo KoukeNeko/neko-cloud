@@ -325,13 +325,17 @@ struct PhotosScreen: View {
         }
         .animation(.easeInOut(duration: 0.25), value: home.view)
         .task { await Marks.shared.loadFavs(); await Marks.shared.loadRoles() }
+        #if os(iOS)
+        // As in Photos: a large title on the buttons' row, with the photos blurred behind it.
+        .titleBar { header(title, subtitle) }
+        .toolbar(.hidden, for: .navigationBar)
+        .selectable($selection, toggle: false)
+        #else
         .navigationTitle(title)
         .subtitle(subtitle)
-        #if os(iOS)
-        .toolbarTitleDisplayMode(.inlineLarge) // the large title on the buttons' row, as in Photos
-        #endif
         .toolbar { ToolbarItem(placement: .primaryAction) { filterMenu } }
         .selectable($selection)
+        #endif
     }
 
     private var filterMenu: some View {
@@ -343,7 +347,47 @@ struct PhotosScreen: View {
         .accessibilityLabel("篩選")
     }
 
+
+    #if os(iOS)
+    private func header(_ title: String, _ subtitle: String) -> some View {
+        HStack(alignment: .top) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.largeTitle.bold())
+                if !subtitle.isEmpty { Text(subtitle).font(.headline) }
+            }
+            Spacer()
+            HStack(spacing: 10) {
+                if selection == nil {
+                    filterMenu.font(.title3).frame(width: 46, height: 46).glass(.circle)
+                }
+                Button(selection == nil ? "選取" : "完成") { selection = selection == nil ? [] : nil }
+                    .font(.body.weight(.semibold)).padding(.horizontal, 18).frame(height: 46).glass(.capsule)
+            }
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 20).padding(.top, 4).padding(.bottom, 12)
+    }
+    #endif
 }
+
+#if os(iOS)
+private extension View {
+    /** A bar the photos scroll under; iOS 26 blurs them behind it as Photos does, earlier versions get a fading material. */
+    @ViewBuilder func titleBar(@ViewBuilder _ bar: () -> some View) -> some View {
+        if #available(iOS 26, *) {
+            safeAreaBar(edge: .top, content: bar)
+        } else {
+            overlay(alignment: .top) {
+                bar().background {
+                    Rectangle().fill(.ultraThinMaterial)
+                        .mask(LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom))
+                        .ignoresSafeArea(edges: .top).allowsHitTesting(false)
+                }
+            }
+        }
+    }
+}
+#endif
 
 /** "2026年10月31日～11月3日" for the photos given; one day shows once. */
 func dateRange(_ assets: [Asset]) -> String {

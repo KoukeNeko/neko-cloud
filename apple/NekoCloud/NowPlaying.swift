@@ -89,6 +89,8 @@ struct NowPlayingScreen: View {
                     if pane != .cover {
                         compactTrackHeader(t)
                             .padding(.bottom, 14)
+                            .contentShape(.rect)
+                            .gesture(closeDrag) // as in Apple Music, the header above the list pulls the player down too
                             .transition(.opacity)
                     }
 
@@ -130,7 +132,8 @@ struct NowPlayingScreen: View {
             }
         }
         // A mask that ignores the safe area: clipShape would cut the backdrop off under the status and home bars.
-        .mask { RoundedRectangle(cornerRadius: drag > 0 ? 38 : 0).ignoresSafeArea() }
+        // Once pulled, the card takes the screen's own rounded corners, as Apple Music's does.
+        .mask { RoundedRectangle(cornerRadius: drag > 0 ? 55 : 0, style: .continuous).ignoresSafeArea() }
         .offset(y: drag)
         .preferredColorScheme(.dark)
         .presentationDragIndicator(.hidden)

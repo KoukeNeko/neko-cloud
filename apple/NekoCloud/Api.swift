@@ -103,6 +103,7 @@ struct ItemMembersReply: Codable, Sendable, Hashable {
         }
         LanRoute.lan = nil
         Marks.shared.reset()
+        FilesCache.shared.reset()
         session = s
         Task { await LanRoute.refresh() }
     }

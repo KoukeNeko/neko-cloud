@@ -16,8 +16,7 @@ struct DriveScreen: View {
     @AppStorage("files.grouping") private var groupingRaw = FilesGrouping.none.rawValue
     @AppStorage("files.foldersFirst") private var foldersFirst = true
 
-    @State private var libs: [Library] = []
-    @State private var entries: [Entry]?
+    @State private var cache = FilesCache.shared
     @State private var error: String?
     @State private var preview: URL?
     @State private var searchQuery = ""
@@ -26,7 +25,6 @@ struct DriveScreen: View {
     @State private var searching = false
 
     @State private var expandedDirs: Set<String> = []
-    @State private var childrenCache: [String: [Entry]] = [:]
     @State private var downloadingPaths: Set<String> = []
 
     @State private var selecting = false
@@ -46,6 +44,8 @@ struct DriveScreen: View {
     @State private var infoEntry: Entry?
     @State private var sharingLibrary = false
 
+    private var libs: [Library] { cache.libs }
+    private var entries: [Entry]? { cache.entries(lib: lib, dir: dir) }
     private var viewMode: FilesViewMode { FilesViewMode(rawValue: viewModeRaw) ?? .list }
     private var sort: FilesSort { FilesSort(rawValue: sortRaw) ?? .name }
     private var grouping: FilesGrouping { FilesGrouping(rawValue: groupingRaw) ?? .none }
@@ -180,7 +180,7 @@ struct DriveScreen: View {
             out.append(FlatRow(entry: e, depth: depth))
             if e.dir && expandedDirs.contains(e.path) && depth < 4 {
                 let kids = sortEntries(
-                    (childrenCache[e.path] ?? []).filter { !$0.name.hasPrefix(".neko") },
+                    (cache.entries(lib: lib, dir: e.path) ?? []).filter { !$0.name.hasPrefix(".neko") },
                     by: sort, ascending: ascending, foldersFirst: foldersFirst
                 )
                 out.append(contentsOf: flattenRows(kids, depth: depth + 1))
@@ -597,10 +597,12 @@ struct DriveScreen: View {
     @ViewBuilder private func emptyOverlay(items: [Entry]) -> some View {
         if let error, entries == nil {
             EmptyState(icon: "exclamationmark.triangle", title: "無法開啟這個資料夾", message: error)
+        } else if entries == nil {
+            ProgressView()
         } else if !searchQuery.trimmingCharacters(in: .whitespaces).isEmpty && items.isEmpty && !searching {
             ContentUnavailableView.search(text: searchQuery)
-        } else if entries != nil && items.isEmpty && uploading == nil {
-            EmptyState(icon: "folder", title: "沒有項目", message: canWrite ? "點一下右上角「＋」新增資料夾或上傳檔案。" : "")
+        } else if items.isEmpty && uploading == nil {
+            EmptyState(icon: "folder", title: "沒有項目", message: canWrite ? "點一下右上角「•••」新增資料夾或上傳檔案。" : "")
         }
     }
 
@@ -614,11 +616,9 @@ struct DriveScreen: View {
                 expandedDirs.insert(e.path)
             }
         }
-        if expandedDirs.contains(e.path), childrenCache[e.path] == nil {
+        if expandedDirs.contains(e.path) {
             Task {
-                if let kids = try? await Api.list(lib, e.path) {
-                    childrenCache[e.path] = kids
-                }
+                _ = try? await cache.fetchList(lib: lib, dir: e.path)
             }
         }
     }
@@ -647,19 +647,22 @@ struct DriveScreen: View {
     private func join(_ name: String) -> String { dir.isEmpty ? name : dir + "/" + name }
 
     private func load() async {
-        if libs.isEmpty { libs = (try? await Api.libraries()) ?? [] }
+        if cache.libs.isEmpty, let l = try? await Api.libraries() { cache.libs = l }
         do {
-            entries = try await Api.list(lib, here)
+            let fresh = try await cache.fetchList(lib: lib, dir: dir)
             error = nil
+            // Refresh any currently expanded inline folders.
             for p in expandedDirs {
-                if let kids = try? await Api.list(lib, p) {
-                    childrenCache[p] = kids
-                }
+                _ = try? await cache.fetchList(lib: lib, dir: p)
+            }
+            // Prefetch top subfolders so tapping or expanding feels instant.
+            let subDirs = fresh.filter { $0.dir && !$0.name.hasPrefix(".neko") }.map(\.path)
+            if !subDirs.isEmpty {
+                Task { await cache.prefetchFolders(lib: lib, paths: subDirs, limit: 8) }
             }
         } catch is CancellationError {
         } catch {
             self.error = error.localizedDescription
-            entries = nil
         }
     }
 
@@ -822,12 +825,13 @@ extension Entry: Identifiable {
 struct RecentFilesScreen: View {
     @Binding var path: NavigationPath
     @AppStorage("files.viewMode") private var viewModeRaw = FilesViewMode.list.rawValue
-    @State private var libs: [Library] = []
-    @State private var entries: [Entry]?
+    @State private var cache = FilesCache.shared
     @State private var query = ""
     @State private var preview: URL?
     @State private var infoTarget: (lib: String, libName: String, entry: Entry, canWrite: Bool)?
 
+    private var libs: [Library] { cache.libs }
+    private var entries: [Entry]? { cache.recent }
     private var viewMode: FilesViewMode { FilesViewMode(rawValue: viewModeRaw) ?? .list }
     private var libMap: [String: Library] { Dictionary(uniqueKeysWithValues: libs.map { ($0.id, $0) }) }
 
@@ -885,7 +889,9 @@ struct RecentFilesScreen: View {
             }
         }
         .overlay {
-            if entries != nil && list.isEmpty {
+            if entries == nil {
+                ProgressView()
+            } else if list.isEmpty {
                 if !query.isEmpty { ContentUnavailableView.search(text: query) }
                 else { EmptyState(icon: "clock", title: "沒有最近項目", message: "最近修改或開啟的檔案會顯示在這裡。") }
             }
@@ -949,8 +955,8 @@ struct RecentFilesScreen: View {
         await attempt {
             async let l = Api.libraries()
             async let r = Api.recentFiles()
-            libs = try await l
-            entries = try await r
+            cache.libs = try await l
+            cache.recent = try await r
         }
     }
 
@@ -970,9 +976,10 @@ struct RecentFilesScreen: View {
 
 struct SharedFilesScreen: View {
     @AppStorage("files.viewMode") private var viewModeRaw = FilesViewMode.list.rawValue
-    @State private var items: [SharedFileItem]?
+    @State private var cache = FilesCache.shared
     @State private var preview: URL?
 
+    private var items: [SharedFileItem]? { cache.shared }
     private var viewMode: FilesViewMode { FilesViewMode(rawValue: viewModeRaw) ?? .list }
 
     var body: some View {
@@ -994,7 +1001,9 @@ struct SharedFilesScreen: View {
             }
         }
         .overlay {
-            if items != nil && list.isEmpty {
+            if items == nil {
+                ProgressView()
+            } else if list.isEmpty {
                 EmptyState(icon: "folder.badge.person.crop", title: "沒有共享的項目", message: "其他人與你共用的檔案、資料夾或相簿會顯示在這裡。")
             }
         }
@@ -1080,7 +1089,7 @@ struct SharedFilesScreen: View {
     }
 
     private func load() async {
-        await attempt { items = try await Api.sharedWithMe() }
+        await attempt { cache.shared = try await Api.sharedWithMe() }
     }
 }
 
@@ -1088,13 +1097,14 @@ struct SharedFilesScreen: View {
 
 struct FileTrashScreen: View {
     @AppStorage("files.viewMode") private var viewModeRaw = FilesViewMode.list.rawValue
-    @State private var libs: [Library] = []
-    @State private var items: [TrashItem]?
+    @State private var cache = FilesCache.shared
     @State private var selecting = false
     @State private var selected: Set<String> = []
     @State private var confirmDestroy: [TrashItem]?
     @State private var confirmEmpty = false
 
+    private var libs: [Library] { cache.libs }
+    private var items: [TrashItem]? { cache.trash }
     private var viewMode: FilesViewMode { FilesViewMode(rawValue: viewModeRaw) ?? .list }
     private var libMap: [String: Library] { Dictionary(uniqueKeysWithValues: libs.map { ($0.id, $0) }) }
 
@@ -1130,7 +1140,9 @@ struct FileTrashScreen: View {
             }
         }
         .overlay {
-            if items != nil && list.isEmpty {
+            if items == nil {
+                ProgressView()
+            } else if list.isEmpty {
                 EmptyState(icon: "trash", title: "沒有最近刪除的項目", message: "從檔案刪除的項目會保留 30 天，之後永久移除。")
             }
         }
@@ -1264,8 +1276,8 @@ struct FileTrashScreen: View {
         await attempt {
             async let l = Api.libraries()
             async let t = Api.trashFiles()
-            libs = try await l
-            items = try await t
+            cache.libs = try await l
+            cache.trash = try await t
         }
     }
 

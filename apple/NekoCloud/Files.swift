@@ -2,6 +2,108 @@ import SwiftUI
 import QuickLook
 import UniformTypeIdentifiers
 
+// MARK: - In-Memory Cache & Smart Prefetch (instant folder navigation, zero black flash)
+
+@Observable final class FilesCache {
+    static let shared = FilesCache()
+
+    var libs: [Library] = []
+    var starred: [Entry]?
+    var recent: [Entry]?
+    var shared: [SharedFileItem]?
+    var trash: [TrashItem]?
+    private(set) var listings: [String: [Entry]] = [:]
+    private var inFlight: Set<String> = []
+
+    private func key(_ lib: String, _ dir: String) -> String {
+        let d = (dir.isEmpty || dir == ".") ? "" : dir
+        return "\(lib):\(d)"
+    }
+
+    func entries(lib: String, dir: String) -> [Entry]? {
+        listings[key(lib, dir)]
+    }
+
+    func store(_ entries: [Entry], lib: String, dir: String) {
+        listings[key(lib, dir)] = entries
+    }
+
+    func fetchList(lib: String, dir: String) async throws -> [Entry] {
+        let here = dir.isEmpty ? "." : dir
+        let es = try await Api.list(lib, here)
+        listings[key(lib, dir)] = es
+        return es
+    }
+
+    /** Prefetches one folder silently if not already cached or in flight. */
+    func prefetch(lib: String, dir: String) async {
+        let k = key(lib, dir)
+        guard listings[k] == nil, !inFlight.contains(k) else { return }
+        inFlight.insert(k)
+        defer { inFlight.remove(k) }
+        let here = dir.isEmpty ? "." : dir
+        if let es = try? await Api.list(lib, here) {
+            listings[k] = es
+        }
+    }
+
+    /** Prefetches up to [limit] subfolders with bounded concurrency (3 at a time). */
+    func prefetchFolders(lib: String, paths: [String], limit: Int = 8) async {
+        let targets = Array(paths.filter { listings[key(lib, $0)] == nil }.prefix(limit))
+        guard !targets.isEmpty else { return }
+        var idx = 0
+        await withTaskGroup(of: Void.self) { group in
+            for _ in 0..<min(3, targets.count) {
+                let p = targets[idx]; idx += 1
+                group.addTask { await self.prefetch(lib: lib, dir: p) }
+            }
+            while idx < targets.count {
+                await group.next()
+                if Task.isCancelled { break }
+                let p = targets[idx]; idx += 1
+                group.addTask { await self.prefetch(lib: lib, dir: p) }
+            }
+        }
+    }
+
+    /** Prefetches library roots + Recents + Shared in background from the Browse home. */
+    func prefetchBrowseHome() async {
+        let currentLibs = libs
+        let needRecent = recent == nil
+        let needShared = shared == nil
+        await withTaskGroup(of: Void.self) { group in
+            for l in currentLibs {
+                let id = l.id
+                group.addTask { await self.prefetch(lib: id, dir: "") }
+            }
+            if needRecent {
+                group.addTask { await self.prefetchRecent() }
+            }
+            if needShared {
+                group.addTask { await self.prefetchShared() }
+            }
+        }
+    }
+
+    private func prefetchRecent() async {
+        if let r = try? await Api.recentFiles() { recent = r }
+    }
+
+    private func prefetchShared() async {
+        if let s = try? await Api.sharedWithMe() { shared = s }
+    }
+
+    func reset() {
+        libs = []
+        starred = nil
+        recent = nil
+        shared = nil
+        trash = nil
+        listings = [:]
+        inFlight = []
+    }
+}
+
 // MARK: - View / Sort / Group Preferences (mirrors Apple iOS Files app)
 
 enum FilesViewMode: String, CaseIterable {
@@ -552,9 +654,7 @@ struct FileListRow: View {
 
 struct FilesScreen: View {
     @Binding var path: NavigationPath
-    @State private var libs: [Library] = []
-    @State private var starred: [Entry] = []
-    @State private var trashCount = 0
+    @State private var cache = FilesCache.shared
     @State private var query = ""
     @State private var searchHits: [Entry]?
     @State private var searchTruncated = false
@@ -565,6 +665,10 @@ struct FilesScreen: View {
     @State private var locationsExpanded = true
     @State private var browseMoreExpanded = true
     @State private var loaded = false
+
+    private var libs: [Library] { cache.libs }
+    private var starred: [Entry] { cache.starred ?? [] }
+    private var trashCount: Int { cache.trash?.count ?? 0 }
 
     private var libMap: [String: Library] {
         Dictionary(uniqueKeysWithValues: libs.map { ($0.id, $0) })
@@ -809,10 +913,20 @@ struct FilesScreen: View {
         async let fetchedLibs = try? Api.libraries()
         async let fetchedStars = try? Api.starredFiles()
         async let fetchedTrash = try? Api.trashFiles()
-        if let l = await fetchedLibs { libs = l }
-        if let s = await fetchedStars { starred = s }
-        if let t = await fetchedTrash { trashCount = t.count }
+        if let l = await fetchedLibs { cache.libs = l }
+        if let s = await fetchedStars { cache.starred = s }
+        if let t = await fetchedTrash { cache.trash = t }
         loaded = true
+
+        // Prefetch library roots, starred folders, Recents and Shared so tapping opens instantly.
+        Task {
+            await cache.prefetchBrowseHome()
+            for e in starred where e.dir {
+                if let lid = e.lib, !lid.isEmpty {
+                    await cache.prefetch(lib: lid, dir: e.path)
+                }
+            }
+        }
     }
 
     private func runSearch() async {
@@ -856,7 +970,7 @@ struct FilesScreen: View {
     private func unstar(_ libId: String, _ e: Entry) async {
         await attempt {
             try await Api.setFileStarred(libId, e.path, false)
-            starred.removeAll { $0.lib == libId && $0.path == e.path }
+            cache.starred?.removeAll { $0.lib == libId && $0.path == e.path }
         }
     }
 }

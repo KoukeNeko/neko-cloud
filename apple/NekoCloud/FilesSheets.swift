@@ -345,9 +345,14 @@ struct FileMoveSheet: View {
     }
 
     private func loadFolders() async {
+        let cache = FilesCache.shared
+        if let cached = cache.entries(lib: lib, dir: dir) {
+            folders = cached.filter { $0.dir && !$0.name.hasPrefix(".neko") }
+                .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        }
         loading = true
         defer { loading = false }
-        let raw = (try? await Api.list(lib, dir.isEmpty ? "." : dir)) ?? []
+        let raw = (try? await cache.fetchList(lib: lib, dir: dir)) ?? []
         folders = raw.filter { $0.dir && !$0.name.hasPrefix(".neko") }
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }

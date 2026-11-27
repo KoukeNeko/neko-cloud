@@ -284,25 +284,230 @@ enum LibraryView: Int, CaseIterable, Identifiable {
     }
 }
 
-/** The photo viewer covers whatever page opened it. */
+/** The photo viewer covers whatever page opened it, with native Apple Photos solid hero flight out of & back into its tile. */
 @Observable final class Viewer {
     static let shared = Viewer()
+
+    enum Phase: Equatable {
+        case closed
+        case opening
+        case open
+        case closing
+    }
+
     var list: [Asset] = []
     var index = 0
-    var open = false
-    /** Stays true from tap through fullScreenCover's onDismiss so the lifted tile stays hollow until the photo lands. */
+    var open = false {
+        didSet {
+            if !open && phase != .closed {
+                resetState()
+            }
+        }
+    }
+    var phase: Phase = .closed
+    /** Stays true from tap until the close flight lands in the tile so the grid slot stays hollow (black/white cutout). */
     var presenting = false
-    /** The photo on screen, so closing zooms back into its tile. */
+    /** The photo on screen, so closing flies solidly back into its tile. */
     var current: String?
-    /** Which PhotoGrid instance opened the viewer, so only it provides the zoom transition source. */
+    /** Which PhotoGrid instance opened the viewer. */
     var ownerId: UUID?
+    /** Window-space frame of the active photo's tile on the grid (live-synced as user swipes inside the viewer). */
+    var sourceRect: CGRect?
+    /** Window-space frame of the active photo container inside ViewerScreen. */
+    var pageRect: CGRect = .zero
+    /** Interactive downward drag-to-dismiss state while phase == .open. */
+    var isDraggingDown = false
+    var dragOffset: CGSize = .zero
+    var dragScale: CGFloat = 1.0
+    var backdropOpacity: Double = 0.0
+    /** Animated hero frame during .opening and .closing flights. */
+    var heroRect: CGRect = .zero
+    #if os(iOS)
+    /** Synchronous decoded image for zero-flash hero flight (works for both NAS and local PhotoKit assets). */
+    @ObservationIgnored var heroImage: UIImage?
+    #endif
     /** Called after the viewer removes an item (deleted or restored), so the page can drop it too. */
     var onRemove: ((Asset) -> Void)?
+
+    var currentAsset: Asset? {
+        if let cur = current, let hit = list.first(where: { $0.id == cur }) { return hit }
+        return list[safe: index]
+    }
+
+    func resetState() {
+        phase = .closed
+        presenting = false
+        ownerId = nil
+        sourceRect = nil
+        pageRect = .zero
+        isDraggingDown = false
+        dragOffset = .zero
+        dragScale = 1.0
+        backdropOpacity = 0
+        heroRect = .zero
+        #if os(iOS)
+        heroImage = nil
+        #endif
+    }
+
+    /** Exact aspect-fit rectangle for `asset` inside `container`, preferring the decoded hero image's display aspect ratio. */
+    func destRect(in container: CGRect) -> CGRect {
+        let box = container.width > 0 && container.height > 0 ? container : CGRect(x: 0, y: 0, width: 393, height: 852)
+        var ratio: CGFloat = 1
+        #if os(iOS)
+        if let img = heroImage, img.size.width > 0, img.size.height > 0 {
+            ratio = img.size.width / img.size.height
+        } else if let a = currentAsset, let w = a.width, let h = a.height, w > 0, h > 0 {
+            ratio = CGFloat(w) / CGFloat(h)
+        }
+        #else
+        if let a = currentAsset, let w = a.width, let h = a.height, w > 0, h > 0 {
+            ratio = CGFloat(w) / CGFloat(h)
+        }
+        #endif
+        let fitW: CGFloat
+        let fitH: CGFloat
+        if box.width / box.height > ratio {
+            fitH = box.height
+            fitW = fitH * ratio
+        } else {
+            fitW = box.width
+            fitH = fitW / max(ratio, 0.01)
+        }
+        return CGRect(
+            x: box.midX - fitW / 2,
+            y: box.midY - fitH / 2,
+            width: fitW,
+            height: fitH
+        )
+    }
+
+    #if os(iOS)
+    /** Opens the viewer with solid photo flight from `sourceRect` to full-screen. */
+    func present(list: [Asset], index: Int, onRemove: ((Asset) -> Void)?, ownerId: UUID?, sourceRect: CGRect?, heroImage: UIImage?, screenBounds: CGRect) {
+        self.list = list
+        self.index = index
+        self.current = list[safe: index]?.id
+        self.onRemove = onRemove
+        self.ownerId = ownerId
+        self.sourceRect = sourceRect
+        self.heroImage = heroImage
+        self.isDraggingDown = false
+        self.dragOffset = .zero
+        self.dragScale = 1.0
+        self.presenting = true
+        self.open = true
+
+        guard let start = sourceRect, start.width > 1, start.height > 1 else {
+            // Fallback when opened without a known tile rect (e.g. SwiftUI header grids).
+            self.heroRect = destRect(in: screenBounds)
+            self.backdropOpacity = 1
+            self.phase = .open
+            return
+        }
+
+        self.heroRect = start
+        self.backdropOpacity = 0
+        self.phase = .opening
+
+        let target = destRect(in: pageRect.width > 0 ? pageRect : screenBounds)
+        DispatchQueue.main.async {
+            guard self.phase == .opening else { return }
+            withAnimation(.spring(response: 0.34, dampingFraction: 0.88)) {
+                self.heroRect = target
+                self.backdropOpacity = 1
+            } completion: {
+                if self.phase == .opening {
+                    self.phase = .open
+                }
+            }
+        }
+    }
+
+    func updateDragDismiss(translation: CGSize) {
+        guard phase == .open else { return }
+        if !isDraggingDown { isDraggingDown = true }
+        let progress = min(max(translation.height / 260, 0), 1)
+        dragOffset = translation
+        dragScale = max(0.54, 1.0 - progress * 0.44)
+        backdropOpacity = Double(max(0, 1.0 - progress * 1.5))
+    }
+
+    func endDragDismiss(translation: CGSize, predicted: CGSize, screenBounds: CGRect) {
+        guard phase == .open else { return }
+        if translation.height > 85 || predicted.height > 240 {
+            let base = destRect(in: pageRect.width > 0 ? pageRect : screenBounds)
+            let w = base.width * dragScale
+            let h = base.height * dragScale
+            let draggedRect = CGRect(
+                x: base.midX + dragOffset.width - w / 2,
+                y: base.midY + dragOffset.height - h / 2,
+                width: w,
+                height: h
+            )
+            dismissAnimated(from: draggedRect, screenBounds: screenBounds)
+        } else {
+            withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
+                dragOffset = .zero
+                dragScale = 1.0
+                backdropOpacity = 1.0
+            } completion: {
+                if self.phase == .open {
+                    self.isDraggingDown = false
+                }
+            }
+        }
+    }
+
+    /** Flies the solid photo cleanly from `fromRect` (or full-screen destRect) straight back into its hollowed tile. */
+    func dismissAnimated(from fromRect: CGRect? = nil, screenBounds: CGRect = .zero) {
+        guard phase == .open || phase == .opening else {
+            open = false
+            return
+        }
+        guard let target = sourceRect, target.width > 1, target.height > 1 else {
+            withAnimation(.easeOut(duration: 0.22)) {
+                backdropOpacity = 0
+            } completion: {
+                self.open = false
+            }
+            return
+        }
+        let start = fromRect ?? destRect(in: pageRect.width > 0 ? pageRect : screenBounds)
+        isDraggingDown = false
+        dragOffset = .zero
+        dragScale = 1.0
+        heroRect = start
+        phase = .closing
+
+        DispatchQueue.main.async {
+            guard self.phase == .closing else { return }
+            withAnimation(.spring(response: 0.32, dampingFraction: 0.88)) {
+                self.heroRect = target
+                self.backdropOpacity = 0
+            } completion: {
+                if self.phase == .closing {
+                    self.open = false
+                }
+            }
+        }
+    }
+    #endif
 }
 
-func openViewer(_ list: [Asset], _ i: Int, onRemove: ((Asset) -> Void)? = nil, ownerId: UUID? = nil) {
+func openViewer(_ list: [Asset], _ i: Int, onRemove: ((Asset) -> Void)? = nil, ownerId: UUID? = nil, sourceRect: CGRect? = nil) {
     let v = Viewer.shared
+    #if os(iOS)
+    let screen = (UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first?.screen.bounds) ?? CGRect(x: 0, y: 0, width: 393, height: 852)
+    let a = list[safe: i]
+    let cachedImg: UIImage? = a.flatMap { asset in
+        guard !asset.isLocal, let u = Api.thumbURL(asset.id), let cg = ImageStore.shared.cached(u, maxPixel: 256) else { return nil }
+        return UIImage(cgImage: cg)
+    }
+    v.present(list: list, index: i, onRemove: onRemove, ownerId: ownerId, sourceRect: sourceRect, heroImage: cachedImg, screenBounds: screen)
+    #else
     v.ownerId = ownerId; v.presenting = true; v.list = list; v.index = i; v.current = list[safe: i]?.id; v.onRemove = onRemove; v.open = true
+    #endif
 }
 
 /** "2026年11月" */
@@ -474,7 +679,6 @@ struct PhotoGrid<Header: View>: View {
     @State private var lastSteppedCols = 3
     @State private var safeInsets = EdgeInsets()
     @State private var gridId = UUID()
-    @State private var zoomAnchor: (id: String, rect: CGRect)?
     @Environment(\.photoNamespace) private var ns
 
     var body: some View {
@@ -509,42 +713,28 @@ struct PhotoGrid<Header: View>: View {
                         onNearEnd: onNearEnd,
                         onRange: onRange,
                         onRefresh: onRefresh,
-                        onOpenViewer: { idx, rect in
+                        onOpenViewer: { idx, windowRect, heroImg in
                             guard idx < shown.count else { return }
-                            let id = shown[idx].id
-                            Viewer.shared.ownerId = gridId
-                            Viewer.shared.presenting = true
-                            zoomAnchor = (id, rect)
-                            // Defer one runloop tick so SwiftUI mounts the solid Thumb transitionSource before zoom presentation reads it.
-                            DispatchQueue.main.async {
-                                openViewer(shown, idx, onRemove: onRemove, ownerId: gridId)
-                            }
+                            let screen = (UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first?.screen.bounds) ?? CGRect(x: 0, y: 0, width: 393, height: 852)
+                            Viewer.shared.present(
+                                list: shown,
+                                index: idx,
+                                onRemove: onRemove,
+                                ownerId: gridId,
+                                sourceRect: windowRect,
+                                heroImage: heroImg,
+                                screenBounds: screen
+                            )
                         },
-                        onZoomAnchor: { id, rect in
-                            if zoomAnchor?.id != id || zoomAnchor?.rect != rect {
-                                zoomAnchor = (id, rect)
-                            }
+                        onZoomAnchor: { _, windowRect, heroImg in
+                            Viewer.shared.sourceRect = windowRect
+                            if let heroImg { Viewer.shared.heroImage = heroImg }
                         },
                         onAddAlbum: { adding = $0 },
                         onRequestDelete: { deleting = $0 }
                     )
-                    .overlay {
-                        if let ns, isOwner, let anchor = zoomAnchor, let asset = shown.first(where: { $0.id == anchor.id }) {
-                            Thumb(asset: asset, maxPixel: columns == 1 ? 1024 : 256, compact: true)
-                                .frame(width: max(anchor.rect.width, 1), height: max(anchor.rect.height, 1))
-                                .clipped()
-                                .transitionSource(anchor.id, ns)
-                                .position(x: anchor.rect.midX, y: anchor.rect.midY)
-                                .allowsHitTesting(false)
-                        }
-                    }
                     .ignoresSafeArea()
                     .softTopEdge()
-                    .onChange(of: viewer.presenting) { _, active in
-                        if !active && zoomAnchor != nil {
-                            zoomAnchor = nil
-                        }
-                    }
                 }
             } else {
                 swiftUIGrid(shown: shown)
@@ -1146,6 +1336,8 @@ private final class PhotoThumbCell: UICollectionViewCell {
         contentView.alpha = lifted ? 0 : 1
     }
 
+    var currentImage: UIImage? { imageView.image }
+
     func configure(
         asset: Asset,
         compact: Bool,
@@ -1356,8 +1548,8 @@ private final class ZoomablePhotoGridController: UIViewController, UICollectionV
     var onNearEnd: (() -> Void)?
     var onRange: ((String) -> Void)?
     var onRefresh: (() async -> Void)?
-    var onOpenViewer: ((Int, CGRect) -> Void)?
-    var onZoomAnchor: ((String, CGRect) -> Void)?
+    var onOpenViewer: ((Int, CGRect, UIImage?) -> Void)?
+    var onZoomAnchor: ((String, CGRect, UIImage?) -> Void)?
     var onAddAlbum: ((Asset) -> Void)?
     var onRequestDelete: ((Asset) -> Void)?
     var onClearPosition: (() -> Void)?
@@ -1570,8 +1762,11 @@ private final class ZoomablePhotoGridController: UIViewController, UICollectionV
         }
     }
 
-    private func viewportRect(forItemAt index: Int) -> CGRect {
+    private func windowRect(forItemAt index: Int) -> CGRect {
         let f = primaryLayout.frameForItem(at: index)
+        if primaryCV.window != nil {
+            return primaryCV.convert(f, to: nil)
+        }
         return CGRect(
             x: f.minX - primaryCV.contentOffset.x,
             y: f.minY - primaryCV.contentOffset.y,
@@ -1582,8 +1777,8 @@ private final class ZoomablePhotoGridController: UIViewController, UICollectionV
 
     /**
      * Keeps the grid scrolled to whichever photo the full-screen viewer is showing, keeps that cell's
-     * slot hollow (systemBackground black/white cutout) while lifted, and updates the SwiftUI
-     * matchedTransitionSource rect so dismissing flies the solid photo cleanly back into its tile.
+     * slot hollow (systemBackground black/white cutout) while lifted, and reports the tile's exact window
+     * frame so dismissing flies the solid photo cleanly back into its tile.
      */
     private func syncViewerZoomAnchor(_ id: String?, presenting: Bool) {
         guard presenting, let id else {
@@ -1611,9 +1806,10 @@ private final class ZoomablePhotoGridController: UIViewController, UICollectionV
             scheduleRangeUpdate()
         }
 
-        let rect = viewportRect(forItemAt: idx)
+        let rect = windowRect(forItemAt: idx)
+        let cellImg = (primaryCV.cellForItem(at: IndexPath(item: idx, section: 0)) as? PhotoThumbCell)?.currentImage
         DispatchQueue.main.async { [weak self] in
-            self?.onZoomAnchor?(id, rect)
+            self?.onZoomAnchor?(id, rect, cellImg)
         }
     }
 
@@ -2104,10 +2300,11 @@ private final class ZoomablePhotoGridController: UIViewController, UICollectionV
                 )
             }
         } else {
-            let rect = viewportRect(forItemAt: indexPath.item)
+            let rect = windowRect(forItemAt: indexPath.item)
+            let cellImg = (collectionView.cellForItem(at: indexPath) as? PhotoThumbCell)?.currentImage
             lastSyncedViewerId = a.id
             setLiftedAsset(a.id)
-            onOpenViewer?(indexPath.item, rect)
+            onOpenViewer?(indexPath.item, rect, cellImg)
         }
     }
 
@@ -2238,8 +2435,8 @@ private struct IOSPhotoGridView: UIViewControllerRepresentable {
     let onNearEnd: (() -> Void)?
     let onRange: ((String) -> Void)?
     let onRefresh: (() async -> Void)?
-    let onOpenViewer: (Int, CGRect) -> Void
-    let onZoomAnchor: (String, CGRect) -> Void
+    let onOpenViewer: (Int, CGRect, UIImage?) -> Void
+    let onZoomAnchor: (String, CGRect, UIImage?) -> Void
     let onAddAlbum: (Asset) -> Void
     let onRequestDelete: (Asset) -> Void
 

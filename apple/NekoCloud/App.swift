@@ -254,14 +254,16 @@ private extension View {
         #endif
     }
 
-    /** The photo viewer zooms out of its tile on iOS (swipe down to close); on the Mac it is a large sheet. */
-    func viewerCover(isPresented: Binding<Bool>, from id: String?, in ns: Namespace.ID) -> some View {
+    /**
+     * Full-screen photo viewer: on iOS, presents in a root overlay with Apple Photos' solid hero flight
+     * (photo lifts solidly out of its tile leaving a page-background cutout hole, follows interactive
+     * drag-down over the live grid, and flies solidly back into its tile without fading). On macOS, a large sheet.
+     */
+    @ViewBuilder func viewerCover(isPresented: Binding<Bool>, from id: String?, in ns: Namespace.ID) -> some View {
         #if os(iOS)
-        fullScreenCover(isPresented: isPresented, onDismiss: {
-            Viewer.shared.presenting = false
-            Viewer.shared.ownerId = nil
-        }) {
-            ViewerScreen().navigationTransition(.zoom(sourceID: id ?? "", in: ns))
+        ZStack {
+            self
+            ViewerHeroOverlay()
         }
         #else
         sheet(isPresented: isPresented, onDismiss: {
@@ -273,6 +275,87 @@ private extension View {
         #endif
     }
 }
+
+#if os(iOS)
+/** Root-level iOS photo viewer host implementing Apple Photos' solid hero lift, drag-down, and fly-back transition. */
+private struct ViewerHeroOverlay: View {
+    @State private var v = Viewer.shared
+
+    var body: some View {
+        if v.phase != .closed {
+            GeometryReader { geo in
+                let screen = geo.frame(in: .global)
+                let showLive = (v.phase == .open && !v.isDraggingDown)
+                let showHero = (v.phase == .opening || v.phase == .closing || v.isDraggingDown)
+
+                ZStack {
+                    // Fading backdrop behind the flying photo so dragging/closing reveals the live grid & hollow slot.
+                    Color.page
+                        .opacity(v.backdropOpacity)
+                        .ignoresSafeArea()
+                        .allowsHitTesting(false)
+
+                    // Live interactive viewer (horizontal paging, zoom, video, filmstrip, toolbars).
+                    // Stays hit-testable during interactive drag-down so the active DragGesture tracks cleanly.
+                    ViewerScreen()
+                        .opacity(showLive ? 1 : 0)
+                        .allowsHitTesting(v.phase == .open)
+
+                    // Solid flying hero photo: alpha stays 1.0 throughout open, drag-down, and close flights!
+                    if showHero {
+                        let rect = currentHeroRect(screen: screen)
+                        HeroFlightImage(asset: v.currentAsset, image: v.heroImage)
+                            .frame(width: max(rect.width, 1), height: max(rect.height, 1))
+                            .clipped()
+                            .position(x: rect.midX - screen.minX, y: rect.midY - screen.minY)
+                            .allowsHitTesting(false)
+                    }
+                }
+                .frame(width: geo.size.width, height: geo.size.height)
+            }
+            .ignoresSafeArea()
+            .zIndex(30)
+        }
+    }
+
+    private func currentHeroRect(screen: CGRect) -> CGRect {
+        if v.isDraggingDown {
+            let base = v.destRect(in: v.pageRect.width > 0 ? v.pageRect : screen)
+            let w = base.width * v.dragScale
+            let h = base.height * v.dragScale
+            return CGRect(
+                x: base.midX + v.dragOffset.width - w / 2,
+                y: base.midY + v.dragOffset.height - h / 2,
+                width: w,
+                height: h
+            )
+        }
+        return v.heroRect
+    }
+}
+
+private struct HeroFlightImage: View {
+    let asset: Asset?
+    let image: UIImage?
+
+    var body: some View {
+        if let image {
+            Image(uiImage: image)
+                .resizable()
+                .aspectRatio(contentMode: .fill)
+        } else if let asset, !asset.isLocal, let u = Api.thumbURL(asset.id),
+                  let cg = ImageStore.shared.cached(u, maxPixel: 1024) ?? ImageStore.shared.cached(u, maxPixel: 256) {
+            Image(decorative: cg, scale: 1)
+                .resizable()
+                .aspectRatio(contentMode: .fill)
+        } else if let asset {
+            Thumb(asset: asset, maxPixel: 256, compact: true)
+        } else {
+            Color.placeholder
+        }
+    }
+}
+#endif
 
 struct LoginScreen: View {
     @State private var server = Auth.shared.lastServer.replacingOccurrences(of: "http://", with: "")

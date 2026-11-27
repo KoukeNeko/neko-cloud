@@ -1,6 +1,9 @@
 import SwiftUI
 import AVKit
 import MapKit
+#if os(iOS)
+import UIKit
+#endif
 
 /** Full-screen photos: swipe between them, pinch or double-tap to zoom, play videos. Always dark. */
 struct ViewerScreen: View {
@@ -15,6 +18,9 @@ struct ViewerScreen: View {
     @State private var sharing = false
     @State private var playingMotion = false
     @State private var editing: Asset?
+    #if os(iOS)
+    @State private var dismissDragLocked: Bool?
+    #endif
 
     init() {
         let v = Viewer.shared
@@ -29,9 +35,9 @@ struct ViewerScreen: View {
                 LazyHStack(spacing: 0) {
                     ForEach(v.list) { a in
                         Group {
-                            if a.isVideo { VideoPage(asset: a, active: a.id == position && !scrubbing) }
+                            if a.isVideo { VideoPage(asset: a, active: a.id == position && !scrubbing && v.phase == .open) }
                             else if playingMotion && a.id == position, let url = Api.motionURL(a.id) { ClipPlayer(url: url) { playingMotion = false } }
-                            else { ZoomImage(asset: a, zoomed: a.id == position ? $zoomed : .constant(false), light: scrubbing) }
+                            else { ZoomImage(asset: a, active: a.id == position, zoomed: a.id == position ? $zoomed : .constant(false), light: scrubbing) }
                         }
                         .containerRelativeFrame([.horizontal, .vertical])
                         .contentShape(.rect)
@@ -43,11 +49,27 @@ struct ViewerScreen: View {
             .scrollTargetBehavior(.paging)
             .scrollPosition(id: $position)
             .scrollIndicators(.hidden)
-            .scrollDisabled(zoomed)
+            .scrollDisabled(zoomed || v.isDraggingDown)
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { rect in
+                if rect.width > 0 && rect.height > 0 { v.pageRect = rect }
+            }
+            #if os(iOS)
+            .simultaneousGesture(dismissDrag)
+            #endif
             .ignoresSafeArea()
             // As in Photos: the page colour with the bars, black when they are hidden.
             .background((chrome ? Color.page : .black).ignoresSafeArea())
-            .onChange(of: position) { zoomed = false; playingMotion = false; v.current = position }
+            .onChange(of: position) {
+                zoomed = false
+                playingMotion = false
+                v.current = position
+                #if os(iOS)
+                if let a = current, !a.isLocal, let u = Api.thumbURL(a.id),
+                   let cg = ImageStore.shared.cached(u, maxPixel: 1024) ?? ImageStore.shared.cached(u, maxPixel: 256) {
+                    v.heroImage = UIImage(cgImage: cg)
+                }
+                #endif
+            }
             .safeAreaInset(edge: .bottom) {
                 if v.list.count > 1 {
                     Filmstrip(list: v.list, position: $position, scrubbing: $scrubbing, visible: chrome)
@@ -75,7 +97,44 @@ struct ViewerScreen: View {
         .editorCover($editing)
     }
 
-    private func close() { v.open = false }
+    private func close() {
+        #if os(iOS)
+        let screen = (UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first?.screen.bounds) ?? v.pageRect
+        v.dismissAnimated(screenBounds: screen)
+        #else
+        v.open = false
+        #endif
+    }
+
+    #if os(iOS)
+    /** Downward drag detaches the solid photo over the live grid & cutout hole, flying back on release. */
+    private var dismissDrag: some Gesture {
+        DragGesture(minimumDistance: 8, coordinateSpace: .global)
+            .onChanged { g in
+                guard v.phase == .open else { return }
+                let dx = g.translation.width
+                let dy = g.translation.height
+                if dismissDragLocked == nil {
+                    guard hypot(dx, dy) > 8 else { return }
+                    if dy > 8 && dy > abs(dx) * 1.2 && !zoomed && !scrubbing {
+                        dismissDragLocked = true
+                    } else {
+                        dismissDragLocked = false
+                    }
+                }
+                if dismissDragLocked == true {
+                    v.updateDragDismiss(translation: g.translation)
+                }
+            }
+            .onEnded { g in
+                if dismissDragLocked == true {
+                    let screen = (UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first?.screen.bounds) ?? v.pageRect
+                    v.endDragDismiss(translation: g.translation, predicted: g.predictedEndTranslation, screenBounds: screen)
+                }
+                dismissDragLocked = nil
+            }
+    }
+    #endif
     private func step(_ d: Int) {
         guard let i = v.list.firstIndex(where: { $0.id == position }), v.list.indices.contains(i + d) else { return }
         withAnimation { position = v.list[i + d].id }
@@ -341,6 +400,7 @@ private struct Filmstrip: View {
 /** The thumbnail at once, then the original (held back while scrubbing); pinch, double-tap and drag. */
 private struct ZoomImage: View {
     let asset: Asset
+    var active = false
     @Binding var zoomed: Bool
     var light = false
     @State private var thumb: CGImage?
@@ -352,7 +412,10 @@ private struct ZoomImage: View {
 
     var body: some View {
         GeometryReader { g in
-            let img = full ?? thumb
+            let syncThumb: CGImage? = (!asset.isLocal && full == nil && thumb == nil)
+                ? Api.thumbURL(asset.id).flatMap { ImageStore.shared.cached($0, maxPixel: 1024) ?? ImageStore.shared.cached($0, maxPixel: 256) }
+                : nil
+            let img = full ?? thumb ?? syncThumb
             ZStack {
                 if let img {
                     Image(decorative: img, scale: 1).resizable().aspectRatio(contentMode: .fit)
@@ -365,6 +428,9 @@ private struct ZoomImage: View {
                 }
             }
             .frame(width: g.size.width, height: g.size.height)
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { rect in
+                if active && rect.width > 0 && rect.height > 0 { Viewer.shared.pageRect = rect }
+            }
             .gesture(MagnifyGesture().onChanged { v in
                 scale = min(max(base * v.magnification, 1), 6)
                 offset = clamp(offset, g.size, img)
@@ -383,13 +449,32 @@ private struct ZoomImage: View {
             }
         }
         .onChange(of: zoomed) { if !zoomed && scale != 1 { withAnimation { reset() } } }
+        .onChange(of: active) {
+            #if os(iOS)
+            if active, let img = full ?? thumb {
+                Viewer.shared.heroImage = UIImage(cgImage: img)
+            }
+            #endif
+        }
         .task(id: asset.id) {
-            if !asset.isLocal, let u = Api.thumbURL(asset.id) { thumb = await ImageStore.shared.image(u) }
+            if !asset.isLocal, let u = Api.thumbURL(asset.id) {
+                let decoded = await ImageStore.shared.image(u)
+                thumb = decoded
+                #if os(iOS)
+                if active, let decoded, full == nil { Viewer.shared.heroImage = UIImage(cgImage: decoded) }
+                #endif
+            }
         }
         .task(id: "\(asset.id)-\(light)") {
             guard !light, full == nil else { return }
-            if asset.isLocal { full = await LocalMedia.cgImage(asset.id, maxPixel: 2560) }
-            else if let u = Api.originalURL(asset.id) { full = await ImageStore.shared.image(u, maxPixel: 2560, disk: false) }
+            let decoded: CGImage?
+            if asset.isLocal { decoded = await LocalMedia.cgImage(asset.id, maxPixel: 2560) }
+            else if let u = Api.originalURL(asset.id) { decoded = await ImageStore.shared.image(u, maxPixel: 2560, disk: false) }
+            else { decoded = nil }
+            full = decoded
+            #if os(iOS)
+            if active, let decoded { Viewer.shared.heroImage = UIImage(cgImage: decoded) }
+            #endif
         }
     }
 

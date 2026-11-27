@@ -48,26 +48,31 @@ struct MusicScreen: View {
         Group {
             if let results = trackResults {
                 searchResultsView(results)
-            } else if let error, albums.isEmpty && allTracks.isEmpty {
-                VStack(spacing: 0) {
-                    musicHeader
-                    ContentUnavailableView {
-                        Label("無法載入音樂", systemImage: "exclamationmark.triangle")
-                    } description: {
-                        Text(error)
-                    } actions: {
-                        Button("重試") { Task { await load() } }
+            } else {
+                // One scroll view under one title row for 首頁 and 資料庫: switching only swaps what is below it,
+                // so the title and buttons stay put.
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        musicHeader
+                        if let error, albums.isEmpty && allTracks.isEmpty {
+                            ContentUnavailableView {
+                                Label("無法載入音樂", systemImage: "exclamationmark.triangle")
+                            } description: {
+                                Text(error)
+                            } actions: {
+                                Button("重試") { Task { await load() } }
+                            }
+                            .containerRelativeFrame(.vertical) { h, _ in h * 0.7 }
+                        } else if cache.summary?.tracks == 0 {
+                            EmptyState(icon: "music.note", title: "沒有音樂", message: "把音樂檔放進 NAS 的音樂資料夾，就會出現在這裡。")
+                                .containerRelativeFrame(.vertical) { h, _ in h * 0.7 }
+                        } else if mode == .home {
+                            homeView
+                        } else {
+                            libraryView
+                        }
                     }
                 }
-            } else if cache.summary?.tracks == 0 {
-                VStack(spacing: 0) {
-                    musicHeader
-                    EmptyState(icon: "music.note", title: "沒有音樂", message: "把音樂檔放進 NAS 的音樂資料夾，就會出現在這裡。")
-                }
-            } else if mode == .home {
-                homeView
-            } else {
-                libraryView
             }
         }
         .navigationTitle(mode.rawValue)
@@ -168,9 +173,7 @@ struct MusicScreen: View {
     // MARK: - 資料庫 View (matches Apple Music Library IMG_2880 / IMG_2881)
 
     private var libraryView: some View {
-        ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                musicHeader
                 if let label = LibScope.music.label {
                     Menu { LibScopeSection(scope: LibScope.music, unit: "首") } label: {
                         Label("來源：\(label)", systemImage: "externaldrive")
@@ -207,7 +210,6 @@ struct MusicScreen: View {
                 }
             }
             .padding(.bottom, 32)
-        }
     }
 
     private func libraryRow(icon: String, title: String, route: Route) -> some View {
@@ -246,10 +248,7 @@ struct MusicScreen: View {
         let losslessTracks = allTracks.filter { isLosslessCodec($0.codec) }
         let favTracks = allTracks.filter { music.favs.contains($0.id) }
 
-        return ScrollView {
-            // The title sits outside the 28pt section stack so it lands where 資料庫's does.
-            musicHeader.frame(maxWidth: .infinity, alignment: .leading)
-            VStack(alignment: .leading, spacing: 28) {
+        return VStack(alignment: .leading, spacing: 28) {
                 if !heroAlbums.isEmpty {
                     VStack(alignment: .leading, spacing: 12) {
                         Text("為你精選")
@@ -375,7 +374,6 @@ struct MusicScreen: View {
             }
             .padding(.top, 8)
             .padding(.bottom, 32)
-        }
     }
 
     // MARK: - Search Results

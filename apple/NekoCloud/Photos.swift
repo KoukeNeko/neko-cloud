@@ -322,6 +322,8 @@ struct PhotoGrid<Header: View>: View {
     var onRange: ((String) -> Void)? = nil
     /** Called when pinching out past the widest column density (e.g. 7 -> Months). */
     var onZoomOut: (() -> Void)? = nil
+    /** External zoom scale for 年/月/全部 transitions, applied inside the ScrollView so bottom-bar bleed never clips. */
+    var viewScale: CGFloat = 1.0
     /** Below the last row, e.g. the memories under the newest photos. */
     var footer: AnyView? = nil
     @ViewBuilder var header: Header
@@ -386,7 +388,7 @@ struct PhotoGrid<Header: View>: View {
                             }
                         }
                     }
-                    .scaleEffect(curScale, anchor: pinchAnchor)
+                    .scaleEffect(curScale * viewScale, anchor: pinchAnchor)
                     .opacity(curOpacity)
                     footer
                 }
@@ -556,8 +558,8 @@ struct PhotoGrid<Header: View>: View {
 extension PhotoGrid where Header == EmptyView {
     init(list: [Asset], oldestFirst: Bool = false, onNearEnd: (() -> Void)? = nil, onRemove: ((Asset) -> Void)? = nil,
          selection: Binding<Set<String>?> = .constant(nil), position: Binding<String?>? = nil, onRange: ((String) -> Void)? = nil,
-         onZoomOut: (() -> Void)? = nil, footer: AnyView? = nil) {
-        self.init(list: list, oldestFirst: oldestFirst, onNearEnd: onNearEnd, onRemove: onRemove, selection: selection, position: position, onRange: onRange, onZoomOut: onZoomOut, footer: footer) { EmptyView() }
+         onZoomOut: (() -> Void)? = nil, viewScale: CGFloat = 1.0, footer: AnyView? = nil) {
+        self.init(list: list, oldestFirst: oldestFirst, onNearEnd: onNearEnd, onRemove: onRemove, selection: selection, position: position, onRange: onRange, onZoomOut: onZoomOut, viewScale: viewScale, footer: footer) { EmptyView() }
     }
 }
 
@@ -592,6 +594,7 @@ struct FeedGrid: View {
     var position: Binding<String?>? = nil
     var onRange: ((String) -> Void)? = nil
     var onZoomOut: (() -> Void)? = nil
+    var viewScale: CGFloat = 1.0
     var footer: AnyView? = nil
 
     var body: some View {
@@ -604,7 +607,7 @@ struct FeedGrid: View {
                     } description: { Text(e) } actions: { Button("重試") { Task { await feed.reload() } } }
                 } else { empty }
             } else {
-                PhotoGrid(list: list, oldestFirst: oldestFirst, onNearEnd: { Task { await feed.more() } }, selection: selection, position: position, onRange: onRange, onZoomOut: onZoomOut, footer: footer)
+                PhotoGrid(list: list, oldestFirst: oldestFirst, onNearEnd: { Task { await feed.more() } }, selection: selection, position: position, onRange: onRange, onZoomOut: onZoomOut, viewScale: viewScale, footer: footer)
             }
         }
         .refreshable { await feed.reload() }
@@ -636,9 +639,8 @@ struct PhotosScreen: View {
                          if next != range.text { range.text = next }
                      }, onZoomOut: {
                          home.switchView(to: .months)
-                     })
+                     }, viewScale: isAll ? 1.0 : 0.86)
                 .id(home.filter)
-                .scaleEffect(isAll ? 1.0 : 0.86)
                 .opacity(isAll ? 1.0 : 0.0)
                 .allowsHitTesting(isAll)
 
@@ -733,7 +735,10 @@ private struct PhotosTopHeader<FilterMenu: View>: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("相片").font(.largeTitle.bold())
                 if !subtitle.isEmpty {
-                    Text(subtitle).font(.headline)
+                    Text(subtitle)
+                        .font(.headline)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
                         .transition(.opacity)
                 }
             }

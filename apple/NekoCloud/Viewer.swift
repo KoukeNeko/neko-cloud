@@ -351,6 +351,15 @@ private struct ViewerDeleteButton: View {
 }
 
 #if os(iOS)
+extension UIScrollView {
+    /** iOS 26 blurs a bar's edge over any scroll view it finds; the viewer shows photos clean under its floating buttons, as in Photos. */
+    func hideEdgeEffects() {
+        guard #available(iOS 26, *) else { return }
+        topEdgeEffect.isHidden = true
+        bottomEdgeEffect.isHidden = true
+    }
+}
+
 // MARK: - 120Hz UIKit Photo Pager (O(1) jump to any index, native UIScrollView zoom, zero SwiftUI ForEach stall)
 
 private final class ViewerPageCell: UICollectionViewCell, UIScrollViewDelegate {
@@ -380,6 +389,7 @@ private final class ViewerPageCell: UICollectionViewCell, UIScrollViewDelegate {
         scrollView.showsHorizontalScrollIndicator = false
         scrollView.showsVerticalScrollIndicator = false
         scrollView.contentInsetAdjustmentBehavior = .never
+        scrollView.hideEdgeEffects()
         scrollView.bouncesZoom = true
         scrollView.delegate = self
         contentView.addSubview(scrollView)
@@ -562,6 +572,7 @@ private final class ViewerPagerController: UIViewController, UICollectionViewDat
         cv.showsHorizontalScrollIndicator = false
         cv.showsVerticalScrollIndicator = false
         cv.contentInsetAdjustmentBehavior = .never
+        cv.hideEdgeEffects()
         cv.dataSource = self
         cv.delegate = self
         cv.register(ViewerPageCell.self, forCellWithReuseIdentifier: ViewerPageCell.reuseId)
@@ -843,6 +854,7 @@ private final class FilmstripHostView: UIView, UICollectionViewDataSource, UICol
         cv.showsHorizontalScrollIndicator = false
         cv.decelerationRate = .fast
         cv.contentInsetAdjustmentBehavior = .never
+        cv.hideEdgeEffects()
         cv.dataSource = self
         cv.delegate = self
         cv.register(FilmstripCell.self, forCellWithReuseIdentifier: FilmstripCell.reuseId)

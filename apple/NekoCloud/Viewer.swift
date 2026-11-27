@@ -181,18 +181,21 @@ private struct Filmstrip: View {
     @State private var width: CGFloat = 400
 
     var body: some View {
+        // Every thumb keeps a sliver's slot so the layout never changes and snapping centres exactly; the open one
+        // is drawn wider than its slot and its neighbours are shifted aside to make room.
+        let openAt = dragging ? nil : list.firstIndex { $0.id == open }
+        let push = openAt.map { (openWidth(list[$0]) - stripW) / 2 + openGap } ?? 0
         ScrollViewReader { proxy in
             ScrollView(.horizontal) {
                 LazyHStack(spacing: stripGap) {
-                    ForEach(list) { a in
-                        let on = a.id == open && !dragging
+                    ForEach(Array(list.enumerated()), id: \.element.id) { i, a in
                         RemoteImage(url: Api.thumbURL(a.id), maxPixel: 160)
-                            .frame(width: on ? openWidth(a) : stripW, height: stripH)
+                            .frame(width: i == openAt ? openWidth(a) : stripW, height: stripH)
                             .clipShape(.rect(cornerRadius: 4))
-                            .padding(.horizontal, on ? openGap : 0)
+                            .frame(width: stripW)
+                            .offset(x: openAt.map { i < $0 ? -push : i > $0 ? push : 0 } ?? 0)
                             .contentShape(.rect)
                             .onTapGesture { position = a.id }
-                            .id(a.id)
                     }
                 }
                 .scrollTargetLayout()
@@ -217,11 +220,12 @@ private struct Filmstrip: View {
         }
     }
 
-    /** Springs the current thumb open, then centres it once the new widths are laid out. */
+    /** Springs the current thumb open under the middle of the strip. */
     private func reveal(_ proxy: ScrollViewProxy) {
-        withAnimation(.spring(response: 0.4, dampingFraction: 0.5)) { open = position }
-        guard let position else { return }
-        Task { withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) { proxy.scrollTo(position, anchor: .center) } }
+        withAnimation(.spring(response: 0.4, dampingFraction: 0.5)) {
+            open = position
+            if let position { proxy.scrollTo(position, anchor: .center) }
+        }
     }
 
     /** The open thumb takes the photo's shape, between a sliver and twice as wide as tall. */

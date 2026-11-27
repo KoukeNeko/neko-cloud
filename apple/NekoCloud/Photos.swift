@@ -23,6 +23,7 @@ extension EnvironmentValues {
     func loadRoles() async {
         guard !rolesLoaded, let libs = try? await Api.libraries() else { return }
         viewOnly = Set(libs.filter { $0.role == "view" }.map(\.id)); rolesLoaded = true
+        LibScope.photos.offered = libs.filter(\.photos).map { .init(id: $0.id, name: $0.name) }
     }
     func canWrite(_ a: Asset) -> Bool { !viewOnly.contains(a.libraryId) }
     /** Ids of selected photos that canWrite refused. */
@@ -32,6 +33,7 @@ extension EnvironmentValues {
     func reset() {
         deleted = []; favs = []; favsLoaded = false
         viewOnly = []; rolesLoaded = false; readOnly = []
+        LibScope.photos.offered = []; LibScope.music.offered = []
     }
 
     /** Flips a favourite at once and puts it back if the NAS refuses. */
@@ -41,6 +43,72 @@ extension EnvironmentValues {
         do { try await Api.setFavorite(id, on) } catch {
             if on { favs.remove(id) } else { favs.insert(id) }
             Toast.shared.show(error.localizedDescription)
+        }
+    }
+}
+
+/**
+ * Which libraries Photos or Music shows, kept on this device. nil means every library, so ones added later
+ * show up too; at least one stays chosen.
+ */
+@Observable final class LibScope {
+    static let photos = LibScope("libScope.photos"), music = LibScope("libScope.music")
+    struct Offer: Identifiable, Hashable { let id: String; let name: String; var count: Int? = nil }
+
+    /** The libraries this space can show, filled by its screen; the menu needs two or more. */
+    var offered: [Offer] = []
+    private(set) var only: Set<String>? { didSet { UserDefaults.standard.set(only.map { Array($0) }, forKey: key) } }
+    private let key: String
+
+    init(_ key: String) {
+        self.key = key
+        only = (UserDefaults.standard.array(forKey: key) as? [String]).map(Set.init)
+    }
+
+    private var chosen: [String] { offered.map(\.id).filter { only?.contains($0) ?? true } }
+    /** Every library, also when none of the saved ones exist any more. */
+    var isAll: Bool { only == nil || (!offered.isEmpty && (chosen.isEmpty || chosen.count == offered.count)) }
+    func isOn(_ id: String) -> Bool { isAll || only?.contains(id) == true }
+
+    /** lib= values for a request; empty is every library. Chosen ids no longer offered are dropped. */
+    var libs: [String] {
+        guard let only, !isAll else { return [] }
+        if offered.isEmpty { return only.sorted() } // not loaded yet: trust the saved choice
+        return chosen.isEmpty ? [] : chosen
+    }
+
+    /** "2／3 個儲存空間" while some are left out. */
+    var label: String? { isAll || offered.count < 2 ? nil : "\(chosen.count)／\(offered.count) 個儲存空間" }
+
+    func toggle(_ id: String) {
+        var s = isAll ? Set(offered.map(\.id)) : Set(chosen)
+        if s.contains(id) { guard s.count > 1 else { return }; s.remove(id) } else { s.insert(id) }
+        only = s.count == offered.count ? nil : s
+    }
+
+    /** Everything, or (when everything is on) just the first, since one must stay. */
+    func toggleAll() { only = isAll ? offered.first.map { [$0.id] } : nil }
+}
+
+/** The 儲存空間 part of a filter menu; taps keep the menu open so several can be picked. */
+struct LibScopeSection: View {
+    let scope: LibScope
+    var unit = ""
+
+    var body: some View {
+        if scope.offered.count > 1 {
+            Section("儲存空間") {
+                Toggle("全部儲存空間", isOn: Binding(get: { scope.isAll }, set: { _ in scope.toggleAll() }))
+                ForEach(scope.offered) { l in
+                    let on = scope.isOn(l.id)
+                    Toggle(isOn: Binding(get: { on }, set: { _ in scope.toggle(l.id) })) {
+                        Text(l.name)
+                        if let n = l.count { Text("\(n) \(unit)") }
+                    }
+                    .disabled(on && !scope.isAll && scope.libs.count == 1)
+                }
+            }
+            .menuActionDismissBehavior(.disabled)
         }
     }
 }
@@ -110,7 +178,15 @@ enum LibraryView: Int, CaseIterable, Identifiable {
     private var monthsLoaded = false
 
     static func makeFeed(_ f: Int) -> Feed {
-        Feed { try await Api.timeline(cursor: $0, kind: f == 1 ? "image" : f == 2 ? "video" : nil, fav: f == 3) }
+        let libs = LibScope.photos.libs
+        return Feed { try await Api.timeline(cursor: $0, kind: f == 1 ? "image" : f == 2 ? "video" : nil, fav: f == 3, libs: libs) }
+    }
+
+    /** The library choice changed: start the feed, months and covers over. */
+    func scopeChanged() {
+        feed = Home.makeFeed(filter); position = nil
+        months = []; monthCovers = [:]; monthsLoaded = false
+        Task { await loadMonths() }
     }
 
     func switchView(to next: LibraryView) {
@@ -123,7 +199,7 @@ enum LibraryView: Int, CaseIterable, Identifiable {
 
     func loadMonths() async {
         guard !monthsLoaded else { return }
-        if let list = try? await Api.months() {
+        if let list = try? await Api.months(libs: LibScope.photos.libs) {
             months = list
             monthsLoaded = true
         }
@@ -131,7 +207,7 @@ enum LibraryView: Int, CaseIterable, Identifiable {
 
     func cover(for cursor: String) async -> String? {
         if let hit = monthCovers[cursor] { return hit }
-        if let id = try? await Api.timeline(cursor: cursor, limit: 1).assets?.first?.id {
+        if let id = try? await Api.timeline(cursor: cursor, libs: LibScope.photos.libs, limit: 1).assets?.first?.id {
             monthCovers[cursor] = id
             return id
         }
@@ -606,7 +682,7 @@ struct PhotosScreen: View {
                      }, onZoomOut: {
                          home.switchView(to: .months)
                      }, viewScale: isAll ? 1.0 : 0.86)
-                .id(home.filter)
+                .id(ObjectIdentifier(home.feed)) // a new filter or library choice is a new feed
                 .opacity(isAll ? 1.0 : 0.0)
                 .allowsHitTesting(isAll)
 
@@ -638,6 +714,7 @@ struct PhotosScreen: View {
         }
         .photosFallbackPill(show: selection == nil)
         .onChange(of: selection != nil) { home.selecting = (selection != nil) }
+        .onChange(of: LibScope.photos.libs) { home.scopeChanged() }
         .onDisappear { home.selecting = false }
         .task {
             await Marks.shared.loadFavs()
@@ -651,6 +728,7 @@ struct PhotosScreen: View {
         .titleBar {
             PhotosTopHeader(
                 filter: home.filter,
+                scopeLabel: LibScope.photos.label,
                 showRange: home.view == .all && columns <= 5,
                 range: range,
                 selection: $selection,
@@ -661,7 +739,7 @@ struct PhotosScreen: View {
         .selectable($selection, toggle: false)
         #else
         .navigationTitle("相片")
-        .subtitle([home.filter == 0 ? nil : filters[home.filter], home.view == .all && columns <= 5 && !range.text.isEmpty ? range.text : nil].compactMap { $0 }.joined(separator: " · "))
+        .subtitle([home.filter == 0 ? nil : filters[home.filter], LibScope.photos.label, home.view == .all && columns <= 5 && !range.text.isEmpty ? range.text : nil].compactMap { $0 }.joined(separator: " · "))
         .toolbar {
             ToolbarItem(placement: .primaryAction) { filterMenu }
             ToolbarItem(placement: .primaryAction) { AccountButton() }
@@ -679,8 +757,9 @@ struct PhotosScreen: View {
                     Label(filters[i], systemImage: Self.filterIcons[i]).tag(i)
                 }
             }
+            LibScopeSection(scope: LibScope.photos)
         } label: {
-            Image(systemName: home.filter == 0 ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill")
+            Image(systemName: home.filter == 0 && LibScope.photos.isAll ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill")
         }
         .accessibilityLabel("篩選")
     }
@@ -689,13 +768,14 @@ struct PhotosScreen: View {
 #if os(iOS)
 private struct PhotosTopHeader<FilterMenu: View>: View {
     let filter: Int
+    let scopeLabel: String?
     let showRange: Bool
     let range: VisibleDateRange
     @Binding var selection: Set<String>?
     let filterMenu: FilterMenu
 
     var body: some View {
-        let subtitle = [filter == 0 ? nil : filters[filter], showRange && !range.text.isEmpty ? range.text : nil]
+        let subtitle = [filter == 0 ? nil : filters[filter], scopeLabel, showRange && !range.text.isEmpty ? range.text : nil]
             .compactMap { $0 }.joined(separator: " · ")
         HStack(alignment: .top) {
             VStack(alignment: .leading, spacing: 2) {

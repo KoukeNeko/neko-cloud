@@ -474,6 +474,15 @@ func TestEndToEnd(t *testing.T) {
 	if y := c.do("GET", "/api/photos/months?by=year", nil, 200)["list"].([]any); len(y) == 0 || len(y[0].(map[string]any)["month"].(string)) != 4 {
 		t.Fatalf("years: %v", y)
 	}
+	// lib= may repeat; an unknown library adds nothing.
+	all := len(c.do("GET", "/api/photos/timeline", nil, 200)["assets"].([]any))
+	nolib := "00000000-0000-0000-0000-000000000000"
+	if n := len(c.do("GET", "/api/photos/timeline?lib="+nolib+"&lib="+lib, nil, 200)["assets"].([]any)); n != all || all == 0 {
+		t.Fatalf("timeline for two libs: %d of %d", n, all)
+	}
+	if n := len(c.do("GET", "/api/photos/timeline?lib="+nolib, nil, 200)["assets"].([]any)); n != 0 {
+		t.Fatalf("timeline for unknown lib: %d", n)
+	}
 	if mem := c.do("GET", "/api/photos/memories", nil, 200)["list"].([]any); mem[0].(map[string]any)["place"] != "京都" {
 		t.Fatalf("memory place: %v", mem[0])
 	}

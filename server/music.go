@@ -346,8 +346,32 @@ func trackSQL(r *http.Request) string {
 		WHERE ` + trackVisible(r)
 }
 
-func trackVisible(r *http.Request) string {
+// trackVisible is every track the user may see, narrowed to the repeated lib=<id> values when given.
+func trackVisible(r *http.Request) string { return trackSeen(r) + libsOnly(r, "t.library_id") }
+
+func trackSeen(r *http.Request) string {
 	return "t.ready AND NOT t.missing AND NOT starts_with(t.rel_path, '" + trashDir + "/') AND " + canSee(r, "t.library_id")
+}
+
+var uuidShape = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+
+// libsOnly is " AND col IN (...)" for the repeated lib= query values, or "" without any.
+// The ids are spliced in (callers keep their own $n numbering), so only uuid-shaped ones get through.
+func libsOnly(r *http.Request, col string) string {
+	libs := r.URL.Query()["lib"]
+	if len(libs) == 0 || libs[0] == "" {
+		return ""
+	}
+	ok := []string{}
+	for _, l := range libs {
+		if uuidShape.MatchString(l) {
+			ok = append(ok, "'"+l+"'")
+		}
+	}
+	if len(ok) == 0 {
+		return " AND false"
+	}
+	return " AND " + col + " IN (" + strings.Join(ok, ",") + ")"
 }
 
 const trackOrder = ` ORDER BY lower(t.album_artist), lower(t.album), t.disc_no, t.track_no, lower(t.title)`
@@ -410,11 +434,25 @@ func (s *Server) musicSummary(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	out["albums"], out["tracks"], out["artists"] = albums, tracks, artists
+	// Every library holding music, ignoring lib=, so clients can offer the choice.
+	type libCount struct {
+		ID     string `json:"id"`
+		Name   string `json:"name"`
+		Tracks int    `json:"tracks"`
+	}
+	rows, err := s.db.Query(r.Context(), `SELECT l.id::text, l.name, count(*)::int FROM tracks t JOIN libraries l ON l.id = t.library_id
+		WHERE `+trackSeen(r)+` GROUP BY l.id, l.name ORDER BY lower(l.name)`)
+	if err != nil {
+		return err
+	}
+	if out["libraries"], err = pgx.CollectRows(rows, pgx.RowToStructByPos[libCount]); err != nil {
+		return err
+	}
 	type src struct {
 		lib, name, dir string
 		role           *string
 	}
-	rows, err := s.db.Query(r.Context(), `SELECT l.id, l.name, CASE WHEN position('/' in t.rel_path) > 0 THEN split_part(t.rel_path, '/', 1) ELSE '' END d,
+	rows, err = s.db.Query(r.Context(), `SELECT l.id, l.name, CASE WHEN position('/' in t.rel_path) > 0 THEN split_part(t.rel_path, '/', 1) ELSE '' END d,
 		lib_role(l.id, $1::uuid) FROM tracks t JOIN libraries l ON l.id = t.library_id WHERE `+trackVisible(r)+` GROUP BY l.id, l.name, d ORDER BY count(*) DESC`, uid)
 	if err != nil {
 		return err

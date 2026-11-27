@@ -65,9 +65,13 @@ struct MusicScreen: View {
             }
         }
         .navigationTitle(mode.rawValue)
-        .searchable(text: $q, prompt: "搜尋歌曲、專輯和演出者")
+        .searchable(text: $q, prompt: LibScope.music.isAll ? "搜尋歌曲、專輯和演出者" : "在 \(LibScope.music.libs.count) 個儲存空間中搜尋")
         .toolbar { musicToolbar }
         .refreshable { await load() }
+        .onChange(of: LibScope.music.libs) {
+            cache.albumDetails = [:]; cache.artistDetails = [:]
+            Task { await load(); await runSearch() }
+        }
         .task {
             if cache.summary == nil || albums.isEmpty { await load() }
         }
@@ -100,6 +104,13 @@ struct MusicScreen: View {
             .frame(maxWidth: 180)
         }
         ToolbarItemGroup(placement: .primaryAction) {
+            if LibScope.music.offered.count > 1 {
+                Menu { LibScopeSection(scope: LibScope.music, unit: "首") } label: {
+                    Image(systemName: LibScope.music.isAll ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill")
+                }
+                .tint(.primary)
+                .accessibilityLabel("音樂來源")
+            }
             Button { newPlaylistName = ""; creatingPlaylist = true } label: {
                 Image(systemName: "text.badge.plus")
             }
@@ -115,6 +126,15 @@ struct MusicScreen: View {
     private var libraryView: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
+                if let label = LibScope.music.label {
+                    Menu { LibScopeSection(scope: LibScope.music, unit: "首") } label: {
+                        Label("來源：\(label)", systemImage: "externaldrive")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 8)
+                }
                 VStack(spacing: 0) {
                     libraryRow(icon: "music.note.list", title: "播放清單", route: .playlists)
                     libraryDivider
@@ -378,6 +398,7 @@ struct MusicScreen: View {
             async let t = Api.tracks()
             let (sum, albs, arts, trks) = try await (s, a, ar, t)
             cache.summary = sum
+            LibScope.music.offered = (sum.libraries ?? []).map { .init(id: $0.id, name: $0.name, count: $0.tracks) }
             cache.albums = albs
             cache.artists = arts
             cache.tracks = trks.sorted { $0.addedAt > $1.addedAt }

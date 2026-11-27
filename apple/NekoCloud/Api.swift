@@ -202,9 +202,10 @@ enum Api {
         return s
     }
 
-    static func url(_ path: String, _ q: [String: String?] = [:]) throws -> URL {
+    /** [libs] become repeated lib= items, which narrow photo and music lists to those libraries. */
+    static func url(_ path: String, _ q: [String: String?] = [:], libs: [String] = []) throws -> URL {
         var c = URLComponents(string: try session().server + NekoRules.apiPrefix + path)!
-        let items = q.compactMap { k, v in v.map { URLQueryItem(name: k, value: $0) } }
+        let items = q.compactMap { k, v in v.map { URLQueryItem(name: k, value: $0) } } + libs.map { URLQueryItem(name: "lib", value: $0) }
         if !items.isEmpty { c.queryItems = items }
         return c.url!
     }
@@ -263,8 +264,8 @@ enum Api {
         throw ApiError(message: msg ?? "伺服器回應 \(code)", code: code)
     }
 
-    static func get<T: Decodable>(_ path: String, _ q: [String: String?] = [:]) async throws -> T {
-        try JSONDecoder().decode(T.self, from: try await call(request(url(path, q))))
+    static func get<T: Decodable>(_ path: String, _ q: [String: String?] = [:], libs: [String] = []) async throws -> T {
+        try JSONDecoder().decode(T.self, from: try await call(request(url(path, q, libs: libs))))
     }
 
     static func send(_ method: String, _ path: String, _ body: [String: Any]? = nil, _ q: [String: String?] = [:]) async throws {
@@ -358,10 +359,11 @@ enum Api {
     }
 
     // ---- photos ----
-    static func timeline(cursor: String?, kind: String? = nil, fav: Bool = false, q: String? = nil, lib: String? = nil, dir: String? = nil, person: String? = nil, place: String? = nil, limit: Int = NekoRules.defaultTimelineLimit) async throws -> Timeline {
-        try await get(ApiPaths.photosTimeline, ["cursor": cursor, "kind": kind, "fav": fav ? "1" : nil, "q": q, "lib": lib, "dir": dir, "person": person, "place": place, "limit": String(limit)])
+    /** [lib] with [dir] is one folder; [libs] narrows the whole timeline to several libraries. */
+    static func timeline(cursor: String?, kind: String? = nil, fav: Bool = false, q: String? = nil, lib: String? = nil, dir: String? = nil, person: String? = nil, place: String? = nil, libs: [String] = [], limit: Int = NekoRules.defaultTimelineLimit) async throws -> Timeline {
+        try await get(ApiPaths.photosTimeline, ["cursor": cursor, "kind": kind, "fav": fav ? "1" : nil, "q": q, "lib": lib, "dir": dir, "person": person, "place": place, "limit": String(limit)], libs: libs)
     }
-    static func months() async throws -> [Month] { try await get(ApiPaths.photosMonths) }
+    static func months(libs: [String] = []) async throws -> [Month] { try await get(ApiPaths.photosMonths, libs: libs) }
     static func search(_ q: String) async throws -> SearchResult { try await get(ApiPaths.photosSearch, ["q": q]) }
     static func memories() async throws -> [Memory] { try await get(ApiPaths.photosMemories) }
     static func people() async throws -> People { try await get(ApiPaths.people) }

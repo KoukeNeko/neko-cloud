@@ -67,7 +67,11 @@ struct MusicSummary: Codable, Sendable, Hashable {
     let tracks: Int
     let artists: Int
     var source: String? = nil
+    /** Every library holding music, whatever the source choice. */
+    var libraries: [MusicLibrary]? = nil
 }
+
+struct MusicLibrary: Codable, Sendable, Hashable { let id: String; let name: String; let tracks: Int }
 
 struct MusicAlbumDetail: Codable, Sendable, Hashable { let album: MusicAlbum; let tracks: [Track] }
 struct MusicArtistDetail: Codable, Sendable, Hashable { let artist: MusicArtist; let albums: [MusicAlbum] }
@@ -75,13 +79,14 @@ struct PlaylistDetail: Codable, Sendable, Hashable { let playlist: Playlist; let
 private struct LyricsReply: Codable { let lyrics: String; let synced: Bool }
 
 extension Api {
-    static func musicSummary() async throws -> MusicSummary { try await get(ApiPaths.music) }
-    static func musicAlbums() async throws -> [MusicAlbum] { try await get(ApiPaths.musicAlbums) }
-    static func musicAlbum(_ id: String) async throws -> MusicAlbumDetail { try await get(ApiPaths.musicAlbum(id)) }
-    static func musicArtists() async throws -> [MusicArtist] { try await get(ApiPaths.musicArtists) }
-    static func musicArtist(_ id: String) async throws -> MusicArtistDetail { try await get(ApiPaths.musicArtist(id)) }
+    // The library lists follow the music source choice; playlists, streams and covers never do.
+    static func musicSummary() async throws -> MusicSummary { try await get(ApiPaths.music, libs: LibScope.music.libs) }
+    static func musicAlbums() async throws -> [MusicAlbum] { try await get(ApiPaths.musicAlbums, libs: LibScope.music.libs) }
+    static func musicAlbum(_ id: String) async throws -> MusicAlbumDetail { try await get(ApiPaths.musicAlbum(id), libs: LibScope.music.libs) }
+    static func musicArtists() async throws -> [MusicArtist] { try await get(ApiPaths.musicArtists, libs: LibScope.music.libs) }
+    static func musicArtist(_ id: String) async throws -> MusicArtistDetail { try await get(ApiPaths.musicArtist(id), libs: LibScope.music.libs) }
     static func tracks(fav: Bool = false, artist: String? = nil, q: String? = nil) async throws -> [Track] {
-        try await get(ApiPaths.musicTracks, ["fav": fav ? "1" : nil, "artist": artist, "q": q])
+        try await get(ApiPaths.musicTracks, ["fav": fav ? "1" : nil, "artist": artist, "q": q], libs: LibScope.music.libs)
     }
     static func coverURL(_ id: String?) -> URL? { id.flatMap { try? url(ApiPaths.musicCover($0)) } }
     static func setTrackFavorite(_ id: String, _ on: Bool) async throws {

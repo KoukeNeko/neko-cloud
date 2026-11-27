@@ -130,7 +130,7 @@ func (s *Server) timeline(w http.ResponseWriter, r *http.Request) error {
 }
 
 // photoFilters adds the timeline's optional filters to a query: kind=image|video, fav=1,
-// lib=<id>[&dir=<folder>], q=<name, place or person>, place=<name>, and person=<id> with
+// lib=<id>[&dir=<folder>] (lib may repeat to keep several libraries; dir needs exactly one), q=<name, place or person>, place=<name>, and person=<id> with
 // with=<id> (also in the photo) or only=1 (nobody else in it).
 func photoFilters(r *http.Request, where []string, args []any) ([]string, []any) {
 	q := r.URL.Query()
@@ -144,9 +144,9 @@ func photoFilters(r *http.Request, where []string, args []any) ([]string, []any)
 	if q.Get("fav") == "1" {
 		add("EXISTS (SELECT 1 FROM favorites f WHERE f.asset_id = a.id AND f.user_id = ?)", userOf(r).ID)
 	}
-	if lib := q.Get("lib"); lib != "" {
-		add("a.library_id::text = ?", lib)
-		if dir := cleanRel(q.Get("dir")); dir != "." {
+	if libs := q["lib"]; len(libs) > 0 && libs[0] != "" {
+		add("a.library_id::text = ANY(?)", libs)
+		if dir := cleanRel(q.Get("dir")); len(libs) == 1 && dir != "." {
 			add("starts_with(a.rel_path, ?)", dir+"/")
 		}
 	}

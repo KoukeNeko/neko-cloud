@@ -122,6 +122,20 @@ func TestMusicEndToEnd(t *testing.T) {
 	if a := c.do("GET", "/api/music/artists", nil, 200)["list"].([]any); len(a) != 1 || a[0].(map[string]any)["albums"] != 1.0 {
 		t.Fatalf("artists: %v", a)
 	}
+	// lib= narrows every list; the summary still names each library with music.
+	if s := c.do("GET", "/api/music?lib="+lib, nil, 200); s["tracks"] != 2.0 || len(s["libraries"].([]any)) != 1 {
+		t.Fatalf("summary for lib: %v", s)
+	}
+	other := "00000000-0000-0000-0000-000000000000"
+	if s := c.do("GET", "/api/music?lib="+other+"&lib='x", nil, 200); s["tracks"] != 0.0 || s["libraries"].([]any)[0].(map[string]any)["tracks"] != 2.0 {
+		t.Fatalf("summary for other lib: %v", s)
+	}
+	if l := c.do("GET", "/api/music/tracks?lib="+other+"&lib="+lib, nil, 200)["list"].([]any); len(l) != 2 {
+		t.Fatalf("tracks for two libs: %v", l)
+	}
+	if l := c.do("GET", "/api/music/albums?lib="+other, nil, 200)["list"].([]any); len(l) != 0 {
+		t.Fatalf("albums for other lib: %v", l)
+	}
 
 	// Favorites are per user.
 	c.do("PUT", "/api/music/tracks/"+second+"/favorite", nil, 204)

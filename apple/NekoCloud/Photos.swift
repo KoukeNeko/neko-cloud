@@ -2255,7 +2255,7 @@ struct PhotosScreen: View {
 
     /** Photos on this device that the NAS lacks, for the filter and storage space picked (not 我的最愛: they are not on the NAS to favourite). */
     private var locals: [Asset] {
-        guard home.filter != 3, LibScope.photos.isOn(backup.library) else { return [] }
+        guard home.filter != 3, backup.library.isEmpty || LibScope.photos.isOn(backup.library) else { return [] }
         return home.filter == 0 ? backup.localAssets : backup.localAssets.filter { $0.isVideo == (home.filter == 2) }
     }
 

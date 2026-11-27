@@ -35,7 +35,7 @@ import UIKit
     var error: String?
     var lastRun: Date? { didSet { d.set(lastRun, forKey: "backup.last") } }
 
-    /** Photos and videos the NAS lacks, newest first; the Photos grid shows `localAssets` beside the NAS ones. */
+    /** Device photos and videos the NAS is not known to have, newest first; the Photos grid shows `localAssets` beside the NAS ones. */
     private var local: [Item] = [] { didSet { localAssets = local.filter { !$0.source.hasSuffix(":live") }.map { $0.photo(library: library) } } }
     private(set) var localAssets: [Asset] = []
     /** The source being sent now, and those sent this run that the grid has not swapped for their NAS copy yet. */
@@ -127,29 +127,18 @@ import UIKit
     }
 
     /**
-     * For the Photos grid: fills `local` without sending anything, so this device's photos show beside the NAS ones.
-     * It asks for photo access, and takes the first photo library as the backup place if none is chosen (as the
-     * backup screen does), since the NAS cannot say what it has before that.
+     * For the Photos grid: this device's photos, whether or not backup is set up, so they can be viewed beside the
+     * NAS ones. With a backup place, those the NAS already has are left out (its copy shows instead); without one,
+     * or when the NAS cannot be asked, every device photo shows. Nothing is sent.
      */
     func look(force: Bool = false) async {
         guard !running, force || looked.map({ Date.now.timeIntervalSince($0) > 300 }) ?? true else { return }
         looked = .now
         let status = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
-        guard status == .authorized || status == .limited else { error = "沒有存取相片的權限"; return }
-        do {
-            if library.isEmpty {
-                let libs = try await Api.libraries()
-                guard let l = libs.first(where: \.photos) ?? libs.first else { return }
-                library = l.id
-            }
-            _ = try await scan()
-            error = nil
-        } catch is CancellationError {
-        } catch {
-            self.error = error.localizedDescription
-            looked = nil // a failure should not hold off the next try for 5 minutes
-            Toast.shared.show("無法比對本機相片：\(error.localizedDescription)")
-        }
+        guard status == .authorized || status == .limited else { return }
+        if !library.isEmpty, (try? await scan()) != nil { return }
+        finished = []
+        local = await Self.items()
     }
 
     nonisolated struct Item: @unchecked Sendable { let source: String; let size: Int64; let taken: Date; let resource: PHAssetResource; let asset: PHAsset }

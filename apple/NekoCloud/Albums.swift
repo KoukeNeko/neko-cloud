@@ -527,7 +527,9 @@ struct PlacesScreen: View {
             await attempt { all = try await Api.places() }
             frame(points) // after the NAS answers or fails, so device-only photos still get a view
         }
+        .task { await Backup.shared.look() } // device photos are listed when Photos opens; Places may come first
         .onChange(of: pts.count) { frame(points) }
+        .onChange(of: source) { didFrame = false; frame(points) } // device photos can be far from the NAS ones
     }
 
     private func frame(_ pts: [Asset]) {

@@ -142,7 +142,7 @@ struct MusicScreen: View {
         }
         .tint(.primary)
         .foregroundStyle(.primary)
-        .padding(.horizontal, 16)
+        .padding(.horizontal, 20) // as Photos' and Albums' title rows, so the buttons line up across tabs
         .padding(.top, 4)
         .padding(.bottom, 8)
         #endif

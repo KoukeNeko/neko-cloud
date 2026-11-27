@@ -131,6 +131,8 @@ fun BackupScreen(nav: NavHostController) {
     val tick by Backup.tick.collectAsState()
     var pending by remember { mutableStateOf<List<LocalItem>>(emptyList()) }
     var freeable by remember { mutableStateOf<List<LocalItem>>(emptyList()) }
+    var verifying by remember { mutableStateOf(false) }
+    var verificationMessage by remember { mutableStateOf<String?>(null) }
     var total by remember { mutableIntStateOf(0) }
     var editBuckets by remember { mutableStateOf(false) }
     var libs by remember { mutableStateOf(listOf<Library>()) }
@@ -197,14 +199,39 @@ fun BackupScreen(nav: NavHostController) {
             Appear(Backup.enabled && pending.isEmpty() && freeable.isNotEmpty(), enter = Motion.expandEnter, exit = Motion.expandExit) {
                 Card(Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp).fillMaxWidth(), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
                     Column(Modifier.padding(20.dp)) {
-                        Text("騰出 ${fmtBytes(freeable.sumOf { it.size })} 的手機空間", style = MaterialTheme.typography.titleSmall)
-                        Text("刪除手機上 ${freeable.size} 個已經在 NAS 上的項目。NAS 上的不受影響，隨時可以在「相片」看到。", style = MaterialTheme.typography.bodySmall,
+                        Text("騰出手機空間", style = MaterialTheme.typography.titleSmall)
+                        Text(verificationMessage ?: "刪除前會重新確認 NAS 上的原始檔案。每次最多刪除 2,000 個項目。", style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.outline, modifier = Modifier.padding(top = 4.dp, bottom = 16.dp))
-                        FilledTonalButton(onClick = {
-                            // Android shows its own confirmation listing the items before anything is deleted.
-                            val pi = android.provider.MediaStore.createDeleteRequest(ctx.contentResolver, freeable.map { it.uri })
-                            freeUp.launch(IntentSenderRequest.Builder(pi.intentSender).build())
-                        }) { Text("檢視後刪除") }
+                        FilledTonalButton(enabled = !verifying, onClick = {
+                            val candidates = freeable
+                            val session = Auth.session.value
+                            verifying = true
+                            verificationMessage = null
+                            scope.launch {
+                                try {
+                                    val verified = Backup.verifyFreeable(ctx, candidates)
+                                    if (Auth.session.value != session) {
+                                        verificationMessage = "登入已變更，請重新驗證"
+                                    } else if (verified.isEmpty()) {
+                                        verificationMessage = "無法確認 NAS 上有相同的原始檔案。手機上的檔案已保留。"
+                                    } else {
+                                        if (verified.size < candidates.size) {
+                                            verificationMessage = "本次確認了 ${verified.size} 個項目，其餘檔案仍保留在手機上。"
+                                        }
+                                        val pi = android.provider.MediaStore.createDeleteRequest(ctx.contentResolver, verified.map { it.uri })
+                                        freeUp.launch(IntentSenderRequest.Builder(pi.intentSender).build())
+                                    }
+                                } catch (e: ApiException) {
+                                    verificationMessage = e.message
+                                } catch (_: IllegalArgumentException) {
+                                    verificationMessage = "無法開啟系統刪除確認，請重試。"
+                                } catch (_: SecurityException) {
+                                    verificationMessage = "沒有刪除這些檔案的權限。"
+                                } finally {
+                                    verifying = false
+                                }
+                            }
+                        }) { Text(if (verifying) "正在驗證 NAS 備份…" else "驗證並檢視") }
                     }
                 }
             }

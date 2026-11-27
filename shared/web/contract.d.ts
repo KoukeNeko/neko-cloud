@@ -427,10 +427,13 @@ export interface BackupDeviceInfo {
 export interface BackupCheckItem {
   source: string;
   size: number;
+  sha256?: string;
 }
 
 export interface BackupCheckReply {
   done?: boolean[];
+  contentChecked?: boolean;
+  verified?: boolean;
 }
 
 export interface BackupUploadReply {

@@ -436,10 +436,13 @@ struct BackupDeviceInfo: Codable, Sendable, Hashable, Identifiable {
 struct BackupCheckItem: Codable, Sendable, Hashable {
     let source: String
     let size: Int64
+    var sha256: String? = nil
 }
 
 struct BackupCheckReply: Codable, Sendable, Hashable {
     var done: [Bool]? = nil
+    var contentChecked: Bool? = nil
+    var verified: Bool? = nil
 }
 
 struct BackupUploadReply: Codable, Sendable, Hashable {

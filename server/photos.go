@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 var mediaKinds = map[string]string{
@@ -39,9 +40,8 @@ func (s *Server) trackFile(ctx context.Context, libID, rel string, info fs.FileI
 	var changed bool
 	err := s.db.QueryRow(ctx, `
 		INSERT INTO assets (library_id, rel_path, kind, size, mtime) VALUES ($1,$2,$3,$4,$5)
-		ON CONFLICT (library_id, rel_path) DO UPDATE SET
+		ON CONFLICT (library_id, rel_path) WHERE deleted_at IS NULL DO UPDATE SET
 			missing = false,
-			deleted_at = NULL, trash_path = NULL,
 			size = EXCLUDED.size, mtime = EXCLUDED.mtime,
 			thumb_ready = assets.thumb_ready AND assets.size = EXCLUDED.size AND assets.mtime = EXCLUDED.mtime
 		RETURNING id, NOT thumb_ready`, libID, rel, kind, info.Size(), info.ModTime().UTC().Truncate(time.Microsecond)).Scan(&id, &changed)
@@ -524,28 +524,55 @@ func (s *Server) deletePhoto(w http.ResponseWriter, r *http.Request) error {
 		if r.URL.Query().Get("permanent") != "1" {
 			return errBad("相片已在「最近刪除」；要永久刪除請加上 permanent=1")
 		}
-		var tp string
-		if err := s.db.QueryRow(r.Context(), `SELECT trash_path FROM assets WHERE id=$1`, a.ID).Scan(&tp); err != nil {
-			return err
-		}
-		if err := root.Remove(tp); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		ctx := r.Context()
+		if err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+			var tp string
+			err := tx.QueryRow(ctx, `DELETE FROM assets WHERE id=$1 AND deleted_at IS NOT NULL RETURNING trash_path`, a.ID).Scan(&tp)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return httpError{409, "相片已變更，請重新整理"}
+			}
+			if err != nil {
+				return err
+			}
+			if err := root.Remove(tp); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return err
+			}
+			return nil
+		}); err != nil {
 			return err
 		}
 		os.Remove(s.thumbPath(a.ID))
-		_, err = s.db.Exec(r.Context(), `DELETE FROM assets WHERE id=$1`, a.ID)
 		w.WriteHeader(204)
-		return err
+		return nil
 	}
 	if err := root.MkdirAll(trashDir, 0o755); err != nil {
 		return err
 	}
-	tp := path.Join(trashDir, time.Now().Format("20060102-150405")+"-"+a.ID[:8]+"-"+path.Base(a.Path))
-	if err := root.Rename(a.Path, tp); err != nil {
+	tp := freeName(root, trashDir, time.Now().Format(trashStamp)+"-"+a.ID[:8]+"-"+path.Base(a.Path))
+	ctx := r.Context()
+	moved := false
+	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `UPDATE assets SET deleted_at=now(), trash_path=$2
+			WHERE id=$1 AND rel_path=$3 AND deleted_at IS NULL AND NOT missing`, a.ID, tp, a.Path)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return httpError{409, "相片已變更，請重新整理"}
+		}
+		err = moveFileNoReplace(root, a.Path, tp)
+		moved = err == nil
+		return err
+	})
+	if err != nil {
+		if moved {
+			return errors.Join(err, moveFileNoReplace(root, tp, a.Path))
+		}
 		return err
 	}
-	_, err = s.db.Exec(r.Context(), `UPDATE assets SET deleted_at=now(), trash_path=$2 WHERE id=$1`, a.ID, tp)
+	s.indexPaths(ctx, root, a.LibraryID, a.Path)
 	w.WriteHeader(204)
-	return err
+	return nil
 }
 
 func (s *Server) restorePhoto(w http.ResponseWriter, r *http.Request) error {
@@ -564,19 +591,42 @@ func (s *Server) restorePhoto(w http.ResponseWriter, r *http.Request) error {
 	if _, err := root.Lstat(a.Path); err == nil {
 		return httpError{409, "原來的位置已經有同名檔案"}
 	}
-	var tp string
-	if err := s.db.QueryRow(r.Context(), `SELECT trash_path FROM assets WHERE id=$1`, a.ID).Scan(&tp); err != nil {
-		return err
-	}
 	if dir := path.Dir(a.Path); dir != "." {
 		if err := root.MkdirAll(dir, 0o755); err != nil {
 			return err
 		}
 	}
-	if err := root.Rename(tp, a.Path); err != nil {
+	ctx := r.Context()
+	var tp string
+	moved := false
+	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		if err := tx.QueryRow(ctx, `SELECT trash_path FROM assets WHERE id=$1 AND deleted_at IS NOT NULL FOR UPDATE`, a.ID).Scan(&tp); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return httpError{409, "相片已變更，請重新整理"}
+			}
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE assets SET deleted_at=NULL, trash_path=NULL WHERE id=$1`, a.ID); err != nil {
+			var pgErr *pgconn.PgError
+			if errors.As(err, &pgErr) && pgErr.ConstraintName == "assets_current_path" {
+				return httpError{409, "原來的位置已經有同名檔案"}
+			}
+			return err
+		}
+		err := moveFileNoReplace(root, tp, a.Path)
+		moved = err == nil
+		if errors.Is(err, fs.ErrExist) {
+			return httpError{409, "原來的位置已經有同名檔案"}
+		}
+		return err
+	})
+	if err != nil {
+		if moved {
+			return errors.Join(err, moveFileNoReplace(root, a.Path, tp))
+		}
 		return err
 	}
-	_, err = s.db.Exec(r.Context(), `UPDATE assets SET deleted_at=NULL, trash_path=NULL WHERE id=$1`, a.ID)
+	s.indexPaths(ctx, root, a.LibraryID, a.Path)
 	w.WriteHeader(204)
-	return err
+	return nil
 }

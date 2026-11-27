@@ -48,7 +48,6 @@ func (s *Server) enqueue(ctx context.Context, kind string, payload any) error {
 func (s *Server) runWorkers(ctx context.Context) {
 	host, _ := os.Hostname()
 	name := host + " · " + s.cfg.Role // stable across restarts, so the list does not fill with dead PIDs
-	s.db.Exec(ctx, `UPDATE jobs SET status='queued' WHERE status='running' AND updated_at < now() - interval '15 minutes'`)
 	go s.backfill(ctx)
 	var wg sync.WaitGroup
 	for range s.cfg.Workers {
@@ -66,6 +65,9 @@ func (s *Server) runWorkers(ctx context.Context) {
 	}
 	var purged time.Time
 	for ctx.Err() == nil {
+		if err := s.reclaimExpiredJobs(ctx); err != nil && ctx.Err() == nil {
+			log.Printf("reclaim jobs: %v", err)
+		}
 		s.db.Exec(ctx, `INSERT INTO workers (name, last_seen) VALUES ($1, now())
 			ON CONFLICT (name) DO UPDATE SET last_seen = now()`, name)
 		if time.Since(purged) > time.Hour {
@@ -82,49 +84,103 @@ func (s *Server) runWorkers(ctx context.Context) {
 	wg.Wait()
 }
 
+func (s *Server) reclaimExpiredJobs(ctx context.Context) error {
+	tag, err := s.db.Exec(ctx, `UPDATE jobs
+		SET status = CASE WHEN attempts < 3 THEN 'queued' ELSE 'failed' END,
+		    error = 'worker stopped renewing the job lease', run_after = now(), updated_at = now(), lease_id = NULL
+		WHERE status='running' AND updated_at < now() - interval '15 minutes'`)
+	if err == nil && tag.RowsAffected() > 0 {
+		s.wakeWorkers()
+	}
+	return err
+}
+
 // runOneJob claims and runs one job. Reports false when the queue was empty.
 func (s *Server) runOneJob(ctx context.Context) (bool, error) {
 	var id int64
-	var kind string
+	var kind, lease string
 	var payload []byte
 	var attempts int
 	err := s.db.QueryRow(ctx, `
-		UPDATE jobs SET status='running', attempts=attempts+1, updated_at=now()
+		UPDATE jobs SET status='running', attempts=attempts+1, updated_at=now(), lease_id=gen_random_uuid()
 		WHERE id = (SELECT id FROM jobs WHERE status='queued' AND run_after <= now()
 		            ORDER BY id FOR UPDATE SKIP LOCKED LIMIT 1)
-		RETURNING id, kind, payload, attempts`).Scan(&id, &kind, &payload, &attempts)
+		RETURNING id, kind, payload, attempts, lease_id::text`).Scan(&id, &kind, &payload, &attempts, &lease)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	} else if err != nil {
 		return false, err
 	}
-	var p map[string]string
-	json.Unmarshal(payload, &p)
-	switch kind {
-	case "scan_library":
-		err = s.jobScan(ctx, p["library"])
-	case "index_asset":
-		err = s.jobIndex(ctx, p["asset"])
-	case "geo_asset":
-		err = s.jobGeo(ctx, p["asset"])
-	case "ml_asset":
-		err = s.jobML(ctx, p["asset"])
-	case "index_track":
-		err = s.jobIndexTrack(ctx, p["track"]) // music.go
-	default:
-		err = fmt.Errorf("unknown job kind %q", kind)
+	jobCtx, cancel := context.WithCancel(ctx)
+	heartbeatDone := make(chan struct{})
+	go func() {
+		defer close(heartbeatDone)
+		ticker := time.NewTicker(30 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-jobCtx.Done():
+				return
+			case <-ticker.C:
+				renewCtx, stop := context.WithTimeout(jobCtx, 5*time.Second)
+				tag, err := s.db.Exec(renewCtx, `UPDATE jobs SET updated_at=now()
+					WHERE id=$1 AND lease_id=$2::uuid AND status='running'`, id, lease)
+				stop()
+				if err != nil || tag.RowsAffected() == 0 {
+					cancel()
+					return
+				}
+			}
+		}
+	}()
+	err = s.performJob(jobCtx, kind, payload)
+	stopped := jobCtx.Err() != nil
+	cancel()
+	<-heartbeatDone
+	if stopped {
+		// A graceful shutdown or a failed heartbeat can give the job back immediately.
+		// The lease predicate prevents an old worker from changing a newer worker's job.
+		releaseCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer stop()
+		_, err := s.db.Exec(releaseCtx, `UPDATE jobs SET status='queued', attempts=attempts-1,
+			updated_at=now(), lease_id=NULL WHERE id=$1 AND lease_id=$2::uuid AND status='running'`, id, lease)
+		return true, err
 	}
 	if err == nil {
-		_, err = s.db.Exec(ctx, `UPDATE jobs SET status='done', error=NULL, updated_at=now() WHERE id=$1`, id)
+		_, err = s.db.Exec(ctx, `UPDATE jobs SET status='done', error=NULL, updated_at=now(), lease_id=NULL
+			WHERE id=$1 AND lease_id=$2::uuid AND status='running'`, id, lease)
 		return true, err
 	}
 	log.Printf("job %d %s failed (attempt %d): %v", id, kind, attempts, err)
 	if attempts < 3 {
-		_, err = s.db.Exec(ctx, `UPDATE jobs SET status='queued', error=$2, run_after=now() + $3 * interval '30 seconds', updated_at=now() WHERE id=$1`, id, err.Error(), attempts)
+		_, err = s.db.Exec(ctx, `UPDATE jobs SET status='queued', error=$3, run_after=now() + $4 * interval '30 seconds',
+			updated_at=now(), lease_id=NULL WHERE id=$1 AND lease_id=$2::uuid AND status='running'`, id, lease, err.Error(), attempts)
 	} else {
-		_, err = s.db.Exec(ctx, `UPDATE jobs SET status='failed', error=$2, updated_at=now() WHERE id=$1`, id, err.Error())
+		_, err = s.db.Exec(ctx, `UPDATE jobs SET status='failed', error=$3, updated_at=now(), lease_id=NULL
+			WHERE id=$1 AND lease_id=$2::uuid AND status='running'`, id, lease, err.Error())
 	}
 	return true, err
+}
+
+func (s *Server) performJob(ctx context.Context, kind string, payload []byte) error {
+	var p map[string]string
+	if err := json.Unmarshal(payload, &p); err != nil {
+		return err
+	}
+	switch kind {
+	case "scan_library":
+		return s.jobScan(ctx, p["library"])
+	case "index_asset":
+		return s.jobIndex(ctx, p["asset"])
+	case "geo_asset":
+		return s.jobGeo(ctx, p["asset"])
+	case "ml_asset":
+		return s.jobML(ctx, p["asset"])
+	case "index_track":
+		return s.jobIndexTrack(ctx, p["track"])
+	default:
+		return fmt.Errorf("unknown job kind %q", kind)
+	}
 }
 
 func skipDir(name string) bool {
@@ -211,7 +267,7 @@ func (s *Server) jobScan(ctx context.Context, libID string) error {
 
 func (s *Server) jobIndex(ctx context.Context, assetID string) error {
 	var libID, rel, kind string
-	err := s.db.QueryRow(ctx, `SELECT library_id, rel_path, kind FROM assets WHERE id=$1 AND NOT missing`, assetID).Scan(&libID, &rel, &kind)
+	err := s.db.QueryRow(ctx, `SELECT library_id, rel_path, kind FROM assets WHERE id=$1 AND NOT missing AND deleted_at IS NULL`, assetID).Scan(&libID, &rel, &kind)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	} else if err != nil {
@@ -226,7 +282,7 @@ func (s *Server) jobIndex(ctx context.Context, assetID string) error {
 		return err
 	}
 	defer root.Close()
-	sum, err := hashFile(root, rel)
+	sum, err := hashFileContext(ctx, root, rel)
 	if err != nil {
 		return err
 	}
@@ -234,7 +290,7 @@ func (s *Server) jobIndex(ctx context.Context, assetID string) error {
 
 	// Same bytes as a missing asset: the file was moved. Keep the old identity.
 	var oldID string
-	err = s.db.QueryRow(ctx, `SELECT id FROM assets WHERE library_id=$1 AND sha256=$2 AND missing AND id<>$3 LIMIT 1`, libID, sum, assetID).Scan(&oldID)
+	err = s.db.QueryRow(ctx, `SELECT id FROM assets WHERE library_id=$1 AND sha256=$2 AND missing AND deleted_at IS NULL AND id<>$3 LIMIT 1`, libID, sum, assetID).Scan(&oldID)
 	if err == nil {
 		tx, err := s.db.Begin(ctx)
 		if err != nil {
@@ -354,17 +410,34 @@ func (s *Server) jobGeo(ctx context.Context, assetID string) error {
 	return err
 }
 
-func hashFile(root *os.Root, rel string) (string, error) {
+func hashFileContext(ctx context.Context, root *os.Root, rel string) (string, error) {
 	f, err := root.Open(rel)
 	if err != nil {
 		return "", err
 	}
 	defer f.Close()
+	if info, err := f.Stat(); err != nil {
+		return "", err
+	} else if !info.Mode().IsRegular() {
+		return "", fmt.Errorf("%s is not a regular file", rel)
+	}
 	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
+	if _, err := io.Copy(h, cancelReader{ctx, f}); err != nil {
 		return "", err
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+type cancelReader struct {
+	context.Context
+	io.Reader
+}
+
+func (r cancelReader) Read(p []byte) (int, error) {
+	if err := r.Err(); err != nil {
+		return 0, err
+	}
+	return r.Reader.Read(p)
 }
 
 type probeResult struct {

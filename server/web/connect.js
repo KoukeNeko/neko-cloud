@@ -336,7 +336,7 @@ export async function connectPage(view) {
             </form>
             <details class="snippet">
               <summary>${icon("terminal")}<span>啟動指令（Docker / 主機）</span>${icon("expand_more", "chev")}</summary>
-              <pre># Docker Compose 內建 profile（先設定 TS_AUTHKEY）
+              <pre># Docker Compose 內建 profile（先設定 TS_AUTHKEY 與 NEKO_TRUST_PROXY=1）
 docker compose --profile tailscale up -d
 
 # 或在 NAS 主機直接啟用 Funnel

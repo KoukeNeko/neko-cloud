@@ -381,34 +381,76 @@ func (s *Server) trustProxy(ctx context.Context) bool {
 	return s.getConnectSettings(ctx).TrustProxy
 }
 
+func proxyNetworks(raw string) []netip.Prefix {
+	networks := make([]netip.Prefix, 0)
+	for _, entry := range strings.Split(raw, ",") {
+		entry = strings.TrimSpace(entry)
+		if addr, err := netip.ParseAddr(entry); err == nil {
+			addr = addr.Unmap()
+			networks = append(networks, netip.PrefixFrom(addr, addr.BitLen()))
+		} else if prefix, err := netip.ParsePrefix(entry); err == nil {
+			networks = append(networks, prefix.Masked())
+		} else {
+			log.Printf("ignoring invalid NEKO_TRUSTED_PROXIES entry %q", entry)
+		}
+	}
+	return networks
+}
+
+func peerIP(r *http.Request) string {
+	peer := strings.TrimSpace(r.RemoteAddr)
+	if host, _, err := net.SplitHostPort(peer); err == nil {
+		return host
+	}
+	return peer
+}
+
+func (s *Server) trustedProxyPeer(r *http.Request) bool {
+	addr, err := netip.ParseAddr(peerIP(r))
+	if err != nil {
+		return false
+	}
+	addr = addr.Unmap()
+	if s.cfg.TrustedProxies == nil { // in-process defaults
+		return addr.IsLoopback()
+	}
+	for _, network := range s.cfg.TrustedProxies {
+		if network.Contains(addr) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Server) forwardedByTrustedProxy(r *http.Request) bool {
+	return s.trustedProxyPeer(r) && s.trustProxy(r.Context())
+}
+
+func (s *Server) funnelRequest(r *http.Request) bool {
+	return r.Header.Get("Tailscale-Funnel-Request") != "" && s.trustedProxyPeer(r)
+}
+
 func (s *Server) isHTTPS(r *http.Request) bool {
 	if r.TLS != nil {
 		return true
 	}
-	if s.trustProxy(r.Context()) && strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")), "https") {
+	if s.forwardedByTrustedProxy(r) && strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")), "https") {
 		return true
 	}
 	return false
 }
 
 func (s *Server) clientIP(r *http.Request) string {
-	if s.trustProxy(r.Context()) {
+	if s.forwardedByTrustedProxy(r) {
 		// Rightmost entry is the one our proxy appended; anything left of it is client-supplied and spoofable.
 		if xff := r.Header.Values("X-Forwarded-For"); len(xff) > 0 {
 			parts := strings.Split(xff[len(xff)-1], ",")
-			if last := strings.TrimSpace(parts[len(parts)-1]); last != "" {
-				return last
+			if addr, err := netip.ParseAddr(strings.TrimSpace(parts[len(parts)-1])); err == nil {
+				return addr.Unmap().String()
 			}
 		}
-		if xri := strings.TrimSpace(r.Header.Get("X-Real-IP")); xri != "" {
-			return xri
-		}
 	}
-	host, _, err := net.SplitHostPort(strings.TrimSpace(r.RemoteAddr))
-	if err == nil && host != "" {
-		return host
-	}
-	return strings.TrimSpace(r.RemoteAddr)
+	return peerIP(r)
 }
 
 func isPrivateIPStr(ipStr string) bool {
@@ -431,11 +473,11 @@ func isPrivateIPStr(ipStr string) bool {
 }
 
 func (s *Server) isPrivateRequest(r *http.Request) bool {
-	if r.Header.Get("Tailscale-Funnel-Request") != "" {
+	if s.funnelRequest(r) {
 		return false
 	}
 	// A proxied request we don't trust may come from anywhere; the private hop address proves nothing.
-	if !s.trustProxy(r.Context()) && (r.Header.Get("X-Forwarded-For") != "" || r.Header.Get("Forwarded") != "") {
+	if !s.forwardedByTrustedProxy(r) && (r.Header.Get("X-Forwarded-For") != "" || r.Header.Get("Forwarded") != "") {
 		return false
 	}
 	return isPrivateIPStr(s.clientIP(r))
@@ -464,7 +506,7 @@ func (s *Server) adminBlockedForRequest(r *http.Request) bool {
 }
 
 func (s *Server) isFunnelShareOnlyBlocked(r *http.Request) bool {
-	if r.Header.Get("Tailscale-Funnel-Request") == "" {
+	if !s.funnelRequest(r) {
 		return false
 	}
 	cfg := s.getConnectSettings(r.Context())

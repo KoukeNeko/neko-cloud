@@ -293,7 +293,7 @@ func (s *Server) restoreFile(w http.ResponseWriter, r *http.Request) error {
 		if _, err := tx.Exec(r.Context(), `DELETE FROM trash_files WHERE library_id=$1 AND trash_path=$2`, lib.ID, rel); err != nil {
 			return err
 		}
-		_, err := tx.Exec(r.Context(), `UPDATE assets SET missing = false WHERE library_id = $1 AND `+under("rel_path"), lib.ID, to)
+		_, err := tx.Exec(r.Context(), `UPDATE assets SET missing = false WHERE library_id = $1 AND deleted_at IS NULL AND `+under("rel_path"), lib.ID, to)
 		return err
 	})
 	if err != nil {

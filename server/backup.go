@@ -1,8 +1,8 @@
 package main
 
 import (
-	"bytes"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -12,13 +12,10 @@ import (
 	"path"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 )
-
-var backupMu sync.Mutex // see backupUpload
 
 // Backup devices: every phone or PC that backs up registers here with its own settings, and
 // uploads through backupUpload, so Android, Windows and any later client store files the same way:
@@ -83,38 +80,6 @@ func backupPath(d BackupDevice, name string, taken time.Time) string {
 		base = "IMG_" + taken.Format("20060102_150405") + strings.ToLower(path.Ext(base))
 	}
 	return cleanRel(path.Join(dir, base))
-}
-
-// sameContent compares two files of equal size byte for byte. Renaming by capture time makes
-// different photos taken in the same second collide, so size alone is not enough.
-func sameContent(root *os.Root, a, b string) (bool, error) {
-	fa, err := root.Open(a)
-	if err != nil {
-		return false, err
-	}
-	defer fa.Close()
-	fb, err := root.Open(b)
-	if err != nil {
-		return false, err
-	}
-	defer fb.Close()
-	ba, bb := make([]byte, 64<<10), make([]byte, 64<<10)
-	for {
-		na, ea := io.ReadFull(fa, ba)
-		nb, eb := io.ReadFull(fb, bb)
-		if na != nb || !bytes.Equal(ba[:na], bb[:nb]) {
-			return false, nil
-		}
-		if ea == io.EOF || ea == io.ErrUnexpectedEOF {
-			return eb == io.EOF || eb == io.ErrUnexpectedEOF, nil
-		}
-		if ea != nil {
-			return false, ea
-		}
-		if eb != nil {
-			return false, eb
-		}
-	}
 }
 
 // withSuffix turns a/b.jpg into a/b_1.jpg, a/b_2.jpg… for name clashes.
@@ -218,17 +183,19 @@ func (s *Server) deleteDevice(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-// checkBackup says which files the device has already backed up, so clients skip them without
-// sending any bytes, even after a reinstall.
+// checkBackup checks receipts against the NAS. Clients about to delete local originals
+// request verification, which reads the stored bytes and compares them with the local digest.
 func (s *Server) checkBackup(w http.ResponseWriter, r *http.Request) error {
 	d, err := s.device(r)
 	if err != nil {
 		return err
 	}
 	var in struct {
-		Items []struct {
+		Verify bool
+		Items  []struct {
 			Source string `json:"source"`
 			Size   int64  `json:"size"`
+			SHA256 string `json:"sha256"`
 		}
 	}
 	if err := decode(r, &in); err != nil {
@@ -237,24 +204,78 @@ func (s *Server) checkBackup(w http.ResponseWriter, r *http.Request) error {
 	if len(in.Items) > 5000 {
 		return errBad("一次最多檢查 5000 個檔案")
 	}
+	if in.Verify && len(in.Items) > 25 {
+		return errBad("一次最多驗證 25 個檔案")
+	}
 	src, size := make([]string, len(in.Items)), make([]int64, len(in.Items))
 	for i, it := range in.Items {
 		src[i], size[i] = it.Source, it.Size
+		if it.SHA256 != "" || in.Verify {
+			digest, err := hex.DecodeString(it.SHA256)
+			if err != nil || len(digest) != sha256.Size {
+				return errBad("檔案的 SHA-256 格式錯誤")
+			}
+			in.Items[i].SHA256 = strings.ToLower(it.SHA256)
+		}
 	}
-	rows, err := s.db.Query(r.Context(), `SELECT t.n FROM unnest($2::text[], $3::bigint[]) WITH ORDINALITY AS t(source, size, n)
-		WHERE EXISTS (SELECT 1 FROM backup_items i WHERE i.device_id=$1::uuid AND i.source=t.source AND i.size=t.size)`, d.ID, src, size)
+	rows, err := s.db.Query(r.Context(), `SELECT t.n, l.id::text, l.path, i.path, coalesce(i.sha256, '')
+		FROM unnest($2::text[], $3::bigint[]) WITH ORDINALITY AS t(source, size, n)
+		JOIN backup_items i ON i.device_id=$1::uuid AND i.source=t.source AND i.size=t.size
+		JOIN libraries l ON l.id=coalesce(i.library_id, $4::uuid)
+		WHERE `+canSee(r, "l.id"), d.ID, src, size, d.Library)
 	if err != nil {
 		return err
 	}
-	have, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+	type receipt struct {
+		n                           int64
+		library, root, path, digest string
+	}
+	have, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (receipt, error) {
+		var v receipt
+		err := row.Scan(&v.n, &v.library, &v.root, &v.path, &v.digest)
+		return v, err
+	})
 	if err != nil {
 		return err
 	}
+	roots := make(map[string]*os.Root)
+	defer func() {
+		for _, root := range roots {
+			if root != nil {
+				root.Close()
+			}
+		}
+	}()
 	done := make([]bool, len(in.Items))
-	for _, n := range have {
-		done[n-1] = true
+	for _, v := range have {
+		if err := r.Context().Err(); err != nil {
+			return err
+		}
+		i := v.n - 1
+		want := in.Items[i].SHA256
+		if want != "" && !in.Verify && v.digest != want {
+			continue
+		}
+		root, opened := roots[v.library]
+		if !opened {
+			root, _ = os.OpenRoot(v.root)
+			roots[v.library] = root
+		}
+		if root == nil {
+			continue
+		}
+		info, err := root.Stat(v.path)
+		if err != nil || !info.Mode().IsRegular() || info.Size() != size[i] {
+			continue
+		}
+		if in.Verify {
+			if got, err := hashFileContext(r.Context(), root, v.path); err != nil || got != want {
+				continue
+			}
+		}
+		done[i] = true
 	}
-	writeJSON(w, 200, map[string]any{"done": done})
+	writeJSON(w, 200, map[string]any{"done": done, "contentChecked": true, "verified": in.Verify})
 	return nil
 }
 
@@ -292,7 +313,9 @@ func (s *Server) backupUpload(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	n, err := io.Copy(f, r.Body)
+	defer root.Remove(tmp)
+	hash := sha256.New()
+	n, err := io.Copy(io.MultiWriter(f, hash), r.Body)
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
@@ -300,15 +323,9 @@ func (s *Server) backupUpload(w http.ResponseWriter, r *http.Request) error {
 		err = errBad("上傳中斷，檔案不完整")
 	}
 	if err != nil {
-		root.Remove(tmp)
 		return err
 	}
-	keep := false
-	defer func() {
-		if !keep {
-			root.Remove(tmp)
-		}
-	}()
+	digest := hex.EncodeToString(hash.Sum(nil))
 
 	// Capture time: the file's own EXIF (wall clock where it was taken), then the client's,
 	// then the file's modification time in the NAS's time zone, then now.
@@ -326,29 +343,27 @@ func (s *Server) backupUpload(w http.ResponseWriter, r *http.Request) error {
 		taken = *pr.taken
 	}
 
-	// Picking a free name and renaming into it must not interleave, or two uploads to the same
-	// name would both see it free and the second rename would replace the first file.
-	backupMu.Lock()
-	defer backupMu.Unlock()
 	want := backupPath(d, name, taken)
 	if err := root.MkdirAll(path.Dir(want), 0o755); err != nil {
 		return err
 	}
 	rel, skipped := want, false
 	for i := 1; ; i++ {
-		info, err := root.Stat(rel)
-		if errors.Is(err, os.ErrNotExist) {
+		if err := root.Link(tmp, rel); err == nil {
 			break
-		}
-		if err != nil {
+		} else if !errors.Is(err, os.ErrExist) {
 			return err
 		}
-		if info.Size() == n {
-			same, err := sameContent(root, tmp, rel)
-			if err != nil {
+		info, err := root.Stat(rel)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		if info != nil && info.Mode().IsRegular() && info.Size() == n {
+			existing, err := hashFileContext(r.Context(), root, rel)
+			if err != nil && !errors.Is(err, os.ErrNotExist) {
 				return err
 			}
-			if same {
+			if existing == digest {
 				skipped = true // the same file sent before (or by another app)
 				break
 			}
@@ -359,10 +374,6 @@ func (s *Server) backupUpload(w http.ResponseWriter, r *http.Request) error {
 		rel = withSuffix(want, i)
 	}
 	if !skipped {
-		if err := root.Rename(tmp, rel); err != nil {
-			return err
-		}
-		keep = true
 		s.indexPaths(r.Context(), root, lib.ID, rel)
 		if lib.Photos || isAudio(rel) {
 			info, err := root.Stat(rel)
@@ -374,8 +385,9 @@ func (s *Server) backupUpload(w http.ResponseWriter, r *http.Request) error {
 			}
 		}
 	}
-	if _, err := s.db.Exec(r.Context(), `INSERT INTO backup_items (device_id, source, size, path) VALUES ($1::uuid, $2, $3, $4)
-		ON CONFLICT (device_id, source, size) DO UPDATE SET path=$4, uploaded_at=now()`, d.ID, source, n, rel); err != nil {
+	if _, err := s.db.Exec(r.Context(), `INSERT INTO backup_items (device_id, source, size, path, library_id, sha256) VALUES ($1::uuid, $2, $3, $4, $5::uuid, $6)
+		ON CONFLICT (device_id, source, size) DO UPDATE SET path=$4, library_id=$5::uuid, sha256=$6, uploaded_at=now()`,
+		d.ID, source, n, rel, lib.ID, digest); err != nil {
 		return err
 	}
 	s.db.Exec(r.Context(), `UPDATE backup_devices SET last_seen=now() WHERE id::text=$1`, d.ID)

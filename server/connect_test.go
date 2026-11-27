@@ -88,6 +88,22 @@ func TestPrivateIPAndRateLimiter(t *testing.T) {
 	}
 }
 
+func TestTrustedProxyPeers(t *testing.T) {
+	s := &Server{cfg: Config{TrustedProxies: proxyNetworks("172.29.197.3,2001:db8:1234::/64")}}
+	for peer, want := range map[string]bool{
+		"172.29.197.3:8888":       true,
+		"172.29.197.4:8888":       false,
+		"127.0.0.1:8888":          false,
+		"[2001:db8:1234::5]:8888": true,
+	} {
+		r := httptest.NewRequest("GET", "/", nil)
+		r.RemoteAddr = peer
+		if got := s.trustedProxyPeer(r); got != want {
+			t.Errorf("trusted peer %s = %t, want %t", peer, got, want)
+		}
+	}
+}
+
 func TestRemoteAccessAndPairingEndToEnd(t *testing.T) {
 	dsn := os.Getenv("NEKO_TEST_DATABASE_URL")
 	if dsn == "" {

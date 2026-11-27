@@ -320,11 +320,16 @@ impl Session {
         )
     }
 
-    /// Which (source, size) files the NAS already has from this device.
-    pub fn backup_check(&self, device: &str, items: &[(String, u64)]) -> R<Vec<bool>> {
-        let body = serde_json::json!({ "items": items.iter().map(|(s, n)| serde_json::json!({ "source": s, "size": n })).collect::<Vec<_>>() });
+    /// Which revisions the NAS already has from this device.
+    pub fn backup_check(&self, device: &str, items: &[BackupCheckItem]) -> R<Vec<bool>> {
+        let body = serde_json::json!({ "items": items });
         let r: BackupCheckReply = self.req("POST", &paths::backup_check(device), &[]).send_json(body).map_err(err)?.into_json().map_err(|e| e.to_string())?;
-        Ok(r.done)
+        if r.content_checked && r.done.len() == items.len() {
+            Ok(r.done)
+        } else {
+            // Older servers ignore the digest. Upload so the server compares the actual bytes.
+            Ok(vec![false; items.len()])
+        }
     }
 
     /// Uploads one file; the NAS picks its path by the device's rule. Returns where it went and
@@ -427,6 +432,36 @@ fn cng_hash(secret: Option<&[u8]>, input: &[u8]) -> String {
     let alg = if secret.is_some() { BCRYPT_HMAC_SHA256_ALG_HANDLE } else { BCRYPT_SHA256_ALG_HANDLE };
     let _ = unsafe { BCryptHash(alg, secret, input, &mut out) };
     hex(&out)
+}
+
+/// Hash a file without loading it into memory. Count the same bytes we hash.
+pub fn backup_fingerprint(path: &Path) -> R<(u64, String)> {
+    use windows::Win32::Security::Cryptography::{
+        BCRYPT_HASH_HANDLE, BCRYPT_SHA256_ALG_HANDLE, BCryptCreateHash, BCryptDestroyHash,
+        BCryptFinishHash, BCryptHashData,
+    };
+    let mut file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let mut hash = BCRYPT_HASH_HANDLE::default();
+    unsafe { BCryptCreateHash(BCRYPT_SHA256_ALG_HANDLE, &mut hash, None, None, 0) }
+        .ok()
+        .map_err(|e| e.to_string())?;
+    let result = (|| {
+        let mut buffer = [0u8; 64 * 1024];
+        let mut size = 0u64;
+        loop {
+            let n = file.read(&mut buffer).map_err(|e| e.to_string())?;
+            if n == 0 {
+                break;
+            }
+            unsafe { BCryptHashData(hash, &buffer[..n], 0) }.ok().map_err(|e| e.to_string())?;
+            size += n as u64;
+        }
+        let mut out = [0u8; 32];
+        unsafe { BCryptFinishHash(hash, &mut out, 0) }.ok().map_err(|e| e.to_string())?;
+        Ok((size, hex(&out)))
+    })();
+    let _ = unsafe { BCryptDestroyHash(hash) };
+    result
 }
 
 /// A random version-4 UUID for the device ID, from the OS RNG (no extra crate).
@@ -595,6 +630,21 @@ mod tests {
             cng_hash(Some(b"key"), b"The quick brown fox jumps over the lazy dog"),
             "f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8"
         );
+    }
+
+    #[test]
+    fn backup_fingerprint_detects_same_size_revisions() {
+        let path = std::env::temp_dir().join(format!("neko-fingerprint-{}", new_uuid()));
+        let mut bytes = vec![b'a'; 70_000];
+        std::fs::write(&path, &bytes).unwrap();
+        let first = backup_fingerprint(&path).unwrap();
+        assert_eq!(first, (bytes.len() as u64, cng_hash(None, &bytes)));
+        bytes[69_999] = b'b';
+        std::fs::write(&path, &bytes).unwrap();
+        let second = backup_fingerprint(&path);
+        std::fs::remove_file(path).unwrap();
+        assert_eq!(second.unwrap(), (first.0, cng_hash(None, &bytes)));
+        assert_ne!(first.1, cng_hash(None, &bytes));
     }
 
     #[test]

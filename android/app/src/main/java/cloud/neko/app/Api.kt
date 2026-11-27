@@ -7,6 +7,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
@@ -318,10 +319,24 @@ object Api {
         })
 
     /** Which of these (source, size) files the NAS already has from this device. */
-    suspend fun backupCheck(id: String, items: List<Pair<String, Long>>): List<Boolean> {
-        val body = buildJsonObject { putJsonArray("items") { items.forEach { (s, n) -> add(buildJsonObject { put("source", s); put("size", n) }) } } }
+    suspend fun backupCheck(id: String, items: List<Pair<String, Long>>): List<Boolean> =
+        checkBackup(id, items.map { (source, size) -> BackupCheckItem(source, size) }, verify = false).done
+
+    suspend fun verifyBackup(id: String, items: List<BackupCheckItem>): List<Boolean> {
+        val reply = checkBackup(id, items, verify = true)
+        if (!reply.verified || reply.done.size != items.size) {
+            throw ApiException("NAS 無法驗證備份，請先更新 NAS")
+        }
+        return reply.done
+    }
+
+    private suspend fun checkBackup(id: String, items: List<BackupCheckItem>, verify: Boolean): BackupCheckReply {
+        val body = buildJsonObject {
+            if (verify) put("verify", true)
+            put("items", json.encodeToJsonElement(items))
+        }
         val r = call(Request.Builder().url(url(ApiPaths.backupCheck(id))).post(body.toString().toRequestBody(JSON)).build())
-        return withContext(Dispatchers.IO) { r.use { json.decodeFromString<BackupCheckReply>(it.body.string()).done } }
+        return withContext(Dispatchers.IO) { r.use { json.decodeFromString<BackupCheckReply>(it.body.string()) } }
     }
 
     suspend fun backupUpload(id: String, source: String, name: String, body: RequestBody, takenMs: Long) {

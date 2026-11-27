@@ -1,7 +1,7 @@
 # Neko Cloud Caddy reverse proxy (Mode 2: standard HTTPS via DuckDNS / custom domain).
 # Usage:
 #   NEKO_DOMAIN=my-neko.duckdns.org NEKO_TRUST_PROXY=1 docker compose --profile caddy up -d
-# Caddy replaces any client-sent X-Forwarded-For, so NEKO_TRUST_PROXY=1 is safe here.
+# Caddy sets X-Forwarded-For on the private Compose proxy network.
 {$NEKO_DOMAIN:localhost} {
 	encode zstd gzip
 
@@ -10,10 +10,14 @@
 	@lan remote_ip private_ranges
 	handle @admin {
 		handle @lan {
-			reverse_proxy nekod:8080
+			reverse_proxy nekod-proxy:8080 {
+				header_up -Tailscale-Funnel-Request
+			}
 		}
 		respond "管理介面僅限區網存取" 403
 	}
 
-	reverse_proxy nekod:8080
+	reverse_proxy nekod-proxy:8080 {
+		header_up -Tailscale-Funnel-Request
+	}
 }

@@ -46,6 +46,9 @@ CREATE INDEX IF NOT EXISTS assets_sha ON assets (sha256);
 -- Photos "Recently deleted": the file sits at trash_path until restored to rel_path.
 ALTER TABLE assets ADD COLUMN IF NOT EXISTS deleted_at timestamptz;
 ALTER TABLE assets ADD COLUMN IF NOT EXISTS trash_path text;
+-- Trashed and current photos may have the same original path, but keep separate IDs.
+CREATE UNIQUE INDEX IF NOT EXISTS assets_current_path ON assets (library_id, rel_path) WHERE deleted_at IS NULL;
+ALTER TABLE assets DROP CONSTRAINT IF EXISTS assets_library_id_rel_path_key;
 -- Where it was taken (EXIF GPS / video ISO 6709 tag). geo_checked lets a rescan backfill older rows.
 ALTER TABLE assets ADD COLUMN IF NOT EXISTS lat double precision;
 ALTER TABLE assets ADD COLUMN IF NOT EXISTS lon double precision;
@@ -204,6 +207,8 @@ CREATE TABLE IF NOT EXISTS backup_items (
     uploaded_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (device_id, source, size)
 );
+ALTER TABLE backup_items ADD COLUMN IF NOT EXISTS library_id uuid REFERENCES libraries(id) ON DELETE CASCADE;
+ALTER TABLE backup_items ADD COLUMN IF NOT EXISTS sha256 text;
 
 -- PostgreSQL-backed job queue (FOR UPDATE SKIP LOCKED), no Redis.
 CREATE TABLE IF NOT EXISTS jobs (
@@ -218,6 +223,8 @@ CREATE TABLE IF NOT EXISTS jobs (
     updated_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS jobs_queued ON jobs (run_after, id) WHERE status = 'queued';
+ALTER TABLE jobs ADD COLUMN IF NOT EXISTS lease_id uuid;
+CREATE INDEX IF NOT EXISTS jobs_running ON jobs (updated_at) WHERE status = 'running';
 
 CREATE TABLE IF NOT EXISTS workers (
     name      text PRIMARY KEY,

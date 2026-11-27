@@ -475,11 +475,14 @@ data class BackupDeviceInfo(
 data class BackupCheckItem(
     val source: String,
     val size: Long,
+    val sha256: String = "",
 )
 
 @Serializable
 data class BackupCheckReply(
     val done: List<Boolean> = emptyList(),
+    val contentChecked: Boolean = false,
+    val verified: Boolean = false,
 )
 
 @Serializable

@@ -13,9 +13,14 @@ import android.os.Build
 import android.provider.MediaStore
 import androidx.core.app.NotificationCompat
 import androidx.work.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import java.io.File
+import java.io.IOException
+import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
 /** A photo or video in the phone's MediaStore. */
@@ -158,8 +163,47 @@ object Backup {
         return st == BatteryManager.BATTERY_STATUS_CHARGING || st == BatteryManager.BATTERY_STATUS_FULL
     }
 
-    /** Items already on the NAS that are still taking space on the phone. */
-    fun freeable(c: Context = ctx): List<LocalItem> { val done = uploaded(); return scan(c).filter { it.key in done } }
+    /** Recheck the original bytes on both devices before opening Android's deletion confirmation. */
+    suspend fun verifyFreeable(c: Context, candidates: List<LocalItem>): List<LocalItem> = withContext(Dispatchers.IO) {
+        val session = Auth.session.value ?: throw ApiException("請先登入", 401)
+        val device = deviceId
+        val buffer = ByteArray(64 * 1024)
+        val verified = mutableListOf<LocalItem>()
+        for (batch in candidates.chunked(25)) {
+            val checks = batch.mapNotNull { item ->
+                try {
+                    val uri = MediaStore.setRequireOriginal(item.uri)
+                    val digest = MessageDigest.getInstance("SHA-256")
+                    val size = c.contentResolver.openInputStream(uri)?.use { input ->
+                        var size = 0L
+                        while (true) {
+                            coroutineContext.ensureActive()
+                            val n = input.read(buffer)
+                            if (n < 0) break
+                            digest.update(buffer, 0, n)
+                            size += n
+                        }
+                        size
+                    } ?: return@mapNotNull null
+                    if (size != item.size) return@mapNotNull null
+                    item to BackupCheckItem(item.source, size, digest.digest().joinToString("") { "%02x".format(it) })
+                } catch (_: IOException) {
+                    null
+                } catch (_: SecurityException) {
+                    null
+                } catch (_: UnsupportedOperationException) {
+                    null
+                }
+            }
+            if (Auth.session.value != session) throw ApiException("登入已變更，請重新驗證")
+            if (checks.isEmpty()) continue
+            val done = Api.verifyBackup(device, checks.map { it.second })
+            if (Auth.session.value != session) throw ApiException("登入已變更，請重新驗證")
+            verified += checks.zip(done).filter { it.second }.map { it.first.first }
+            if (verified.size >= 2000) break
+        }
+        verified.take(2000)
+    }
 }
 
 class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {

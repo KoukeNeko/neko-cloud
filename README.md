@@ -39,6 +39,8 @@ design/    UI mockups (open design/android/index.html?state=light|dark)
 
 A separate indexing/thumbnail worker is optional: `docker compose --profile worker up -d`. The Kiri README does not say whether compose profiles, `build:` or healthcheck conditions are supported. That is why step 3 builds the image first; nekod also retries the database for 30 s on its own. It needs the same `/media` and `/data` mounts as nekod.
 
+Compose publishes nekod on `127.0.0.1:8080` by default. For direct access from other devices on your LAN, set `NEKO_BIND` to your NAS's LAN IP and port, for example `192.168.1.10:8080`. The Caddy and Tailscale profiles reach nekod through their private Compose network. Set `NEKO_TRUST_PROXY=1` for these profiles. Only the Tailscale profile needs `TS_AUTHKEY`.
+
 ## Run without containers (Windows dev)
 
 ```powershell
@@ -58,6 +60,8 @@ cd server; go run .
 | `NEKO_FFMPEG` / `NEKO_FFPROBE` | `ffmpeg` / `ffprobe` |
 | `NEKO_ML_URL` | empty (no content search or people) |
 | `NEKO_GEONAMES` | the GeoNames `cities15000.zip` URL |
+| `NEKO_TRUST_PROXY` | `0`. Set to `1` to trust forwarding headers from configured proxy peers |
+| `NEKO_TRUSTED_PROXIES` | `127.0.0.1/32,::1/128`. Use a comma-separated list of your proxies' IPs or CIDRs |
 
 ### Place names
 
@@ -138,7 +142,7 @@ Sign in with the nekod address. On the emulator, run `adb reverse tcp:8080 tcp:8
 - **Viewer**: zooms out of its tile, with the place and time as the title and a filmstrip; swipe between photos, pinch and double-tap to zoom, play video (Media3), favourite, share, add to an album, an info sheet with a map, and delete. Recently deleted adds restore and permanent delete.
 - **相簿**: albums (create, add, remove, delete), favourites, videos, 地點 (an OSM map with clustered pins), recently deleted, and a folder view for each photo library.
 - **檔案**: browse libraries, open files in another app, keep a copy on the phone, share, rename, move, delete, upload files or media, take a photo, and create folders.
-- **備份**: automatic backup of chosen phone folders (default: Camera), placed by the backup rules below (**備份位置** in backup settings). It runs about 5 s after a new photo appears and every 15 minutes, over Wi-Fi only by default. Videos wait for charging. Originals keep their GPS (`ACCESS_MEDIA_LOCATION`) and are dated by when they were taken. Files the NAS already has count as backed up. **騰出空間** deletes backed-up items from the phone through the system confirm dialog.
+- **備份**: automatic backup of chosen phone folders (default: Camera), placed by the backup rules below (**備份位置** in backup settings). It runs about 5 s after a new photo appears and every 15 minutes, over Wi-Fi only by default. Videos wait for charging. Originals keep their GPS (`ACCESS_MEDIA_LOCATION`) and are dated by when they were taken. Files the NAS already has count as backed up. **騰出空間** verifies that the NAS still contains the same original bytes before offering to delete them in Android's confirmation dialog.
 - Light and dark theme, drawn edge-to-edge, with frosted-glass bars over scrolling content (Haze).
 - Timeline extras: pinch to change the grid from 2 to 7 columns, a fast-scroll rail with month labels on the right edge, place names in day headers, and a memories row at the top that plays as a story (tap to skip, hold to pause).
 - **Search**: with no text it shows people, places and content suggestions; typed text uses smart search.
@@ -184,6 +188,8 @@ Every device that backs up (each phone, each PC) is registered with nekod under 
 - Older installs keep their old place: Android keeps `手機備份/<model>` without date folders, and Windows keeps the folder it was using.
 
 API: `GET /api/backup/devices`, `GET|PUT|DELETE /api/backup/devices/{id}` (`name`, `platform`, `library`, `folder`, `byMonth`, `rename`; the client picks the UUID; deleting keeps the files), `POST /api/backup/devices/{id}/check` (`items: [{source, size}]` → `done: [bool]`), `PUT /api/backup/devices/{id}/upload?source=&name=` with the file as the body and optional `X-Taken` (RFC 3339) and `X-Mtime` headers. It returns `{path, skipped}`.
+
+Backup checks accept an optional `sha256` on each item. `contentChecked: true` confirms digest-aware checks are supported. With `verify: true`, send up to 25 items with digests. The server checks their stored bytes and includes `verified: true` in the response.
 
 ## Not done yet
 

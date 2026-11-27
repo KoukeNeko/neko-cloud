@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -337,11 +338,11 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) error {
 	if rel == "." {
 		return errBad("路徑必須是檔案")
 	}
-	if _, err := root.Stat(rel); err == nil && q.Get("overwrite") != "1" {
-		if q.Get("rename") != "1" {
+	overwrite, keepBoth := q.Get("overwrite") == "1", q.Get("rename") == "1"
+	if !overwrite && !keepBoth {
+		if _, err := root.Lstat(rel); err == nil {
 			return httpError{409, "檔案已經存在"}
 		}
-		rel = freeName(root, path.Dir(rel), path.Base(rel)) // keep both, like a second copy from the browser
 	}
 	created := []string{} // folders this upload creates belong to the uploader too
 	for _, dir := range ancestors(rel) {
@@ -359,6 +360,7 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	defer root.Remove(tmp)
 	n, err := io.Copy(f, r.Body)
 	if cerr := f.Close(); err == nil {
 		err = cerr
@@ -367,7 +369,6 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) error {
 		err = errBad("上傳中斷，檔案不完整")
 	}
 	if err != nil {
-		root.Remove(tmp)
 		return err
 	}
 	if ms, perr := strconv.ParseInt(r.Header.Get("X-Mtime"), 10, 64); perr == nil {
@@ -375,18 +376,36 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) error {
 		root.Chtimes(tmp, t, t) // keep the original capture time for backups
 	}
 	var saved string
-	if old, err := root.Lstat(rel); err == nil && old.Mode().IsRegular() {
-		if saved, err = saveVersion(root, rel); err != nil { // overwriting keeps the old copy in the history
-			root.Remove(tmp)
+	if overwrite {
+		if old, err := root.Lstat(rel); err == nil && old.Mode().IsRegular() {
+			if saved, err = saveVersion(root, rel); err != nil {
+				return err
+			}
+		}
+		if err := root.Rename(tmp, rel); err != nil {
+			if saved != "" {
+				return errors.Join(err, moveFileNoReplace(root, saved, rel))
+			}
 			return err
 		}
-	}
-	if err := root.Rename(tmp, rel); err != nil {
-		root.Remove(tmp)
-		if saved != "" {
-			root.Rename(saved, rel) // put the old copy back rather than leave nothing
+	} else {
+		dir, name := path.Dir(rel), path.Base(rel)
+		for {
+			err := root.Link(tmp, rel)
+			if err == nil {
+				break
+			}
+			if !errors.Is(err, os.ErrExist) {
+				return err
+			}
+			if !keepBoth {
+				return httpError{409, "檔案已經存在"}
+			}
+			if err := r.Context().Err(); err != nil {
+				return err
+			}
+			rel = freeName(root, dir, name)
 		}
-		return err
 	}
 	s.indexPaths(r.Context(), root, lib.ID, rel)
 	uid := userOf(r).ID
@@ -494,8 +513,12 @@ func (s *Server) relocate(ctx context.Context, root *os.Root, libID, from, to st
 // repoint makes rows in tables that point at from (or inside it) point at to.
 func repoint(ctx context.Context, tx pgx.Tx, libID, from, to string, tables ...string) error {
 	for _, t := range tables {
+		where := under("rel_path")
+		if t == "assets" {
+			where += " AND deleted_at IS NULL"
+		}
 		if _, err := tx.Exec(ctx, `UPDATE `+t+` SET rel_path = $3 || substr(rel_path, length($2) + 1)
-			WHERE library_id = $1 AND `+under("rel_path"), libID, from, to); err != nil {
+			WHERE library_id = $1 AND `+where, libID, from, to); err != nil {
 			return err
 		}
 	}
@@ -518,6 +541,17 @@ func freeName(root *os.Root, dir, name string) string {
 		}
 		name = fmt.Sprintf("%s (%d)%s", stem, i, ext)
 	}
+}
+
+// moveFileNoReplace publishes an existing file without replacing a concurrent writer's file.
+func moveFileNoReplace(root *os.Root, from, to string) error {
+	if err := root.Link(from, to); err != nil {
+		return err
+	}
+	if err := root.Remove(from); err != nil {
+		return errors.Join(err, root.Remove(to))
+	}
+	return nil
 }
 
 // deleteFile moves into the library's .neko-trash instead of destroying data.
@@ -561,7 +595,7 @@ func (s *Server) deleteFile(w http.ResponseWriter, r *http.Request) error {
 			ON CONFLICT (library_id, trash_path) DO UPDATE SET orig_path = excluded.orig_path, deleted_at = now()`, lib.ID, to, rel); err != nil {
 			return err
 		}
-		_, err := tx.Exec(r.Context(), `UPDATE assets SET missing = true WHERE library_id = $1 AND `+under("rel_path"), lib.ID, rel)
+		_, err := tx.Exec(r.Context(), `UPDATE assets SET missing = true WHERE library_id = $1 AND deleted_at IS NULL AND `+under("rel_path"), lib.ID, rel)
 		return err
 	})
 	if err != nil {

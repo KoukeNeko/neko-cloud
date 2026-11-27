@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -420,7 +421,19 @@ func TestEndToEnd(t *testing.T) {
 	c.do("GET", "/api/photos/"+bID+"/original", nil, 200)
 	c.do("POST", "/api/admin/libraries/"+lib+"/scan", nil, 202)
 	drain(t, s)
+	// A replacement at the same path has its own ID. Moving it leaves the old restore path alone.
+	c.do("PUT", "/api/files/upload?lib="+lib+"&path=Backup/b.jpg", jpegBytes(t, color.RGBA{54, 32, 10, 255}), 201)
+	active := c.do("GET", "/api/photos/timeline", nil, 200)["assets"].([]any)
+	deleted := c.do("GET", "/api/photos/deleted", nil, 200)["assets"].([]any)
+	if len(active) != 1 || len(deleted) != 1 || active[0].(map[string]any)["id"] == bID || deleted[0].(map[string]any)["id"] != bID {
+		t.Fatalf("same-name replacement lost photo identity: active=%v, deleted=%v", active, deleted)
+	}
+	c.do("POST", "/api/photos/"+bID+"/restore", nil, 409)
+	c.do("POST", "/api/files/move", map[string]string{"lib": lib, "from": "Backup/b.jpg", "to": "Backup/replacement.jpg"}, 204)
 	c.do("POST", "/api/photos/"+bID+"/restore", nil, 204)
+	replacementID := active[0].(map[string]any)["id"].(string)
+	c.do("DELETE", "/api/photos/"+replacementID, nil, 204)
+	c.do("DELETE", "/api/photos/"+replacementID+"?permanent=1", nil, 204)
 	if _, err := os.Stat(filepath.Join(dir, "Backup", "b.jpg")); err != nil {
 		t.Fatal("restore did not put the file back")
 	}
@@ -706,6 +719,28 @@ func TestEndToEnd(t *testing.T) {
 	if l := c.do("GET", "/api/backup/devices", nil, 200)["list"].([]any); len(l) != 1 || l[0].(map[string]any)["items"].(float64) != 6 {
 		t.Fatalf("devices: %v", l)
 	}
+	digest := func(content string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(content))) }
+	checkRevision := func(verify bool, sha, want string) {
+		t.Helper()
+		r := c.do("POST", dev+"/check", map[string]any{"verify": verify, "items": []map[string]any{
+			{"source": "ms:4", "size": 4, "sha256": sha},
+		}}, 200)
+		if r["contentChecked"] != true || r["verified"] != verify || fmt.Sprint(r["done"]) != want {
+			t.Fatalf("backup revision check: %v, want %s", r, want)
+		}
+	}
+	checkRevision(false, digest("AAAA"), "[true]")
+	checkRevision(false, digest("CCCC"), "[false]")
+	checkRevision(true, digest("AAAA"), "[true]")
+	receiptFile := filepath.Join(dir, "手機備份", "小明的 Pixel", "2026", "11", "IMG_20261126_095412_2.jpg")
+	if err := os.WriteFile(receiptFile, []byte("CCCC"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	checkRevision(true, digest("AAAA"), "[false]")
+	if err := os.Remove(receiptFile); err != nil {
+		t.Fatal(err)
+	}
+	checkRevision(false, digest("AAAA"), "[false]")
 	c.do("DELETE", dev, nil, 204)
 	c.do("GET", "/api/files/stat?lib="+lib+"&path=Phones/Ming/PXL_3.jpg", nil, 200) // forgetting a device keeps its files
 

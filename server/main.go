@@ -7,12 +7,14 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/signal"
 	"runtime"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -24,19 +26,20 @@ const version = "0.1.0"
 var schemaSQL string
 
 type Config struct {
-	DatabaseURL string
-	Listen      string
-	DataDir     string // thumbnails live here, never inside a library
-	Role        string
-	Workers     int
-	FFmpeg      string
-	FFprobe     string
-	MLURL       string // optional machine-learning service (CLIP search, faces); empty = off
-	GeoNamesURL string // city table for place names; "off" disables
-	TrustProxy  bool   // trust X-Forwarded-Proto / X-Forwarded-For from a local reverse proxy
-	PublicURL   string // optional default WAN HTTPS URL
-	LanURL      string // optional default LAN URL
-	SetupToken  string // optional explicit first-run setup token
+	DatabaseURL    string
+	Listen         string
+	DataDir        string // thumbnails live here, never inside a library
+	Role           string
+	Workers        int
+	FFmpeg         string
+	FFprobe        string
+	MLURL          string // optional machine-learning service (CLIP search, faces); empty = off
+	GeoNamesURL    string // city table for place names; "off" disables
+	TrustProxy     bool   // trust X-Forwarded-Proto / X-Forwarded-For from a local reverse proxy
+	TrustedProxies []netip.Prefix
+	PublicURL      string // optional default WAN HTTPS URL
+	LanURL         string // optional default LAN URL
+	SetupToken     string // optional explicit first-run setup token
 }
 
 type Server struct {
@@ -67,19 +70,20 @@ func loadConfig() Config {
 	}
 	trustProxy := strings.EqualFold(env("NEKO_TRUST_PROXY", ""), "true") || env("NEKO_TRUST_PROXY", "") == "1"
 	return Config{
-		DatabaseURL: env("NEKO_DATABASE_URL", "postgres://postgres@localhost:5432/neko"),
-		Listen:      env("NEKO_LISTEN", ":8080"),
-		DataDir:     env("NEKO_DATA", "./data"),
-		Role:        env("NEKO_ROLE", "all"),
-		Workers:     w,
-		FFmpeg:      env("NEKO_FFMPEG", "ffmpeg"),
-		FFprobe:     env("NEKO_FFPROBE", "ffprobe"),
-		MLURL:       strings.TrimSuffix(env("NEKO_ML_URL", ""), "/"),
-		GeoNamesURL: env("NEKO_GEONAMES", "https://download.geonames.org/export/dump/cities15000.zip"),
-		TrustProxy:  trustProxy,
-		PublicURL:   strings.TrimRight(strings.TrimSpace(env("NEKO_PUBLIC_URL", "")), "/"),
-		LanURL:      strings.TrimRight(strings.TrimSpace(env("NEKO_LAN_URL", "")), "/"),
-		SetupToken:  strings.TrimSpace(env("NEKO_SETUP_TOKEN", "")),
+		DatabaseURL:    env("NEKO_DATABASE_URL", "postgres://postgres@localhost:5432/neko"),
+		Listen:         env("NEKO_LISTEN", ":8080"),
+		DataDir:        env("NEKO_DATA", "./data"),
+		Role:           env("NEKO_ROLE", "all"),
+		Workers:        w,
+		FFmpeg:         env("NEKO_FFMPEG", "ffmpeg"),
+		FFprobe:        env("NEKO_FFPROBE", "ffprobe"),
+		MLURL:          strings.TrimSuffix(env("NEKO_ML_URL", ""), "/"),
+		GeoNamesURL:    env("NEKO_GEONAMES", "https://download.geonames.org/export/dump/cities15000.zip"),
+		TrustProxy:     trustProxy,
+		TrustedProxies: proxyNetworks(env("NEKO_TRUSTED_PROXIES", "127.0.0.1/32,::1/128")),
+		PublicURL:      strings.TrimRight(strings.TrimSpace(env("NEKO_PUBLIC_URL", "")), "/"),
+		LanURL:         strings.TrimRight(strings.TrimSpace(env("NEKO_LAN_URL", "")), "/"),
+		SetupToken:     strings.TrimSpace(env("NEKO_SETUP_TOKEN", "")),
 	}
 }
 
@@ -119,7 +123,7 @@ func openServer(ctx context.Context, cfg Config) (*Server, error) {
 
 func main() {
 	cfg := loadConfig()
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
 	s, err := openServer(ctx, cfg)
@@ -129,7 +133,18 @@ func main() {
 	defer s.db.Close()
 
 	if cfg.Role == "all" || cfg.Role == "worker" {
-		go s.runWorkers(ctx)
+		workersDone := make(chan struct{})
+		go func() {
+			defer close(workersDone)
+			s.runWorkers(ctx)
+		}()
+		defer func() {
+			stop()
+			select {
+			case <-workersDone:
+			case <-time.After(5 * time.Second):
+			}
+		}()
 	}
 	if cfg.Role == "worker" {
 		<-ctx.Done()

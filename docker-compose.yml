@@ -28,11 +28,16 @@ services:
       NEKO_ROLE: all
       NEKO_ML_URL: ${NEKO_ML_URL:-}
       NEKO_TRUST_PROXY: ${NEKO_TRUST_PROXY:-0}
+      NEKO_TRUSTED_PROXIES: ${NEKO_TRUSTED_PROXIES:-127.0.0.1/32,::1/128,172.29.197.3/32,172.29.197.4/32}
       NEKO_PUBLIC_URL: ${NEKO_PUBLIC_URL:-}
       NEKO_LAN_URL: ${NEKO_LAN_URL:-}
       NEKO_SETUP_TOKEN: ${NEKO_SETUP_TOKEN:-}
     ports:
-      - "${NEKO_BIND:-0.0.0.0:8080}:8080"
+      - "${NEKO_BIND:-127.0.0.1:8080}:8080"
+    networks:
+      default:
+      proxy:
+        aliases: [nekod-proxy]
     volumes:
       - nekodata:/data
       - ./media:/media
@@ -74,10 +79,15 @@ services:
     restart: unless-stopped
     hostname: ${NEKO_TS_HOSTNAME:-neko}
     environment:
-      TS_AUTHKEY: ${TS_AUTHKEY:?set TS_AUTHKEY}
+      TS_AUTHKEY: ${TS_AUTHKEY:-}
       TS_STATE_DIR: /var/lib/tailscale
       TS_SERVE_CONFIG: /config/tailscale-serve.json
       TS_USERSPACE: "true"
+    entrypoint: ["/bin/sh", "-ec", ': "$${TS_AUTHKEY:?set TS_AUTHKEY}"; exec /usr/local/bin/containerboot']
+    networks:
+      default:
+      proxy:
+        ipv4_address: 172.29.197.3
     volumes:
       - tsstate:/var/lib/tailscale
       - ./deploy/tailscale-serve.json:/config/tailscale-serve.json:ro
@@ -92,6 +102,10 @@ services:
       - nekod
     environment:
       NEKO_DOMAIN: ${NEKO_DOMAIN:-localhost}
+    networks:
+      default:
+      proxy:
+        ipv4_address: 172.29.197.4
     ports:
       - "80:80"
       - "443:443"
@@ -100,6 +114,13 @@ services:
       - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddydata:/data
       - caddyconfig:/config
+
+networks:
+  proxy:
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.29.197.0/28
 
 volumes:
   pgdata:

@@ -2,7 +2,7 @@
 //! (the same rule as the Android app) and remembers what was sent, so files already backed up are
 //! skipped without uploading, and nothing on the NAS is ever overwritten.
 
-use crate::api::{self, BackupDevice, Library, R, Session};
+use crate::api::{self, BackupCheckItem, BackupDevice, Library, R, Session};
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use windows_reactor::*;
@@ -314,9 +314,16 @@ fn prepare(s: &Session, d: &BackupDevice, lib: &str, root: &Path) -> R<(Vec<Path
     let files = list_files(root)?;
     let mut todo = Vec::with_capacity(files.len());
     for batch in files.chunks(CHECK_BATCH) {
-        let keys: Vec<(String, u64)> = batch.iter().map(|p| (source_key(p), std::fs::metadata(p).map(|m| m.len()).unwrap_or(0))).collect();
+        let keys: Vec<_> = batch.iter().map(|p| {
+            let (size, sha256) = api::backup_fingerprint(p).unwrap_or_default();
+            BackupCheckItem { source: source_key(p), size, sha256 }
+        }).collect();
         let done = s.backup_check(&d.id, &keys)?;
-        todo.extend(batch.iter().zip(done).filter(|(_, d)| !d).map(|(p, _)| p.clone()));
+        for ((file, key), backed_up) in batch.iter().zip(keys).zip(done) {
+            if !backed_up || key.sha256.is_empty() {
+                todo.push(file.clone());
+            }
+        }
     }
     let already = files.len() - todo.len();
     Ok((todo, already))

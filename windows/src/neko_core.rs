@@ -641,6 +641,8 @@ pub struct BackupDeviceInfo {
 pub struct BackupCheckItem {
     pub source: String,
     pub size: u64,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub sha256: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -648,6 +650,10 @@ pub struct BackupCheckItem {
 pub struct BackupCheckReply {
     #[serde(default, deserialize_with = "null_as_default")]
     pub done: Vec<bool>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub content_checked: bool,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub verified: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

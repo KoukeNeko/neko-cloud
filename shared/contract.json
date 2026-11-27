@@ -389,13 +389,16 @@
       "name": "BackupCheckItem",
       "fields": [
         { "name": "source", "type": "string" },
-        { "name": "size", "type": "int64" }
+        { "name": "size", "type": "int64" },
+        { "name": "sha256", "type": "string", "default": "", "wireOptional": true }
       ]
     },
     {
       "name": "BackupCheckReply",
       "fields": [
-        { "name": "done", "type": "bool[]", "default": [], "wireOptional": true }
+        { "name": "done", "type": "bool[]", "default": [], "wireOptional": true },
+        { "name": "contentChecked", "type": "bool", "default": false, "wireOptional": true },
+        { "name": "verified", "type": "bool", "default": false, "wireOptional": true }
       ]
     },
     {

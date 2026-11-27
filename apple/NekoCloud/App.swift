@@ -96,6 +96,7 @@ struct Root: View {
                     Tab(value: 4, role: .search) { stack(4) { SearchScreen() } }
                 }
                 .tabViewStyle(.sidebarAdaptable)
+                .detachedSearchTab()
                 .miniPlayer(music.current != nil)
                 .sheet(isPresented: $music.showNowPlaying) { NowPlayingScreen() }
                 .environment(\.photoNamespace, photoNS)
@@ -163,6 +164,15 @@ struct Root: View {
 }
 
 private extension View {
+    /** Detaches Tab(role: .search) into the standalone circular search button on iOS 26/27+. */
+    @ViewBuilder func detachedSearchTab() -> some View {
+        if #available(iOS 26.0, macOS 26.0, *) {
+            tabViewSearchActivation(.searchTabSelection)
+        } else {
+            self
+        }
+    }
+
     /** The playing song above the tab bar (iOS 26), or along the bottom elsewhere. */
     @ViewBuilder func miniPlayer(_ on: Bool) -> some View {
         #if os(iOS)

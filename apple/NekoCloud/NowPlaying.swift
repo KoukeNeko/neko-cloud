@@ -147,6 +147,7 @@ private struct LyricsPane: View {
                     .padding(.vertical, l.synced ? 140 : 8)
                 }
                 .scrollIndicators(.hidden)
+                .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.12), .init(color: .black, location: 0.88), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
                 .onChange(of: cur, initial: true) { withAnimation(.easeInOut(duration: 0.4)) { proxy.scrollTo(cur, anchor: .center) } }
             }
         } else {

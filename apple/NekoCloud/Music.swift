@@ -188,7 +188,8 @@ nonisolated func parseLRC(_ s: String) -> [Lyrics.Line] {
                 self.advance(auto: true)
             }
         })
-        statusObservation = player.observe(\.timeControlStatus) { [weak self] p, _ in
+        // System callbacks may arrive off the main thread, so none of them inherits the main actor.
+        statusObservation = player.observe(\.timeControlStatus) { @Sendable [weak self] p, _ in
             let on = p.timeControlStatus != .paused
             Task { @MainActor in
                 guard let self, self.playing != on else { return }
@@ -243,7 +244,7 @@ nonisolated func parseLRC(_ s: String) -> [Lyrics.Line] {
 
     func seek(to t: Double) {
         elapsed = t
-        player.seek(to: CMTime(seconds: t, preferredTimescale: 600)) { [weak self] _ in
+        player.seek(to: CMTime(seconds: t, preferredTimescale: 600)) { @Sendable [weak self] _ in
             Task { @MainActor in self?.publishNowPlaying() }
         }
     }
@@ -343,21 +344,27 @@ nonisolated func parseLRC(_ s: String) -> [Lyrics.Line] {
         #else
         let image = NSImage(cgImage: cg, size: CGSize(width: cg.width, height: cg.height))
         #endif
-        artwork = (t.id, MPMediaItemArtwork(boundsSize: image.size) { _ in image })
+        nonisolated(unsafe) let art = image
+        artwork = (t.id, MPMediaItemArtwork(boundsSize: image.size) { @Sendable _ in art })
         publishNowPlaying()
     }
 
     private func setupRemoteCommands() {
         let c = MPRemoteCommandCenter.shared()
-        c.playCommand.addTarget { [weak self] _ in MainActor.assumeIsolated { if self?.playing == false { self?.toggle() } }; return .success }
-        c.pauseCommand.addTarget { [weak self] _ in MainActor.assumeIsolated { if self?.playing == true { self?.toggle() } }; return .success }
-        c.togglePlayPauseCommand.addTarget { [weak self] _ in MainActor.assumeIsolated { self?.toggle() }; return .success }
-        c.nextTrackCommand.addTarget { [weak self] _ in MainActor.assumeIsolated { self?.next() }; return .success }
-        c.previousTrackCommand.addTarget { [weak self] _ in MainActor.assumeIsolated { self?.previous() }; return .success }
-        c.changePlaybackPositionCommand.addTarget { [weak self] e in
-            guard let e = e as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
-            let t = e.positionTime
-            MainActor.assumeIsolated { self?.seek(to: t) }
+        func on(_ cmd: MPRemoteCommand, _ act: @escaping @MainActor @Sendable (Music) -> Void) {
+            cmd.addTarget { @Sendable [weak self] _ in
+                Task { @MainActor in if let self { act(self) } }
+                return .success
+            }
+        }
+        on(c.playCommand) { if !$0.playing { $0.toggle() } }
+        on(c.pauseCommand) { if $0.playing { $0.toggle() } }
+        on(c.togglePlayPauseCommand) { $0.toggle() }
+        on(c.nextTrackCommand) { $0.next() }
+        on(c.previousTrackCommand) { $0.previous() }
+        c.changePlaybackPositionCommand.addTarget { @Sendable [weak self] e in
+            guard let t = (e as? MPChangePlaybackPositionCommandEvent)?.positionTime else { return .commandFailed }
+            Task { @MainActor in self?.seek(to: t) }
             return .success
         }
     }

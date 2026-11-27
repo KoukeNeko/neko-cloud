@@ -475,7 +475,7 @@ enum Api {
 
     /** Uploads in-memory data (e.g. from PhotosPicker). */
     static func uploadData(_ lib: String, _ path: String, data: Data, rename: Bool = true) async throws -> Bool {
-        var r = request(try url(ApiPaths.fileUpload, ["lib": lib, "path": path, "overwrite": "0", "rename": rename ? "1" : nil]), method: "PUT")
+        let r = request(try url(ApiPaths.fileUpload, ["lib": lib, "path": path, "overwrite": "0", "rename": rename ? "1" : nil]), method: "PUT")
         let resp: URLResponse
         do { (_, resp) = try await http.upload(for: r, from: data) } catch { throw offline(error) }
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0

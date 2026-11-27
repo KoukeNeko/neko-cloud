@@ -332,94 +332,70 @@ struct PhotoGrid<Header: View>: View {
     @State private var adding: Asset?
     @State private var deleting: Asset?
     @State private var tracker = VisibleDayTracker()
-    @State private var pinchProgress: CGFloat = 0
-    @State private var pinchTargetCols: Int?
+    /** Continuous visible column density while pinching (nil when settled); always scaled >= 1.0 so edges never show black bars. */
+    @State private var liveCols: CGFloat?
+    @State private var pinchStartCols: CGFloat = 3
     @State private var pinchAnchor: UnitPoint = .center
-    @State private var pinchPreviewAssets: [Asset] = []
-    @State private var pinchHaptic = 0
+    @State private var lastSteppedCols = 3
     @Environment(\.photoNamespace) private var ns
 
     var body: some View {
         let shown = oldestFirst ? Array(list.reversed()) : list
         let triggerId: String? = shown.isEmpty ? nil : (oldestFirst ? shown[min(24, shown.count - 1)].id : shown[max(0, shown.count - 25)].id)
         let edgeId: String? = oldestFirst ? shown.first?.id : shown.last?.id
-        // Tiles keep their iPhone size on wider screens, so an iPad or Mac shows more columns.
-        let n = max(columns, Int(width / (402 / CGFloat(columns))))
-        let tileGap: CGFloat = n >= 11 ? 0.5 : n >= 7 ? 1 : 2
-        let tilePx: Int = n >= 11 ? 96 : n >= 7 ? 140 : 300
-        let compactTile = n >= 7
-        let p = pinchProgress
-        let curScale: CGFloat = {
-            if let target = pinchTargetCols, p > 0.001 {
-                let ratio = min(max(CGFloat(columns) / CGFloat(target), 0.52), 1.85)
-                return 1.0 + (ratio - 1.0) * p
-            }
-            return 1.0
-        }()
-        let curOpacity: Double = (pinchTargetCols != nil && p > 0.001) ? Double(1.0 - p) : 1.0
 
-        ZStack {
-            ScrollViewReader { proxy in
-                ScrollView {
-                    header
-                    Group {
-                        if columns >= 9 {
-                            let sections = groupChronologically(shown, byYear: columns >= 13)
-                            LazyVStack(spacing: tileGap) {
-                                ForEach(sections) { sec in
-                                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: tileGap), count: n), spacing: tileGap) {
-                                        ForEach(sec.items) { a in
-                                            cell(a, shown: shown, triggerId: triggerId, edgeId: edgeId, maxPixel: tilePx, compact: compactTile)
-                                        }
+        // Continuous Apple Photos zoom math:
+        // Pick the ceiling step >= activeCols so `zoomScale = renderStep / activeCols` is ALWAYS >= 1.0 (zero side black bars, zero ghosting!).
+        let activeCols = liveCols ?? CGFloat(columns)
+        let renderStep = columnSteps.first { CGFloat($0) >= activeCols - 0.001 } ?? columnSteps.last!
+        let zoomScale = CGFloat(renderStep) / max(activeCols, 1)
+        let n = max(renderStep, Int(width / (402 / CGFloat(renderStep))))
+        let tileGap: CGFloat = n >= 11 ? 0.5 : n >= 7 ? 1 : 2
+        let compactTile = activeCols >= 6.5
+        let pillOpacity = min(max((activeCols - 6.2) / 1.8, 0), 1)
+
+        ScrollViewReader { proxy in
+            ScrollView {
+                header
+                Group {
+                    if renderStep >= 9 {
+                        let sections = groupChronologically(shown, byYear: activeCols >= 10.5)
+                        LazyVStack(spacing: tileGap) {
+                            ForEach(sections) { sec in
+                                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: tileGap), count: n), spacing: tileGap) {
+                                    ForEach(sec.items) { a in
+                                        cell(a, shown: shown, triggerId: triggerId, edgeId: edgeId, compact: compactTile)
                                     }
-                                    .overlay(alignment: .topLeading) {
+                                }
+                                .overlay(alignment: .topLeading) {
+                                    if pillOpacity > 0.01 {
                                         sectionPill(year: sec.yearText, month: sec.monthText)
+                                            .opacity(Double(pillOpacity))
                                             .padding(.leading, 12)
                                             .padding(.top, 8)
                                             .allowsHitTesting(false)
                                     }
                                 }
                             }
-                        } else {
-                            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: tileGap), count: n), spacing: tileGap) {
-                                ForEach(shown) { a in
-                                    cell(a, shown: shown, triggerId: triggerId, edgeId: edgeId, maxPixel: tilePx, compact: compactTile)
-                                }
+                        }
+                    } else {
+                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: tileGap), count: n), spacing: tileGap) {
+                            ForEach(shown) { a in
+                                cell(a, shown: shown, triggerId: triggerId, edgeId: edgeId, compact: compactTile)
                             }
                         }
                     }
-                    .scaleEffect(curScale * viewScale, anchor: pinchAnchor)
-                    .opacity(curOpacity)
-                    footer
                 }
-                .softTopEdge()
-                .defaultScrollAnchor(oldestFirst ? .bottom : .top)
-                .defaultScrollAnchor(oldestFirst ? .bottom : nil, for: .sizeChanges) // older pages arrive above without moving what is on screen
-                .onChange(of: position?.wrappedValue) {
-                    guard let target = position?.wrappedValue else { return }
-                    proxy.scrollTo(target, anchor: .top)
-                    position?.wrappedValue = nil
-                }
+                .scaleEffect(zoomScale * viewScale, anchor: pinchAnchor)
+                footer
             }
-
-            // Progressive Apple Photos cross-fade overlay: smoothly morphs into the target column density while pinching.
-            if let target = pinchTargetCols, p > 0.001, !pinchPreviewAssets.isEmpty {
-                let targetN = max(target, Int(width / (402 / CGFloat(target))))
-                let targetGap: CGFloat = targetN >= 11 ? 0.5 : targetN >= 7 ? 1 : 2
-                let targetPx: Int = targetN >= 11 ? 96 : targetN >= 7 ? 140 : 300
-                let invRatio = min(max(CGFloat(target) / CGFloat(columns), 0.52), 1.85)
-                let targetScale = 1.0 + (invRatio - 1.0) * (1.0 - p)
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: targetGap), count: targetN), spacing: targetGap) {
-                    ForEach(pinchPreviewAssets) { a in
-                        Color.clear.aspectRatio(1, contentMode: .fit)
-                            .overlay { Thumb(asset: a, maxPixel: targetPx, compact: targetN >= 7) }
-                            .clipped()
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: oldestFirst ? .bottom : .top)
-                .scaleEffect(targetScale, anchor: pinchAnchor)
-                .opacity(Double(p))
-                .allowsHitTesting(false)
+            .softTopEdge()
+            .defaultScrollAnchor(oldestFirst ? .bottom : .top)
+            .defaultScrollAnchor(oldestFirst ? .bottom : nil, for: .sizeChanges) // older pages arrive above without moving what is on screen
+            .onChange(of: position?.wrappedValue) {
+                guard let target = position?.wrappedValue else { return }
+                proxy.scrollTo(target, anchor: .top)
+                position?.wrappedValue = nil
             }
         }
         .onDisappear { tracker.reset() }
@@ -427,55 +403,45 @@ struct PhotoGrid<Header: View>: View {
         .simultaneousGesture(
             MagnifyGesture()
                 .onChanged { v in
+                    if liveCols == nil {
+                        pinchStartCols = CGFloat(columns)
+                        lastSteppedCols = columns
+                    }
                     pinchAnchor = v.startAnchor
-                    let raw = v.magnification
-                    let i = columnSteps.indices.min(by: { abs(columnSteps[$0] - columns) < abs(columnSteps[$1] - columns) }) ?? 1
-                    let wasCommitted = pinchProgress >= 0.34
-                    if raw > 1.01, i > 0 {
-                        let target = columnSteps[i - 1]
-                        if pinchTargetCols != target {
-                            pinchTargetCols = target
-                            let count = target >= 13 ? 220 : target >= 9 ? 130 : 48
-                            pinchPreviewAssets = tracker.previewWindow(in: shown, oldestFirst: oldestFirst, count: count)
-                        }
-                        pinchProgress = min(max((raw - 1.0) / 0.55, 0), 1)
-                    } else if raw < 0.99, i < columnSteps.count - 1 {
-                        let target = columnSteps[i + 1]
-                        if pinchTargetCols != target {
-                            pinchTargetCols = target
-                            let count = target >= 13 ? 220 : target >= 9 ? 130 : 48
-                            pinchPreviewAssets = tracker.previewWindow(in: shown, oldestFirst: oldestFirst, count: count)
-                        }
-                        pinchProgress = min(max((1.0 - raw) / 0.38, 0), 1)
+                    let raw = max(v.magnification, 0.05)
+                    let minC = CGFloat(columnSteps.first!)
+                    let maxC = CGFloat(columnSteps.last!)
+                    let next = min(max(pinchStartCols / raw, minC), maxC)
+                    liveCols = next
+                    let nearest = columnSteps.min(by: { abs(CGFloat($0) - next) < abs(CGFloat($1) - next) }) ?? columns
+                    if nearest != lastSteppedCols {
+                        lastSteppedCols = nearest
+                        columns = nearest // keeps top-bar date subtitle synced live during pinch!
                     }
-                    if pinchProgress >= 0.34 && !wasCommitted { pinchHaptic += 1 }
                 }
-                .onEnded { _ in
-                    guard let target = pinchTargetCols else {
-                        withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) { pinchProgress = 0 }
-                        return
-                    }
-                    if pinchProgress >= 0.32 {
-                        withAnimation(.easeOut(duration: 0.2)) {
-                            pinchProgress = 1.0
-                        } completion: {
-                            columns = target
-                            pinchTargetCols = nil
-                            pinchProgress = 0
-                            pinchPreviewAssets = []
-                        }
+                .onEnded { v in
+                    guard let cur = liveCols else { return }
+                    let target: Int
+                    if abs(cur - pinchStartCols) < 0.35 && abs(v.magnification - 1) > 0.12 {
+                        // Quick light pinch nudges one step in the pinch direction.
+                        let idx = columnSteps.indices.min(by: { abs(CGFloat(columnSteps[$0]) - pinchStartCols) < abs(CGFloat(columnSteps[$1]) - pinchStartCols) }) ?? 1
+                        if v.magnification > 1, idx > 0 { target = columnSteps[idx - 1] }
+                        else if v.magnification < 1, idx < columnSteps.count - 1 { target = columnSteps[idx + 1] }
+                        else { target = columnSteps[idx] }
                     } else {
-                        withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
-                            pinchProgress = 0
-                        } completion: {
-                            pinchTargetCols = nil
-                            pinchPreviewAssets = []
-                        }
+                        target = columnSteps.min(by: { abs(CGFloat($0) - cur) < abs(CGFloat($1) - cur) }) ?? columns
+                    }
+                    // Keep the same renderStep throughout the settle spring, then swap cleanly at exact tile-size parity.
+                    let settleTarget: CGFloat = cur > CGFloat(target) ? CGFloat(target) + 0.002 : CGFloat(target)
+                    columns = target
+                    withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
+                        liveCols = settleTarget
+                    } completion: {
+                        liveCols = nil
                     }
                 }
         )
         .sensoryFeedback(.selection, trigger: columns)
-        .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.6), trigger: pinchHaptic)
         .sheet(item: $adding) { AlbumPicker(ids: [$0.id]) }
         .confirmationDialog("刪除這個項目？", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible) {
             Button("刪除", role: .destructive) {
@@ -502,9 +468,9 @@ struct PhotoGrid<Header: View>: View {
         .background(.black.opacity(0.75), in: .rect(cornerRadius: 8))
     }
 
-    private func cell(_ a: Asset, shown: [Asset], triggerId: String?, edgeId: String?, maxPixel: Int = 300, compact: Bool = false) -> some View {
+    private func cell(_ a: Asset, shown: [Asset], triggerId: String?, edgeId: String?, compact: Bool = false) -> some View {
         Color.clear.aspectRatio(1, contentMode: .fit)
-            .overlay { Thumb(asset: a, maxPixel: maxPixel, compact: compact) }
+            .overlay { Thumb(asset: a, compact: compact) }
             .overlay(alignment: .bottomTrailing) {
                 if let sel = selection.wrappedValue {
                     let on = sel.contains(a.id)

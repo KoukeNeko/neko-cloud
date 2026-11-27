@@ -190,7 +190,7 @@ struct RemoteImage: View {
 /** A grid cell: the thumbnail, with the length for videos and a mark for motion photos (hidden at dense zoom). */
 struct Thumb: View {
     let asset: Asset
-    var maxPixel = 300
+    var maxPixel = 256
     var compact = false
     var body: some View {
         RemoteImage(url: Api.thumbURL(asset.id), maxPixel: maxPixel, fallback: asset.thumbReady || asset.isVideo ? nil : Api.originalURL(asset.id))

@@ -218,6 +218,7 @@ func (s *Server) routes() http.Handler {
 	admin("GET /api/admin/connect/funnel", s.getFunnelStatus)
 	admin("POST /api/admin/connect/funnel/rename", s.renameMachine)
 	admin("POST /api/admin/connect/funnel/{action}", s.runFunnelAction)
+	admin("GET /api/admin/pairs/pending", s.listPendingPairs)
 	admin("GET /api/admin/sessions", s.listAdminSessions)
 	admin("DELETE /api/admin/sessions/{id}", s.deleteAdminSession)
 

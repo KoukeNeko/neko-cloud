@@ -101,6 +101,7 @@ private struct Retried: Decodable { var retried = 0 }
     var funnel: AdminFunnel?
     var pairId: String?
     var pair: AdminPair?
+    var pending: [AdminPair] = []
     var jobFilter = JobFilter.all
 
     enum JobFilter: String, CaseIterable, Identifiable {
@@ -122,6 +123,7 @@ private struct Retried: Decodable { var retried = 0 }
     func loadSystem() async { if let v: AdminSystem = try? await Api.get("/admin/system") { system = v } }
     func loadJobs() async { if let v: [AdminJob] = try? await Api.get("/admin/jobs") { jobs = v } }
     func loadUsers() async { if let v: [AdminUser] = try? await Api.get("/admin/users") { users = v } }
+    func loadPending() async { if let v: [AdminPair] = try? await Api.get("/admin/pairs/pending") { pending = v } }
     func loadSessions() async { if let v: [AdminSession] = try? await Api.get("/admin/sessions") { sessions = v } }
     func loadConnect() async {
         if let v: AdminConnect = try? await Api.get("/admin/connect") { connect = v }
@@ -167,6 +169,7 @@ private struct Retried: Decodable { var retried = 0 }
         await attempt {
             try await Api.send("POST", "/pair/\(p.id)/\(approve ? "approve" : "reject")")
             pairId = nil; pair = nil
+            pending.removeAll { $0.id == p.id }
             if approve { await loadSessions() }
         }
     }
@@ -187,7 +190,7 @@ struct AdminShell: View {
             }
             Tab("儲存", systemImage: "externaldrive", value: Page.storage) { NavigationStack { StoragePage(m: m) } }
             Tab("連線", systemImage: "network", value: Page.connect) { NavigationStack { ConnectPage(m: m) } }
-                .badge(m.pair?.status == "pending" ? 1 : 0)
+                .badge(m.pending.count)
             Tab("使用者", systemImage: "person.2", value: Page.users) { NavigationStack { UsersPage(m: m) } }
             Tab("工作", systemImage: "list.bullet.rectangle", value: Page.jobs) { NavigationStack { JobsPage(m: m) } }
                 .badge(m.system?.failed ?? 0)
@@ -198,6 +201,7 @@ struct AdminShell: View {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(2))
                 await m.pollPair()
+                await m.loadPending()
                 tick += 1
                 if tick % 3 == 0 { await m.loadSystem(); await m.loadJobs() }
             }
@@ -520,7 +524,7 @@ private struct ConnectPage: View {
     var body: some View {
         let c = m.connect
         List {
-            if let p = m.pair, p.status == "pending" { pending(p) }
+            ForEach(m.pending) { pending($0) }
             if let c {
                 Section {
                     Picker("連線方式", selection: Binding(get: { c.mode }, set: { v in Task { await m.putConnect(["mode": v]) } })) {

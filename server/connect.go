@@ -1043,6 +1043,30 @@ func (s *Server) getPairStatus(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
+// listPendingPairs lists devices that scanned a code and wait for an admin's approval, so any admin screen can show them.
+func (s *Server) listPendingPairs(w http.ResponseWriter, r *http.Request) error {
+	rows, err := s.db.Query(r.Context(), `
+		SELECT p.id::text, u.username, p.device_name, p.platform, p.verify_code, p.expires_at
+		FROM pairing_codes p JOIN users u ON u.id = p.user_id
+		WHERE p.status = 'pending' AND p.expires_at > now() ORDER BY p.expires_at`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	out := []map[string]any{}
+	for rows.Next() {
+		var id, username, device, platform, code string
+		var exp time.Time
+		if err := rows.Scan(&id, &username, &device, &platform, &code, &exp); err != nil {
+			return err
+		}
+		out = append(out, map[string]any{"id": id, "status": "pending", "username": username, "deviceName": device,
+			"platform": platform, "verifyCode": code, "expiresAt": exp})
+	}
+	writeJSON(w, 200, out)
+	return rows.Err()
+}
+
 func (s *Server) approvePair(w http.ResponseWriter, r *http.Request) error {
 	id := r.PathValue("id")
 	me := userOf(r)

@@ -75,7 +75,7 @@ struct AdminPairCreated: Codable, Sendable, Hashable {
     var expiresAt = ""
 }
 
-struct AdminPair: Codable, Sendable, Hashable {
+struct AdminPair: Codable, Sendable, Hashable, Identifiable {
     let id: String
     var status = ""
     var username = ""

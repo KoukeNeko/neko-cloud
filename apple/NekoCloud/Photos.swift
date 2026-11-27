@@ -1342,6 +1342,20 @@ private final class PhotoThumbCell: UICollectionViewCell {
         c.countLimit = 400
         return c
     }()
+    private static let phAssetCache: NSCache<NSString, PHAsset> = {
+        let c = NSCache<NSString, PHAsset>()
+        c.countLimit = 1000
+        return c
+    }()
+    private static let livePhotoSymbol = UIImage(systemName: "livephoto", withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .semibold))
+    private static let syncedCloudSymbol = UIImage(systemName: "checkmark.icloud.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 11, weight: .semibold))
+    private static let uploadCloudSymbol = UIImage(systemName: "icloud.and.arrow.up", withConfiguration: UIImage.SymbolConfiguration(pointSize: 11, weight: .semibold))
+    private static let checkOnSymbol: UIImage? = {
+        let cfg = UIImage.SymbolConfiguration(pointSize: 20, weight: .regular)
+        let palette = UIImage.SymbolConfiguration(paletteColors: [.white, UIColor(Color.accent)])
+        return UIImage(systemName: "checkmark.circle.fill", withConfiguration: cfg.applying(palette))
+    }()
+    private static let checkOffSymbol = UIImage(systemName: "circle", withConfiguration: UIImage.SymbolConfiguration(pointSize: 20, weight: .regular))
 
     private let imageView = UIImageView()
     private let durationLabel = UILabel()
@@ -1352,6 +1366,7 @@ private final class PhotoThumbCell: UICollectionViewCell {
 
     private var assetId: String = ""
     private var loadedMaxPixel: Int = 0
+    private var loadingTargetPixel: Int = 0
     private var loadTask: Task<Void, Never>?
     private var phRequestId: PHImageRequestID = PHInvalidImageRequestID
     private var lastCloudState: Cloud?
@@ -1375,34 +1390,17 @@ private final class PhotoThumbCell: UICollectionViewCell {
 
         durationLabel.font = .systemFont(ofSize: 11, weight: .semibold)
         durationLabel.textColor = .white
-        durationLabel.layer.shadowColor = UIColor.black.cgColor
-        durationLabel.layer.shadowOpacity = 0.8
-        durationLabel.layer.shadowRadius = 2
-        durationLabel.layer.shadowOffset = .zero
         durationLabel.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(durationLabel)
 
-        let symCfg = UIImage.SymbolConfiguration(pointSize: 12, weight: .semibold)
-        liveIcon.image = UIImage(systemName: "livephoto", withConfiguration: symCfg)
+        liveIcon.image = Self.livePhotoSymbol
         liveIcon.tintColor = .white
-        liveIcon.layer.shadowColor = UIColor.black.cgColor
-        liveIcon.layer.shadowOpacity = 0.8
-        liveIcon.layer.shadowRadius = 2
-        liveIcon.layer.shadowOffset = .zero
         liveIcon.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(liveIcon)
 
-        cloudIcon.layer.shadowColor = UIColor.black.cgColor
-        cloudIcon.layer.shadowOpacity = 0.8
-        cloudIcon.layer.shadowRadius = 2
-        cloudIcon.layer.shadowOffset = .zero
         cloudIcon.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(cloudIcon)
 
-        checkIcon.layer.shadowColor = UIColor.black.cgColor
-        checkIcon.layer.shadowOpacity = 0.65
-        checkIcon.layer.shadowRadius = 2
-        checkIcon.layer.shadowOffset = .zero
         checkIcon.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(checkIcon)
 
@@ -1423,19 +1421,26 @@ private final class PhotoThumbCell: UICollectionViewCell {
 
     required init?(coder: NSCoder) { fatalError() }
 
-    override func prepareForReuse() {
-        super.prepareForReuse()
+    func cancelPendingLoad() {
         loadTask?.cancel()
         loadTask = nil
+        loadingTargetPixel = 0
         if phRequestId != PHInvalidImageRequestID {
             PHImageManager.default().cancelImageRequest(phRequestId)
             phRequestId = PHInvalidImageRequestID
         }
+    }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        cancelPendingLoad()
         assetId = ""
         loadedMaxPixel = 0
         imageView.image = nil
-        lastCloudState = nil
-        cloudIcon.removeAllSymbolEffects()
+        if lastCloudState == .uploading {
+            cloudIcon.removeAllSymbolEffects()
+            lastCloudState = nil
+        }
         contentView.alpha = 1
     }
 
@@ -1445,6 +1450,7 @@ private final class PhotoThumbCell: UICollectionViewCell {
     }
 
     var currentImage: UIImage? { imageView.image }
+    var needsAsyncLoad: Bool { imageView.image == nil && loadTask == nil && phRequestId == PHInvalidImageRequestID }
 
     func configure(
         asset: Asset,
@@ -1453,19 +1459,15 @@ private final class PhotoThumbCell: UICollectionViewCell {
         showCloudBadges: Bool,
         selecting: Bool,
         selected: Bool,
-        lifted: Bool = false
+        lifted: Bool = false,
+        deferAsyncLoad: Bool = false
     ) {
         let targetMaxPixel = highRes ? 1024 : 256
-        let needsImage = assetId != asset.id || loadedMaxPixel < targetMaxPixel || imageView.image == nil
+        let sameAsset = (assetId == asset.id)
+        let alreadySatisfied = sameAsset && (loadedMaxPixel >= targetMaxPixel || loadingTargetPixel >= targetMaxPixel)
 
-        if needsImage {
-            loadTask?.cancel()
-            loadTask = nil
-            if phRequestId != PHInvalidImageRequestID {
-                PHImageManager.default().cancelImageRequest(phRequestId)
-                phRequestId = PHInvalidImageRequestID
-            }
-            let sameAsset = (assetId == asset.id)
+        if !alreadySatisfied {
+            cancelPendingLoad()
             assetId = asset.id
 
             if asset.isLocal {
@@ -1478,27 +1480,10 @@ private final class PhotoThumbCell: UICollectionViewCell {
                     if !sameAsset {
                         let fallbackKey = "\(asset.id)#512" as NSString
                         imageView.image = Self.localCache.object(forKey: fallbackKey)
+                        loadedMaxPixel = imageView.image != nil ? 256 : 0
                     }
-                    let id = asset.id
-                    if let ph = LocalImage.asset(id) {
-                        let opts = PHImageRequestOptions()
-                        opts.deliveryMode = .highQualityFormat
-                        opts.resizeMode = .fast
-                        opts.isNetworkAccessAllowed = true
-                        phRequestId = PHImageManager.default().requestImage(
-                            for: ph,
-                            targetSize: CGSize(width: px, height: px),
-                            contentMode: .aspectFill,
-                            options: opts
-                        ) { [weak self] img, _ in
-                            guard let img else { return }
-                            Task { @MainActor [weak self] in
-                                Self.localCache.setObject(img, forKey: cacheKey as NSString)
-                                guard let self, self.assetId == id else { return }
-                                self.imageView.image = img
-                                self.loadedMaxPixel = targetMaxPixel
-                            }
-                        }
+                    if !deferAsyncLoad {
+                        startLocalLoad(id: asset.id, px: px, targetMaxPixel: targetMaxPixel, cacheKey: cacheKey)
                     }
                 }
             } else if let url = Api.thumbURL(asset.id) {
@@ -1514,30 +1499,31 @@ private final class PhotoThumbCell: UICollectionViewCell {
                         imageView.image = nil
                         loadedMaxPixel = 0
                     }
-                    let id = asset.id
-                    let fallback: URL? = (asset.thumbReady || asset.isVideo) ? nil : Api.originalURL(id)
-                    loadTask = Task { @MainActor [weak self] in
-                        for attempt in 0..<4 {
-                            if attempt > 0 { try? await Task.sleep(for: .seconds(3 * attempt)) }
-                            if Task.isCancelled { return }
-                            if let cg = await ImageStore.shared.image(url, maxPixel: targetMaxPixel) {
-                                guard let self, self.assetId == id else { return }
-                                self.imageView.image = UIImage(cgImage: cg)
-                                self.loadedMaxPixel = targetMaxPixel
-                                return
-                            }
-                            if let fallback, let cg = await ImageStore.shared.image(fallback, maxPixel: targetMaxPixel) {
-                                guard let self, self.assetId == id else { return }
-                                self.imageView.image = UIImage(cgImage: cg)
-                                self.loadedMaxPixel = targetMaxPixel
-                                return
-                            }
-                        }
+                    if !deferAsyncLoad {
+                        startRemoteLoad(asset: asset, url: url, targetMaxPixel: targetMaxPixel)
                     }
                 }
             }
         }
 
+        updateOverlays(
+            asset: asset,
+            compact: compact,
+            showCloudBadges: showCloudBadges,
+            selecting: selecting,
+            selected: selected,
+            lifted: lifted
+        )
+    }
+
+    func updateOverlays(
+        asset: Asset,
+        compact: Bool,
+        showCloudBadges: Bool,
+        selecting: Bool,
+        selected: Bool,
+        lifted: Bool = false
+    ) {
         // Video duration & live photo icon (hidden at dense 9/13-col zoom or during selection checkmark)
         let showDuration = !compact && !selecting && asset.isVideo
         durationLabel.isHidden = !showDuration
@@ -1550,12 +1536,11 @@ private final class PhotoThumbCell: UICollectionViewCell {
             let state: Cloud = asset.isLocal ? Backup.shared.cloud(asset.id) : .synced
             cloudIcon.isHidden = false
             if lastCloudState != state {
+                let wasUploading = (lastCloudState == .uploading)
                 lastCloudState = state
-                let cfg = UIImage.SymbolConfiguration(pointSize: 11, weight: .semibold)
-                let sym = state == .synced ? "checkmark.icloud.fill" : "icloud.and.arrow.up"
-                cloudIcon.image = UIImage(systemName: sym, withConfiguration: cfg)
+                cloudIcon.image = state == .synced ? Self.syncedCloudSymbol : Self.uploadCloudSymbol
                 cloudIcon.tintColor = UIColor.white.withAlphaComponent(state == .synced ? 0.85 : 1.0)
-                cloudIcon.removeAllSymbolEffects()
+                if wasUploading { cloudIcon.removeAllSymbolEffects() }
                 if state == .uploading {
                     cloudIcon.addSymbolEffect(.pulse.byLayer, options: .repeating)
                 }
@@ -1568,12 +1553,10 @@ private final class PhotoThumbCell: UICollectionViewCell {
         if selecting {
             selectionTint.isHidden = !selected
             checkIcon.isHidden = false
-            let cfg = UIImage.SymbolConfiguration(pointSize: 20, weight: .regular)
             if selected {
-                let palette = UIImage.SymbolConfiguration(paletteColors: [.white, UIColor(Color.accent)])
-                checkIcon.image = UIImage(systemName: "checkmark.circle.fill", withConfiguration: cfg.applying(palette))
+                checkIcon.image = Self.checkOnSymbol
             } else {
-                checkIcon.image = UIImage(systemName: "circle", withConfiguration: cfg)
+                checkIcon.image = Self.checkOffSymbol
                 checkIcon.tintColor = .white
             }
         } else {
@@ -1584,6 +1567,91 @@ private final class PhotoThumbCell: UICollectionViewCell {
         accessibilityLabel = asset.name
         accessibilityTraits = selected ? [.image, .selected] : [.image]
         contentView.alpha = lifted ? 0 : 1
+    }
+
+    private func startLocalLoad(id: String, px: Int, targetMaxPixel: Int, cacheKey: String) {
+        loadingTargetPixel = targetMaxPixel
+        if let ph = Self.phAssetCache.object(forKey: id as NSString) {
+            requestPHImage(ph: ph, id: id, px: px, targetMaxPixel: targetMaxPixel, cacheKey: cacheKey)
+        } else {
+            loadTask = Task.detached(priority: .userInitiated) { [weak self] in
+                guard let ph = LocalImage.asset(id) else { return }
+                if Task.isCancelled { return }
+                await MainActor.run { [weak self] in
+                    Self.phAssetCache.setObject(ph, forKey: id as NSString)
+                    guard let self, self.assetId == id else { return }
+                    self.loadTask = nil
+                    self.requestPHImage(ph: ph, id: id, px: px, targetMaxPixel: targetMaxPixel, cacheKey: cacheKey)
+                }
+            }
+        }
+    }
+
+    private func requestPHImage(ph: PHAsset, id: String, px: Int, targetMaxPixel: Int, cacheKey: String) {
+        let opts = PHImageRequestOptions()
+        opts.deliveryMode = .highQualityFormat
+        opts.resizeMode = .fast
+        opts.isNetworkAccessAllowed = true
+        phRequestId = PHImageManager.default().requestImage(
+            for: ph,
+            targetSize: CGSize(width: px, height: px),
+            contentMode: .aspectFill,
+            options: opts
+        ) { [weak self] img, _ in
+            guard let img else { return }
+            Task { @MainActor [weak self] in
+                Self.localCache.setObject(img, forKey: cacheKey as NSString)
+                guard let self, self.assetId == id else { return }
+                self.imageView.image = img
+                self.loadedMaxPixel = targetMaxPixel
+                self.loadingTargetPixel = 0
+                self.phRequestId = PHInvalidImageRequestID
+            }
+        }
+    }
+
+    private func startRemoteLoad(asset: Asset, url: URL, targetMaxPixel: Int) {
+        loadingTargetPixel = targetMaxPixel
+        let id = asset.id
+        let primaryReq = Api.request(url)
+        let fallbackURL: URL? = (asset.thumbReady || asset.isVideo) ? nil : Api.originalURL(id)
+        let fallbackReq = fallbackURL.map { Api.request($0) }
+
+        loadTask = Task(priority: .userInitiated) { [weak self] in
+            for attempt in 0..<4 {
+                if attempt > 0 { try? await Task.sleep(for: .seconds(3 * attempt)) }
+                if Task.isCancelled { return }
+                if let cg = await ImageStore.shared.image(url, maxPixel: targetMaxPixel, request: primaryReq) {
+                    if Task.isCancelled { return }
+                    let uiImg = UIImage(cgImage: cg)
+                    await MainActor.run { [weak self] in
+                        guard let self, self.assetId == id else { return }
+                        self.imageView.image = uiImg
+                        self.loadedMaxPixel = targetMaxPixel
+                        self.loadingTargetPixel = 0
+                        self.loadTask = nil
+                    }
+                    return
+                }
+                if let fallbackURL, let cg = await ImageStore.shared.image(fallbackURL, maxPixel: targetMaxPixel, request: fallbackReq) {
+                    if Task.isCancelled { return }
+                    let uiImg = UIImage(cgImage: cg)
+                    await MainActor.run { [weak self] in
+                        guard let self, self.assetId == id else { return }
+                        self.imageView.image = uiImg
+                        self.loadedMaxPixel = targetMaxPixel
+                        self.loadingTargetPixel = 0
+                        self.loadTask = nil
+                    }
+                    return
+                }
+            }
+            await MainActor.run { [weak self] in
+                guard let self, self.assetId == id else { return }
+                self.loadingTargetPixel = 0
+                self.loadTask = nil
+            }
+        }
     }
 }
 
@@ -1667,8 +1735,12 @@ final class ZoomablePhotoGridController: UIViewController, UICollectionViewDataS
     private var lastNearEndCount = -1
     private var lastLayoutSize: CGSize = .zero
     private var rangeTask: Task<Void, Never>?
+    private var lastEmittedRange: String = ""
     private var pendingJumpId: String?
     private var liftedAssetId: String?
+    private var isFastScrolling = false
+    private var lastScrollOffsetY: CGFloat = 0
+    private var lastScrollTimestamp: CFTimeInterval = 0
 
     // Active dual-layer pinch state
     private var isPinching = false
@@ -1812,8 +1884,7 @@ final class ZoomablePhotoGridController: UIViewController, UICollectionViewDataS
             currentCols = normCols
         }
 
-        let newIds = newShown.map(\.id)
-        let idsChanged = (newIds != shownIds)
+        let idsChanged = (newShown.count != shown.count) || zip(newShown, shown).contains { $0.id != $1.id }
 
         if (idsChanged || colsChangedExternally) && !isPinching && !isSettling {
             let wasEmpty = shown.isEmpty
@@ -1821,7 +1892,6 @@ final class ZoomablePhotoGridController: UIViewController, UICollectionViewDataS
             let wasNearBottom = oldestFirst && isNearBottom()
 
             shown = newShown
-            shownIds = newIds
             if idsChanged { lastNearEndCount = -1 }
 
             let w = view.bounds.width
@@ -1839,9 +1909,9 @@ final class ZoomablePhotoGridController: UIViewController, UICollectionViewDataS
             }
             scheduleRangeUpdate()
         } else {
-            // Same IDs & same layout (e.g., backup cloud badge / selection / favorite updated): update visible cells with zero flicker.
+            // Same IDs & same layout: update overlays only (never cancel/restart in-flight image loads!).
             shown = newShown
-            if selectionChanged || badgesChanged || showCloudBadges {
+            if selectionChanged || badgesChanged {
                 updateVisibleCells(on: primaryCV, cols: currentCols)
             }
         }
@@ -2341,9 +2411,14 @@ final class ZoomablePhotoGridController: UIViewController, UICollectionViewDataS
             showCloudBadges: showCloudBadges,
             selecting: selection != nil,
             selected: selection?.contains(a.id) == true,
-            lifted: collectionView === primaryCV && a.id == liftedAssetId
+            lifted: collectionView === primaryCV && a.id == liftedAssetId,
+            deferAsyncLoad: collectionView === primaryCV && isFastScrolling
         )
         return cell
+    }
+
+    func collectionView(_ collectionView: UICollectionView, didEndDisplaying cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
+        (cell as? PhotoThumbCell)?.cancelPendingLoad()
     }
 
     func collectionView(_ collectionView: UICollectionView, viewForSupplementaryElementOfKind kind: String, at indexPath: IndexPath) -> UICollectionReusableView {
@@ -2360,6 +2435,22 @@ final class ZoomablePhotoGridController: UIViewController, UICollectionViewDataS
         for ip in cv.indexPathsForVisibleItems {
             guard ip.item < shown.count, let cell = cv.cellForItem(at: ip) as? PhotoThumbCell else { continue }
             let a = shown[ip.item]
+            cell.updateOverlays(
+                asset: a,
+                compact: cols >= 9,
+                showCloudBadges: showCloudBadges,
+                selecting: selection != nil,
+                selected: selection?.contains(a.id) == true,
+                lifted: cv === primaryCV && a.id == liftedAssetId
+            )
+        }
+    }
+
+    private func resumeLoadingVisibleCells() {
+        let cols = primaryLayout.cols
+        for ip in primaryCV.indexPathsForVisibleItems {
+            guard ip.item < shown.count, let cell = primaryCV.cellForItem(at: ip) as? PhotoThumbCell, cell.needsAsyncLoad else { continue }
+            let a = shown[ip.item]
             cell.configure(
                 asset: a,
                 compact: cols >= 9,
@@ -2367,7 +2458,8 @@ final class ZoomablePhotoGridController: UIViewController, UICollectionViewDataS
                 showCloudBadges: showCloudBadges,
                 selecting: selection != nil,
                 selected: selection?.contains(a.id) == true,
-                lifted: cv === primaryCV && a.id == liftedAssetId
+                lifted: a.id == liftedAssetId,
+                deferAsyncLoad: false
             )
         }
     }
@@ -2451,12 +2543,53 @@ final class ZoomablePhotoGridController: UIViewController, UICollectionViewDataS
         guard scrollView === primaryCV else { return }
         userHasScrolled = true
         hasScrolledToInitialBottom = true
+        lastScrollOffsetY = scrollView.contentOffset.y
+        lastScrollTimestamp = CACurrentMediaTime()
     }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         guard scrollView === primaryCV, !isPinching else { return }
+        let now = CACurrentMediaTime()
+        let y = scrollView.contentOffset.y
+        let dt = now - lastScrollTimestamp
+        if dt > 0.012 {
+            let velocity = abs(y - lastScrollOffsetY) / CGFloat(dt)
+            lastScrollOffsetY = y
+            lastScrollTimestamp = now
+            let fastThreshold: CGFloat = scrollView.isDecelerating ? 1600 : 2600
+            if velocity > fastThreshold {
+                isFastScrolling = true
+            } else if isFastScrolling && velocity < 850 {
+                isFastScrolling = false
+                resumeLoadingVisibleCells()
+            }
+        }
         scheduleRangeUpdate()
         checkNearEnd()
+    }
+
+    func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+        guard scrollView === primaryCV else { return }
+        if !decelerate && isFastScrolling {
+            isFastScrolling = false
+            resumeLoadingVisibleCells()
+        }
+    }
+
+    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+        guard scrollView === primaryCV else { return }
+        if isFastScrolling {
+            isFastScrolling = false
+            resumeLoadingVisibleCells()
+        }
+    }
+
+    func scrollViewDidScrollToTop(_ scrollView: UIScrollView) {
+        guard scrollView === primaryCV else { return }
+        if isFastScrolling {
+            isFastScrolling = false
+            resumeLoadingVisibleCells()
+        }
     }
 
     private func checkNearEnd() {
@@ -2514,7 +2647,10 @@ final class ZoomablePhotoGridController: UIViewController, UICollectionViewDataS
             }
         }
         let text = formatVisibleDays(days)
-        if !text.isEmpty { onRange(text) }
+        if !text.isEmpty, text != lastEmittedRange {
+            lastEmittedRange = text
+            onRange(text)
+        }
     }
 }
 

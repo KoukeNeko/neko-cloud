@@ -46,68 +46,65 @@ struct ViewerScreen: View {
 
     #if os(iOS)
     private var iosBody: some View {
-        ZStack {
-            (chrome ? Color.page : .black).ignoresSafeArea()
+        NavigationStack {
+            ZStack {
+                (chrome ? Color.page : .black).ignoresSafeArea()
 
-            // Pure 120Hz UIKit horizontal paging + native UIScrollView pinch/double-tap zoom + downward drag-to-dismiss.
-            IOSViewerPager(
-                list: v.list,
-                index: $currentIndex,
-                scrubbing: scrubbing,
-                onTap: { withAnimation(.easeOut(duration: 0.2)) { chrome.toggle() } },
-                onIndexChanged: { idx in
-                    playingMotion = false
-                    if let a = v.list[safe: idx] {
-                        position = a.id
-                        v.current = a.id
-                        v.index = idx
-                        let fallback: UIImage? = (!a.isLocal ? Api.thumbURL(a.id).flatMap {
-                            ImageStore.shared.cached($0, maxPixel: 1024) ?? ImageStore.shared.cached($0, maxPixel: 256)
-                        }.map { UIImage(cgImage: $0) } : nil)
-                        HeroFlightCoordinator.shared.syncCurrentAsset(a, fallbackImage: fallback)
-                    }
-                }
-            )
-            .ignoresSafeArea()
-
-            // Active video or motion clip overlay (only instantiated when active item is a video / motion playback).
-            if let a = current, !scrubbing, !v.hidingForFlight {
-                if a.isVideo {
-                    VideoPage(asset: a, active: true)
-                        .ignoresSafeArea()
-                        .id(a.id)
-                } else if playingMotion, let url = Api.motionURL(a.id) {
-                    ClipPlayer(url: url) { playingMotion = false }
-                        .ignoresSafeArea()
-                        .id("motion-\(a.id)")
-                }
-            }
-
-            // 100% transparent floating Liquid Glass top & bottom chrome (ZERO blurred bar background!).
-            VStack(spacing: 0) {
-                if let a = current {
-                    iosTopBar(a)
-                }
-                Spacer(minLength: 0)
-                if let a = current {
-                    VStack(spacing: 10) {
-                        if v.list.count > 1 {
-                            IOSFilmstrip(
-                                list: v.list,
-                                index: $currentIndex,
-                                scrubbing: $scrubbing
-                            )
-                            .frame(height: 56)
+                // Pure 120Hz UIKit horizontal paging + native UIScrollView pinch/double-tap zoom + downward drag-to-dismiss.
+                IOSViewerPager(
+                    list: v.list,
+                    index: $currentIndex,
+                    scrubbing: scrubbing,
+                    onTap: { withAnimation(.easeOut(duration: 0.2)) { chrome.toggle() } },
+                    onIndexChanged: { idx in
+                        playingMotion = false
+                        if let a = v.list[safe: idx] {
+                            position = a.id
+                            v.current = a.id
+                            v.index = idx
+                            let fallback: UIImage? = (!a.isLocal ? Api.thumbURL(a.id).flatMap {
+                                ImageStore.shared.cached($0, maxPixel: 1024) ?? ImageStore.shared.cached($0, maxPixel: 256)
+                            }.map { UIImage(cgImage: $0) } : nil)
+                            HeroFlightCoordinator.shared.syncCurrentAsset(a, fallbackImage: fallback)
                         }
-                        iosBottomBar(a)
                     }
-                    .padding(.bottom, 6)
+                )
+                .ignoresSafeArea()
+
+                // Active video or motion clip overlay (only instantiated when active item is a video / motion playback).
+                if let a = current, !scrubbing, !v.hidingForFlight {
+                    if a.isVideo {
+                        VideoPage(asset: a, active: true)
+                            .ignoresSafeArea()
+                            .id(a.id)
+                    } else if playingMotion, let url = Api.motionURL(a.id) {
+                        ClipPlayer(url: url) { playingMotion = false }
+                            .ignoresSafeArea()
+                            .id("motion-\(a.id)")
+                    }
                 }
             }
-            .opacity(chrome ? 1 : 0)
-            .allowsHitTesting(chrome)
+            .safeAreaInset(edge: .bottom) {
+                if v.list.count > 1 {
+                    IOSFilmstrip(
+                        list: v.list,
+                        index: $currentIndex,
+                        scrubbing: $scrubbing
+                    )
+                    .frame(height: stripH)
+                    .padding(.vertical, 8)
+                    .opacity(chrome ? 1 : 0)
+                    .allowsHitTesting(chrome)
+                }
+            }
+            .toolbar { if let a = current { toolbar(a) } }
+            .toolbar(chrome ? .visible : .hidden, for: .navigationBar)
+            .toolbar(chrome ? .visible : .hidden, for: .bottomBar)
+            .toolbarBackground(.hidden, for: .navigationBar)
+            .toolbarBackground(.hidden, for: .bottomBar)
+            .navigationBarTitleDisplayMode(.inline)
+            .statusBarHidden(!chrome)
         }
-        .statusBarHidden(!chrome)
         .tint(.primary)
         .onAppear {
             if position == nil { position = v.list[safe: currentIndex]?.id }
@@ -128,129 +125,6 @@ struct ViewerScreen: View {
         .sheet(isPresented: $info) { if let a = current { InfoSheet(asset: a) } }
         .sheet(isPresented: $picking) { if let a = current { AlbumPicker(ids: [a.id]) } }
         .editorCover($editing)
-    }
-
-    /** Transparent floating top bar with Liquid Glass buttons & date capsule (matches Apple Photos). */
-    private func iosTopBar(_ a: Asset) -> some View {
-        HStack(spacing: 12) {
-            Button { close() } label: {
-                Image(systemName: "chevron.left")
-                    .font(.system(size: 18, weight: .semibold))
-                    .frame(width: 44, height: 44)
-                    .glass(.circle)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("返回")
-
-            Spacer(minLength: 8)
-
-            VStack(spacing: 0) {
-                Text(a.place ?? a.date.map { dayLabel($0) } ?? "日期不明")
-                    .font(.subheadline.weight(.semibold))
-                    .lineLimit(1)
-                if let d = a.date {
-                    Text((a.place != nil ? dayLabel(d) + " " : "") + d.formatted(date: .omitted, time: .shortened))
-                        .font(.caption)
-                        .lineLimit(1)
-                }
-            }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 6)
-            .glass(.capsule)
-
-            Spacer(minLength: 8)
-
-            Menu {
-                if a.deletedAt == nil && !a.isLocal {
-                    Button("加入相簿", systemImage: "rectangle.stack.badge.plus") { picking = true }
-                }
-                if a.motion == true && !a.isVideo && !a.isLocal {
-                    Button(playingMotion ? "停止動態" : "播放動態", systemImage: "livephoto") { playingMotion.toggle() }
-                }
-                Button("資訊", systemImage: "info.circle") { info = true }
-            } label: {
-                Image(systemName: "ellipsis")
-                    .font(.system(size: 18, weight: .semibold))
-                    .frame(width: 44, height: 44)
-                    .glass(.circle)
-            }
-            .accessibilityLabel("更多")
-        }
-        .foregroundStyle(.primary)
-        .padding(.horizontal, 16)
-        .padding(.top, 4)
-    }
-
-    /** Transparent floating bottom bar with Apple Photos' three Liquid Glass control groups. */
-    private func iosBottomBar(_ a: Asset) -> some View {
-        HStack {
-            if a.deletedAt != nil {
-                if marks.canWrite(a) {
-                    Button { Task { await restore(a) } } label: {
-                        Text("還原")
-                            .font(.body.weight(.semibold))
-                            .padding(.horizontal, 20)
-                            .frame(height: 44)
-                            .glass(.capsule)
-                    }
-                    .buttonStyle(.plain)
-                    Spacer()
-                    ViewerDeleteButton(permanent: true, floating: true) { Task { await delete(a) } }
-                }
-            } else {
-                Button { Task { await share(a) } } label: {
-                    Image(systemName: "square.and.arrow.up")
-                        .font(.system(size: 18, weight: .medium))
-                        .frame(width: 44, height: 44)
-                        .glass(.circle)
-                }
-                .buttonStyle(.plain)
-                .disabled(sharing)
-                .accessibilityLabel("分享")
-
-                Spacer()
-
-                HStack(spacing: 22) {
-                    if !a.isLocal {
-                        let fav = marks.favs.contains(a.id)
-                        Button { Task { await marks.toggleFav(a.id) } } label: {
-                            Image(systemName: fav ? "heart.fill" : "heart")
-                                .font(.system(size: 19, weight: .medium))
-                                .foregroundStyle(fav ? Color.musicAccent : .primary)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(fav ? "取消我的最愛" : "加入我的最愛")
-                    }
-                    Button { info = true } label: {
-                        Image(systemName: "info.circle")
-                            .font(.system(size: 19, weight: .medium))
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("資訊")
-                    if marks.canWrite(a) && !a.isVideo && !a.isLocal {
-                        Button { editing = a } label: {
-                            Image(systemName: "slider.horizontal.3")
-                                .font(.system(size: 19, weight: .medium))
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("編輯")
-                    }
-                }
-                .padding(.horizontal, 20)
-                .frame(height: 44)
-                .glass(.capsule)
-
-                Spacer()
-
-                if marks.canWrite(a) && !a.isLocal {
-                    ViewerDeleteButton(permanent: false, floating: true) { Task { await delete(a) } }
-                } else {
-                    Color.clear.frame(width: 44, height: 44)
-                }
-            }
-        }
-        .foregroundStyle(.primary)
-        .padding(.horizontal, 16)
     }
     #endif
 
@@ -421,7 +295,6 @@ extension Array { subscript(safe i: Int) -> Element? { indices.contains(i) ? sel
 /** Anchors the confirmation dialog directly to the toolbar button so iOS 26 morphs smoothly out of it. */
 private struct ViewerDeleteButton: View {
     let permanent: Bool
-    var floating = false
     let onDelete: () -> Void
     @State private var confirm = false
 
@@ -429,27 +302,8 @@ private struct ViewerDeleteButton: View {
         Button(role: permanent ? .destructive : nil) {
             confirm = true
         } label: {
-            if permanent {
-                if floating {
-                    Text("永久刪除")
-                        .font(.body.weight(.semibold))
-                        .foregroundStyle(.red)
-                        .padding(.horizontal, 20)
-                        .frame(height: 44)
-                        .glass(.capsule)
-                } else {
-                    Text("永久刪除")
-                }
-            } else if floating {
-                Image(systemName: "trash")
-                    .font(.system(size: 18, weight: .medium))
-                    .frame(width: 44, height: 44)
-                    .glass(.circle)
-            } else {
-                Image(systemName: "trash")
-            }
+            if permanent { Text("永久刪除") } else { Image(systemName: "trash") }
         }
-        .buttonStyle(.plain)
         .accessibilityLabel(permanent ? "永久刪除" : "刪除")
         .confirmationDialog(
             permanent ? "永久刪除這個項目？" : "刪除這個項目？",
@@ -833,15 +687,15 @@ private final class FilmstripCell: UICollectionViewCell {
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        contentView.backgroundColor = .tertiarySystemFill
-        contentView.layer.cornerRadius = 4
-        contentView.layer.cornerCurve = .continuous
-        contentView.clipsToBounds = true
+        clipsToBounds = false
+        contentView.clipsToBounds = false
 
         imageView.contentMode = .scaleAspectFill
+        imageView.backgroundColor = .tertiarySystemFill
+        imageView.layer.cornerRadius = 4
+        imageView.layer.cornerCurve = .continuous
         imageView.clipsToBounds = true
         imageView.frame = contentView.bounds
-        imageView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         contentView.addSubview(imageView)
     }
 
@@ -856,13 +710,18 @@ private final class FilmstripCell: UICollectionViewCell {
         }
         assetId = ""
         imageView.image = nil
-        contentView.layer.borderWidth = 0
+        imageView.frame = contentView.bounds
+        layer.zPosition = 0
     }
 
-    func configure(asset: Asset, selected: Bool) {
-        contentView.layer.borderWidth = selected ? 2 : 0
-        contentView.layer.borderColor = UIColor.white.cgColor
+    func applyGeometry(width: CGFloat, shiftX: CGFloat, isOpen: Bool) {
+        let h = contentView.bounds.height
+        let cx = contentView.bounds.width / 2 + shiftX
+        imageView.frame = CGRect(x: cx - width / 2, y: 0, width: width, height: h)
+        layer.zPosition = isOpen ? 1 : 0
+    }
 
+    func configure(asset: Asset) {
         guard assetId != asset.id else { return }
         task?.cancel(); task = nil
         if phId != PHInvalidImageRequestID {
@@ -878,30 +737,40 @@ private final class FilmstripCell: UICollectionViewCell {
             } else {
                 imageView.image = nil
                 let id = asset.id
-                task = Task { @MainActor [weak self] in
-                    if let cg = await ImageStore.shared.image(u, maxPixel: 256) {
-                        guard let self, self.assetId == id else { return }
-                        self.imageView.image = UIImage(cgImage: cg)
+                let req = Api.request(u)
+                task = Task(priority: .utility) { [weak self] in
+                    if let cg = await ImageStore.shared.image(u, maxPixel: 256, request: req) {
+                        let uiImg = UIImage(cgImage: cg)
+                        await MainActor.run { [weak self] in
+                            guard let self, self.assetId == id else { return }
+                            self.imageView.image = uiImg
+                        }
                     }
                 }
             }
-        } else if asset.isLocal, let ph = LocalImage.asset(asset.id) {
+        } else if asset.isLocal {
             imageView.image = nil
             let id = asset.id
-            let opts = PHImageRequestOptions()
-            opts.deliveryMode = .highQualityFormat
-            opts.resizeMode = .fast
-            opts.isNetworkAccessAllowed = true
-            phId = PHImageManager.default().requestImage(
-                for: ph,
-                targetSize: CGSize(width: 160, height: 160),
-                contentMode: .aspectFill,
-                options: opts
-            ) { [weak self] img, _ in
-                guard let img else { return }
-                Task { @MainActor [weak self] in
+            task = Task.detached(priority: .utility) { [weak self] in
+                guard let ph = LocalImage.asset(id), !Task.isCancelled else { return }
+                await MainActor.run { [weak self] in
                     guard let self, self.assetId == id else { return }
-                    self.imageView.image = img
+                    let opts = PHImageRequestOptions()
+                    opts.deliveryMode = .highQualityFormat
+                    opts.resizeMode = .fast
+                    opts.isNetworkAccessAllowed = true
+                    self.phId = PHImageManager.default().requestImage(
+                        for: ph,
+                        targetSize: CGSize(width: 160, height: 160),
+                        contentMode: .aspectFill,
+                        options: opts
+                    ) { [weak self] img, _ in
+                        guard let img else { return }
+                        Task { @MainActor [weak self] in
+                            guard let self, self.assetId == id else { return }
+                            self.imageView.image = img
+                        }
+                    }
                 }
             }
         }
@@ -912,13 +781,14 @@ private final class FilmstripHostView: UIView, UICollectionViewDataSource, UICol
     private let layout = UICollectionViewFlowLayout()
     private var cv: UICollectionView!
     private let haptic = UISelectionFeedbackGenerator()
-    private let itemWidth: CGFloat = 34
-    private let itemHeight: CGFloat = 48
-    private let gap: CGFloat = 4
+    private let itemWidth: CGFloat = stripW
+    private let itemHeight: CGFloat = stripH
+    private let gap: CGFloat = stripGap
     private var stride: CGFloat { itemWidth + gap }
 
     private var list: [Asset] = []
     private var currentIndex: Int = 0
+    private var expanded = true
     private var isUserDragging = false
     private var lastWidth: CGFloat = 0
     private var hasPositioned = false
@@ -949,6 +819,34 @@ private final class FilmstripHostView: UIView, UICollectionViewDataSource, UICol
 
     required init?(coder: NSCoder) { fatalError() }
 
+    private func openWidth(for a: Asset) -> CGFloat {
+        guard let w = a.width, let h = a.height, w > 0, h > 0 else { return itemHeight }
+        return min(max(itemHeight * CGFloat(w) / CGFloat(h), itemWidth), itemHeight * 2)
+    }
+
+    private func geometry(for index: Int) -> (width: CGFloat, shiftX: CGFloat, isOpen: Bool) {
+        guard expanded, currentIndex < list.count else { return (itemWidth, 0, false) }
+        let ow = openWidth(for: list[currentIndex])
+        let push = (ow - itemWidth) / 2 + openGap
+        if index == currentIndex { return (ow, 0, true) }
+        return (itemWidth, index < currentIndex ? -push : push, false)
+    }
+
+    private func layoutVisibleCells(animated: Bool, duration: TimeInterval = 0.34, damping: CGFloat = 0.78) {
+        let apply = {
+            for ip in self.cv.indexPathsForVisibleItems {
+                guard let cell = self.cv.cellForItem(at: ip) as? FilmstripCell else { continue }
+                let g = self.geometry(for: ip.item)
+                cell.applyGeometry(width: g.width, shiftX: g.shiftX, isOpen: g.isOpen)
+            }
+        }
+        if animated {
+            UIView.animate(withDuration: duration, delay: 0, usingSpringWithDamping: damping, initialSpringVelocity: 0, options: [.allowUserInteraction, .beginFromCurrentState], animations: apply)
+        } else {
+            apply()
+        }
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
         let w = bounds.width
@@ -956,9 +854,10 @@ private final class FilmstripHostView: UIView, UICollectionViewDataSource, UICol
         if abs(w - lastWidth) > 0.5 {
             lastWidth = w
             let side = max(0, (w - itemWidth) / 2)
-            cv.contentInset = UIEdgeInsets(top: 4, left: side, bottom: 4, right: side)
+            cv.contentInset = UIEdgeInsets(top: 0, left: side, bottom: 0, right: side)
             if !list.isEmpty {
                 scrollTo(index: currentIndex, animated: false)
+                layoutVisibleCells(animated: false)
                 hasPositioned = true
             }
         }
@@ -970,17 +869,20 @@ private final class FilmstripHostView: UIView, UICollectionViewDataSource, UICol
         if listChanged {
             list = newList
             currentIndex = clamped
+            expanded = true
             cv.reloadData()
             if bounds.width > 0 {
                 scrollTo(index: clamped, animated: false)
+                cv.layoutIfNeeded()
+                layoutVisibleCells(animated: false)
                 hasPositioned = true
             }
         } else if clamped != currentIndex && !isUserDragging {
-            let old = currentIndex
             currentIndex = clamped
-            updateSelection(old: old, new: clamped)
+            expanded = true
             if bounds.width > 0 {
                 scrollTo(index: clamped, animated: hasPositioned)
+                layoutVisibleCells(animated: hasPositioned)
                 hasPositioned = true
             }
         }
@@ -992,36 +894,31 @@ private final class FilmstripHostView: UIView, UICollectionViewDataSource, UICol
         cv.setContentOffset(CGPoint(x: targetX, y: 0), animated: animated)
     }
 
-    private func updateSelection(old: Int, new: Int) {
-        if let c = cv.cellForItem(at: IndexPath(item: old, section: 0)) as? FilmstripCell, old < list.count {
-            c.configure(asset: list[old], selected: false)
-        }
-        if let c = cv.cellForItem(at: IndexPath(item: new, section: 0)) as? FilmstripCell, new < list.count {
-            c.configure(asset: list[new], selected: true)
-        }
-    }
-
     func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int { list.count }
 
     func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
         let cell = collectionView.dequeueReusableCell(withReuseIdentifier: FilmstripCell.reuseId, for: indexPath) as! FilmstripCell
-        cell.configure(asset: list[indexPath.item], selected: indexPath.item == currentIndex)
+        cell.configure(asset: list[indexPath.item])
+        let g = geometry(for: indexPath.item)
+        cell.applyGeometry(width: g.width, shiftX: g.shiftX, isOpen: g.isOpen)
         return cell
     }
 
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
         let idx = indexPath.item
         guard idx != currentIndex, idx < list.count else { return }
-        let old = currentIndex
         currentIndex = idx
-        updateSelection(old: old, new: idx)
+        expanded = true
         scrollTo(index: idx, animated: true)
+        layoutVisibleCells(animated: true)
         haptic.selectionChanged()
         onSelectIndex?(idx)
     }
 
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
         isUserDragging = true
+        expanded = false
+        layoutVisibleCells(animated: true, duration: 0.16, damping: 1.0)
         haptic.prepare()
         onScrubbingChanged?(true)
     }
@@ -1031,9 +928,7 @@ private final class FilmstripHostView: UIView, UICollectionViewDataSource, UICol
         let centerOffset = scrollView.contentOffset.x + scrollView.contentInset.left
         let idx = max(0, min(list.count - 1, Int(round(centerOffset / stride))))
         if idx != currentIndex {
-            let old = currentIndex
             currentIndex = idx
-            updateSelection(old: old, new: idx)
             haptic.selectionChanged()
             onSelectIndex?(idx)
         }
@@ -1052,7 +947,9 @@ private final class FilmstripHostView: UIView, UICollectionViewDataSource, UICol
     private func finishScrub() {
         guard isUserDragging else { return }
         isUserDragging = false
+        expanded = true
         scrollTo(index: currentIndex, animated: true)
+        layoutVisibleCells(animated: true, duration: 0.34, damping: 0.72)
         onScrubbingChanged?(false)
     }
 }

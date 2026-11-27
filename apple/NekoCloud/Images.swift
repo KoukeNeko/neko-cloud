@@ -10,7 +10,14 @@ nonisolated final class ImageStore: @unchecked Sendable {
     static let shared = ImageStore()
     private let mem = NSCache<NSString, CGImageBox>()
     private let dir: URL
-    private let gate = ImageConcurrencyGate(maxConcurrent: 6)
+    private let gate = ImageConcurrencyGate(maxConcurrent: 8)
+    private let http: URLSession = {
+        let c = URLSessionConfiguration.default
+        c.httpMaximumConnectionsPerHost = 12
+        c.urlCache = nil
+        c.requestCachePolicy = .reloadIgnoringLocalCacheData
+        return URLSession(configuration: c)
+    }()
 
     private init() {
         mem.countLimit = 1000
@@ -35,7 +42,7 @@ nonisolated final class ImageStore: @unchecked Sendable {
     }
 
     /** [maxPixel] downsizes big images (originals) while decoding; [disk] keeps the bytes for next launch. */
-    func image(_ url: URL, maxPixel: Int = 1024, disk: Bool = true) async -> CGImage? {
+    @concurrent func image(_ url: URL, maxPixel: Int = 1024, disk: Bool = true, request prebuilt: URLRequest? = nil) async -> CGImage? {
         let keyStr = "\(cacheId(url))#\(maxPixel)"
         if let hit = mem.object(forKey: keyStr as NSString) { return hit.image }
         guard await gate.acquire() else { return nil }
@@ -45,10 +52,15 @@ nonisolated final class ImageStore: @unchecked Sendable {
 
         let id = cacheId(url)
         let file = Self.diskFile(dir: dir, id: id)
-        var data = disk ? await Self.readDisk(file) : nil
+        var data = disk ? (try? Data(contentsOf: file)) : nil
         if Task.isCancelled { return nil }
         if data == nil {
-            let (http, req) = await MainActor.run { (Api.http, Api.request(url)) }
+            let req: URLRequest
+            if let prebuilt {
+                req = prebuilt
+            } else {
+                req = await MainActor.run { Api.request(url) }
+            }
             if Task.isCancelled { return nil }
             guard let (d, r) = try? await http.data(for: req),
                   (r as? HTTPURLResponse)?.statusCode == 200 else { return nil }
@@ -59,7 +71,7 @@ nonisolated final class ImageStore: @unchecked Sendable {
             }
         }
         if Task.isCancelled { return nil }
-        guard let data, let img = await Self.decode(data, maxPixel: maxPixel) else { return nil }
+        guard let data, let img = Self.decodeSync(data, maxPixel: maxPixel) else { return nil }
         let cost = img.width * img.height * 4
         mem.setObject(CGImageBox(img), forKey: keyStr as NSString, cost: cost)
         return img
@@ -70,11 +82,7 @@ nonisolated final class ImageStore: @unchecked Sendable {
         return dir.appending(path: hash)
     }
 
-    @concurrent private static func readDisk(_ file: URL) async -> Data? {
-        try? Data(contentsOf: file)
-    }
-
-    @concurrent static func decode(_ data: Data, maxPixel: Int) async -> CGImage? {
+    private static func decodeSync(_ data: Data, maxPixel: Int) -> CGImage? {
         guard let src = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
         let opts: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -83,6 +91,10 @@ nonisolated final class ImageStore: @unchecked Sendable {
             kCGImageSourceShouldCacheImmediately: true
         ]
         return CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary)
+    }
+
+    @concurrent static func decode(_ data: Data, maxPixel: Int) async -> CGImage? {
+        decodeSync(data, maxPixel: maxPixel)
     }
 
     func clear() {

@@ -10,26 +10,21 @@ struct MiniPlayer: View {
     var compact = false
     @State private var music = Music.shared
     @State private var swipe: CGFloat = 0
+    @State private var titleWidth: CGFloat = 200
 
     var body: some View {
         if let t = music.current {
             HStack(spacing: 12) {
-                HStack(spacing: 12) {
-                    CoverArt(id: t.coverId, radius: 6, maxPixel: 128)
-                        .frame(width: 34, height: 34)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(t.title)
-                            .font(.subheadline.weight(.semibold))
-                            .lineLimit(1)
-                        Text(t.artist)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                    Spacer(minLength: 8)
+                CoverArt(id: t.coverId, radius: 6, maxPixel: 128)
+                    .frame(width: 34, height: 34)
+                VStack(alignment: .leading, spacing: 1) {
+                    titleTape(t)
+                    Text(t.artist)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
-                .offset(x: swipe)
-                .opacity(1 - min(abs(swipe) / 160, 0.6))
+                Spacer(minLength: 8)
                 Button { music.toggle() } label: {
                     Image(systemName: music.playing ? "pause.fill" : "play.fill")
                         .font(.title3)
@@ -49,7 +44,6 @@ struct MiniPlayer: View {
             .buttonStyle(.plain)
             .padding(.horizontal, 14)
             .contentShape(.rect)
-            .clipped()
             .onTapGesture { music.showNowPlaying = true }
             .gesture(changeSong)
             .accessibilityAction(named: "正在播放") { music.showNowPlaying = true }
@@ -58,18 +52,62 @@ struct MiniPlayer: View {
         }
     }
 
+    /**
+     * Only the song title moves, like tape under the finger: the current one slides out and the next (or the
+     * one before) follows in from the other side. Artist and artwork just change once the song does.
+     */
+    private func titleTape(_ t: Track) -> some View {
+        let incoming = swipe < 0 ? neighbor(1) : swipe > 0 ? neighbor(-1) : nil
+        return ZStack(alignment: .leading) {
+            title(t.title).offset(x: swipe)
+            if let incoming { title(incoming.title).offset(x: swipe + (swipe < 0 ? titleWidth : -titleWidth)) }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .clipped()
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { titleWidth = max($0, 1) }
+    }
+
+    private func title(_ s: String) -> some View {
+        Text(s).font(.subheadline.weight(.semibold)).lineLimit(1).frame(width: titleWidth, alignment: .leading)
+    }
+
+    /** The song a swipe goes to, as Music.next() and previous(restart: false) would pick it; nil when unknown. */
+    private func neighbor(_ step: Int) -> Track? {
+        let q = music.queue, i = music.index + step
+        if let t = q[safe: i] { return t }
+        if q.isEmpty { return nil }
+        if step > 0 { return music.repeatMode != .off ? q.first : nil }
+        return music.repeatMode == .all ? q.last : nil
+    }
+
     /** Swipe left for the next song, right for the one before, as on Apple Music's mini player. */
     private var changeSong: some Gesture {
         DragGesture(minimumDistance: 12)
             .onChanged { v in
-                if abs(v.translation.width) > abs(v.translation.height) { swipe = v.translation.width }
+                guard abs(v.translation.width) > abs(v.translation.height) else { return }
+                let dx = v.translation.width
+                // With no song on that side, the title only gives a little.
+                swipe = neighbor(dx < 0 ? 1 : -1) == nil ? dx * 0.25 : dx
             }
             .onEnded { v in
                 let dx = v.predictedEndTranslation.width
-                if abs(v.translation.width) > abs(v.translation.height), abs(dx) > 80 {
-                    if dx < 0 { music.next() } else { music.previous(restart: false) }
+                guard abs(v.translation.width) > abs(v.translation.height), abs(dx) > titleWidth / 2 else {
+                    withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { swipe = 0 }
+                    return
                 }
-                withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { swipe = 0 }
+                let forward = dx < 0
+                let change = { if forward { music.next() } else { music.previous(restart: false) } }
+                guard neighbor(forward ? 1 : -1) != nil else {
+                    change()
+                    withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { swipe = 0 }
+                    return
+                }
+                // Finish the slide, then swap the song under the incoming title so nothing jumps.
+                withAnimation(.easeOut(duration: 0.18)) { swipe = forward ? -titleWidth : titleWidth } completion: {
+                    var still = Transaction()
+                    still.disablesAnimations = true
+                    withTransaction(still) { change(); swipe = 0 }
+                }
             }
     }
 }

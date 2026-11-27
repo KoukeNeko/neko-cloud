@@ -162,102 +162,138 @@ struct NowPlayingScreen: View {
     @State private var showSignalPath = false
     @State private var ambient = Color(red: 0.10, green: 0.16, blue: 0.12)
     @State private var drag: CGFloat = 0
+    @State private var safeInsets = EdgeInsets()
+    @State private var screenHeight: CGFloat = 852
     @State private var coverSwipe: CGFloat = 0
     @State private var coverAxis: CoverDragAxis = .none
     @State private var coverStageWidth: CGFloat = 390
     @State private var coverTransitioning = false
 
     var body: some View {
-        ZStack {
-            ambientBackdrop
-            if let t = music.current {
-                VStack(spacing: 0) {
-                    #if os(iOS)
-                    // Apple Music top drag grabber handle: pull down to close smoothly.
-                    Capsule()
-                        .fill(.white.opacity(0.32))
-                        .frame(width: 56, height: 5)
-                        .padding(.top, 6)
-                        .padding(.bottom, pane == .cover ? 18 : 14)
-                        .frame(maxWidth: .infinity)
-                        .contentShape(.rect)
-                        .gesture(closeDrag)
+        let safeTop = safeInsets.top
+        let safeBottom = safeInsets.bottom
+        let pullT = min(max(drag / 50, 0), 1)
+        let dismissProgress = min(max(drag / max(screenHeight * 0.55, 1), 0), 1)
+        // At rest, sit below Dynamic Island (safeTop + 6); as the sheet pulls down from y = 0,
+        // smoothly ease the grabber to ~14pt inside the rounded top edge, just like Apple Music.
+        let topPad = (safeTop + 6) * (1 - pullT) + 14 * pullT
 
-                    if pane != .cover {
-                        compactTrackHeader(t)
-                            .padding(.bottom, 14)
+        ZStack {
+            // Invisible safe-area probe (stays inside safe area so safeAreaInsets reports real Dynamic Island / Home Indicator values).
+            GeometryReader { g in
+                Color.clear
+                    .onAppear {
+                        safeInsets = g.safeAreaInsets
+                        screenHeight = g.size.height + g.safeAreaInsets.top + g.safeAreaInsets.bottom
+                    }
+                    .onChange(of: g.safeAreaInsets) { _, v in
+                        safeInsets = v
+                        screenHeight = g.size.height + v.top + v.bottom
+                    }
+            }
+            .allowsHitTesting(false)
+
+            #if os(iOS)
+            if drag > 0 {
+                Color.black
+                    .opacity(0.45 * (1 - dismissProgress))
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
+            }
+            #endif
+
+            ZStack {
+                ambientBackdrop
+                if let t = music.current {
+                    VStack(spacing: 0) {
+                        #if os(iOS)
+                        // Apple Music top drag grabber handle: pull down to close smoothly.
+                        Capsule()
+                            .fill(.white.opacity(0.32))
+                            .frame(width: 56, height: 5)
+                            .padding(.bottom, pane == .cover ? 18 : 14)
+                            .frame(maxWidth: .infinity)
                             .contentShape(.rect)
                             .gesture(closeDrag)
-                            .transition(.opacity)
-                    }
-                    #else
-                    if pane == .cover {
-                        HStack(spacing: 12) {
-                            closeButton
-                            Spacer(minLength: 8)
-                            Text(t.album.isEmpty ? "正在播放" : t.album)
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(.white.opacity(0.75))
-                                .lineLimit(1)
-                            Spacer(minLength: 8)
-                            Color.clear.frame(width: 36, height: 36)
-                        }
-                        .padding(.top, 8)
-                        .padding(.bottom, 12)
-                    } else {
-                        HStack(spacing: 12) {
-                            closeButton
+
+                        if pane != .cover {
                             compactTrackHeader(t)
+                                .padding(.bottom, 14)
+                                .contentShape(.rect)
+                                .gesture(closeDrag)
+                                .transition(.opacity)
                         }
-                        .padding(.top, 8)
-                        .padding(.bottom, 14)
-                        .transition(.opacity)
-                    }
-                    #endif
-
-                    // Main content area: Cover OR Lyrics OR Up Next Queue
-                    Group {
-                        switch pane {
-                        case .cover:
-                            coverHero(t)
-                        case .lyrics:
-                            LyricsPane()
-                        case .queue:
-                            UpNextPane()
-                        }
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-                    // Bottom player controls stack (shared cleanly across all 3 panes)
-                    VStack(spacing: 18) {
+                        #else
                         if pane == .cover {
-                            largeTrackHeader(t)
-                                .padding(.top, 8)
+                            HStack(spacing: 12) {
+                                closeButton
+                                Spacer(minLength: 8)
+                                Text(t.album.isEmpty ? "正在播放" : t.album)
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(.white.opacity(0.75))
+                                    .lineLimit(1)
+                                Spacer(minLength: 8)
+                                Color.clear.frame(width: 36, height: 36)
+                            }
+                            .padding(.top, 8)
+                            .padding(.bottom, 12)
+                        } else {
+                            HStack(spacing: 12) {
+                                closeButton
+                                compactTrackHeader(t)
+                            }
+                            .padding(.top, 8)
+                            .padding(.bottom, 14)
+                            .transition(.opacity)
                         }
+                        #endif
 
-                        scrubberSection(t)
-                        transportControls
-                        volumeBar
-                        bottomModeBar
+                        // Main content area: Cover OR Lyrics OR Up Next Queue
+                        Group {
+                            switch pane {
+                            case .cover:
+                                coverHero(t)
+                            case .lyrics:
+                                LyricsPane()
+                            case .queue:
+                                UpNextPane()
+                            }
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                        // Bottom player controls stack (shared cleanly across all 3 panes)
+                        VStack(spacing: 18) {
+                            if pane == .cover {
+                                largeTrackHeader(t)
+                                    .padding(.top, 8)
+                            }
+
+                            scrubberSection(t)
+                            transportControls
+                            volumeBar
+                            bottomModeBar
+                        }
+                        .padding(.top, 10)
+                        .padding(.bottom, safeBottom + 10)
                     }
-                    .padding(.top, 10)
-                    .padding(.bottom, 10)
-                }
-                .padding(.horizontal, 26)
-                #if os(macOS)
-                .frame(maxWidth: 520)
-                #endif
-                .task(id: t.coverId) {
-                    ambient = await MusicCache.shared.ambientColor(for: t.coverId)
+                    .padding(.top, topPad)
+                    .padding(.horizontal, 26)
+                    #if os(macOS)
+                    .frame(maxWidth: 520)
+                    #endif
+                    .task(id: t.coverId) {
+                        ambient = await MusicCache.shared.ambientColor(for: t.coverId)
+                    }
                 }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // Full-screen card (from y = 0) clips ambient blur & rounds corners cleanly without ever slicing the top!
+            .clipShape(RoundedRectangle(cornerRadius: 42 * pullT, style: .continuous))
+            .offset(y: drag)
+            .ignoresSafeArea()
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        // Strictly clips the blurred ambient backdrop inside the playback page bounds (never leaks onto pages behind it).
-        .mask { RoundedRectangle(cornerRadius: drag > 0 ? 55 : 0, style: .continuous).ignoresSafeArea() }
-        .offset(y: drag)
-        .preferredColorScheme(.dark)
         .onAppear { drag = 0 }
+        .preferredColorScheme(.dark)
         .sheet(isPresented: $adding) {
             if let t = music.current { PlaylistPicker(trackIds: [t.id]) }
         }
@@ -272,13 +308,25 @@ struct NowPlayingScreen: View {
     }
 
     #if os(iOS)
+    private func finishDragDismiss() {
+        withAnimation(.easeOut(duration: 0.22)) {
+            drag = max(screenHeight, 900)
+        } completion: {
+            var still = Transaction()
+            still.disablesAnimations = true
+            withTransaction(still) {
+                music.showNowPlaying = false
+            }
+        }
+    }
+
     /** Pull down from the grabber handle, header, or cover to dismiss smoothly like Apple Music. */
     private var closeDrag: some Gesture {
         DragGesture(minimumDistance: 8, coordinateSpace: .global)
             .onChanged { drag = max(0, $0.translation.height) }
             .onEnded { v in
                 if v.translation.height > 140 || v.predictedEndTranslation.height > 420 {
-                    music.showNowPlaying = false
+                    finishDragDismiss()
                 } else {
                     withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) { drag = 0 }
                 }
@@ -323,7 +371,6 @@ struct NowPlayingScreen: View {
             .frame(width: g.size.width, height: g.size.height)
             .clipped()
         }
-        .ignoresSafeArea()
     }
 
     // MARK: - Cover Hero & Track Headers
@@ -422,7 +469,7 @@ struct NowPlayingScreen: View {
                 case .vertical:
                     #if os(iOS)
                     if v.translation.height > 140 || v.predictedEndTranslation.height > 420 {
-                        music.showNowPlaying = false
+                        finishDragDismiss()
                     } else {
                         withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) { drag = 0 }
                     }

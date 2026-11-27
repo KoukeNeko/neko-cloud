@@ -68,7 +68,11 @@ impl Component for Root {
 
     fn view(&self, _: &(), cx: &mut ViewContext<Self>) -> View {
         cx.window_title("Neko Cloud");
-        cx.window_visuals(WindowVisuals::new().backdrop(WindowBackdrop::Mica).client_size(1180.0, 780.0));
+        let mut visuals = WindowVisuals::new().backdrop(WindowBackdrop::Mica).client_size(1180.0, 780.0);
+        if let Some(icon) = ui::window_icon("neko-cloud.ico") {
+            visuals = visuals.icon(icon);
+        }
+        cx.window_visuals(visuals);
         match &self.session {
             None => View::component::<login::LoginPage>(("Neko Cloud", "連線到你的 NAS，管理檔案、備份這台電腦。", cx.callback(Msg::LoggedIn))),
             Some(s) => self.main_view(s, cx),

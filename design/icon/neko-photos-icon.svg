@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" fill="none">
+  <defs>
+    <!-- Anodized warm-stone bevel & recessed dish -->
+    <linearGradient id="np-rim-dark" x1="64" y1="0" x2="64" y2="128" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#3A3632"/>
+      <stop offset="50%" stop-color="#221F1D"/>
+      <stop offset="100%" stop-color="#131211"/>
+    </linearGradient>
+    <radialGradient id="np-dish-dark" cx="64" cy="40" r="88" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#282522"/>
+      <stop offset="70%" stop-color="#1A1817"/>
+      <stop offset="100%" stop-color="#141312"/>
+    </radialGradient>
+    <linearGradient id="np-cloud-dark" x1="64" y1="24" x2="64" y2="98" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FAF7F2"/>
+      <stop offset="65%" stop-color="#E8E2D9"/>
+      <stop offset="100%" stop-color="#D4CDC3"/>
+    </linearGradient>
+    <radialGradient id="np-eye-glow" cx="64" cy="73" r="30" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#E0936F" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#E0936F" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="np-cloud-shadow" x="8" y="20" width="112" height="88" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="4" stdDeviation="4" flood-color="#000000" flood-opacity="0.45"/>
+    </filter>
+  </defs>
+
+  <!-- Outer stone bezel + inner recessed stone surface -->
+  <rect width="128" height="128" rx="28" fill="url(#np-rim-dark)"/>
+  <rect x="2" y="2" width="124" height="124" rx="26" fill="url(#np-dish-dark)"/>
+  <rect x="2.5" y="2.5" width="123" height="123" rx="25.5" stroke="#FFFFFF" stroke-opacity="0.06" stroke-width="1"/>
+
+  <!-- Subtle terracotta ambient behind the cat face -->
+  <circle cx="64" cy="73" r="30" fill="url(#np-eye-glow)"/>
+
+  <!-- Continuous unbroken cloud hugging an enclosed round cat-head cutout -->
+  <path filter="url(#np-cloud-shadow)" fill-rule="evenodd" clip-rule="evenodd" fill="url(#np-cloud-dark)" d="
+    M 35 98
+    C 22.3 98 12 87.7 12 75
+    C 12 63.3 20.8 53.6 32.1 52.2
+    C 36.4 36.0 49.0 24 64 24
+    C 79.0 24 91.6 36.0 95.9 52.2
+    C 107.2 53.6 116 63.3 116 75
+    C 116 87.7 105.7 98 93 98
+    Z
+
+    M 64 87.5
+    C 77.6 87.5 87.5 80.2 87.5 69.2
+    C 87.5 64.6 86.0 60.5 84.2 57.5
+    L 84.8 44.6
+    C 84.9 42.1 82.0 40.9 80.1 42.6
+    L 72.2 49.7
+    C 69.7 48.9 66.9 48.5 64.0 48.5
+    C 61.1 48.5 58.3 48.9 55.8 49.7
+    L 47.9 42.6
+    C 46.0 40.9 43.1 42.1 43.2 44.6
+    L 43.8 57.5
+    C 42.0 60.5 40.5 64.6 40.5 69.2
+    C 40.5 80.2 50.4 87.5 64 87.5
+    Z
+  "/>
+
+  <!-- Terracotta eyes (Neko Photos) -->
+  <rect x="50.5" y="61.5" width="7" height="11.5" rx="3.5" fill="#E0936F"/>
+  <rect x="70.5" y="61.5" width="7" height="11.5" rx="3.5" fill="#E0936F"/>
+  <!-- Photo badge: framed mountain + sun, cut out of the cloud by a dish-colored ring -->
+  <rect x="84" y="82" width="36" height="36" rx="10" fill="#1A1817"/>
+  <rect x="88" y="86" width="28" height="28" rx="7" fill="#E0936F"/>
+  <circle cx="108" cy="94" r="3" fill="#FAF7F2"/>
+  <path d="M 91 111 L 99 100 L 104 106 L 107 103 L 113 111 Z" fill="#FAF7F2"/>
+</svg>

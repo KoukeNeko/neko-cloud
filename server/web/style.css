@@ -98,6 +98,7 @@ label .hint { font-weight: 400; color: var(--muted); font-size: 13px; }
 .app { display: grid; grid-template-columns: 72px 232px minmax(0, 1fr); grid-template-rows: 60px minmax(0, 1fr); height: 100vh; }
 .rail { grid-row: 1 / -1; display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 12px 0 var(--pad); }
 .mark { width: 36px; height: 36px; border-radius: 11px; background: var(--raised); display: grid; place-items: center; position: relative; margin-bottom: 10px; color: var(--ink); text-decoration: none; }
+.mark .neko-mark { width: 22px; height: 22px; display: block; }
 .mark .led { position: absolute; right: -3px; top: -3px; border: 2px solid var(--chassis); box-sizing: content-box; }
 .ri { display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 12px; font-weight: 500; color: var(--muted); text-decoration: none; }
 .ri .rp { width: 48px; height: 32px; border-radius: 10px; display: grid; place-items: center; transition: background .15s var(--ease); }
@@ -760,8 +761,9 @@ select.sel-chip { width: auto; }
 .login .o2 { width: 360px; height: 360px; right: 20%; bottom: 10%; background: #C98B4B; }
 .login .o3 { width: 260px; height: 260px; right: 34%; top: 18%; background: #7C6CF2; opacity: .35; }
 .login .card2 { position: relative; width: min(400px, 100%); border-radius: 28px; padding: 36px 32px 28px; display: grid; gap: var(--item); animation: rise .3s var(--ease); }
-.login .mark { width: 52px; height: 52px; border-radius: 16px; margin: 0 0 4px; background: var(--accent); color: var(--on-accent); }
+.login .mark { width: 52px; height: 52px; border-radius: 16px; margin: 0 0 4px; background: var(--accent); color: var(--on-accent); --neko-eye: var(--on-accent); }
 .login .mark > .i { font-size: 30px; }
+.login .mark .neko-mark { width: 32px; height: 32px; }
 .login .mark .led { position: absolute; right: -3px; top: -3px; border: 2px solid var(--raised); box-sizing: content-box; }
 .login h1 { margin: 0; font-size: 24px; }
 .login p { margin: -8px 0 var(--item); color: var(--muted); }

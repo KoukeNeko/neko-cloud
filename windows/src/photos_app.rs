@@ -52,7 +52,11 @@ impl Component for Root {
 
     fn view(&self, _: &(), cx: &mut ViewContext<Self>) -> View {
         cx.window_title("Neko 相片");
-        cx.window_visuals(WindowVisuals::new().backdrop(WindowBackdrop::Mica).client_size(1440.0, 900.0));
+        let mut visuals = WindowVisuals::new().backdrop(WindowBackdrop::Mica).client_size(1440.0, 900.0);
+        if let Some(icon) = ui::window_icon("neko-photos.ico") {
+            visuals = visuals.icon(icon);
+        }
+        cx.window_visuals(visuals);
         match &self.session {
             None => View::component::<login::LoginPage>(("Neko 相片", "連線到你的 NAS，瀏覽全部的相片與影片。", cx.callback(Msg::LoggedIn))),
             Some(s) => View::component::<gallery::Gallery>((s.clone(), cx.callback(|_: ()| Msg::Logout))),

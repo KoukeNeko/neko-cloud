@@ -26,6 +26,8 @@ $("#theme").onclick = () => {
 };
 try { applyTheme(localStorage.getItem("neko.theme")); } catch { applyTheme(null); }
 
+const nekoMark = `<svg class="neko-mark" viewBox="0 0 24 24" aria-hidden="true"><path fill-rule="evenodd" clip-rule="evenodd" fill="currentColor" d="M6.2 19.5C3.6 19.5 1.5 17.4 1.5 14.8C1.5 12.4 3.3 10.4 5.6 10.1C6.5 6.8 9.0 4.5 12.0 4.5C15.0 4.5 17.5 6.8 18.4 10.1C20.7 10.4 22.5 12.4 22.5 14.8C22.5 17.4 20.4 19.5 17.8 19.5ZM12.0 17.2C14.9 17.2 17.0 15.7 17.0 13.4C17.0 12.4 16.7 11.6 16.3 11.0L16.4 8.2C16.4 7.7 15.8 7.4 15.4 7.8L13.7 9.3C13.2 9.1 12.6 9.0 12.0 9.0C11.4 9.0 10.8 9.1 10.3 9.3L8.6 7.8C8.2 7.4 7.6 7.7 7.6 8.2L7.7 11.0C7.3 11.6 7.0 12.4 7.0 13.4C7.0 15.7 9.1 17.2 12.0 17.2Z"/><rect x="9.0" y="11.6" width="1.8" height="2.8" rx="0.9" fill="var(--neko-eye, var(--accent))"/><rect x="13.2" y="11.6" width="1.8" height="2.8" rx="0.9" fill="var(--neko-eye, var(--accent))"/></svg>`;
+
 // ---- gate: first-run setup and sign-in ----
 async function renderGate() {
   $("#app").hidden = true;
@@ -33,14 +35,14 @@ async function renderGate() {
   gate.hidden = false;
   let needsSetup = false, version = "", requiresToken = false;
   try { ({ needsSetup, version, requiresToken = false } = await api("GET", ApiPaths.setupStatus)); } catch (e) {
-    gate.innerHTML = `<div class="login"><div class="card2 glass"><span class="mark">${icon("pets", "f")}<span class="led bad"></span></span><h1>連不上伺服器</h1><p>${esc(e.message)}</p>
+    gate.innerHTML = `<div class="login"><div class="card2 glass"><span class="mark">${nekoMark}<span class="led bad"></span></span><h1>連不上伺服器</h1><p>${esc(e.message)}</p>
       <button class="btn pri" onclick="location.reload()">重試</button><div class="srv"><span class="led bad"></span>${esc(location.host)}</div></div></div>`;
     return;
   }
   const fld = (ic, input, extra = "") => `<label class="field">${icon(ic)}${input}${extra}</label>`;
   gate.innerHTML = `<div class="login"><div class="orb o1"></div><div class="orb o2"></div><div class="orb o3"></div>
     <form class="card2 glass" id="gateForm" novalidate>
-    <span class="mark">${icon("pets", "f")}<span class="led ok"></span></span>
+    <span class="mark">${nekoMark}<span class="led ok"></span></span>
     ${needsSetup ? `<h1>建立管理員帳號</h1><p>這台伺服器還沒有任何帳號，第一個帳號會成為管理員。</p>` : `<h1>登入 Neko Cloud</h1><p>用 NAS 上的帳號登入</p>`}
     ${fld("person", `<input type="text" name="username" autocomplete="username" placeholder="帳號" aria-label="帳號" required autofocus>`)}
     ${fld("lock", `<input type="password" name="password" autocomplete="${needsSetup ? "new-password" : "current-password"}" placeholder="${needsSetup ? "密碼（8 到 72 個字元）" : "密碼"}" aria-label="密碼" required>`,

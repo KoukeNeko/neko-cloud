@@ -8,12 +8,15 @@
 <link rel="stylesheet" href="style.css">
 <link rel="stylesheet" href="photos.css">
 <link rel="stylesheet" href="music.css">
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><rect width='16' height='16' rx='4' fill='%23232120'/><circle cx='8' cy='8' r='3' fill='%23A9C7A4'/></svg>">
+<link rel="icon" type="image/svg+xml" href="favicon.svg">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="manifest" href="manifest.json">
+<meta name="apple-mobile-web-app-title" content="Neko Cloud">
 </head>
 <body>
 <div class="app" id="app" hidden>
   <nav class="rail" aria-label="應用">
-    <a class="mark" href="#/" aria-label="Neko Cloud 首頁"><span class="i f" aria-hidden="true">pets</span><span class="led ok" id="sysLed" hidden></span></a>
+    <a class="mark" href="#/" aria-label="Neko Cloud 首頁"><svg class="neko-mark" viewBox="0 0 24 24" aria-hidden="true"><path fill-rule="evenodd" clip-rule="evenodd" fill="currentColor" d="M6.2 19.5C3.6 19.5 1.5 17.4 1.5 14.8C1.5 12.4 3.3 10.4 5.6 10.1C6.5 6.8 9.0 4.5 12.0 4.5C15.0 4.5 17.5 6.8 18.4 10.1C20.7 10.4 22.5 12.4 22.5 14.8C22.5 17.4 20.4 19.5 17.8 19.5ZM12.0 17.2C14.9 17.2 17.0 15.7 17.0 13.4C17.0 12.4 16.7 11.6 16.3 11.0L16.4 8.2C16.4 7.7 15.8 7.4 15.4 7.8L13.7 9.3C13.2 9.1 12.6 9.0 12.0 9.0C11.4 9.0 10.8 9.1 10.3 9.3L8.6 7.8C8.2 7.4 7.6 7.7 7.6 8.2L7.7 11.0C7.3 11.6 7.0 12.4 7.0 13.4C7.0 15.7 9.1 17.2 12.0 17.2Z"/><rect x="9.0" y="11.6" width="1.8" height="2.8" rx="0.9" fill="var(--neko-eye, var(--accent))"/><rect x="13.2" y="11.6" width="1.8" height="2.8" rx="0.9" fill="var(--neko-eye, var(--accent))"/></svg><span class="led ok" id="sysLed" hidden></span></a>
     <a class="ri" data-space="files" href="#/"><span class="rp"><span class="i" aria-hidden="true">folder</span></span>檔案</a>
     <a class="ri" data-space="photos" href="#/photos"><span class="rp"><span class="i" aria-hidden="true">photo_library</span></span>相片</a>
     <a class="ri" data-space="music" href="#/music"><span class="rp"><span class="i" aria-hidden="true">music_note</span></span>音樂</a>

@@ -14,3 +14,13 @@ pub const PANEL: f64 = 24.0; // inside a side panel
 pub fn band(top: f64, bottom: f64) -> Thickness {
     Thickness::new(EDGE, top, EDGE, bottom)
 }
+
+/// Resolves `file` (an .ico) next to the running executable once, if present. One icon per process.
+pub fn window_icon(file: &str) -> Option<&'static str> {
+    use std::sync::OnceLock;
+    static ICON: OnceLock<Option<&'static str>> = OnceLock::new();
+    *ICON.get_or_init(|| {
+        let p = std::env::current_exe().ok()?.with_file_name(file);
+        p.is_file().then(|| Box::leak(p.to_string_lossy().into_owned().into_boxed_str()) as &'static str)
+    })
+}

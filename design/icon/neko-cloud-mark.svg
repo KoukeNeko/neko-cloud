@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none" color="#EAE2D9">
+  <!-- Optical 24x24 transparent UI mark (unbroken cloud + bold cat cutout + sage eyes) -->
+  <path fill-rule="evenodd" clip-rule="evenodd" fill="currentColor" d="
+    M 6.2 19.5
+    C 3.6 19.5 1.5 17.4 1.5 14.8
+    C 1.5 12.4 3.3 10.4 5.6 10.1
+    C 6.5 6.8 9.0 4.5 12.0 4.5
+    C 15.0 4.5 17.5 6.8 18.4 10.1
+    C 20.7 10.4 22.5 12.4 22.5 14.8
+    C 22.5 17.4 20.4 19.5 17.8 19.5
+    Z
+
+    M 12.0 17.2
+    C 14.9 17.2 17.0 15.7 17.0 13.4
+    C 17.0 12.4 16.7 11.6 16.3 11.0
+    L 16.4 8.2
+    C 16.4 7.7 15.8 7.4 15.4 7.8
+    L 13.7 9.3
+    C 13.2 9.1 12.6 9.0 12.0 9.0
+    C 11.4 9.0 10.8 9.1 10.3 9.3
+    L 8.6 7.8
+    C 8.2 7.4 7.6 7.7 7.6 8.2
+    L 7.7 11.0
+    C 7.3 11.6 7.0 12.4 7.0 13.4
+    C 7.0 15.7 9.1 17.2 12.0 17.2
+    Z
+  "/>
+
+  <!-- Sage status-LED eyes -->
+  <rect x="9.0" y="11.6" width="1.8" height="2.8" rx="0.9" fill="var(--neko-eye, #A9C7A4)"/>
+  <rect x="13.2" y="11.6" width="1.8" height="2.8" rx="0.9" fill="var(--neko-eye, #A9C7A4)"/>
+</svg>

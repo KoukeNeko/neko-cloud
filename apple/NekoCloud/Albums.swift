@@ -541,8 +541,19 @@ struct PlacesScreen: View {
         .task {
             await attempt { all = try await Api.places() }
             frame(points) // after the NAS answers or fails, so device-only photos still get a view
+            // The NAS has no push, so while the map is open, ask again: newly indexed or backed-up photos appear.
+            while (try? await Task.sleep(for: .seconds(30))) != nil {
+                if let fresh = try? await Api.places(), fresh != all { all = fresh }
+                frame(points)
+            }
         }
-        .task { await Backup.shared.look() } // device photos are listed when Photos opens; Places may come first
+        .task {
+            // Device photos: listed when Photos opens, but Places may come first; look() itself waits 5 minutes between scans.
+            while !Task.isCancelled {
+                await Backup.shared.look()
+                try? await Task.sleep(for: .seconds(60))
+            }
+        }
         .onChange(of: pts.count) { frame(points) }
         .onChange(of: source) { didFrame = false; frame(points) } // device photos can be far from the NAS ones
     }

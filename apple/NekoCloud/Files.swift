@@ -491,10 +491,10 @@ struct FileListRow: View {
             }
 
             HStack(spacing: 14) {
-                FileItemGraphic(entry: entry, lib: lib, size: 42)
-                    .frame(width: 44, height: 42)
+                FileItemGraphic(entry: entry, lib: lib, size: 44)
+                    .frame(width: 46, height: 44)
 
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 3) {
                     Text(entry.name)
                         .font(.body)
                         .foregroundStyle(.primary)
@@ -543,6 +543,7 @@ struct FileListRow: View {
                 }
             }
         }
+        .padding(.vertical, 4)
         .contentShape(.rect)
     }
 }

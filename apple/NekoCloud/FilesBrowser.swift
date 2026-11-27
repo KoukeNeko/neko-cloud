@@ -316,6 +316,7 @@ struct DriveScreen: View {
             onCloudTap: { Task { await cloudAction(e) } }
         )
 
+        let sepLead: CGFloat = CGFloat(depth) * 24 + (selecting ? 92 : 88)
         Group {
             if selecting {
                 Button { toggleSelect(e) } label: { row }
@@ -328,8 +329,8 @@ struct DriveScreen: View {
                     .buttonStyle(.plain)
             }
         }
-        .listRowInsets(EdgeInsets(top: 7, leading: 10 + CGFloat(depth) * 26, bottom: 7, trailing: 16))
-        .alignmentGuide(.listRowSeparatorLeading) { _ in selecting ? 90 : 86 }
+        .padding(.leading, CGFloat(depth) * 24)
+        .alignmentGuide(.listRowSeparatorLeading) { _ in sepLead }
         .listRowBackground(isSel ? Optional(Color.accent.opacity(0.12)) : nil)
         .contextMenu { itemContextMenu(e) } preview: { itemContextPreview(e) }
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {

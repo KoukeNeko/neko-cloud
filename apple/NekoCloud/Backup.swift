@@ -228,14 +228,23 @@ struct BackupScreen: View {
         .formStyle(.grouped)
         .navigationTitle("備份")
         .task {
-            await attempt { libs = try await Api.libraries() }
-            if b.library.isEmpty, let l = libs.first(where: \.photos) ?? libs.first { b.library = l.id }
+            await attempt {
+                libs = try await Api.libraries()
+                reconcileLibrary()
+            }
         }
         .onChange(of: b.enabled) {
             #if os(iOS)
             if b.enabled { Backup.schedule() }
             #endif
             if b.enabled { Task { await b.run() } }
+        }
+    }
+
+    private func reconcileLibrary() {
+        if !libs.contains(where: { $0.id == b.library }) {
+            b.library = libs.first(where: \.photos)?.id ?? libs.first?.id ?? ""
+            if !b.library.isEmpty, b.error == "找不到這個儲存空間" { b.error = nil }
         }
     }
 
@@ -266,9 +275,12 @@ struct BackupTargetScreen: View {
             }
             Section("備份到") {
                 Picker("儲存空間", selection: $b.library) {
-                    if b.library.isEmpty { Text("未選擇").tag("") }
+                    if !libs.contains(where: { $0.id == b.library }) {
+                        Text(libs.isEmpty ? "沒有可用的儲存空間" : "未選擇").tag(b.library)
+                    }
                     ForEach(libs) { Text($0.name).tag($0.id) }
                 }
+                .disabled(libs.isEmpty)
                 Button { b.folder = ""; sync() } label: {
                     HStack {
                         VStack(alignment: .leading) { Text("預設資料夾"); Text(b.defaultFolder).font(.caption).foregroundStyle(.secondary) }
@@ -297,7 +309,15 @@ struct BackupTargetScreen: View {
         }
         .formStyle(.grouped)
         .navigationTitle("備份位置")
-        .task { await attempt { libs = try await Api.libraries() } }
+        .task {
+            await attempt {
+                libs = try await Api.libraries()
+                if !libs.contains(where: { $0.id == b.library }) {
+                    b.library = libs.first(where: \.photos)?.id ?? libs.first?.id ?? ""
+                    if !b.library.isEmpty, b.error == "找不到這個儲存空間" { b.error = nil }
+                }
+            }
+        }
         .onChange(of: b.library) { sync() }
         .onChange(of: b.byMonth) { sync() }
         .onChange(of: b.rename) { sync() }

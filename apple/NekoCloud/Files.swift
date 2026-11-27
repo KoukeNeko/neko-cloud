@@ -145,26 +145,7 @@ struct DriveScreen: View {
         .fileImporter(isPresented: $importing, allowedContentTypes: [.item], allowsMultipleSelection: true) { r in
             if case .success(let urls) = r { Task { await upload(urls) } }
         }
-        .toolbar {
-            ToolbarItemGroup(placement: .primaryAction) {
-                if dir.isEmpty && libs.count > 1 {
-                    Menu {
-                        Picker("切換儲存空間", selection: $lib) { ForEach(libs) { Text($0.name).tag($0.id) } }
-                    } label: { Image(systemName: "externaldrive") }.accessibilityLabel("切換儲存空間")
-                }
-                #if os(iOS) // on a Mac the files live in Finder; sharing is managed on the web
-                if role == "owner" {
-                    Button { sharing = true } label: { Image(systemName: "person.2") }.accessibilityLabel("共用")
-                }
-                #endif
-                if canWrite {
-                    Menu {
-                        Button("上傳檔案", systemImage: "arrow.up.doc") { importing = true }
-                        Button("新資料夾", systemImage: "folder.badge.plus") { newName = ""; naming = true }
-                    } label: { Image(systemName: "plus") }.accessibilityLabel("新增")
-                }
-            }
-        }
+        .toolbar { toolbar }
         .sheet(isPresented: $sharing) { LibraryMembersSheet(lib: lib, name: libName) }
         .alert("新資料夾", isPresented: $naming) {
             TextField("資料夾名稱", text: $newName)
@@ -187,6 +168,27 @@ struct DriveScreen: View {
             }
             Button("取消", role: .cancel) {}
         } message: { Text("會移到儲存空間的 .neko-trash 資料夾。") }
+    }
+
+    @ToolbarContentBuilder private var toolbar: some ToolbarContent {
+        ToolbarItemGroup(placement: .primaryAction) {
+            if dir.isEmpty && libs.count > 1 {
+                Menu {
+                    Picker("切換儲存空間", selection: $lib) { ForEach(libs) { Text($0.name).tag($0.id) } }
+                } label: { Image(systemName: "externaldrive") }.accessibilityLabel("切換儲存空間")
+            }
+            #if os(iOS) // on a Mac the files live in Finder; sharing is managed on the web
+            if role == "owner" {
+                Button { sharing = true } label: { Image(systemName: "person.2") }.accessibilityLabel("共用")
+            }
+            #endif
+            if canWrite {
+                Menu {
+                    Button("上傳檔案", systemImage: "arrow.up.doc") { importing = true }
+                    Button("新資料夾", systemImage: "folder.badge.plus") { newName = ""; naming = true }
+                } label: { Image(systemName: "plus") }.accessibilityLabel("新增")
+            }
+        }
     }
 
     @ViewBuilder private func emptyState(_ none: Bool) -> some View {

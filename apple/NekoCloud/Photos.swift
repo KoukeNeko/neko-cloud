@@ -181,7 +181,57 @@ func monthLabel(_ d: Date) -> String {
 
 // MARK: - Grid
 
-private let columnSteps = [1, 3, 5, 7]
+private let columnSteps = [1, 3, 5, 9, 13]
+
+private struct GridSection: Identifiable {
+    let id: String
+    let yearText: String
+    let monthText: String? // non-nil for 9-col month sections ("2026年 9月"), nil for 13-col year sections ("2026年")
+    let items: [Asset]
+}
+
+/** Groups chronologically ordered assets into contiguous month (9-col) or year (13-col) blocks in O(N). */
+private func groupChronologically(_ shown: [Asset], byYear: Bool) -> [GridSection] {
+    var out: [GridSection] = []
+    var currentKey = ""
+    var currentItems: [Asset] = []
+
+    func flush() {
+        guard !currentItems.isEmpty else { return }
+        let year: String
+        let month: String?
+        if currentKey.count >= 4 {
+            year = "\(currentKey.prefix(4))年"
+            if !byYear, currentKey.count >= 7, let m = Int(currentKey.dropFirst(5).prefix(2)) {
+                month = "\(m)月"
+            } else {
+                month = nil
+            }
+        } else {
+            year = "日期不明"
+            month = nil
+        }
+        out.append(GridSection(id: "\(currentKey)-\(out.count)", yearText: year, monthText: month, items: currentItems))
+        currentItems = []
+    }
+
+    for a in shown {
+        let iso = a.takenAt ?? ""
+        let key: String
+        if byYear {
+            key = iso.count >= 4 ? String(iso.prefix(4)) : ""
+        } else {
+            key = iso.count >= 7 ? String(iso.prefix(7)) : ""
+        }
+        if key != currentKey {
+            flush()
+            currentKey = key
+        }
+        currentItems.append(a)
+    }
+    flush()
+    return out
+}
 
 /** Non-observed tracker that coalesces visible day updates and records currently visible IDs for pinch previews. */
 private final class VisibleDayTracker {
@@ -282,7 +332,6 @@ struct PhotoGrid<Header: View>: View {
     @State private var tracker = VisibleDayTracker()
     @State private var pinchProgress: CGFloat = 0
     @State private var pinchTargetCols: Int?
-    @State private var pinchZoomOutMonths = false
     @State private var pinchAnchor: UnitPoint = .center
     @State private var pinchPreviewAssets: [Asset] = []
     @State private var pinchHaptic = 0
@@ -294,30 +343,47 @@ struct PhotoGrid<Header: View>: View {
         let edgeId: String? = oldestFirst ? shown.first?.id : shown.last?.id
         // Tiles keep their iPhone size on wider screens, so an iPad or Mac shows more columns.
         let n = max(columns, Int(width / (402 / CGFloat(columns))))
+        let tileGap: CGFloat = n >= 11 ? 0.5 : n >= 7 ? 1 : 2
+        let tilePx: Int = n >= 11 ? 96 : n >= 7 ? 140 : 300
+        let compactTile = n >= 7
         let p = pinchProgress
         let curScale: CGFloat = {
             if let target = pinchTargetCols, p > 0.001 {
-                let ratio = min(max(CGFloat(columns) / CGFloat(target), 0.56), 1.8)
+                let ratio = min(max(CGFloat(columns) / CGFloat(target), 0.52), 1.85)
                 return 1.0 + (ratio - 1.0) * p
             }
-            if pinchZoomOutMonths && p > 0.001 {
-                return 1.0 - 0.22 * p
-            }
             return 1.0
         }()
-        let curOpacity: Double = {
-            if pinchTargetCols != nil && p > 0.001 { return Double(1.0 - p) }
-            if pinchZoomOutMonths && p > 0.001 { return Double(1.0 - 0.65 * p) }
-            return 1.0
-        }()
+        let curOpacity: Double = (pinchTargetCols != nil && p > 0.001) ? Double(1.0 - p) : 1.0
 
         ZStack {
             ScrollViewReader { proxy in
                 ScrollView {
                     header
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 2), count: n), spacing: 2) {
-                        ForEach(shown) { a in
-                            cell(a, shown: shown, triggerId: triggerId, edgeId: edgeId)
+                    Group {
+                        if columns >= 9 {
+                            let sections = groupChronologically(shown, byYear: columns >= 13)
+                            LazyVStack(spacing: tileGap) {
+                                ForEach(sections) { sec in
+                                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: tileGap), count: n), spacing: tileGap) {
+                                        ForEach(sec.items) { a in
+                                            cell(a, shown: shown, triggerId: triggerId, edgeId: edgeId, maxPixel: tilePx, compact: compactTile)
+                                        }
+                                    }
+                                    .overlay(alignment: .topLeading) {
+                                        sectionPill(year: sec.yearText, month: sec.monthText)
+                                            .padding(.leading, 12)
+                                            .padding(.top, 8)
+                                            .allowsHitTesting(false)
+                                    }
+                                }
+                            }
+                        } else {
+                            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: tileGap), count: n), spacing: tileGap) {
+                                ForEach(shown) { a in
+                                    cell(a, shown: shown, triggerId: triggerId, edgeId: edgeId, maxPixel: tilePx, compact: compactTile)
+                                }
+                            }
                         }
                     }
                     .scaleEffect(curScale, anchor: pinchAnchor)
@@ -337,12 +403,14 @@ struct PhotoGrid<Header: View>: View {
             // Progressive Apple Photos cross-fade overlay: smoothly morphs into the target column density while pinching.
             if let target = pinchTargetCols, p > 0.001, !pinchPreviewAssets.isEmpty {
                 let targetN = max(target, Int(width / (402 / CGFloat(target))))
-                let invRatio = min(max(CGFloat(target) / CGFloat(columns), 0.56), 1.8)
+                let targetGap: CGFloat = targetN >= 11 ? 0.5 : targetN >= 7 ? 1 : 2
+                let targetPx: Int = targetN >= 11 ? 96 : targetN >= 7 ? 140 : 300
+                let invRatio = min(max(CGFloat(target) / CGFloat(columns), 0.52), 1.85)
                 let targetScale = 1.0 + (invRatio - 1.0) * (1.0 - p)
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 2), count: targetN), spacing: 2) {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: targetGap), count: targetN), spacing: targetGap) {
                     ForEach(pinchPreviewAssets) { a in
                         Color.clear.aspectRatio(1, contentMode: .fit)
-                            .overlay { Thumb(asset: a) }
+                            .overlay { Thumb(asset: a, maxPixel: targetPx, compact: targetN >= 7) }
                             .clipped()
                     }
                 }
@@ -359,49 +427,28 @@ struct PhotoGrid<Header: View>: View {
                 .onChanged { v in
                     pinchAnchor = v.startAnchor
                     let raw = v.magnification
-                    let i = columnSteps.firstIndex(of: columns) ?? 1
+                    let i = columnSteps.indices.min(by: { abs(columnSteps[$0] - columns) < abs(columnSteps[$1] - columns) }) ?? 1
                     let wasCommitted = pinchProgress >= 0.34
                     if raw > 1.01, i > 0 {
                         let target = columnSteps[i - 1]
                         if pinchTargetCols != target {
                             pinchTargetCols = target
-                            pinchZoomOutMonths = false
-                            pinchPreviewAssets = tracker.previewWindow(in: shown, oldestFirst: oldestFirst)
+                            let count = target >= 13 ? 220 : target >= 9 ? 130 : 48
+                            pinchPreviewAssets = tracker.previewWindow(in: shown, oldestFirst: oldestFirst, count: count)
                         }
                         pinchProgress = min(max((raw - 1.0) / 0.55, 0), 1)
-                    } else if raw < 0.99 {
-                        if i < columnSteps.count - 1 {
-                            let target = columnSteps[i + 1]
-                            if pinchTargetCols != target {
-                                pinchTargetCols = target
-                                pinchZoomOutMonths = false
-                                pinchPreviewAssets = tracker.previewWindow(in: shown, oldestFirst: oldestFirst)
-                            }
-                            pinchProgress = min(max((1.0 - raw) / 0.38, 0), 1)
-                        } else if onZoomOut != nil {
-                            pinchTargetCols = nil
-                            pinchZoomOutMonths = true
-                            pinchProgress = min(max((1.0 - raw) / 0.38, 0), 1)
+                    } else if raw < 0.99, i < columnSteps.count - 1 {
+                        let target = columnSteps[i + 1]
+                        if pinchTargetCols != target {
+                            pinchTargetCols = target
+                            let count = target >= 13 ? 220 : target >= 9 ? 130 : 48
+                            pinchPreviewAssets = tracker.previewWindow(in: shown, oldestFirst: oldestFirst, count: count)
                         }
+                        pinchProgress = min(max((1.0 - raw) / 0.38, 0), 1)
                     }
                     if pinchProgress >= 0.34 && !wasCommitted { pinchHaptic += 1 }
                 }
                 .onEnded { _ in
-                    if pinchZoomOutMonths {
-                        let commit = pinchProgress >= 0.34
-                        if commit {
-                            pinchProgress = 0
-                            pinchZoomOutMonths = false
-                            onZoomOut?()
-                        } else {
-                            withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
-                                pinchProgress = 0
-                            } completion: {
-                                pinchZoomOutMonths = false
-                            }
-                        }
-                        return
-                    }
                     guard let target = pinchTargetCols else {
                         withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) { pinchProgress = 0 }
                         return
@@ -437,9 +484,25 @@ struct PhotoGrid<Header: View>: View {
         } message: { Text("會移到「最近刪除」，之後可以還原。") }
     }
 
-    private func cell(_ a: Asset, shown: [Asset], triggerId: String?, edgeId: String?) -> some View {
+    /** Floating dark rounded-rectangle badge on the left of 9-col (2026年 9月) and 13-col (2026年) sections. */
+    private func sectionPill(year: String, month: String?) -> some View {
+        HStack(spacing: 4) {
+            if let month {
+                Text(year).foregroundStyle(.white.opacity(0.65))
+                Text(month).foregroundStyle(.white)
+            } else {
+                Text(year).foregroundStyle(.white)
+            }
+        }
+        .font(.system(size: 16, weight: .semibold))
+        .padding(.horizontal, 10)
+        .padding(.vertical, 4)
+        .background(.black.opacity(0.75), in: .rect(cornerRadius: 8))
+    }
+
+    private func cell(_ a: Asset, shown: [Asset], triggerId: String?, edgeId: String?, maxPixel: Int = 300, compact: Bool = false) -> some View {
         Color.clear.aspectRatio(1, contentMode: .fit)
-            .overlay { Thumb(asset: a) }
+            .overlay { Thumb(asset: a, maxPixel: maxPixel, compact: compact) }
             .overlay(alignment: .bottomTrailing) {
                 if let sel = selection.wrappedValue {
                     let on = sel.contains(a.id)
@@ -560,6 +623,7 @@ struct PhotosScreen: View {
     @State private var home = Home.shared
     @State private var selection: Set<String>?
     @State private var range = VisibleDateRange()
+    @AppStorage("columns") private var columns = 3
 
     var body: some View {
         let isAll = home.view == .all
@@ -615,10 +679,11 @@ struct PhotosScreen: View {
         }
         #if os(iOS)
         // As in Photos: a large title on the buttons' row, with the photos blurred behind it.
+        // Date range subtitle hides automatically at dense month/year zoom levels (9+ columns), where left pills show instead.
         .titleBar {
             PhotosTopHeader(
                 filter: home.filter,
-                showRange: home.view == .all,
+                showRange: home.view == .all && columns <= 5,
                 range: range,
                 selection: $selection,
                 filterMenu: filterMenu
@@ -628,7 +693,7 @@ struct PhotosScreen: View {
         .selectable($selection, toggle: false)
         #else
         .navigationTitle("相片")
-        .subtitle([home.filter == 0 ? nil : filters[home.filter], home.view == .all && !range.text.isEmpty ? range.text : nil].compactMap { $0 }.joined(separator: " · "))
+        .subtitle([home.filter == 0 ? nil : filters[home.filter], home.view == .all && columns <= 5 && !range.text.isEmpty ? range.text : nil].compactMap { $0 }.joined(separator: " · "))
         .toolbar {
             ToolbarItem(placement: .primaryAction) { filterMenu }
             ToolbarItem(placement: .primaryAction) { AccountButton() }
@@ -667,8 +732,12 @@ private struct PhotosTopHeader<FilterMenu: View>: View {
         HStack(alignment: .top) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("相片").font(.largeTitle.bold())
-                if !subtitle.isEmpty { Text(subtitle).font(.headline) }
+                if !subtitle.isEmpty {
+                    Text(subtitle).font(.headline)
+                        .transition(.opacity)
+                }
             }
+            .animation(.easeInOut(duration: 0.2), value: subtitle.isEmpty)
             Spacer()
             HStack(spacing: 10) {
                 if selection == nil {

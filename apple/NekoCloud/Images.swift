@@ -187,19 +187,21 @@ struct RemoteImage: View {
     }
 }
 
-/** A grid cell: the thumbnail, with the length for videos and a mark for motion photos. */
+/** A grid cell: the thumbnail, with the length for videos and a mark for motion photos (hidden at dense zoom). */
 struct Thumb: View {
     let asset: Asset
+    var maxPixel = 300
+    var compact = false
     var body: some View {
-        RemoteImage(url: Api.thumbURL(asset.id), maxPixel: 300, fallback: asset.thumbReady || asset.isVideo ? nil : Api.originalURL(asset.id))
+        RemoteImage(url: Api.thumbURL(asset.id), maxPixel: maxPixel, fallback: asset.thumbReady || asset.isVideo ? nil : Api.originalURL(asset.id))
             .overlay(alignment: .bottomTrailing) {
-                if asset.isVideo {
+                if !compact && asset.isVideo {
                     Text(fmtDuration(asset.durationMs)).font(.caption2.weight(.semibold)).foregroundStyle(.white)
                         .shadow(radius: 2).padding(5)
                 }
             }
             .overlay(alignment: .topTrailing) {
-                if asset.motion == true { Image(systemName: "livephoto").font(.caption).foregroundStyle(.white).shadow(radius: 2).padding(5) }
+                if !compact && asset.motion == true { Image(systemName: "livephoto").font(.caption).foregroundStyle(.white).shadow(radius: 2).padding(5) }
             }
             .accessibilityLabel(asset.name)
     }

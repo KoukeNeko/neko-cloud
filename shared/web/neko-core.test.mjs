@@ -22,6 +22,7 @@ import {
   isMediaFile,
   justifyRows,
   normalizeServer,
+  parsePairUri,
   validateDeviceName,
 } from "./neko-core.js";
 
@@ -31,6 +32,15 @@ const fixtures = JSON.parse(readFileSync(resolve(here, "..", "fixtures.json"), "
 test("shared/fixtures.json conformance", () => {
   for (const tc of fixtures.normalizeServer) {
     assert.equal(normalizeServer(tc.input), tc.want);
+  }
+  for (const tc of fixtures.parsePairUri) {
+    const got = parsePairUri(tc.input);
+    assert.equal(got !== null, tc.valid, `parsePairUri(${JSON.stringify(tc.input)})`);
+    if (tc.valid) {
+      assert.equal(got.wan, tc.wan);
+      assert.equal(got.lan, tc.lan);
+      assert.equal(got.code, tc.code);
+    }
   }
   for (const tc of fixtures.validateDeviceName) {
     assert.equal(validateDeviceName(tc.input) === null, tc.valid, `validateDeviceName(${JSON.stringify(tc.input)})`);

@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -32,13 +33,22 @@ type Config struct {
 	FFprobe     string
 	MLURL       string // optional machine-learning service (CLIP search, faces); empty = off
 	GeoNamesURL string // city table for place names; "off" disables
+	TrustProxy  bool   // trust X-Forwarded-Proto / X-Forwarded-For from a local reverse proxy
+	PublicURL   string // optional default WAN HTTPS URL
+	LanURL      string // optional default LAN URL
+	SetupToken  string // optional explicit first-run setup token
 }
 
 type Server struct {
-	cfg     Config
-	db      *pgxpool.Pool
-	started time.Time
-	kick    chan struct{} // wakes indexLoop early
+	cfg        Config
+	db         *pgxpool.Pool
+	started    time.Time
+	kick       chan struct{} // wakes indexLoop early
+	limiter    *rateLimiter
+	setupToken string
+	metaMu     sync.RWMutex
+	serverID   string
+	connectCfg *ConnectSettings
 }
 
 func env(k, def string) string {
@@ -53,6 +63,7 @@ func loadConfig() Config {
 	if w <= 0 {
 		w = max(1, runtime.NumCPU()/2)
 	}
+	trustProxy := strings.EqualFold(env("NEKO_TRUST_PROXY", ""), "true") || env("NEKO_TRUST_PROXY", "") == "1"
 	return Config{
 		DatabaseURL: env("NEKO_DATABASE_URL", "postgres://postgres@localhost:5432/neko"),
 		Listen:      env("NEKO_LISTEN", ":8080"),
@@ -63,6 +74,10 @@ func loadConfig() Config {
 		FFprobe:     env("NEKO_FFPROBE", "ffprobe"),
 		MLURL:       strings.TrimSuffix(env("NEKO_ML_URL", ""), "/"),
 		GeoNamesURL: env("NEKO_GEONAMES", "https://download.geonames.org/export/dump/cities15000.zip"),
+		TrustProxy:  trustProxy,
+		PublicURL:   strings.TrimRight(strings.TrimSpace(env("NEKO_PUBLIC_URL", "")), "/"),
+		LanURL:      strings.TrimRight(strings.TrimSpace(env("NEKO_LAN_URL", "")), "/"),
+		SetupToken:  strings.TrimSpace(env("NEKO_SETUP_TOKEN", "")),
 	}
 }
 
@@ -87,7 +102,9 @@ func openServer(ctx context.Context, cfg Config) (*Server, error) {
 	if _, err := db.Exec(ctx, schemaSQL); err != nil {
 		return nil, err
 	}
-	return &Server{cfg: cfg, db: db, started: time.Now(), kick: make(chan struct{}, 1)}, nil
+	s := &Server{cfg: cfg, db: db, started: time.Now(), kick: make(chan struct{}, 1), limiter: newRateLimiter()}
+	s.initRemoteSecurity(ctx)
+	return s, nil
 }
 
 func main() {

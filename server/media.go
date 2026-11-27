@@ -2,20 +2,24 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/binary"
 	"fmt"
 	"image/jpeg"
 	"io"
+	"math"
 	"net/http"
 	"os"
 	"path"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/rwcarlsen/goexif/exif"
 )
 
 // ---- motion photos and Live Photos ----
@@ -165,13 +169,102 @@ func exifBlock(root *os.Root, rel string) []byte {
 	return nil
 }
 
+// readCamera reads the camera and exposure EXIF for the viewer, formatted for display:
+// camera, lens, f ("f/1.8"), shutter ("1/250"), iso ("ISO 400"), focal ("50mm"). Missing tags are left out.
+func readCamera(root *os.Root, rel string) map[string]string {
+	out := map[string]string{}
+	f, err := root.Open(rel)
+	if err != nil {
+		return out
+	}
+	x, err := exif.Decode(f)
+	f.Close()
+	if err != nil {
+		blk := exifBlock(root, rel) // HEIC/CR3, as in readExif
+		if blk == nil {
+			return out
+		}
+		if x, err = exif.Decode(bytes.NewReader(blk)); err != nil {
+			return out
+		}
+	}
+	str := func(n exif.FieldName) string {
+		if t, err := x.Get(n); err == nil {
+			if s, err := t.StringVal(); err == nil {
+				return strings.TrimSpace(strings.Trim(s, "\x00"))
+			}
+		}
+		return ""
+	}
+	rat := func(n exif.FieldName) float64 {
+		if t, err := x.Get(n); err == nil {
+			if num, den, err := t.Rat2(0); err == nil && den != 0 {
+				return float64(num) / float64(den)
+			}
+		}
+		return 0
+	}
+	if model := str(exif.Model); model != "" {
+		out["camera"] = model
+	} else if mk := str(exif.Make); mk != "" {
+		out["camera"] = mk
+	}
+	if l := str(exif.LensModel); l != "" {
+		out["lens"] = l
+	}
+	if v := rat(exif.FNumber); v > 0 {
+		out["f"] = "f/" + strconv.FormatFloat(v, 'f', -1, 64)
+	}
+	if v := rat(exif.ExposureTime); v > 0 {
+		if v < 1 {
+			out["shutter"] = fmt.Sprintf("1/%d", int(math.Round(1/v)))
+		} else {
+			out["shutter"] = strconv.FormatFloat(v, 'f', -1, 64) + "s"
+		}
+	}
+	if t, err := x.Get(exif.ISOSpeedRatings); err == nil {
+		if v, err := t.Int(0); err == nil && v > 0 {
+			out["iso"] = fmt.Sprintf("ISO %d", v)
+		}
+	}
+	if v := rat(exif.FocalLength); v > 0 {
+		out["focal"] = strconv.FormatFloat(math.Round(v*10)/10, 'f', -1, 64) + "mm"
+	}
+	return out
+}
+
 // ---- memories ----
 
 type memory struct {
-	Kind     string  `json:"kind"` // onthisday | trip
-	Title    string  `json:"title"`
-	Subtitle string  `json:"subtitle"`
-	Assets   []Asset `json:"assets"`
+	Kind     string   `json:"kind"` // onthisday | trip
+	Title    string   `json:"title"`
+	Subtitle string   `json:"subtitle"`
+	Assets   []Asset  `json:"assets"`
+	Place    string   `json:"place"`  // where most of its photos were taken
+	People   []string `json:"people"` // named people seen most, at most 3
+}
+
+// describeMemory fills a memory's caption: its usual place and the named people in it.
+func (s *Server) describeMemory(ctx context.Context, m *memory) error {
+	count, ids := map[string]int{}, make([]string, len(m.Assets))
+	for i, a := range m.Assets {
+		ids[i] = a.ID
+		if a.Place != nil {
+			count[*a.Place]++
+		}
+	}
+	for p, n := range count {
+		if n > count[m.Place] || (n == count[m.Place] && p < m.Place) {
+			m.Place = p
+		}
+	}
+	rows, err := s.db.Query(ctx, `SELECT p.name FROM faces f JOIN people p ON p.id = f.person_id
+		WHERE f.asset_id::text = ANY($1) AND p.name <> '' AND NOT p.hidden GROUP BY p.id ORDER BY count(*) DESC, p.name LIMIT 3`, ids)
+	if err != nil {
+		return err
+	}
+	m.People, err = pgx.CollectRows(rows, pgx.RowTo[string])
+	return err
 }
 
 // memories returns "N 年前的今天" groups and past trips (days in a row away from the usual place).
@@ -205,13 +298,18 @@ func (s *Server) memories(w http.ResponseWriter, r *http.Request) error {
 	}
 	for _, y := range years {
 		as := byYear[y]
-		out = append(out, memory{"onthisday", fmt.Sprintf("%d 年前的今天", now.Year()-y), fmt.Sprintf("%d年%d月%d日", y, as[0].TakenAt.Month(), as[0].TakenAt.Day()), as})
+		out = append(out, memory{Kind: "onthisday", Title: fmt.Sprintf("%d 年前的今天", now.Year()-y), Subtitle: fmt.Sprintf("%d年%d月%d日", y, as[0].TakenAt.Month(), as[0].TakenAt.Day()), Assets: as})
 	}
 	trips, err := s.trips(r)
 	if err != nil {
 		return err
 	}
 	out = append(out, trips...)
+	for i := range out {
+		if err := s.describeMemory(ctx, &out[i]); err != nil {
+			return err
+		}
+	}
 	writeJSON(w, 200, out)
 	return nil
 }
@@ -329,13 +427,117 @@ func idsPlaceholder(ids []string) []Asset {
 
 // ---- duplicates ----
 
-// duplicates lists groups of photos with identical bytes (same sha256), largest groups first.
+// dupItem is what duplicate detection needs of a photo, oldest first.
+type dupItem struct {
+	id, sha string
+	taken   time.Time
+	clip    []float32
+}
+
+// Near-duplicates are shots this close in time (bursts, edits, re-saves); identical bytes match at any time.
+const dupWindow = time.Hour
+
+// dupGroups joins photos with identical bytes, and photos taken within dupWindow whose CLIP vectors
+// have cosine ≥ threshold, except pairs the user said are not duplicates. Returns index groups of ≥ 2.
+func dupGroups(items []dupItem, threshold float32, dismissed map[[2]string]bool) [][]int {
+	parent := make([]int, len(items))
+	for i := range parent {
+		parent[i] = i
+	}
+	var find func(int) int
+	find = func(i int) int {
+		if parent[i] != i {
+			parent[i] = find(parent[i])
+		}
+		return parent[i]
+	}
+	join := func(i, j int) {
+		a, b := items[i].id, items[j].id
+		if !dismissed[[2]string{min(a, b), max(a, b)}] {
+			parent[find(i)] = find(j)
+		}
+	}
+	firstSHA := map[string]int{}
+	for i, it := range items {
+		if it.sha == "" {
+			continue
+		}
+		if j, ok := firstSHA[it.sha]; ok {
+			join(i, j)
+		} else {
+			firstSHA[it.sha] = i
+		}
+	}
+	for i := range items {
+		for j := i + 1; j < len(items) && items[j].taken.Sub(items[i].taken) <= dupWindow; j++ {
+			if len(items[i].clip) > 0 && dot(items[i].clip, items[j].clip) >= threshold {
+				join(i, j)
+			}
+		}
+	}
+	byRoot := map[int][]int{}
+	var roots []int
+	for i := range items {
+		r := find(i)
+		if byRoot[r] == nil {
+			roots = append(roots, r)
+		}
+		byRoot[r] = append(byRoot[r], i)
+	}
+	out := [][]int{}
+	for _, r := range roots {
+		if len(byRoot[r]) > 1 {
+			out = append(out, byRoot[r])
+		}
+	}
+	return out
+}
+
+// duplicates lists groups of identical files and of near-identical shots (?threshold= cosine, default 0.95),
+// newest first. Each group starts with the one to keep: most pixels, then the largest file.
+// kinds[i] says whether group i is "same" bytes or just "similar"; saving is what deleting the rest frees.
+// shortcut: compares every visible photo's CLIP vector in memory on each request; cache per user past ~50k photos.
 func (s *Server) duplicates(w http.ResponseWriter, r *http.Request) error {
-	see := canSee(r, "a.library_id") // in both: a pair split across libraries must not show half
-	rows, err := s.db.Query(r.Context(), `SELECT `+assetCols+` FROM assets a WHERE a.sha256 IN (
-			SELECT sha256 FROM assets a WHERE sha256 IS NOT NULL AND NOT missing AND NOT hidden AND deleted_at IS NULL AND `+see+`
-			GROUP BY sha256 HAVING count(*) > 1)
-		AND NOT a.missing AND NOT a.hidden AND a.deleted_at IS NULL AND `+see+` ORDER BY a.sha256, a.created_at`)
+	ctx := r.Context()
+	threshold := 0.95
+	if t, err := strconv.ParseFloat(r.URL.Query().Get("threshold"), 64); err == nil && t >= 0.8 && t < 1 {
+		threshold = t
+	}
+	see := canSee(r, "a.library_id")
+	rows, err := s.db.Query(ctx, `SELECT a.id::text, coalesce(a.sha256, ''), coalesce(a.taken_at, a.mtime), a.clip FROM assets a
+		WHERE NOT a.missing AND NOT a.hidden AND a.deleted_at IS NULL AND `+see+` ORDER BY 3, 1`)
+	if err != nil {
+		return err
+	}
+	items, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (dupItem, error) {
+		var it dupItem
+		return it, row.Scan(&it.id, &it.sha, &it.taken, &it.clip)
+	})
+	if err != nil {
+		return err
+	}
+	rows, err = s.db.Query(ctx, `SELECT a::text, b::text FROM duplicate_dismissals WHERE user_id = $1`, userOf(r).ID)
+	if err != nil {
+		return err
+	}
+	dismissed := map[[2]string]bool{}
+	for rows.Next() {
+		var p [2]string
+		if err := rows.Scan(&p[0], &p[1]); err != nil {
+			rows.Close()
+			return err
+		}
+		dismissed[p] = true
+	}
+	rows.Close()
+	idx := dupGroups(items, float32(threshold), dismissed)
+	var ids []string
+	for _, g := range idx {
+		for _, i := range g {
+			ids = append(ids, items[i].id)
+		}
+	}
+	rows, err = s.db.Query(ctx, `SELECT `+assetCols+` FROM assets a WHERE a.id::text = ANY($1)`, ids)
 	if err != nil {
 		return err
 	}
@@ -343,17 +545,55 @@ func (s *Server) duplicates(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	groups := [][]Asset{}
-	for i := 0; i < len(list); {
-		j := i
-		for j < len(list) && *list[j].SHA == *list[i].SHA {
-			j++
-		}
-		groups = append(groups, list[i:j])
-		i = j
+	byID := map[string]Asset{}
+	for _, a := range list {
+		byID[a.ID] = a
 	}
-	writeJSON(w, 200, map[string]any{"groups": groups})
+	px := func(a Asset) int {
+		if a.Width == nil || a.Height == nil {
+			return 0
+		}
+		return *a.Width * *a.Height
+	}
+	groups, kinds, saving := [][]Asset{}, []string{}, int64(0)
+	for k := len(idx) - 1; k >= 0; k-- { // items are oldest first
+		g := []Asset{}
+		same := true
+		for _, i := range idx[k] {
+			g = append(g, byID[items[i].id])
+			same = same && items[i].sha != "" && items[i].sha == items[idx[k][0]].sha
+		}
+		slices.SortStableFunc(g, func(a, b Asset) int {
+			return cmp.Or(cmp.Compare(px(b), px(a)), cmp.Compare(b.Size, a.Size))
+		})
+		for _, a := range g[1:] {
+			saving += a.Size
+		}
+		kind := "similar"
+		if same {
+			kind = "same"
+		}
+		groups, kinds = append(groups, g), append(kinds, kind)
+	}
+	writeJSON(w, 200, map[string]any{"groups": groups, "kinds": kinds, "saving": saving, "threshold": threshold})
 	return nil
+}
+
+// dismissDuplicates remembers that the given photos are not duplicates of each other (「不是重複」).
+func (s *Server) dismissDuplicates(w http.ResponseWriter, r *http.Request) error {
+	var in struct{ IDs []string }
+	if err := decode(r, &in); err != nil {
+		return err
+	}
+	if len(in.IDs) < 2 || len(in.IDs) > 100 {
+		return errBad("請選擇 2 到 100 張相片")
+	}
+	_, err := s.db.Exec(r.Context(), `INSERT INTO duplicate_dismissals (user_id, a, b)
+		SELECT $2, x.id, y.id FROM assets x JOIN assets y ON x.id < y.id
+		WHERE x.id::text = ANY($1) AND y.id::text = ANY($1) AND `+canSee(r, "x.library_id")+` AND `+canSee(r, "y.library_id")+`
+		ON CONFLICT DO NOTHING`, in.IDs, userOf(r).ID)
+	w.WriteHeader(204)
+	return err
 }
 
 func isRaw(name string) bool { return rawExts[strings.ToLower(filepath.Ext(name))] }

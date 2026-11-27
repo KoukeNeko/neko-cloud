@@ -1,0 +1,1638 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Neko Cloud · 連線與裝置</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&family=Noto+Sans+TC:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@20..48,300..500,0..1,0&display=block">
+<style>
+/* Neko Cloud Web — Stone design system (aligned with server/web/style.css) */
+:root {
+  --chassis: #EFECE8;
+  --panel: #FAF9F7;
+  --raised: #FFFFFF;
+  --well: #E8E4DF;
+  --hover: #F0EDE9;
+  --hover2: #E6E2DC;
+  --ink: #23201D;
+  --muted: #5A544D;
+  --faint: #666059;
+  --line: #DFDAD3;
+  --slot: #D5CFC7;
+  --accent: #3E6A45;
+  --accent-soft: #DFE9DB;
+  --accent-ink: #1F3D26;
+  --on-accent: #FFFFFF;
+  --ok: #23743F;
+  --ok-soft: #DFF1E5;
+  --warn: #844E06;
+  --warn-soft: #F7EBDA;
+  --bad: #A32D20;
+  --bad-soft: #F6DDD8;
+  --shadow-pop: 0 4px 12px rgba(35,32,29,.08), 0 18px 44px rgba(35,32,29,.16);
+  --sans: "Figtree", "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif;
+  --mono: ui-monospace, "SF Mono", "Cascadia Mono", Consolas, monospace;
+  --ease: cubic-bezier(.2, .8, .2, 1);
+  --gutter: 24px;
+  --pad: 16px;
+  --item: 12px;
+  --stack: 8px;
+  --chev: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%235A544D' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  color-scheme: light;
+}
+:root[data-theme="dark"] {
+  --chassis: #121110;
+  --panel: #191817;
+  --raised: #22201E;
+  --well: #141312;
+  --hover: #252321;
+  --hover2: #2F2C29;
+  --ink: #ECE8E3;
+  --muted: #B6B0A8;
+  --faint: #A39D95;
+  --line: #34302C;
+  --slot: #3D3833;
+  --accent: #A9C7A4;
+  --accent-soft: #253324;
+  --accent-ink: #D5E8D1;
+  --on-accent: #132011;
+  --ok: #84CA8F;
+  --ok-soft: #1E3223;
+  --warn: #E5AC5B;
+  --warn-soft: #362916;
+  --bad: #F29688;
+  --bad-soft: #3D221E;
+  --shadow-pop: 0 6px 16px rgba(0,0,0,.38), 0 22px 52px rgba(0,0,0,.55);
+  --chev: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23B6B0A8' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { height: 100%; }
+body {
+  margin: 0;
+  background: var(--chassis);
+  color: var(--ink);
+  font: 14px/1.55 var(--sans);
+  -webkit-font-smoothing: antialiased;
+  overflow-x: clip;
+}
+a { color: inherit; }
+p { margin: 0; text-wrap: pretty; }
+button { font: inherit; color: inherit; border: 0; background: none; cursor: pointer; }
+button:disabled { opacity: .45; cursor: default; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+code {
+  font-family: var(--mono);
+  font-size: 12.5px;
+  font-weight: 500;
+  padding: 1px 6px;
+  margin: 0 3px;
+  border-radius: 5px;
+  background: var(--hover);
+  color: var(--ink);
+}
+
+.i {
+  font-family: "Material Symbols Rounded";
+  font-weight: normal;
+  font-style: normal;
+  font-size: 20px;
+  line-height: 1;
+  display: inline-block;
+  vertical-align: middle;
+  font-feature-settings: "liga";
+  font-variation-settings: "wght" 350;
+  white-space: nowrap;
+  flex: none;
+}
+.f { font-variation-settings: "wght" 350, "FILL" 1; }
+.dim { color: var(--muted); }
+.num { font-variant-numeric: tabular-nums; }
+.mono { font-family: var(--mono); font-size: 13px; }
+.grow { flex: 1; }
+
+/* ---- Controls ---- */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 15px;
+  border-radius: 10px;
+  font-weight: 600;
+  font-size: 14px;
+  white-space: nowrap;
+  transition: background .15s var(--ease), transform .12s var(--ease), filter .15s var(--ease), box-shadow .15s var(--ease);
+}
+.btn:active:not(:disabled) { transform: scale(.97); }
+.btn .i { font-size: 18px; }
+.btn.pri { background: var(--accent); color: var(--on-accent); }
+.btn.pri:hover:not(:disabled) { filter: brightness(1.06); }
+.btn.ton { background: var(--hover2); color: var(--ink); }
+.btn.ton:hover:not(:disabled) { background: var(--slot); }
+.btn.out { background: transparent; box-shadow: inset 0 0 0 1px var(--line); color: var(--ink); }
+.btn.out:hover:not(:disabled) { background: var(--hover); }
+.btn.sm { height: 32px; padding: 0 12px; font-size: 13px; }
+.btn.bad-t { color: var(--bad); }
+.btn.bad-t:hover:not(:disabled) { background: var(--bad-soft); box-shadow: none; }
+
+button[aria-busy="true"] { color: transparent !important; position: relative; pointer-events: none; }
+button[aria-busy="true"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  border: 2px solid var(--muted);
+  border-top-color: transparent;
+  animation: spin .7s linear infinite;
+}
+button.pri[aria-busy="true"]::after { border-color: var(--on-accent); border-top-color: transparent; }
+@keyframes spin { to { transform: rotate(1turn); } }
+@keyframes rise { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: translateY(0); } }
+
+.ib {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  display: inline-grid;
+  place-items: center;
+  color: var(--muted);
+  flex: none;
+  transition: background .15s var(--ease), color .15s var(--ease);
+}
+.ib:hover:not(:disabled) { background: var(--hover2); color: var(--ink); }
+
+/* Editable inputs & custom selects: crisp bordered inset syntax, distinct from non-editable rows */
+input[type=text], input[type=url], input[type=password], select {
+  font: inherit;
+  height: 38px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 0;
+  background: var(--panel);
+  box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--ink);
+  width: 100%;
+  min-width: 0;
+  transition: box-shadow .15s var(--ease), background .15s var(--ease);
+}
+input:hover, select:hover { box-shadow: inset 0 0 0 1px var(--slot); }
+input::placeholder { color: var(--faint); opacity: 1; }
+input:focus-visible, select:focus-visible { outline: 0; box-shadow: inset 0 0 0 2px var(--accent); background: var(--raised); }
+select {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 34px;
+  background-image: var(--chev);
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  background-size: 16px 16px;
+  cursor: pointer;
+}
+label.field { display: grid; gap: 5px; font-weight: 500; font-size: 13px; color: var(--ink); }
+label.field .hint { font-weight: 400; color: var(--muted); font-size: 12px; }
+
+.led {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--slot);
+  flex: none;
+}
+.led.ok { background: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 22%, transparent); }
+.led.warn { background: var(--warn); box-shadow: 0 0 0 3px color-mix(in srgb, var(--warn) 22%, transparent); }
+.led.bad { background: var(--bad); box-shadow: 0 0 0 3px color-mix(in srgb, var(--bad) 22%, transparent); }
+
+/* Toggle switch */
+.sw {
+  position: relative;
+  width: 44px;
+  height: 24px;
+  border-radius: 999px;
+  background: var(--slot);
+  flex: none;
+  transition: background .18s var(--ease);
+}
+.sw::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--raised);
+  box-shadow: 0 1px 3px rgba(0,0,0,.22);
+  transition: transform .18s var(--ease);
+}
+.sw[aria-checked="true"] { background: var(--accent); }
+.sw[aria-checked="true"]::after { transform: translateX(20px); background: var(--on-accent); }
+
+/* Tonal status tags */
+.tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.tag.ok { background: var(--ok-soft); color: var(--ok); }
+.tag.acc { background: var(--accent-soft); color: var(--accent-ink); }
+.tag.warn { background: var(--warn-soft); color: var(--warn); }
+.tag.neu { background: var(--hover2); color: var(--muted); }
+
+/* ---- App shell ---- */
+.app {
+  display: grid;
+  grid-template-columns: 72px 232px minmax(0, 1fr);
+  grid-template-rows: 56px minmax(0, 1fr);
+  height: 100vh;
+}
+.rail {
+  grid-row: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 0 var(--pad);
+}
+.mark {
+  width: 36px;
+  height: 36px;
+  border-radius: 11px;
+  background: var(--raised);
+  display: grid;
+  place-items: center;
+  position: relative;
+  margin-bottom: 10px;
+  color: var(--ink);
+  text-decoration: none;
+}
+.mark .led { position: absolute; right: -3px; top: -3px; border: 2px solid var(--chassis); box-sizing: content-box; }
+.ri {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+  text-decoration: none;
+}
+.ri .rp { width: 48px; height: 32px; border-radius: 10px; display: grid; place-items: center; transition: background .15s var(--ease); }
+.ri:hover .rp { background: var(--hover2); }
+.ri.on { color: var(--ink); }
+.ri.on .rp { background: var(--raised); color: var(--accent); }
+.ver { font-size: 12px; color: var(--faint); }
+
+.brand { display: flex; align-items: center; padding: 0 var(--pad) 0 var(--item); }
+.brand b { font-size: 17px; font-weight: 600; }
+
+header.top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-right: var(--item);
+  min-width: 0;
+}
+/* Mobile-only brand & top space toggle */
+.mob-space { display: none; align-items: center; gap: 6px; }
+.mob-space .mark { margin: 0; width: 32px; height: 32px; border-radius: 9px; }
+
+.me {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  font-weight: 700;
+  font-size: 13px;
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+
+aside {
+  padding: 0 var(--item) var(--pad);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: auto;
+}
+aside nav { display: grid; gap: 2px; }
+aside nav a {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 36px;
+  padding: 0 var(--item);
+  border-radius: 10px;
+  color: var(--muted);
+  text-decoration: none;
+  font-weight: 500;
+}
+aside nav a:hover { background: var(--hover2); color: var(--ink); }
+aside nav a.on { background: var(--raised); color: var(--ink); font-weight: 600; }
+aside nav a.on .i { color: var(--accent); }
+
+.aside-meta {
+  margin-top: auto;
+  padding: 12px;
+  border-radius: 14px;
+  background: var(--panel);
+  box-shadow: inset 0 0 0 1px var(--line);
+  display: grid;
+  gap: 5px;
+  font-size: 12px;
+}
+.aside-meta .row-top { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 13px; }
+.aside-meta .mono { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+
+main {
+  background: var(--panel);
+  border-radius: 18px;
+  margin: 0 var(--item) var(--item) 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.page-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px var(--gutter) 10px;
+  min-height: 56px;
+  flex-wrap: wrap;
+}
+.ptitle { font-size: 20px; font-weight: 600; letter-spacing: -.01em; }
+.psub { font-size: 13px; color: var(--muted); }
+
+.scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 2px var(--gutter) 22px;
+}
+.wrap {
+  max-width: 980px;
+  display: grid;
+  gap: 16px;
+  animation: rise .2s var(--ease);
+}
+
+/* Section headers: clean & minimal without repeating right-aligned filler copy */
+.sec-h {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+  flex-wrap: wrap;
+}
+.sec-h h2 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.sec-h .sec-note { font-size: 12px; color: var(--faint); }
+
+/* Mode selector strip: clear recessed well + distinct elevated active card in BOTH light and dark */
+.mode-tabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  padding: 5px;
+  border-radius: 14px;
+  background: var(--well);
+  margin-bottom: 10px;
+}
+.mode-tab {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  text-align: left;
+  color: var(--muted);
+  position: relative;
+  transition: background .15s var(--ease), color .15s var(--ease), box-shadow .15s var(--ease);
+}
+.mode-tab:hover:not(.on) { background: color-mix(in srgb, var(--raised) 45%, transparent); color: var(--ink); }
+.mode-tab.on {
+  background: var(--raised);
+  color: var(--ink);
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 55%, transparent), 0 2px 10px rgba(0,0,0,.08);
+}
+:root[data-theme="dark"] .mode-tab.on {
+  background: #2C2926;
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 65%, transparent), 0 4px 14px rgba(0,0,0,.35);
+}
+.mode-tab .m-ic {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+  color: var(--muted);
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+.mode-tab.on .m-ic { background: var(--accent-soft); color: var(--accent-ink); }
+.mode-tab .m-txt { flex: 1; min-width: 0; }
+.mode-tab .m-title { font-weight: 600; font-size: 14px; display: block; color: inherit; }
+.mode-tab .m-sub { font-size: 12px; color: var(--muted); display: block; margin-top: 1px; }
+.mode-tab .m-dot {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1.5px var(--slot);
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+.mode-tab.on .m-dot {
+  background: var(--accent);
+  box-shadow: none;
+  color: var(--on-accent);
+}
+.mode-tab .m-dot .i { font-size: 13px; opacity: 0; }
+.mode-tab.on .m-dot .i { opacity: 1; }
+
+/* Primary surface block */
+.surface {
+  background: var(--raised);
+  border-radius: 16px;
+  padding: 15px 18px;
+  display: grid;
+  gap: 12px;
+}
+:root[data-theme="dark"] .surface,
+:root[data-theme="dark"] .sec-list,
+:root[data-theme="dark"] .tbl-wrap {
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
+/* Unified left alignment inside surface */
+.ep-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.ep-info { flex: 1; min-width: 220px; display: grid; gap: 3px; }
+.ep-url {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-family: var(--mono);
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.ep-sub { font-size: 13px; color: var(--muted); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ep-acts { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+/* Dual route strip aligned cleanly on the same vertical anchor */
+.routes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px 18px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  align-items: end;
+}
+.route-item { display: grid; gap: 5px; }
+.route-k { font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 6px; font-weight: 500; }
+.route-v {
+  height: 36px;
+  display: flex;
+  align-items: center;
+  font-family: var(--mono);
+  font-size: 13px;
+  color: var(--ink);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.scope-sel { height: 36px; font-size: 13px; }
+
+/* Mode 2 standard form */
+.form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 16px;
+}
+.form-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.check-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--ink);
+  cursor: pointer;
+}
+.check-row input { width: 17px; height: 17px; accent-color: var(--accent); margin: 0; }
+
+/* Collapsible command snippet: distinct from editable inputs (flat ghost + chevron) */
+details.snippet {
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+}
+details.snippet summary {
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--muted);
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 2px;
+  border-radius: 8px;
+  transition: color .15s var(--ease);
+}
+details.snippet summary:hover { color: var(--ink); }
+details.snippet summary::-webkit-details-marker { display: none; }
+details.snippet summary .chev { margin-left: auto; transition: transform .18s var(--ease); }
+details.snippet[open] summary { color: var(--ink); margin-bottom: 8px; }
+details.snippet[open] summary .chev { transform: rotate(180deg); }
+details.snippet pre {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--well);
+  font: 12px/1.6 var(--mono);
+  color: var(--ink);
+  overflow-x: auto;
+}
+
+/* Check feedback bar */
+.probe-msg {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: var(--ok-soft);
+  color: var(--ok);
+  font-weight: 500;
+}
+.probe-msg.err { background: var(--bad-soft); color: var(--bad); }
+
+/* Security rows (flatter, tighter rhythm — clearly secondary to connection dashboard) */
+.sec-list {
+  background: var(--raised);
+  border-radius: 14px;
+  padding: 2px 18px;
+}
+.sec-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 10px 0;
+}
+.sec-row + .sec-row { border-top: 1px solid var(--line); }
+.sec-row b { display: block; font-size: 14px; font-weight: 600; }
+.sec-row small { display: block; font-size: 13px; color: var(--muted); margin-top: 2px; line-height: 1.45; }
+
+/* Devices table */
+.tbl-wrap {
+  background: var(--raised);
+  border-radius: 14px;
+  overflow: hidden;
+}
+table.grid-t { width: 100%; border-collapse: separate; border-spacing: 0; }
+table.grid-t th {
+  text-align: left;
+  font-weight: 500;
+  color: var(--faint);
+  font-size: 12px;
+  padding: 10px 16px 6px;
+  white-space: nowrap;
+}
+table.grid-t td {
+  padding: 9px 16px;
+  border-top: 1px solid var(--line);
+  vertical-align: middle;
+}
+table.grid-t td.actions { text-align: right; white-space: nowrap; }
+.dev-cell { display: flex; align-items: center; gap: 11px; min-width: 0; }
+.dev-ic {
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  background: var(--hover);
+  color: var(--muted);
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+.dev-name { font-weight: 600; font-size: 13.5px; color: var(--ink); }
+.dev-meta { font-size: 12px; color: var(--muted); }
+tr.just-added td { background: var(--accent-soft); transition: background 1.2s var(--ease); }
+
+/* ---- Pairing Dialog ---- */
+dialog {
+  border: 0;
+  border-radius: 20px;
+  padding: 0;
+  background: var(--raised);
+  color: var(--ink);
+  width: min(440px, calc(100vw - 24px));
+  max-height: calc(100dvh - 24px);
+  overflow: auto;
+  box-shadow: var(--shadow-pop);
+}
+dialog::backdrop { background: rgba(12, 11, 10, .48); backdrop-filter: blur(4px); }
+dialog[open] { animation: rise .2s var(--ease); }
+.dlg-body { padding: 18px 20px 16px; display: grid; gap: 12px; }
+.dlg-h { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.dlg-h h3 { margin: 0; font-size: 18px; font-weight: 600; }
+
+.qr-stage {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  padding: 14px;
+  border-radius: 14px;
+  background: var(--hover);
+}
+.qr-frame {
+  background: #FFFFFF;
+  padding: 12px;
+  border-radius: 14px;
+  box-shadow: 0 2px 10px rgba(35,32,29,.08);
+  display: grid;
+  place-items: center;
+}
+.qr-frame svg { display: block; width: 172px; height: 172px; }
+.qr-ttl {
+  width: 100%;
+  display: grid;
+  gap: 5px;
+}
+.qr-ttl-row { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); }
+.qr-bar { height: 4px; border-radius: 2px; background: var(--slot); overflow: hidden; }
+.qr-bar i { display: block; height: 100%; background: var(--accent); transition: width .4s linear; }
+.qr-routes {
+  font-size: 12px;
+  color: var(--muted);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+/* Inline feedback inside dialog (never hidden under backdrop!) */
+.dlg-feedback {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--ok);
+  background: var(--ok-soft);
+  padding: 7px 10px;
+  border-radius: 9px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.approve-box {
+  padding: 16px;
+  border-radius: 14px;
+  background: var(--hover);
+  display: grid;
+  gap: 11px;
+  text-align: center;
+}
+.code-6 {
+  font: 700 32px/1.1 var(--mono);
+  letter-spacing: .16em;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: var(--raised);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.approve-meta { font-size: 13px; color: var(--muted); line-height: 1.5; }
+.approve-meta b { color: var(--ink); }
+
+.dlg-acts {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.dlg-acts.spread { justify-content: space-between; }
+
+/* Clearly separated prototype simulation strip (outside real product CTA hierarchy) */
+.proto-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 20px;
+  background: var(--well);
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+  color: var(--muted);
+}
+.proto-strip button {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent-ink);
+  background: var(--accent-soft);
+  padding: 5px 10px;
+  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.proto-strip button:hover { filter: brightness(.97); }
+.proto-strip button .i { font-size: 15px; }
+
+/* Toast */
+#toast {
+  position: fixed;
+  left: 50%;
+  bottom: 22px;
+  transform: translate(-50%, 14px);
+  opacity: 0;
+  pointer-events: none;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  background: var(--ink);
+  color: var(--panel);
+  padding: 10px 14px 10px 18px;
+  border-radius: 12px;
+  min-height: 44px;
+  max-width: calc(100vw - 24px);
+  box-shadow: var(--shadow-pop);
+  transition: opacity .2s, transform .24s var(--ease);
+}
+#toast.show { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; }
+#toast .t-act { color: var(--accent-soft); font-weight: 700; padding: 4px 8px; border-radius: 6px; }
+:root[data-theme="dark"] #toast .t-act { color: var(--accent); }
+
+/* ---- Responsive (Mobile <= 860px) ---- */
+@media (max-width: 860px) {
+  .app {
+    grid-template-columns: 1fr;
+    grid-template-rows: 52px auto minmax(0, 1fr);
+    height: auto;
+    min-height: 100dvh;
+  }
+  .rail, .brand, .aside-meta { display: none; }
+  .mob-space { display: inline-flex; }
+  header.top {
+    grid-column: 1;
+    padding: 0 12px;
+    gap: 8px;
+  }
+  aside {
+    grid-column: 1;
+    padding: 0 12px 8px;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-mask-image: linear-gradient(to right, #000 88%, transparent 100%);
+    mask-image: linear-gradient(to right, #000 88%, transparent 100%);
+  }
+  aside::-webkit-scrollbar { display: none; }
+  aside nav { display: flex; gap: 4px; padding-right: 24px; }
+  aside nav a { flex: none; padding: 0 11px; height: 34px; font-size: 13px; }
+  main {
+    grid-column: 1;
+    margin: 0 10px 12px;
+    border-radius: 16px;
+    overflow: visible;
+  }
+  .page-head {
+    padding: 14px 16px 10px;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+  }
+  .page-head .grow { display: none; }
+  .page-head #openPairBtn { width: 100%; height: 42px; margin-top: 4px; }
+  .scroll { padding: 4px 16px 24px; overflow: visible; }
+  .mode-tabs, .routes, .form-grid { grid-template-columns: 1fr; }
+  .mode-tab { padding: 9px 12px; }
+  .ep-bar { align-items: flex-start; }
+  .ep-sub { gap: 4px 8px; }
+  .ep-sub .sep { display: none; }
+  input[type=text], input[type=url], input[type=password], select, select.scope-sel { font-size: 16px; height: 44px; }
+  .ep-acts { width: 100%; }
+  .ep-acts .btn { flex: 1; }
+  table.grid-t thead { display: none; }
+  table.grid-t tr {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 6px 12px;
+    padding: 11px 14px;
+    border-top: 1px solid var(--line);
+  }
+  table.grid-t tr:first-child { border-top: 0; }
+  table.grid-t td { padding: 0; border: 0; }
+  table.grid-t td.col-route { grid-column: 1; }
+  table.grid-t td.col-seen { grid-column: 1; font-size: 12px; color: var(--muted); }
+  table.grid-t td.actions { grid-column: 2; grid-row: 1 / span 3; align-self: center; }
+  .qr-frame svg { width: 146px; height: 146px; }
+  .dlg-body { padding: 16px 18px 14px; gap: 11px; }
+  .proto-strip { padding: 9px 18px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
+}
+</style>
+</head>
+<body>
+<div class="app">
+  <nav class="rail" aria-label="主導覽">
+    <a class="mark" href="#admin" aria-label="Neko Cloud"><span class="i f">pets</span><span class="led ok" title="系統正常"></span></a>
+    <a class="ri" href="#files" id="railFiles"><span class="rp"><span class="i">folder</span></span>檔案</a>
+    <span class="grow"></span>
+    <a class="ri on" href="#connect" id="railAdmin"><span class="rp"><span class="i f">dns</span></span>管理</a>
+    <span class="ver">0.2.0</span>
+  </nav>
+
+  <div class="brand"><b>管理</b></div>
+
+  <header class="top">
+    <div class="mob-space">
+      <a class="mark" href="#files" id="mobFilesLink" aria-label="返回檔案"><span class="i f" style="font-size:18px">pets</span></a>
+      <button type="button" class="btn ton sm" id="mobSpaceBtn" style="height:30px;padding:0 10px;font-size:12px"><span class="i" style="font-size:16px">folder</span>檔案</button>
+    </div>
+    <span class="grow"></span>
+    <button type="button" class="ib" id="themeBtn" aria-label="切換深淺色" title="切換深淺色"><span class="i" id="themeIcon">dark_mode</span></button>
+    <div class="me" title="doeshing（管理員）">D</div>
+  </header>
+
+  <aside>
+    <nav aria-label="管理選單">
+      <a href="#overview" onclick="return false"><span class="i">monitoring</span><span>總覽</span></a>
+      <a href="#storage" onclick="return false"><span class="i">hard_drive</span><span>儲存空間</span></a>
+      <a href="#connect" class="on" aria-current="page" onclick="return false"><span class="i f">lan</span><span>連線與裝置</span></a>
+      <a href="#users" onclick="return false"><span class="i">group</span><span>使用者</span></a>
+      <a href="#jobs" onclick="return false"><span class="i">pending_actions</span><span>工作佇列</span></a>
+    </nav>
+    <div class="aside-meta">
+      <div class="row-top"><span class="led ok"></span><span>伺服器識別</span></div>
+      <div class="mono">id: 7f3a-9c12-4b8e</div>
+      <div class="dim">憑證與裝置綁定此 ID</div>
+    </div>
+  </aside>
+
+  <main>
+    <!-- ===== VIEW 1: Web 管理「連線與裝置」 ===== -->
+    <div id="webView" style="display:flex;flex-direction:column;min-height:0;flex:1;">
+      <div class="page-head">
+        <div class="ptitle">連線與裝置</div>
+        <span class="psub" id="headSummary">Tailscale Funnel · 區網自動加速</span>
+        <span class="grow"></span>
+        <button type="button" class="btn pri" id="openPairBtn"><span class="i">qr_code_2</span>掃碼配對新裝置</button>
+      </div>
+
+      <div class="scroll">
+        <div class="wrap">
+          <!-- 1. 連線方式（兩種模式並存） -->
+          <section aria-label="連線方式">
+            <div class="sec-h">
+              <h2>連線方式</h2>
+            </div>
+
+            <div class="mode-tabs" role="radiogroup" aria-label="選擇連線方式">
+              <button type="button" role="radio" id="modeFunnel" class="mode-tab on" aria-checked="true">
+                <span class="m-ic"><span class="i">hub</span></span>
+                <span class="m-txt">
+                  <span class="m-title">方式一：Tailscale Funnel</span>
+                  <span class="m-sub">免買網域、免公網 IP、免開路由器 Port</span>
+                </span>
+                <span class="m-dot"><span class="i">check</span></span>
+              </button>
+              <button type="button" role="radio" id="modeStandard" class="mode-tab" aria-checked="false">
+                <span class="m-ic"><span class="i">public</span></span>
+                <span class="m-txt">
+                  <span class="m-title">方式二：一般標準連線</span>
+                  <span class="m-sub">自備反代 / DuckDNS / 網域 / 純區網</span>
+                </span>
+                <span class="m-dot"><span class="i">check</span></span>
+              </button>
+            </div>
+
+            <!-- 方式一面板 -->
+            <div class="surface" id="panelFunnel">
+              <div class="ep-bar">
+                <div class="ep-info">
+                  <div class="ep-url">
+                    <span class="led ok"></span>
+                    <span id="funnelUrlText">https://neko.family-tailnet.ts.net</span>
+                    <span class="tag ok">TLS 本機終止</span>
+                  </div>
+                  <div class="ep-sub">
+                    <span>Let's Encrypt 憑證有效至 2027/02/18</span>
+                    <span class="sep">·</span>
+                    <span>不需開路由器 Port</span>
+                  </div>
+                </div>
+                <div class="ep-acts">
+                  <button type="button" class="btn out sm" id="copyFunnelBtn"><span class="i">content_copy</span>複製網址</button>
+                  <button type="button" class="btn ton sm" id="probeFunnelBtn"><span class="i">network_check</span>檢測連線</button>
+                </div>
+              </div>
+
+              <div id="probeFunnelMsg" class="probe-msg" hidden></div>
+
+              <div class="routes">
+                <div class="route-item">
+                  <div class="route-k"><span class="led ok"></span>在家優先（區網直連）</div>
+                  <div class="route-v" id="funnelLanText">http://192.168.1.24:8080</div>
+                </div>
+                <div class="route-item">
+                  <div class="route-k"><span class="i" style="font-size:15px">shield</span>外網開放範圍</div>
+                  <select id="funnelScope" class="scope-sel" aria-label="外網開放範圍">
+                    <option value="all">完整遠端存取（App 與公開分享）</option>
+                    <option value="share">僅公開分享連結 /s/*（登入鎖區網）</option>
+                  </select>
+                </div>
+              </div>
+
+              <details class="snippet">
+                <summary>
+                  <span class="i" style="font-size:18px">terminal</span>
+                  <span>啟動指令（Docker / 主機）</span>
+                  <span class="i chev" style="font-size:18px">expand_more</span>
+                </summary>
+                <pre># Docker Compose 內建 profile
+docker compose --profile tailscale up -d
+
+# 或在 NAS 主機直接啟用 Funnel
+tailscale funnel --bg http://127.0.0.1:8080</pre>
+              </details>
+            </div>
+
+            <!-- 方式二面板 -->
+            <div class="surface" id="panelStandard" hidden>
+              <div class="ep-bar">
+                <div class="ep-info">
+                  <div class="ep-url">
+                    <span class="led ok" id="stdLed"></span>
+                    <span id="stdUrlPreview">https://my-neko.duckdns.org</span>
+                    <span class="tag acc" id="stdBadge">不經第三方中繼</span>
+                  </div>
+                  <div class="ep-sub">
+                    <span>適用 Caddy / Nginx / 免費 DuckDNS / 自有網域 / 純區網</span>
+                  </div>
+                </div>
+                <div class="ep-acts">
+                  <button type="button" class="btn out sm" id="copyStdBtn"><span class="i">content_copy</span>複製網址</button>
+                  <button type="button" class="btn ton sm" id="probeStdBtn"><span class="i">network_check</span>檢測連線</button>
+                </div>
+              </div>
+
+              <div id="probeStdMsg" class="probe-msg" hidden></div>
+
+              <form id="stdForm" novalidate style="display:grid;gap:12px;">
+                <div class="form-grid">
+                  <label class="field">
+                    外網公開網址（選填，留空則僅限區網）
+                    <input type="url" id="stdWanInput" class="mono" value="https://my-neko.duckdns.org" placeholder="https://my-neko.duckdns.org">
+                    <span class="hint">非區網網址預設強制走 HTTPS</span>
+                  </label>
+                  <label class="field">
+                    區網直連位址
+                    <input type="url" id="stdLanInput" class="mono" value="http://192.168.1.24:8080" placeholder="http://192.168.1.24:8080">
+                    <span class="hint">手機連回 Wi-Fi 時自動切換全速備份</span>
+                  </label>
+                </div>
+                <div class="form-foot">
+                  <label class="check-row">
+                    <input type="checkbox" id="stdTrustProxy" checked>
+                    <span>信任反向代理標頭<code>X-Forwarded-Proto</code>（修正 HTTPS Cookie）</span>
+                  </label>
+                  <button type="submit" class="btn ton sm" id="saveStdBtn">儲存連線設定</button>
+                </div>
+              </form>
+
+              <details class="snippet">
+                <summary>
+                  <span class="i" style="font-size:18px">code</span>
+                  <span>Caddy 反向代理範本（含管理頁鎖區網）</span>
+                  <span class="i chev" style="font-size:18px">expand_more</span>
+                </summary>
+                <pre>my-neko.duckdns.org {
+    @admin path /api/admin/* /api/setup
+    @lan remote_ip private_ranges
+    handle @admin {
+        handle @lan { reverse_proxy nekod:8080 }
+        respond 403
+    }
+    reverse_proxy nekod:8080
+}</pre>
+              </details>
+            </div>
+          </section>
+
+          <!-- 2. 安全防護 -->
+          <section aria-label="安全防護">
+            <div class="sec-h">
+              <h2>安全防護</h2>
+            </div>
+            <div class="sec-list">
+              <div class="sec-row">
+                <div>
+                  <b>新裝置掃碼需由網頁核准</b>
+                  <small>掃完 QR Code 後須於此確認 6 位核對碼並允許登入，避免配對連結外洩。</small>
+                </div>
+                <button type="button" class="sw" id="swApproval" role="switch" aria-checked="true" aria-label="新裝置掃碼需由網頁核准"></button>
+              </div>
+              <div class="sec-row">
+                <div>
+                  <b>管理介面<code>/api/admin</code>僅限區網存取</b>
+                  <small>外網僅允許一般相片、檔案與公開分享，系統管理需回到家裡 Wi-Fi 操作。</small>
+                </div>
+                <button type="button" class="sw" id="swAdminLan" role="switch" aria-checked="true" aria-label="管理介面僅限區網存取"></button>
+              </div>
+              <div class="sec-row">
+                <div>
+                  <b>登入防暴破限流與初始化保護</b>
+                  <small>同 IP 或帳號連續失敗 5 次鎖定 5 分鐘；配對碼僅存 SHA-256 雜湊、3 分鐘作廢。</small>
+                </div>
+                <span class="tag ok"><span class="led ok" style="width:6px;height:6px;box-shadow:none"></span>已啟用</span>
+              </div>
+            </div>
+          </section>
+
+          <!-- 3. 已登入裝置 -->
+          <section aria-label="已登入裝置">
+            <div class="sec-h">
+              <h2>已登入裝置（<span id="devCount" class="num">4</span>）</h2>
+              <span class="sec-note">閒置 30 天自動過期</span>
+            </div>
+            <div class="tbl-wrap">
+              <table class="grid-t">
+                <thead>
+                  <tr>
+                    <th>裝置與帳號</th>
+                    <th>目前路徑</th>
+                    <th>最後活躍</th>
+                    <th></th>
+                  </tr>
+                </thead>
+                <tbody id="devRows"></tbody>
+              </table>
+            </div>
+          </section>
+        </div>
+      </div>
+    </div>
+  </main>
+</div>
+
+<!-- ===== QR Code Pairing Dialog ===== -->
+<dialog id="pairDlg" aria-labelledby="pairTitle">
+  <div class="dlg-body">
+    <div class="dlg-h">
+      <h3 id="pairTitle">掃碼配對新裝置</h3>
+      <button type="button" class="ib" id="closePairBtn" aria-label="關閉"><span class="i">close</span></button>
+    </div>
+
+    <!-- State A: QR Display -->
+    <div id="pairStateQr" style="display:grid;gap:12px;">
+      <label class="field">
+        配對給哪位使用者
+        <select id="pairUser">
+          <option value="doeshing">doeshing（你 · 管理員）</option>
+          <option value="mom">mom（家人）</option>
+          <option value="dad">dad（家人）</option>
+        </select>
+      </label>
+
+      <div class="qr-stage">
+        <div class="qr-frame" id="qrCanvas" aria-label="配對用 QR Code"></div>
+        <div class="qr-ttl">
+          <div class="qr-ttl-row">
+            <span>一次性配對碼 · 僅存雜湊</span>
+            <span class="num" id="qrCountdown">剩餘 03:00</span>
+          </div>
+          <div class="qr-bar"><i id="qrBarFill" style="width:100%"></i></div>
+        </div>
+        <div class="qr-routes" id="qrRouteTags"></div>
+      </div>
+
+      <div id="dlgFeedback" class="dlg-feedback" hidden>
+        <span class="i f" style="font-size:17px">check_circle</span>
+        <span id="dlgFeedbackText"></span>
+      </div>
+
+      <div class="dlg-acts spread">
+        <button type="button" class="btn out sm" id="regenPairBtn"><span class="i">refresh</span>重新產生</button>
+        <button type="button" class="btn pri sm" id="copyPairBtn"><span class="i">link</span>複製配對連結</button>
+      </div>
+    </div>
+
+    <!-- State B: Pending Web Approval -->
+    <div id="pairStateApprove" hidden style="display:grid;gap:12px;">
+      <div class="approve-box">
+        <div class="tag warn" style="margin:0 auto">等待核准新裝置</div>
+        <div class="approve-meta">
+          <b>Pixel 9 Pro · Android App</b> 正在配對為 <b id="approveUserName">doeshing</b><br>
+          來源：5G 外網 · <span class="mono">220.135.48.91</span>
+        </div>
+        <div class="code-6" id="approveCode">482 910</div>
+        <div class="qr-ttl">
+          <div class="qr-ttl-row">
+            <span>請確認手機顯示相同核對碼</span>
+            <span class="num" id="approveCountdown">剩餘 02:45</span>
+          </div>
+          <div class="qr-bar"><i id="approveBarFill" style="width:92%"></i></div>
+        </div>
+      </div>
+      <div class="dlg-acts">
+        <button type="button" class="btn out bad-t" id="rejectPairBtn">拒絕</button>
+        <button type="button" class="btn pri" id="approvePairBtn"><span class="i">check</span>核准並登入</button>
+      </div>
+    </div>
+
+    <!-- State C: Done -->
+    <div id="pairStateDone" hidden style="display:grid;gap:12px;">
+      <div class="approve-box">
+        <span class="i f" style="font-size:40px;color:var(--ok);margin:0 auto">check_circle</span>
+        <div style="font-size:16px;font-weight:600">已完成裝置配對</div>
+        <div class="approve-meta" id="doneMeta"></div>
+      </div>
+      <div class="dlg-acts">
+        <button type="button" class="btn pri" id="donePairBtn">完成</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Separate prototype-only trigger strip (not a product CTA) -->
+  <div class="proto-strip" id="pairProtoStrip">
+    <span>原型演示：模擬手機掃中此 QR Code</span>
+    <button type="button" id="simScanBtn"><span class="i">qr_code_scanner</span>模擬掃碼</button>
+  </div>
+</dialog>
+
+<div id="toast" role="status" aria-live="polite">
+  <span id="toastText"></span>
+  <button type="button" class="t-act" id="toastAct" hidden></button>
+</div>
+
+<script>
+const $ = (s) => document.querySelector(s);
+const STORE_KEY = "neko.remote.prototype.v2";
+
+const DEFAULT_STATE = {
+  theme: "light",
+  mode: "funnel", // "funnel" | "standard"
+  funnelScope: "all",
+  wanUrl: "https://my-neko.duckdns.org",
+  lanUrl: "http://192.168.1.24:8080",
+  trustProxy: true,
+  requireApproval: true,
+  adminLanOnly: true,
+  selectedUser: "doeshing",
+  devices: [
+    { id: "d1", name: "MacBook Pro · Safari", user: "doeshing", icon: "laptop_mac", current: true, route: "lan", routeLabel: "區網直連", ip: "192.168.1.12", seen: "目前使用中" },
+    { id: "d2", name: "媽媽的 iPhone 16 · iOS App", user: "mom", icon: "smartphone", current: false, route: "lan", routeLabel: "區網直連", ip: "192.168.1.58", seen: "12 分鐘前" },
+    { id: "d3", name: "Pixel 9 · Android App", user: "doeshing", icon: "smartphone", current: false, route: "wan", routeLabel: "外網 HTTPS", ip: "114.34.82.19", seen: "2 小時前" },
+    { id: "d4", name: "書房桌機 · Windows 雲端磁碟", user: "dad", icon: "desktop_windows", current: false, route: "lan", routeLabel: "區網直連", ip: "192.168.1.41", seen: "昨天 21:40" },
+  ]
+};
+
+function loadState() {
+  try {
+    const raw = localStorage.getItem(STORE_KEY);
+    if (!raw) return structuredClone(DEFAULT_STATE);
+    return { ...structuredClone(DEFAULT_STATE), ...JSON.parse(raw) };
+  } catch {
+    return structuredClone(DEFAULT_STATE);
+  }
+}
+const state = loadState();
+const saveState = () => { try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch {} };
+
+function effectiveWanUrl() {
+  if (state.mode === "funnel") return state.funnelScope === "share" ? "" : "https://neko.family-tailnet.ts.net";
+  return state.wanUrl;
+}
+
+// ---- Toast (only used when dialog is closed) ----
+let toastTimer = null;
+function showToast(msg, actLabel, actFn) {
+  $("#toastText").textContent = msg;
+  const act = $("#toastAct");
+  if (actLabel && actFn) {
+    act.hidden = false;
+    act.textContent = actLabel;
+    act.onclick = () => { actFn(); $("#toast").classList.remove("show"); };
+  } else {
+    act.hidden = true;
+    act.onclick = null;
+  }
+  $("#toast").classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => $("#toast").classList.remove("show"), 4200);
+}
+
+// ---- Theme ----
+function renderTheme() {
+  document.documentElement.dataset.theme = state.theme;
+  $("#themeIcon").textContent = state.theme === "dark" ? "light_mode" : "dark_mode";
+}
+$("#themeBtn").onclick = () => {
+  state.theme = state.theme === "dark" ? "light" : "dark";
+  renderTheme();
+  saveState();
+};
+
+// ---- Top navigation links ----
+$("#railFiles").onclick = (e) => { e.preventDefault(); showToast("目前為「連線與裝置」設計原型；實際產品將切回檔案總管"); };
+$("#railAdmin").onclick = (e) => { e.preventDefault(); };
+$("#mobFilesLink").onclick = (e) => { e.preventDefault(); showToast("目前為「連線與裝置」設計原型；實際產品將切回檔案總管"); };
+$("#mobSpaceBtn").onclick = () => showToast("目前為「連線與裝置」設計原型；實際產品將切回檔案總管");
+
+// ---- Connection Mode ----
+function updateStdDirty() {
+  const dirty =
+    $("#stdWanInput").value.trim().replace(/\/+$/, "") !== state.wanUrl ||
+    $("#stdLanInput").value.trim().replace(/\/+$/, "") !== state.lanUrl ||
+    $("#stdTrustProxy").checked !== state.trustProxy;
+  $("#saveStdBtn").className = dirty ? "btn pri sm" : "btn ton sm";
+}
+
+function renderMode() {
+  const isFunnel = state.mode === "funnel";
+  $("#modeFunnel").classList.toggle("on", isFunnel);
+  $("#modeFunnel").setAttribute("aria-checked", String(isFunnel));
+  $("#modeStandard").classList.toggle("on", !isFunnel);
+  $("#modeStandard").setAttribute("aria-checked", String(!isFunnel));
+  $("#panelFunnel").hidden = !isFunnel;
+  $("#panelStandard").hidden = isFunnel;
+  $("#funnelScope").value = state.funnelScope;
+  $("#stdWanInput").value = state.wanUrl;
+  $("#stdLanInput").value = state.lanUrl;
+  $("#stdTrustProxy").checked = state.trustProxy;
+  $("#stdUrlPreview").textContent = state.wanUrl || state.lanUrl;
+  $("#stdBadge").textContent = state.wanUrl ? "不經第三方中繼" : "僅限區網模式";
+  $("#stdBadge").className = state.wanUrl ? "tag acc" : "tag neu";
+  $("#funnelLanText").textContent = state.lanUrl;
+  $("#headSummary").textContent = isFunnel
+    ? (state.funnelScope === "share" ? "Tailscale Funnel（僅公開分享走外網）· 區網直連" : "Tailscale Funnel · 區網自動加速")
+    : (state.wanUrl ? `一般標準連線（${state.wanUrl.replace(/^https?:\/\//, "")}）· 區網自動加速` : "一般標準連線（僅限區網）");
+  updateStdDirty();
+}
+$("#modeFunnel").onclick = () => { state.mode = "funnel"; renderMode(); saveState(); };
+$("#modeStandard").onclick = () => { state.mode = "standard"; renderMode(); saveState(); };
+$("#funnelScope").onchange = (e) => { state.funnelScope = e.target.value; renderMode(); saveState(); showToast("已更新外網開放範圍"); };
+$("#stdWanInput").oninput = updateStdDirty;
+$("#stdLanInput").oninput = updateStdDirty;
+$("#stdTrustProxy").onchange = updateStdDirty;
+
+// ---- Copy & Probe ----
+$("#copyFunnelBtn").onclick = () => {
+  navigator.clipboard?.writeText("https://neko.family-tailnet.ts.net").catch(() => {});
+  showToast("已複製連線網址");
+};
+$("#copyStdBtn").onclick = () => {
+  navigator.clipboard?.writeText(state.wanUrl || state.lanUrl).catch(() => {});
+  showToast("已複製連線網址");
+};
+
+function runProbe(btn, box, okMsg) {
+  btn.setAttribute("aria-busy", "true");
+  box.hidden = true;
+  setTimeout(() => {
+    btn.removeAttribute("aria-busy");
+    box.hidden = false;
+    box.className = "probe-msg";
+    box.innerHTML = `<span class="i f" style="font-size:18px">check_circle</span><span>${okMsg}</span>`;
+  }, 420);
+}
+$("#probeFunnelBtn").onclick = () => runProbe($("#probeFunnelBtn"), $("#probeFunnelMsg"), "連線正常：外網 TLS 1.3 有效（延遲 38 ms），區網直連 192.168.1.24 可達（2 ms）。");
+$("#probeStdBtn").onclick = () => {
+  const wan = $("#stdWanInput").value.trim();
+  const box = $("#probeStdMsg");
+  if (wan && !/^https:\/\//.test(wan)) {
+    box.hidden = false;
+    box.className = "probe-msg err";
+    box.innerHTML = `<span class="i f" style="font-size:18px">error</span><span>外網公開網址必須使用 https:// 以保護登入與相片傳輸。</span>`;
+    return;
+  }
+  runProbe($("#probeStdBtn"), box, wan ? `連線正常：${wan} 回應 200 OK（TLS 憑證有效），區網位址可達。` : `連線正常：目前為僅限區網模式，${state.lanUrl} 回應正常。`);
+};
+
+$("#stdForm").onsubmit = (e) => {
+  e.preventDefault();
+  const wan = $("#stdWanInput").value.trim().replace(/\/+$/, "");
+  const lan = $("#stdLanInput").value.trim().replace(/\/+$/, "");
+  const box = $("#probeStdMsg");
+  if (wan && !/^https:\/\//.test(wan)) {
+    box.hidden = false;
+    box.className = "probe-msg err";
+    box.innerHTML = `<span class="i f" style="font-size:18px">error</span><span>外網公開網址請以 https:// 開頭，避免憑證與相片明文外洩。</span>`;
+    return;
+  }
+  state.wanUrl = wan;
+  state.lanUrl = lan || "http://192.168.1.24:8080";
+  state.trustProxy = $("#stdTrustProxy").checked;
+  box.hidden = true;
+  renderMode();
+  saveState();
+  showToast(wan ? "已儲存一般標準連線設定" : "已儲存為僅限區網模式");
+};
+
+// ---- Security switches ----
+function renderSwitches() {
+  $("#swApproval").setAttribute("aria-checked", String(state.requireApproval));
+  $("#swAdminLan").setAttribute("aria-checked", String(state.adminLanOnly));
+}
+$("#swApproval").onclick = () => {
+  state.requireApproval = !state.requireApproval;
+  renderSwitches();
+  saveState();
+  showToast(state.requireApproval ? "已開啟新裝置網頁核准" : "已關閉二次核准（掃碼即登入）");
+};
+$("#swAdminLan").onclick = () => {
+  state.adminLanOnly = !state.adminLanOnly;
+  renderSwitches();
+  saveState();
+  showToast(state.adminLanOnly ? "管理介面已鎖定為僅限區網" : "已允許外網存取管理介面");
+};
+
+// ---- Devices table ----
+function renderDevices(highlightId = null) {
+  $("#devCount").textContent = String(state.devices.length);
+  const tbody = $("#devRows");
+  tbody.innerHTML = state.devices.map((d) => `
+    <tr class="${d.id === highlightId ? "just-added" : ""}">
+      <td>
+        <div class="dev-cell">
+          <div class="dev-ic"><span class="i">${d.icon}</span></div>
+          <div>
+            <div class="dev-name">${d.name}</div>
+            <div class="dev-meta">${d.user}${d.current ? " · 目前裝置" : ""} · <span class="mono">${d.ip}</span></div>
+          </div>
+        </div>
+      </td>
+      <td class="col-route"><span class="tag ${d.route === "lan" ? "ok" : "acc"}">${d.routeLabel}</span></td>
+      <td class="col-seen num dim">${d.seen}</td>
+      <td class="actions">
+        ${d.current ? `<span class="dim" style="font-size:12px">本機工作階段</span>` : `<button type="button" class="btn out sm bad-t" data-revoke="${d.id}">撤銷</button>`}
+      </td>
+    </tr>
+  `).join("");
+  tbody.querySelectorAll("[data-revoke]").forEach((btn) => {
+    btn.onclick = () => {
+      const id = btn.dataset.revoke;
+      const idx = state.devices.findIndex((x) => x.id === id);
+      if (idx < 0) return;
+      const removed = state.devices.splice(idx, 1)[0];
+      renderDevices();
+      saveState();
+      showToast(`已撤銷「${removed.name}」的連線憑證`, "復原", () => {
+        state.devices.splice(idx, 0, removed);
+        renderDevices(removed.id);
+        saveState();
+      });
+    };
+  });
+}
+
+// ---- Local Deterministic SVG QR Generator (29x29) ----
+function renderQrSvg(seedStr) {
+  const N = 29;
+  const grid = Array.from({ length: N }, () => Array(N).fill(0));
+  const reserved = Array.from({ length: N }, () => Array(N).fill(false));
+
+  function finder(r0, c0) {
+    for (let r = -1; r <= 7; r++) {
+      for (let c = -1; c <= 7; c++) {
+        const rr = r0 + r, cc = c0 + c;
+        if (rr < 0 || rr >= N || cc < 0 || cc >= N) continue;
+        reserved[rr][cc] = true;
+        const inOuter = r >= 0 && r <= 6 && c >= 0 && c <= 6;
+        const border = r === 0 || r === 6 || c === 0 || c === 6;
+        const core = r >= 2 && r <= 4 && c >= 2 && c <= 4;
+        grid[rr][cc] = (inOuter && (border || core)) ? 1 : 0;
+      }
+    }
+  }
+  finder(0, 0);
+  finder(0, N - 7);
+  finder(N - 7, 0);
+
+  for (let r = 20; r <= 24; r++) {
+    for (let c = 20; c <= 24; c++) {
+      reserved[r][c] = true;
+      grid[r][c] = (r === 20 || r === 24 || c === 20 || c === 24 || (r === 22 && c === 22)) ? 1 : 0;
+    }
+  }
+  for (let i = 8; i < N - 8; i++) {
+    reserved[6][i] = reserved[i][6] = true;
+    grid[6][i] = grid[i][6] = (i % 2 === 0) ? 1 : 0;
+  }
+  for (let r = 11; r <= 17; r++) {
+    for (let c = 11; c <= 17; c++) {
+      reserved[r][c] = true;
+      grid[r][c] = 0;
+    }
+  }
+
+  let h = 2166136261;
+  for (let i = 0; i < seedStr.length; i++) { h ^= seedStr.charCodeAt(i); h = Math.imul(h, 16777619); }
+  for (let r = 0; r < N; r++) {
+    for (let c = 0; c < N; c++) {
+      if (reserved[r][c]) continue;
+      h ^= (r * 31 + c * 17);
+      h = Math.imul(h, 16777619);
+      grid[r][c] = ((h >>> 24) & 1) ^ ((r + c) % 3 === 0 ? 1 : 0);
+    }
+  }
+
+  let rects = "";
+  for (let r = 0; r < N; r++) {
+    for (let c = 0; c < N; c++) {
+      if (grid[r][c]) rects += `<rect x="${c}" y="${r}" width="1" height="1" rx="0.18"/>`;
+    }
+  }
+  $("#qrCanvas").innerHTML = `
+    <svg viewBox="0 0 ${N} ${N}" role="img" aria-label="Neko Cloud 配對 QR Code">
+      <g fill="#1F1D1B">${rects}</g>
+      <rect x="11.6" y="11.6" width="5.8" height="5.8" rx="1.4" fill="#3E6A45"/>
+      <circle cx="14.5" cy="15.2" r="1.25" fill="#FFFFFF"/>
+      <circle cx="13.2" cy="13.5" r="0.52" fill="#FFFFFF"/>
+      <circle cx="14.5" cy="13.0" r="0.52" fill="#FFFFFF"/>
+      <circle cx="15.8" cy="13.5" r="0.52" fill="#FFFFFF"/>
+    </svg>`;
+}
+
+// ---- Pairing Dialog Flow ----
+const pairDlg = $("#pairDlg");
+let pairTimer = null;
+let pairSecs = 180;
+let pairSeed = "";
+let pairVerifyCode = "482 910";
+let dlgFbTimer = null;
+
+function showDlgFeedback(msg) {
+  $("#dlgFeedbackText").textContent = msg;
+  $("#dlgFeedback").hidden = false;
+  clearTimeout(dlgFbTimer);
+  dlgFbTimer = setTimeout(() => { $("#dlgFeedback").hidden = true; }, 3200);
+}
+
+function renderPairRouteTags() {
+  const wan = effectiveWanUrl();
+  if (wan) {
+    $("#qrRouteTags").innerHTML = `<span class="tag acc">外網 HTTPS</span><span class="tag ok">區網自動直連</span>`;
+  } else {
+    $("#qrRouteTags").innerHTML = `<span class="tag ok">僅限區網直連</span><span class="tag neu">未開啟外網登入</span>`;
+  }
+}
+
+function showPairState(which) {
+  $("#pairStateQr").hidden = which !== "qr";
+  $("#pairStateApprove").hidden = which !== "approve";
+  $("#pairStateDone").hidden = which !== "done";
+  $("#pairProtoStrip").hidden = which !== "qr";
+}
+
+function updateCountdown() {
+  const m = String(Math.floor(pairSecs / 60)).padStart(2, "0");
+  const s = String(pairSecs % 60).padStart(2, "0");
+  const txt = `剩餘 ${m}:${s}`;
+  const pct = `${Math.round((pairSecs / 180) * 100)}%`;
+  $("#qrCountdown").textContent = txt;
+  $("#qrBarFill").style.width = pct;
+  $("#approveCountdown").textContent = txt;
+  $("#approveBarFill").style.width = pct;
+}
+
+function resetPairCode() {
+  pairSecs = 180;
+  pairSeed = Math.random().toString(36).slice(2) + Date.now().toString(36);
+  pairVerifyCode = `${Math.floor(100 + Math.random() * 900)} ${Math.floor(100 + Math.random() * 900)}`;
+  renderQrSvg(pairSeed + $("#pairUser").value);
+  renderPairRouteTags();
+  updateCountdown();
+  clearInterval(pairTimer);
+  pairTimer = setInterval(() => {
+    pairSecs = Math.max(0, pairSecs - 1);
+    updateCountdown();
+    if (pairSecs === 0) resetPairCode();
+  }, 1000);
+}
+
+function commitPairedDevice() {
+  clearInterval(pairTimer);
+  const u = $("#pairUser").value;
+  const wan = effectiveWanUrl();
+  const newId = "d" + Date.now();
+  state.devices.unshift({
+    id: newId,
+    name: "Pixel 9 Pro · Android App",
+    user: u,
+    icon: "smartphone",
+    current: false,
+    route: wan ? "wan" : "lan",
+    routeLabel: wan ? "外網 HTTPS" : "區網直連",
+    ip: wan ? "220.135.48.91" : "192.168.1.73",
+    seen: "剛剛配對"
+  });
+  renderDevices(newId);
+  saveState();
+  $("#doneMeta").innerHTML = wan
+    ? `<b>Pixel 9 Pro · Android App</b> 已配對為 <b>${u}</b>，並寫入區網與外網雙路徑設定。`
+    : `<b>Pixel 9 Pro · Android App</b> 已配對為 <b>${u}</b>（僅限區網直連模式）。`;
+  showPairState("done");
+}
+
+$("#openPairBtn").onclick = () => {
+  $("#pairUser").value = state.selectedUser || "doeshing";
+  $("#dlgFeedback").hidden = true;
+  showPairState("qr");
+  resetPairCode();
+  pairDlg.showModal();
+};
+$("#pairUser").onchange = () => {
+  state.selectedUser = $("#pairUser").value;
+  saveState();
+  resetPairCode();
+};
+$("#regenPairBtn").onclick = () => {
+  resetPairCode();
+  showDlgFeedback("已重新產生一次性配對碼，舊碼立即失效");
+};
+$("#copyPairBtn").onclick = () => {
+  const wan = effectiveWanUrl();
+  const uri = wan
+    ? `nekocloud://pair?w=${encodeURIComponent(wan)}&l=${encodeURIComponent(state.lanUrl)}&c=${pairSeed.slice(0, 14)}`
+    : `nekocloud://pair?l=${encodeURIComponent(state.lanUrl)}&c=${pairSeed.slice(0, 14)}`;
+  navigator.clipboard?.writeText(uri).catch(() => {});
+  const btn = $("#copyPairBtn");
+  btn.innerHTML = `<span class="i">check</span>已複製連結`;
+  showDlgFeedback("已複製配對連結（3 分鐘內單次有效）");
+  setTimeout(() => { btn.innerHTML = `<span class="i">link</span>複製配對連結`; }, 2200);
+};
+$("#simScanBtn").onclick = () => {
+  if (state.requireApproval) {
+    $("#approveUserName").textContent = $("#pairUser").value;
+    $("#approveCode").textContent = pairVerifyCode;
+    updateCountdown();
+    showPairState("approve");
+  } else {
+    commitPairedDevice();
+  }
+};
+$("#approvePairBtn").onclick = () => commitPairedDevice();
+$("#rejectPairBtn").onclick = () => {
+  clearInterval(pairTimer);
+  pairDlg.close();
+  showToast("已拒絕配對請求，一次性配對碼已作廢");
+};
+$("#closePairBtn").onclick = () => { clearInterval(pairTimer); pairDlg.close(); };
+$("#donePairBtn").onclick = () => { clearInterval(pairTimer); pairDlg.close(); showToast("已新增 Pixel 9 Pro 至裝置清單"); };
+pairDlg.addEventListener("close", () => clearInterval(pairTimer));
+
+// Init
+renderTheme();
+renderMode();
+renderSwitches();
+renderDevices();
+</script>
+</body>
+</html>

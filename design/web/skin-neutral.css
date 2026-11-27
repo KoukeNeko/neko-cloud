@@ -1,0 +1,75 @@
+/* Neutral base: no platform's signature. Surfaces are separated by tone, never hairlines; one quiet accent for "where you are" and "what you picked". The variant files set the tokens and the face. Dark only. */
+.i { font-variation-settings: "wght" 300; font-size: 19px; }
+.f { font-variation-settings: "wght" 300, "FILL" 1; }
+body { background: var(--chassis); }
+.app { grid-template-columns: 72px 232px 1fr; grid-template-rows: 60px 1fr; }
+
+/* chrome sits on the chassis, the content is one raised tone */
+.rail { gap: 8px; padding-top: 14px; }
+.rail .mark { width: 34px; height: 34px; border-radius: 10px; background: var(--white); color: var(--ink); margin-bottom: 10px; }
+.rail .ri { font-size: 11px; font-weight: 500; gap: 4px; }
+.ri .rp { width: 44px; height: 32px; border-radius: 10px; }
+.ri.on .rp { background: var(--white); color: var(--blue); }
+.ri.on { color: var(--ink); }
+.brand b { font-size: 17px; font-weight: 600; }
+.find { height: 40px; border-radius: 12px; background: var(--white); box-shadow: none; }
+.key { border-radius: 6px; background: var(--hover); }
+.ib { width: 36px; height: 36px; border-radius: 10px; }
+.me { width: 30px; height: 30px; background: var(--white); color: var(--ink); }
+
+.new { height: 40px; border-radius: 12px; padding: 0 16px 0 10px; background: var(--blue); color: var(--on-blue); box-shadow: none; font-weight: 600; }
+.new .plus { width: 22px; height: 22px; background: none; color: var(--on-blue); }
+.new:hover { box-shadow: none; filter: brightness(1.06); }
+nav a { height: 34px; border-radius: 10px; font-weight: 500; color: var(--muted); }
+nav a:hover { background: var(--hover); color: var(--ink); }
+nav a.on { background: var(--white); color: var(--ink); font-weight: 600; }
+nav a.on .i { color: var(--blue); }
+nav a .n { background: none; color: var(--faint); }
+.store { border-radius: 14px; background: var(--hover); }
+.stackbar span { height: 6px; border-radius: 3px; }
+.stackbar i { border-radius: 3px; background: var(--blue); }
+
+main { border-radius: 18px; margin: 0 12px 12px 0; background: var(--panel); box-shadow: none; }
+.path { font-size: 19px; font-weight: 600; }
+.path a { border-radius: 8px; }
+.path a.c { background: none; }
+.tg { border-radius: 10px; background: var(--white); padding: 3px; }
+.tg button { height: 28px; border-radius: 7px; }
+.tg button.on { background: var(--hover2); box-shadow: none; }
+
+.selbar { height: 42px; border-radius: 12px; background: var(--blue-soft); color: var(--blue-ink); }
+.selbar .act { height: 32px; border-radius: 8px; font-weight: 500; }
+.selbar .act.hl, .selbar .act:hover { background: rgba(255,255,255,.08); }
+.selbar .ib { color: var(--blue-ink); }
+.sec { font-size: 13px; font-weight: 600; color: var(--muted); }
+.card { border-radius: 14px; background: var(--white); box-shadow: none; }
+.card.lift, .card:hover { transform: none; box-shadow: none; background: var(--hover2); }
+.thumb { border-radius: 10px; }
+.ft { border-radius: 8px; }
+.nm { font-weight: 500; }
+th { font-weight: 500; color: var(--faint); }
+td { height: 44px; }
+td:first-child { border-radius: 10px 0 0 10px; } td:last-child { border-radius: 0 10px 10px 0; }
+tbody tr:hover td, tr.hov td { background: var(--hover); }
+tr.sel td, tr.sel:hover td { background: var(--blue-soft); }
+tr.sel .nm { color: var(--blue-ink); }
+.cb { border-radius: 6px; border-width: 1.5px; }
+.badge { border-radius: 6px; background: var(--white); font-weight: 500; }
+tr.sel .badge { background: rgba(255,255,255,.08); color: var(--blue-ink); }
+
+.tx, .pop { border-radius: 16px; }
+.chip { border-radius: 10px; background: var(--white); box-shadow: none; font-weight: 500; color: var(--ink); }
+.chip.on { background: var(--blue-soft); color: var(--blue-ink); }
+.btn { border-radius: 10px; font-weight: 600; }
+.btn.ton { background: var(--white); color: var(--ink); }
+.mi { border-radius: 8px; }
+.mi.hl { background: var(--hover); }
+.dialog { border-radius: 20px; }
+.field { border-radius: 10px; }
+.jrow .p, .jrow .p:first-child { border-radius: 6px; }
+body .np { border-radius: 18px; }
+body .np .pp { background: var(--ink); color: var(--panel); }
+body .np .prog .bar2 i { background: var(--blue); }
+body .mal img { border-radius: 12px; }
+body .mal.hov .play { background: var(--blue); color: var(--on-blue); }
+body .ahead img { border-radius: 16px; }

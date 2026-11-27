@@ -44,6 +44,14 @@ pub mod paths {
     pub const LOGOUT: &str = "/logout";
     pub const ME: &str = "/me";
     pub const CHANGE_PASSWORD: &str = "/me/password";
+    pub const SESSIONS: &str = "/sessions";
+    pub fn session_delete(id: &str) -> String { format!("/sessions/{id}") }
+    pub const PAIR_CREATE: &str = "/pair/create";
+    pub fn pair_status(id: &str) -> String { format!("/pair/{id}") }
+    pub fn pair_approve(id: &str) -> String { format!("/pair/{id}/approve") }
+    pub fn pair_reject(id: &str) -> String { format!("/pair/{id}/reject") }
+    pub const PAIR_CLAIM: &str = "/pair/claim";
+    pub const PAIR_POLL: &str = "/pair/poll";
     pub const LIBRARIES: &str = "/libraries";
     pub fn library_members(id: &str) -> String { format!("/libraries/{id}/members") }
     pub fn library_member_put(id: &str) -> String { format!("/libraries/{id}/members") }
@@ -88,10 +96,14 @@ pub mod paths {
     pub fn photo_original(id: &str) -> String { format!("/photos/{id}/original") }
     pub const PHOTOS_MEMORIES: &str = "/photos/memories";
     pub const PHOTOS_DUPLICATES: &str = "/photos/duplicates";
+    pub const PHOTOS_DUPLICATES_DISMISS: &str = "/photos/duplicates/dismiss";
     pub const PHOTOS_SEARCH: &str = "/photos/search";
     pub fn photo_motion(id: &str) -> String { format!("/photos/{id}/motion") }
+    pub fn photo_info(id: &str) -> String { format!("/photos/{id}/info") }
     pub const PEOPLE: &str = "/people";
+    pub fn person(id: &str) -> String { format!("/people/{id}") }
     pub fn person_update(id: &str) -> String { format!("/people/{id}") }
+    pub fn face_assign(id: &str) -> String { format!("/faces/{id}") }
     pub fn person_merge(id: &str) -> String { format!("/people/{id}/merge") }
     pub fn person_face(id: &str) -> String { format!("/people/{id}/face") }
     pub const ALBUMS: &str = "/albums";
@@ -111,6 +123,35 @@ pub mod paths {
     pub fn public_share_file(token: &str, asset: &str, what: &str) -> String { format!("/s/{token}/{asset}/{what}") }
     pub fn public_share_download(token: &str) -> String { format!("/s/{token}/file") }
     pub fn public_share_zip(token: &str) -> String { format!("/s/{token}/zip") }
+    pub fn public_share_unlock(token: &str) -> String { format!("/s/{token}/unlock") }
+    pub fn share_update(token: &str) -> String { format!("/shares/{token}") }
+    pub const FILE_OPENED: &str = "/files/opened";
+    pub const FILE_ACTIVITY: &str = "/files/activity";
+    pub const FILE_MEMBERS: &str = "/files/members";
+    pub const FILE_MEMBER_ADD: &str = "/files/members";
+    pub const FILE_MEMBER_REMOVE: &str = "/files/members";
+    pub const FILES_SHARED_WITH_ME: &str = "/files/shared";
+    pub const ACTIVITY_FEED: &str = "/activity";
+    pub const ACTIVITY_RECENT: &str = "/activity/recent";
+    pub const MUSIC: &str = "/music";
+    pub const MUSIC_ALBUMS: &str = "/music/albums";
+    pub fn music_album(id: &str) -> String { format!("/music/albums/{id}") }
+    pub const MUSIC_ARTISTS: &str = "/music/artists";
+    pub fn music_artist(id: &str) -> String { format!("/music/artists/{id}") }
+    pub const MUSIC_TRACKS: &str = "/music/tracks";
+    pub fn music_cover(id: &str) -> String { format!("/music/tracks/{id}/cover") }
+    pub fn music_stream(id: &str) -> String { format!("/music/tracks/{id}/stream") }
+    pub fn music_lyrics(id: &str) -> String { format!("/music/tracks/{id}/lyrics") }
+    pub fn music_favorite_put(id: &str) -> String { format!("/music/tracks/{id}/favorite") }
+    pub fn music_favorite_delete(id: &str) -> String { format!("/music/tracks/{id}/favorite") }
+    pub const PLAYLISTS: &str = "/music/playlists";
+    pub const PLAYLIST_CREATE: &str = "/music/playlists";
+    pub fn playlist(id: &str) -> String { format!("/music/playlists/{id}") }
+    pub fn playlist_rename(id: &str) -> String { format!("/music/playlists/{id}") }
+    pub fn playlist_delete(id: &str) -> String { format!("/music/playlists/{id}") }
+    pub fn playlist_add_items(id: &str) -> String { format!("/music/playlists/{id}/items") }
+    pub fn playlist_reorder(id: &str) -> String { format!("/music/playlists/{id}/items") }
+    pub fn playlist_remove_item(id: &str, item: &str) -> String { format!("/music/playlists/{id}/items/{item}") }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -129,6 +170,10 @@ pub struct Session {
     pub server: String,
     pub token: String,
     pub username: String,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub server_id: String,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub lan_server: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -137,6 +182,12 @@ pub struct HealthStatus {
     pub status: String,
     #[serde(default, deserialize_with = "null_as_default")]
     pub version: String,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub server_id: String,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub proof: String,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub wan: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -145,6 +196,8 @@ pub struct SetupStatus {
     pub needs_setup: bool,
     #[serde(default, deserialize_with = "null_as_default")]
     pub version: String,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub requires_token: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -154,6 +207,106 @@ pub struct LoginReply {
     #[serde(default)]
     pub expires_at: Option<String>,
     pub user: User,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub server_id: String,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub lan_server: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionInfo {
+    pub id: String,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub user_id: String,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub username: String,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub device_name: String,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub platform: String,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub last_ip: String,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub via: String,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub created_at: String,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub last_seen_at: String,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub expires_at: String,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub current: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PairCreateReply {
+    pub id: String,
+    pub code: String,
+    pub uri: String,
+    pub expires_at: String,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub wan_server: String,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub lan_server: String,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub require_approval: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PairClaimReply {
+    pub status: String,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub id: String,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub verify_code: String,
+    #[serde(default)]
+    pub poll_token: Option<String>,
+    #[serde(default)]
+    pub expires_at: Option<String>,
+    #[serde(default)]
+    pub token: Option<String>,
+    #[serde(default)]
+    pub user: Option<User>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub server_id: String,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub wan_server: String,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub lan_server: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PairStatusReply {
+    pub id: String,
+    pub status: String,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub username: String,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub device_name: String,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub platform: String,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub ip: String,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub via: String,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub verify_code: String,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub expires_at: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PairLink {
+    #[serde(default)]
+    pub wan: String,
+    #[serde(default)]
+    pub lan: String,
+    pub code: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -208,6 +361,12 @@ pub struct Entry {
     pub asset: String,
     #[serde(default, deserialize_with = "null_as_default")]
     pub starred: bool,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub owner: String,
+    #[serde(default)]
+    pub items: Option<u32>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub shared: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -397,10 +556,18 @@ pub struct Share {
     #[serde(default)]
     pub expires_at: Option<String>,
     pub path: String,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub url: String,
     #[serde(default)]
     pub lib: Option<String>,
     #[serde(default)]
     pub file: Option<String>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub has_password: bool,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub allow_download: bool,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub views: u64,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -522,14 +689,85 @@ impl Asset {
     }
 }
 
-/// "nas.local:8080" -> "http://nas.local:8080"
+/// True for loopback, RFC1918 private IPs, CGNAT, .local/.lan/.home.arpa, or single-label hostnames.
+pub fn is_local_host(host: &str) -> bool {
+    let h = host.trim().to_ascii_lowercase();
+    let h = h.trim_start_matches('[').trim_end_matches(']');
+    if h.is_empty() || h == "localhost" || h == "::1" {
+        return true;
+    }
+    if h.ends_with(".local") || h.ends_with(".lan") || h.ends_with(".home.arpa") {
+        return true;
+    }
+    if !h.contains('.') && !h.contains(':') {
+        return true;
+    }
+    let parts: Vec<&str> = h.split('.').collect();
+    if parts.len() == 4 {
+        if let (Ok(a), Ok(b), Ok(_), Ok(_)) = (parts[0].parse::<u8>(), parts[1].parse::<u8>(), parts[2].parse::<u8>(), parts[3].parse::<u8>()) {
+            if a == 127 || a == 10 || (a == 192 && b == 168) || (a == 172 && (16..=31).contains(&b)) || (a == 100 && (64..=127).contains(&b)) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// "nas.local:8080" -> "http://nas.local:8080", "cloud.example.com" -> "https://cloud.example.com"
 pub fn normalize_server(s: &str) -> String {
     let s = s.trim().trim_end_matches('/');
     if s.starts_with("http://") || s.starts_with("https://") {
-        s.to_string()
-    } else {
-        format!("http://{s}")
+        return s.to_string();
     }
+    let auth = s.split('/').next().unwrap_or("");
+    let host = if let Some(rest) = auth.strip_prefix('[') {
+        rest.split(']').next().unwrap_or(rest)
+    } else {
+        auth.split(':').next().unwrap_or(auth)
+    };
+    if is_local_host(host) { format!("http://{s}") } else { format!("https://{s}") }
+}
+
+fn pct_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() {
+            if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
+                out.push(v);
+                i += 3;
+                continue;
+            }
+        } else if b[i] == b'+' {
+            out.push(b' ');
+            i += 1;
+            continue;
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Parses a nekocloud://pair?w=...&l=...&c=... pairing URI. Returns None if invalid.
+pub fn parse_pair_uri(raw: &str) -> Option<PairLink> {
+    let s = raw.trim();
+    let q = s.strip_prefix("nekocloud://pair?")?;
+    let (mut wan, mut lan, mut code) = (String::new(), String::new(), String::new());
+    for part in q.split('&') {
+        if let Some((k, v)) = part.split_once('=') {
+            let val = pct_decode(v).trim().to_string();
+            match k {
+                "w" if !val.is_empty() => wan = normalize_server(&val),
+                "l" if !val.is_empty() => lan = normalize_server(&val),
+                "c" => code = val,
+                _ => {}
+            }
+        }
+    }
+    if code.is_empty() || (wan.is_empty() && lan.is_empty()) { return None; }
+    Some(PairLink { wan, lan, code })
 }
 
 /// Same device name validation rule as nekod's validDeviceName. Returns None if valid.

@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A 雲端硬碟基線</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Roboto+Flex:opsz,wght@8..144,400;8..144,500;8..144,600&family=Noto+Sans+TC:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@20..48,400,0..1,0&display=block">
+<style>
+:root {
+  --bg: #F3F6FB; --card: #FFFFFF; --ink: #1A1C1E; --muted: #5B6168; --faint: #8A9099;
+  --primary: #00658F; --pc: #C7E7FF; --on-pc: #001E2E;
+  --fill: #E6ECF3; --fill-2: #EEF2F7; --hair: #E1E5EA;
+  --sans: "Roboto Flex", "Noto Sans TC", system-ui, sans-serif;
+  --r: 16px;
+}
+* { box-sizing: border-box; }
+body { margin: 0; height: 100vh; overflow: hidden; background: var(--bg); color: var(--ink); font: 14px/1.45 var(--sans); }
+.i { font-family: "Material Symbols Rounded"; font-size: 20px; line-height: 1; font-weight: 400; display: inline-block; vertical-align: middle; font-feature-settings: "liga"; }
+.f { font-variation-settings: "FILL" 1; }
+button { font: inherit; color: inherit; border: 0; background: none; cursor: pointer; }
+.app { display: grid; grid-template-columns: 256px 1fr; grid-template-rows: 64px 1fr; height: 100vh; }
+
+/* sidebar */
+.brand { display: flex; align-items: center; gap: 10px; padding: 0 20px; font-size: 20px; font-weight: 500; }
+.mark { width: 36px; height: 36px; border-radius: 12px; background: var(--primary); color: #fff; display: grid; place-items: center; }
+aside { grid-row: 2; padding: 4px 12px 16px 12px; display: flex; flex-direction: column; overflow: hidden; }
+.new { display: inline-flex; align-items: center; gap: 12px; height: 56px; padding: 0 22px 0 18px; border-radius: 16px; background: var(--card); box-shadow: 0 1px 2px rgba(0,0,0,.12), 0 2px 6px rgba(0,0,0,.08); font-weight: 500; margin: 4px 0 16px 4px; align-self: flex-start; }
+.new .i { font-size: 24px; }
+nav a { display: flex; align-items: center; gap: 14px; height: 34px; padding: 0 16px; border-radius: 17px; color: var(--ink); text-decoration: none; }
+nav a.on { background: var(--pc); color: var(--on-pc); font-weight: 600; }
+nav a .n { margin-left: auto; font-size: 12px; color: var(--muted); }
+nav .sub a { padding-left: 46px; height: 30px; }
+nav .gap { height: 12px; }
+.quota { margin-top: auto; padding: 12px 16px 0; }
+.bar { height: 4px; border-radius: 2px; background: var(--fill); overflow: hidden; margin: 8px 0 6px; }
+.bar b { display: block; height: 100%; background: var(--primary); }
+.quota small { color: var(--muted); }
+.ghostbtn { margin-top: 12px; height: 36px; padding: 0 16px; border-radius: 18px; border: 1px solid #C2C8CF; color: var(--primary); font-weight: 500; }
+
+/* top bar */
+header { display: flex; align-items: center; gap: 8px; padding-right: 16px; }
+.search { flex: 0 1 720px; height: 48px; border-radius: 24px; background: var(--fill); display: flex; align-items: center; gap: 12px; padding: 0 8px 0 16px; color: var(--muted); }
+.search span.t { flex: 1; }
+.iconbtn { width: 40px; height: 40px; border-radius: 20px; display: grid; place-items: center; color: var(--muted); }
+.spacer { flex: 1; }
+.avatar { width: 32px; height: 32px; border-radius: 50%; background: #6750A4; color: #fff; display: grid; place-items: center; font-weight: 600; font-size: 13px; margin-left: 8px; }
+
+/* main card */
+main { background: var(--card); border-radius: var(--r); margin: 0 16px 16px 0; display: flex; flex-direction: column; overflow: hidden; position: relative; }
+.head { display: flex; align-items: center; padding: 16px 16px 8px 24px; gap: 4px; }
+.crumb { font-size: 22px; display: flex; align-items: center; gap: 2px; }
+.crumb a { padding: 2px 10px; border-radius: 18px; color: var(--muted); }
+.crumb a:last-child { color: var(--ink); background: var(--fill-2); display: inline-flex; align-items: center; gap: 2px; }
+.crumb .sep { color: var(--faint); font-size: 22px; }
+.seg { display: inline-flex; border: 1px solid #C2C8CF; border-radius: 18px; overflow: hidden; margin-left: auto; }
+.seg button { width: 52px; height: 32px; display: grid; place-items: center; }
+.seg button.on { background: var(--pc); color: var(--on-pc); }
+.selbar { margin: 4px 16px 4px 16px; height: 44px; border-radius: 22px; background: var(--fill-2); display: flex; align-items: center; gap: 2px; padding: 0 8px; }
+.selbar .count { font-weight: 500; margin: 0 12px 0 4px; }
+.selbar .iconbtn { color: var(--ink); width: 36px; height: 36px; }
+.selbar .div { width: 1px; height: 20px; background: #C2C8CF; margin: 0 6px; }
+.scroll { overflow: auto; flex: 1; padding: 0 0 24px; }
+h3 { font-size: 14px; font-weight: 500; margin: 14px 24px 10px; display: flex; align-items: center; gap: 6px; }
+.sugg { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; padding: 0 24px; }
+.card { background: var(--fill-2); border-radius: 14px; padding: 10px 10px 12px; }
+.card .top { display: flex; align-items: center; gap: 10px; padding: 2px 4px 10px; font-weight: 500; }
+.card .top span.nm { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.thumb { height: 108px; border-radius: 10px; background: #fff; overflow: hidden; position: relative; }
+.page { position: absolute; inset: 12px 22% 0; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.18); padding: 12px; }
+.page i { display: block; height: 4px; border-radius: 2px; background: #DADFE5; margin-bottom: 7px; }
+.page i.h { background: #9AA3AD; width: 50%; height: 6px; margin-bottom: 10px; }
+.why { display: flex; align-items: center; gap: 8px; padding: 10px 4px 0; color: var(--muted); font-size: 12px; }
+.mini { width: 20px; height: 20px; border-radius: 50%; background: #7E57C2; color: #fff; display: grid; place-items: center; font-size: 10px; font-weight: 600; }
+table { width: 100%; border-collapse: collapse; margin-top: 10px; }
+th { text-align: left; font-weight: 500; color: var(--ink); font-size: 13px; height: 44px; border-bottom: 1px solid var(--hair); position: sticky; top: 0; background: var(--card); }
+td { height: 48px; border-bottom: 1px solid var(--hair); color: var(--muted); white-space: nowrap; }
+th:first-child, td:first-child { padding-left: 24px; }
+td.nm { color: var(--ink); font-weight: 500; }
+td.nm .i { margin-right: 14px; }
+tr.sel td { background: var(--pc); color: var(--on-pc); border-bottom-color: #fff; }
+tr.hover td { background: var(--fill-2); }
+.who { display: inline-flex; align-items: center; gap: 8px; }
+.tag { font-size: 11px; color: var(--muted); background: var(--fill); border-radius: 6px; padding: 1px 6px; margin-left: 8px; font-weight: 500; }
+.rowacts { display: inline-flex; gap: 2px; }
+.rowacts .iconbtn { width: 32px; height: 32px; color: var(--ink); }
+.chk { width: 20px; height: 20px; border-radius: 4px; background: var(--primary); color: #fff; display: inline-grid; place-items: center; margin-right: 14px; vertical-align: middle; }
+.chk .i { font-size: 16px; margin: 0 !important; }
+
+/* upload panel */
+.up { position: absolute; right: 24px; bottom: 24px; width: 360px; background: var(--card); border-radius: 16px; box-shadow: 0 4px 8px 3px rgba(0,0,0,.12), 0 1px 3px rgba(0,0,0,.2); overflow: hidden; }
+.up .h { display: flex; align-items: center; padding: 10px 8px 10px 20px; background: #EEF2F7; font-weight: 500; }
+.up .h span { flex: 1; }
+.up .row { display: flex; align-items: center; gap: 12px; height: 48px; padding: 0 20px; }
+.up .row span:not(.i) { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ring { width: 22px; height: 22px; border-radius: 50%; background: conic-gradient(var(--primary) calc(var(--p) * 1%), var(--fill) 0); -webkit-mask: radial-gradient(circle, transparent 7px, #000 8px); mask: radial-gradient(circle, transparent 7px, #000 8px); }
+.ok { color: #188038; }
+.up .eta { padding: 0 20px 6px; font-size: 12px; color: var(--muted); }
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="brand"><span class="mark"><span class="i f">pets</span></span>Neko Cloud</div>
+  <header>
+    <div class="search"><span class="i">search</span><span class="t">搜尋所有儲存空間</span><button class="iconbtn"><span class="i">tune</span></button></div>
+    <div class="spacer"></div>
+    <button class="iconbtn" title="說明"><span class="i">help</span></button>
+    <button class="iconbtn" title="設定"><span class="i">settings</span></button>
+    <div class="avatar">我</div>
+  </header>
+
+  <aside>
+    <button class="new"><span class="i">add</span>新增</button>
+    <nav>
+      <a href="#"><span class="i">home</span>首頁</a>
+      <a href="#"><span class="i">folder_open</span>所有檔案</a>
+      <div class="sub" id="libs"></div>
+      <a href="#"><span class="i">photo</span>相片</a>
+      <a href="#"><span class="i">photo_album</span>相簿</a>
+      <div class="gap"></div>
+      <a href="#"><span class="i">group</span>與我共用</a>
+      <a href="#"><span class="i">schedule</span>最近</a>
+      <a href="#"><span class="i">push_pin</span>常用</a>
+      <a href="#"><span class="i">link</span>分享連結<span class="n">4</span></a>
+      <a href="#"><span class="i">delete</span>垃圾桶</a>
+    </nav>
+    <div class="quota">
+      <div><span class="i" style="font-size:18px;margin-right:6px">cloud</span>家用 NAS</div>
+      <div class="bar"><b style="width:68%"></b></div>
+      <small>已使用 2.71 TB，共 4 TB</small><br>
+      <button class="ghostbtn">管理儲存空間</button>
+    </div>
+  </aside>
+
+  <main>
+    <div class="head">
+      <div class="crumb"><a>家用 NAS</a><span class="i sep">chevron_right</span><a>文件<span class="i">arrow_drop_down</span></a></div>
+      <div class="seg"><button class="on"><span class="i">view_list</span></button><button><span class="i">grid_view</span></button></div>
+      <button class="iconbtn"><span class="i">info</span></button>
+    </div>
+    <div class="selbar">
+      <button class="iconbtn"><span class="i">close</span></button><span class="count">已選取 2 個項目</span>
+      <button class="iconbtn" title="分享"><span class="i">person_add</span></button>
+      <button class="iconbtn" title="下載"><span class="i">download</span></button>
+      <button class="iconbtn" title="移到"><span class="i">drive_file_move</span></button>
+      <button class="iconbtn" title="移到垃圾桶"><span class="i">delete</span></button>
+      <button class="iconbtn" title="複製連結"><span class="i">link</span></button>
+      <span class="div"></span>
+      <button class="iconbtn" title="更多"><span class="i">more_vert</span></button>
+    </div>
+    <div class="scroll">
+      <h3><span class="i">expand_more</span>建議檔案</h3>
+      <div class="sugg" id="sugg"></div>
+      <table>
+        <thead><tr><th style="width:44%">名稱 <span class="i" style="font-size:16px">arrow_upward</span></th><th>擁有者</th><th>修改日期</th><th>檔案大小</th><th style="width:120px"></th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+
+    <div class="up">
+      <div class="h"><span>正在上傳 2 個項目</span><button class="iconbtn"><span class="i">expand_more</span></button><button class="iconbtn"><span class="i">close</span></button></div>
+      <div class="eta">剩下約 1 分鐘 · 上傳到「文件」</div>
+      <div id="ups"></div>
+    </div>
+  </main>
+</div>
+<script src="data.js"></script>
+<script>
+const D = NEKO, K = D.kinds;
+document.getElementById("libs").innerHTML = D.libraries.map((l, i) =>
+  `<a href="#" class="${i === 0 ? "on" : ""}"><span class="i ${i === 0 ? "f" : ""}">${l.icon}</span>${l.name}</a>`).join("");
+const thumb = (f) => f.kind === "img"
+  ? `<div class="thumb" style="background:linear-gradient(160deg,#cfd8e3,#8fa3b8)"><div class="page" style="inset:16px 18%;background:#f4ecd8;padding:14px"><i class="h" style="background:#a5895a"></i><i style="background:#c9b88f;width:60%"></i><div style="width:34px;height:42px;background:#b7a37a;border-radius:3px;margin-top:8px"></div></div></div>`
+  : f.kind === "xls"
+  ? `<div class="thumb"><div class="page" style="background:repeating-linear-gradient(#fff 0 13px,#E3E7EC 13px 14px),#fff;background-blend-mode:normal"><i class="h" style="background:#188038"></i></div></div>`
+  : `<div class="thumb"><div class="page"><i class="h"></i><i></i><i style="width:86%"></i><i></i><i style="width:70%"></i><i></i><i style="width:40%"></i></div></div>`;
+document.getElementById("sugg").innerHTML = D.suggested.map((s) => {
+  const f = D.files[s.file], k = K[f.kind];
+  const av = s.why.startsWith("mom") ? `<span class="mini" style="background:#E8710A">M</span>` : `<span class="i" style="font-size:18px">${s.why.includes("常用") ? "push_pin" : "schedule"}</span>`;
+  return `<div class="card"><div class="top"><span class="i f" style="color:${k.color}">${k.icon}</span><span class="nm">${f.name}</span><span class="i">more_vert</span></div>${thumb(f)}<div class="why">${av}${s.why}</div></div>`;
+}).join("");
+const who = (o) => o === "我" ? `<span class="who"><span class="mini" style="background:#6750A4">我</span>我</span>` : `<span class="who"><span class="mini" style="background:${o === "kid" ? "#0B8043" : "#E8710A"}">${o[0].toUpperCase()}</span>${o}</span>`;
+const sel = new Set(["家庭預算.xlsx", "京都行程.docx"]);
+const rows = [
+  ...D.folders.map((f) => ({ ...f, icon: `<span class="i f" style="color:#5F6368">${f.shared ? "folder_shared" : "folder"}</span>`, size: "—" })),
+  ...D.files.map((f) => ({ ...f, icon: `<span class="i f" style="color:${K[f.kind].color}">${K[f.kind].icon}</span>` })),
+];
+document.getElementById("rows").innerHTML = rows.map((r) => {
+  const on = sel.has(r.name), hover = r.name === "房屋租賃契約_2026.pdf";
+  const lead = on ? `<span class="chk"><span class="i">check</span></span>` : r.icon;
+  const acts = hover ? `<span class="rowacts"><button class="iconbtn" title="分享"><span class="i">person_add</span></button><button class="iconbtn" title="下載"><span class="i">download</span></button><button class="iconbtn" title="加到常用"><span class="i f">push_pin</span></button><button class="iconbtn"><span class="i">more_vert</span></button></span>` : `<span class="rowacts"><button class="iconbtn"><span class="i">more_vert</span></button></span>`;
+  return `<tr class="${on ? "sel" : hover ? "hover" : ""}"><td class="nm">${lead}${r.name}${r.shared ? `<span class="i" style="font-size:16px;margin-left:8px;color:var(--muted)">group</span>` : ""}</td><td>${who(r.owner)}</td><td>${r.mtime}</td><td>${r.size}</td><td>${acts}</td></tr>`;
+}).join("");
+document.getElementById("ups").innerHTML = D.uploads.slice(1).concat(D.uploads[0]).map((u) =>
+  `<div class="row"><span class="i f" style="color:${u.name.endsWith("mov") ? K.vid.color : u.name.endsWith("pdf") ? K.pdf.color : K.img.color}">${u.name.endsWith("mov") ? "movie" : u.name.endsWith("pdf") ? "picture_as_pdf" : "image"}</span><span>${u.name}</span>${u.pct === 100 ? `<span class="i f ok">check_circle</span>` : `<i class="ring" style="--p:${u.pct}"></i>`}</div>`).join("");
+</script>
+</body>
+</html>

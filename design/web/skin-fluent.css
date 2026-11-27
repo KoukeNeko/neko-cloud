@@ -1,0 +1,83 @@
+/* Skin: Fluent 2, the same language as the Windows app (WinUI 3). Dark only. */
+@import url("https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,300,0..1,0&display=block");
+:root[data-theme="dark"] {
+  --chassis: #202020; --panel: #272727; --white: #2D2D2D; --ink: #FFFFFF; --muted: #C5C5C5; --faint: #9E9E9E;
+  --line: rgba(255,255,255,.08); --hover: rgba(255,255,255,.06);
+  --blue: #60CDFF; --blue-soft: rgba(255,255,255,.06); --blue-ink: #FFFFFF; --on-blue: #000000; --slot: rgba(255,255,255,.16);
+  --glass: rgba(44,44,44,.72); --glass-edge: rgba(255,255,255,.08);
+  --shadow-1: 0 0 0 1px rgba(0,0,0,.1); --shadow-2: 0 2px 4px rgba(0,0,0,.26); --shadow-pop: 0 8px 16px rgba(0,0,0,.26), 0 0 0 1px rgba(0,0,0,.4);
+  --sans: "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", "Microsoft JhengHei UI", "Noto Sans TC", sans-serif;
+}
+body { font-size: 14px; background: #202020 radial-gradient(ellipse at 20% 0%, #24303a 0%, transparent 55%), radial-gradient(ellipse at 90% 10%, #2c2533 0%, transparent 45%); }
+.i { font-family: "Material Symbols Outlined"; font-variation-settings: "wght" 300; font-size: 18px; }
+.f { font-variation-settings: "wght" 300, "FILL" 1; }
+
+/* rail = NavigationView left compact: no pills, a short accent bar marks the current app */
+.app { grid-template-columns: 64px 248px 1fr; }
+.rail { gap: 2px; }
+.rail .ri { width: 52px; padding: 6px 0; border-radius: 4px; position: relative; font-size: 11px; font-weight: 400; }
+.rail .ri:hover { background: var(--hover); }
+.ri .rp { width: auto; height: auto; background: none !important; }
+.rail .ri.on { background: var(--hover); }
+.rail .ri.on::before { content: ""; position: absolute; left: 0; top: 50%; width: 3px; height: 16px; margin-top: -8px; border-radius: 2px; background: var(--blue); }
+.ri.on .rp { color: var(--ink); }
+.mark { border-radius: 6px; }
+.brand b { font-size: 20px; font-weight: 600; }
+
+.find { height: 34px; border-radius: 4px; background: rgba(255,255,255,.06); box-shadow: inset 0 -1px 0 rgba(255,255,255,.14); }
+.key { border-radius: 3px; }
+.ib { width: 34px; height: 32px; border-radius: 4px; }
+.me { border-radius: 50%; }
+
+.new { height: 32px; border-radius: 4px; padding: 0 12px 0 8px; background: var(--blue); color: var(--on-blue); font-weight: 600; box-shadow: none; }
+.new .plus { width: 20px; height: 20px; background: none; color: var(--on-blue); }
+nav a { height: 36px; border-radius: 4px; padding: 0 var(--item); font-weight: 400; color: var(--ink); position: relative; }
+nav a:hover { background: var(--hover); }
+nav a.on { background: var(--hover); color: var(--ink); font-weight: 400; }
+nav a.on::before { content: ""; position: absolute; left: 0; top: 10px; width: 3px; height: 16px; border-radius: 2px; background: var(--blue); }
+nav a .n { background: none; color: var(--muted); }
+.store { border-radius: 8px; }
+.stackbar span, .stackbar i { border-radius: 1px; }
+
+main { border-radius: 8px 0 0 0; margin: 0; background: rgba(39,39,39,.86); box-shadow: inset 1px 1px 0 rgba(255,255,255,.06); }
+.path { font-size: 20px; font-weight: 600; }
+.path a { border-radius: 4px; font-weight: 400; }
+.path a.c { background: none; font-weight: 600; }
+.tg { border-radius: 4px; padding: 2px; background: rgba(255,255,255,.04); }
+.tg button { border-radius: 3px; height: 28px; }
+.tg button.on { background: rgba(255,255,255,.08); box-shadow: none; }
+
+.selbar { height: 40px; border-radius: 4px; background: rgba(255,255,255,.04); color: var(--ink); box-shadow: inset 0 0 0 1px var(--line); }
+.selbar .act { height: 32px; border-radius: 4px; font-weight: 400; }
+.selbar .ib { color: var(--ink); }
+.card { border-radius: 8px; box-shadow: inset 0 0 0 1px var(--line); background: rgba(255,255,255,.04); }
+.thumb { border-radius: 4px; }
+.ft { border-radius: 4px; background: none; width: 24px; }
+th { font-weight: 400; color: var(--muted); }
+td:first-child { border-radius: 4px 0 0 4px; } td:last-child { border-radius: 0 4px 4px 0; }
+td { height: 40px; }
+tbody tr:hover td, tr.hov td { background: var(--hover); }
+tr.sel td, tr.sel:hover td { background: rgba(255,255,255,.08); }
+tr.sel td:first-child { box-shadow: inset 3px 0 0 var(--blue); }
+tr.sel .nm { color: var(--ink); }
+.nm { font-weight: 400; }
+.cb { border-radius: 4px; width: 18px; height: 18px; border-width: 1px; }
+.cb.on .i { font-size: 14px; }
+.badge { border-radius: 4px; font-weight: 400; background: rgba(255,255,255,.06); }
+.av { width: 22px; height: 22px; }
+
+.tx, .pop { border-radius: 8px; }
+.tx .th { height: 44px; font-weight: 600; }
+.tx .m2 i { border-radius: 1px; height: 3px; }
+.chip { border-radius: 4px; height: 30px; font-weight: 400; color: var(--ink); background: rgba(255,255,255,.06); }
+.chip.on { background: var(--blue); color: var(--on-blue); }
+.btn { height: 32px; border-radius: 4px; font-weight: 600; }
+.btn.ton { background: rgba(255,255,255,.06); color: var(--ink); box-shadow: inset 0 0 0 1px var(--line); }
+.mi { border-radius: 4px; height: 34px; }
+.dialog { border-radius: 8px; }
+.field { border-radius: 4px; }
+.sw { border-radius: 10px; }
+.jrow .p, .jrow .p:first-child { border-radius: 0; }
+body .np { border-radius: 8px; }
+body .mal img { border-radius: 4px; }
+body .ahead img { border-radius: 8px; }

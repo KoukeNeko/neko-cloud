@@ -137,6 +137,9 @@ func TestCityName(t *testing.T) {
 		{"Taipei", "Taibei,台北,台北市,臺北,臺北市"}:        "臺北",
 		{"Kyoto", "Kioto,京都,京都市"}:                 "京都",
 		{"Reykjavik", "Reykjavík,Рейкьявик"}:      "Reykjavik",
+		{"Los Angeles", "LA,洛杉矶,洛杉磯"}:             "洛杉磯",
+		{"Grenoble", "Grenoble,格勒诺布尔"}:            "Grenoble", // only a Simplified name: keep the original
+		{"Chiyoda", "千代田区,千代田區"}:                  "千代田區",
 	} {
 		if got := cityName(in[0], in[1]); got != want {
 			t.Errorf("cityName(%q) = %q, want %q", in[0], got, want)
@@ -153,6 +156,54 @@ func TestISO6709(t *testing.T) {
 		if ok != (want[2] == 1) || (ok && (lat != want[0] || lon != want[1])) {
 			t.Errorf("parseISO6709(%q) = %v,%v,%v", in, lat, lon, ok)
 		}
+	}
+}
+
+func TestDupGroups(t *testing.T) {
+	t0 := time.Date(2026, 11, 26, 9, 0, 0, 0, time.UTC)
+	v := func(x, y float32) []float32 {
+		n := float32(math.Sqrt(float64(x*x + y*y)))
+		return []float32{x / n, y / n}
+	}
+	items := []dupItem{
+		{id: "a", taken: t0, clip: v(1, 0)},
+		{id: "b", taken: t0.Add(time.Minute), clip: v(1, 0.05)},  // burst shot of a
+		{id: "c", taken: t0.Add(2 * time.Minute), clip: v(0, 1)}, // something else
+		{id: "d", taken: t0.Add(3 * time.Hour), clip: v(1, 0)},   // like a, but hours later
+		{id: "e", sha: "x", taken: t0.Add(4 * time.Hour)},        // identical files, any time apart
+		{id: "f", sha: "x", taken: t0.Add(400 * time.Hour), clip: v(0, 1)},
+	}
+	if got := fmt.Sprint(dupGroups(items, 0.95, nil)); got != "[[0 1] [4 5]]" {
+		t.Fatalf("groups: %s", got)
+	}
+	if got := fmt.Sprint(dupGroups(items, 0.95, map[[2]string]bool{{"a", "b"}: true})); got != "[[4 5]]" {
+		t.Fatalf("dismissed pair still grouped: %s", got)
+	}
+}
+
+func TestClipFloor(t *testing.T) {
+	// 「食物」 on the ~300-photo demo: best 0.249, median 0.189. The old fixed 0.25 floor returned nothing.
+	food := make([]float32, 300)
+	for i := range food {
+		food[i] = 0.189 // the crowd of unrelated photos
+		if i < 10 {
+			food[i] = 0.249 - float32(i)*0.002
+		}
+	}
+	if f := clipFloor(food); f > 0.249 || f < 0.2 {
+		t.Errorf("food floor %v should keep the best matches", f)
+	}
+	// A weak query whose best barely clears the crowd returns nothing.
+	flat := make([]float32, 300)
+	for i := range flat {
+		flat[i] = 0.204
+	}
+	flat[0] = 0.233
+	if f := clipFloor(flat); f <= flat[0] {
+		t.Errorf("flat floor %v should be above the best %v", f, flat[0])
+	}
+	if f := clipFloor([]float32{0.23, 0.2}); f != 0.25 { // tiny library keeps the fixed floor
+		t.Errorf("tiny floor %v", f)
 	}
 }
 
@@ -408,14 +459,55 @@ func TestEndToEnd(t *testing.T) {
 	c.do("PUT", "/api/files/upload?lib="+lib+"&path=d1.jpg", dup, 201)
 	c.do("PUT", "/api/files/upload?lib="+lib+"&path=dups/d2.jpg", dup, 201)
 	drain(t, s)
-	if g := c.do("GET", "/api/photos/duplicates", nil, 200)["groups"].([]any); len(g) != 1 || len(g[0].([]any)) != 2 {
-		t.Fatalf("duplicates: %v", g)
+	dups := c.do("GET", "/api/photos/duplicates", nil, 200)
+	g := dups["groups"].([]any)
+	if len(g) != 1 || len(g[0].([]any)) != 2 || fmt.Sprint(dups["kinds"]) != "[same]" || dups["saving"].(float64) != float64(len(dup)) {
+		t.Fatalf("duplicates: %v", dups)
+	}
+	d1, d2 := g[0].([]any)[0].(map[string]any)["id"].(string), g[0].([]any)[1].(map[string]any)["id"].(string)
+	c.do("POST", "/api/photos/duplicates/dismiss", map[string]any{"ids": []string{d1, d2}}, 204)
+	if g := c.do("GET", "/api/photos/duplicates", nil, 200)["groups"].([]any); len(g) != 0 {
+		t.Fatalf("dismissed duplicates still grouped: %v", g)
+	}
+
+	// Year summary, the viewer's info panel, a person's page with who they're seen with, and tagging a face.
+	if y := c.do("GET", "/api/photos/months?by=year", nil, 200)["list"].([]any); len(y) == 0 || len(y[0].(map[string]any)["month"].(string)) != 4 {
+		t.Fatalf("years: %v", y)
+	}
+	if mem := c.do("GET", "/api/photos/memories", nil, 200)["list"].([]any); mem[0].(map[string]any)["place"] != "京都" {
+		t.Fatalf("memory place: %v", mem[0])
+	}
+	var mom, kidP, faceID string
+	s.db.QueryRow(ctx, `INSERT INTO people (name) VALUES ('媽媽') RETURNING id::text`).Scan(&mom)
+	s.db.QueryRow(ctx, `INSERT INTO people (name) VALUES ('小柚') RETURNING id::text`).Scan(&kidP)
+	s.db.QueryRow(ctx, `INSERT INTO faces (asset_id, person_id, box, embedding) VALUES ($1, $2, '{0,0,.5,.5}', '{0}'), ($3, $2, '{0,0,.5,.5}', '{0}') RETURNING NULL`, gID, mom, d1).Scan(new(any))
+	s.db.QueryRow(ctx, `INSERT INTO faces (asset_id, person_id, box, embedding) VALUES ($1, $2, '{.5,0,.5,.5}', '{0}') RETURNING id::text`, gID, kidP).Scan(&faceID)
+	if p := c.do("GET", "/api/people/"+mom, nil, 200); p["count"] != 2.0 || p["with"].([]any)[0].(map[string]any)["name"] != "小柚" {
+		t.Fatalf("person: %v", p)
+	}
+	if count("?person="+mom+"&with="+kidP) != 1 || count("?person="+mom+"&only=1") != 1 || count("?person="+mom) != 2 {
+		t.Fatal("person with/only filters")
+	}
+	info := c.do("GET", "/api/photos/"+gID+"/info", nil, 200)
+	if len(info["faces"].([]any)) != 2 || info["folder"] != "Home/Kyoto" {
+		t.Fatalf("info: %v", info)
+	}
+	c.do("PUT", "/api/faces/"+faceID, map[string]string{"name": ""}, 400)
+	c.do("PUT", "/api/faces/"+faceID, map[string]string{"person": mom}, 200)
+	if count("?person="+mom+"&only=1") != 2 {
+		t.Fatal("face not moved to 媽媽")
+	}
+	if p := c.do("PUT", "/api/faces/"+faceID, map[string]string{"name": "阿哲"}, 200)["person"].(string); count("?person="+p) != 1 {
+		t.Fatal("face not tagged as a new person")
 	}
 
 	// Share links: public, limited to the shared photos, revocable.
 	sh := c.do("POST", "/api/shares", map[string]any{"ids": []string{gID}, "title": "京都"}, 201)
 	pub := &client{t: t, base: ts.URL}
 	tok := sh["token"].(string)
+	if u, _ := sh["url"].(string); !strings.HasSuffix(u, "/s/"+tok) || u != c.do("GET", "/api/shares", nil, 200)["list"].([]any)[0].(map[string]any)["url"] {
+		t.Fatalf("share url %q should be the one public link for /s/%s", u, tok)
+	}
 	if got := pub.do("GET", "/api/s/"+tok, nil, 200); got["title"] != "京都" || len(got["assets"].([]any)) != 1 {
 		t.Fatalf("public share: %v", got)
 	}
@@ -432,6 +524,21 @@ func TestEndToEnd(t *testing.T) {
 	}
 	c.do("DELETE", "/api/shares/"+tok, nil, 204)
 	pub.do("GET", "/api/s/"+tok, nil, 404)
+	// A preview-only link serves the thumbnail in place of the full-resolution original.
+	view := c.do("POST", "/api/shares", map[string]any{"ids": []string{gID}, "allowDownload": false}, 201)["token"].(string)
+	raw := func(p string) []byte {
+		res, err := http.Get(ts.URL + p)
+		if err != nil || res.StatusCode != 200 {
+			t.Fatalf("GET %s: %v %v", p, err, res)
+		}
+		defer res.Body.Close()
+		b, _ := io.ReadAll(res.Body)
+		return b
+	}
+	if !bytes.Equal(raw("/api/s/"+view+"/"+gID+"/original"), raw("/api/s/"+view+"/"+gID+"/thumb")) {
+		t.Fatal("preview-only link handed out the original photo")
+	}
+	c.do("DELETE", "/api/shares/"+view, nil, 204)
 	albumShare := c.do("POST", "/api/shares", map[string]any{"albumId": album}, 201)["token"].(string)
 	if got := pub.do("GET", "/api/s/"+albumShare, nil, 200); got["title"] != "Trip" {
 		t.Fatalf("album share: %v", got)
@@ -452,6 +559,10 @@ func TestEndToEnd(t *testing.T) {
 	}
 	kid.do("GET", "/api/files?lib="+lib, nil, 404)
 	kid.do("GET", "/api/photos/"+assetID, nil, 404)
+	kid.do("GET", "/api/photos/"+gID+"/info", nil, 404)
+	kid.do("GET", "/api/people/"+mom, nil, 404)
+	kid.do("PUT", "/api/faces/"+faceID, map[string]string{"name": "x"}, 404)
+	kid.do("GET", "/api/photos/months", nil, 200)
 	if tl := kid.do("GET", "/api/photos/timeline", nil, 200)["assets"].([]any); len(tl) != 0 {
 		t.Fatalf("kid's timeline: %d photos", len(tl))
 	}
@@ -498,6 +609,10 @@ func TestEndToEnd(t *testing.T) {
 		t.Fatalf("member view: %v", al)
 	}
 	kid.do("POST", "/api/albums/"+album+"/assets", map[string]any{"ids": []string{gID}}, 204)
+	// kid has no access to gID's library any more, so it isn't added; the owner's own photo records who added it.
+	if by := c.do("GET", "/api/albums/"+album, nil, 200)["addedBy"].(map[string]any); by[gID] != nil || by[assetID] != "admin" {
+		t.Fatalf("album addedBy: %v", by)
+	}
 	kid.do("DELETE", "/api/albums/"+album+"/assets/"+gID, nil, 403)
 	kid.do("POST", "/api/albums/"+album+"/members", map[string]string{"username": "admin"}, 403)
 	if l := kid.do("GET", "/api/albums", nil, 200)["list"].([]any); len(l) != 1 || l[0].(map[string]any)["shared"] != true || fmt.Sprint(l[0].(map[string]any)["members"]) != "[kid]" {

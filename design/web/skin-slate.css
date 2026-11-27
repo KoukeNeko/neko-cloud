@@ -1,0 +1,10 @@
+/* Neutral · slate: cool graphite, a dusty steel-blue accent, Inter. */
+@import url("skin-neutral.css");
+@import url("https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap");
+:root[data-theme="dark"] {
+  --chassis: #101214; --panel: #17191C; --white: #1F2226; --hover: #1C1F22; --hover2: #272B30;
+  --ink: #E6E8EB; --muted: #A3A8AF; --faint: #8F959D; --line: #23262A; --slot: #2C3035;
+  --blue: #8EB1E8; --blue-soft: #1E2A3A; --blue-ink: #C9DCF7; --on-blue: #0E1826;
+  --glass: rgba(31,34,38,.72); --glass-edge: rgba(255,255,255,.07);
+  --sans: "Inter", "Noto Sans TC", system-ui, sans-serif;
+}

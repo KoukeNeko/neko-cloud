@@ -4,10 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Neko Cloud</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&display=swap">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@20..48,300..500,0..1,0&display=block">
+<link rel="stylesheet" href="fonts/fonts.css">
 <link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="photos.css">
+<link rel="stylesheet" href="music.css">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><rect width='16' height='16' rx='4' fill='%23232120'/><circle cx='8' cy='8' r='3' fill='%23A9C7A4'/></svg>">
 </head>
 <body>
@@ -15,15 +15,19 @@
   <nav class="rail" aria-label="應用">
     <a class="mark" href="#/" aria-label="Neko Cloud 首頁"><span class="i f" aria-hidden="true">pets</span><span class="led ok" id="sysLed" hidden></span></a>
     <a class="ri" data-space="files" href="#/"><span class="rp"><span class="i" aria-hidden="true">folder</span></span>檔案</a>
+    <a class="ri" data-space="photos" href="#/photos"><span class="rp"><span class="i" aria-hidden="true">photo_library</span></span>相片</a>
+    <a class="ri" data-space="music" href="#/music"><span class="rp"><span class="i" aria-hidden="true">music_note</span></span>音樂</a>
     <span class="grow"></span>
     <a class="ri" data-space="admin" href="#/admin" id="adminRail" hidden><span class="rp"><span class="i" aria-hidden="true">dns</span></span>管理</a>
     <span class="ver" id="ver"></span>
   </nav>
   <div class="brand"><b id="spaceTitle">檔案</b></div>
   <header>
-    <form class="find" id="find" role="search"><span class="i" aria-hidden="true">search</span><input id="q" type="search" placeholder="搜尋所有檔案" aria-label="搜尋所有檔案" autocomplete="off"><kbd class="key">/</kbd></form>
+    <form class="find" id="find" role="search"><span class="i" aria-hidden="true">search</span><input id="q" type="search" placeholder="搜尋檔名、類型或擁有者" aria-label="搜尋檔名、類型或擁有者" autocomplete="off"><kbd class="key">/</kbd><button type="button" class="ib" id="tune" aria-label="搜尋篩選" title="搜尋篩選"><span class="i" aria-hidden="true">tune</span></button></form>
     <span class="grow"></span>
     <button class="ib" id="theme"></button>
+    <button class="ib" id="help" aria-label="說明" title="說明 (?)"><span class="i" aria-hidden="true">help</span></button>
+    <button class="ib" id="settings" aria-label="設定" title="設定" aria-haspopup="menu"><span class="i" aria-hidden="true">settings</span></button>
     <button class="me" id="me" aria-haspopup="menu"></button>
   </header>
   <aside id="aside"></aside>

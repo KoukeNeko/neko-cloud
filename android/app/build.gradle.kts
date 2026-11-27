@@ -50,6 +50,7 @@ dependencies {
     implementation("io.coil-kt.coil3:coil-network-okhttp:3.6.3")
     implementation("io.coil-kt.coil3:coil-video:3.6.3")
     implementation("com.squareup.okhttp3:okhttp:5.5.1")
+    implementation("com.google.android.gms:play-services-code-scanner:16.1.0") // pairing QR; Play services' scanner UI, no camera permission
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     implementation("org.maplibre.gl:android-sdk:13.7.1") // vector map for 地點 and the photo info sheet

@@ -7,12 +7,58 @@ import AppKit
 
 @main
 struct NekoCloudApp: App {
-    #if os(iOS)
-    init() { Backup.registerBackgroundTask() }
-    #endif
-    var body: some Scene {
-        WindowGroup { Root().tint(.accent) }
+    init() {
+        #if os(iOS)
+        Backup.registerBackgroundTask()
+        #endif
+        LanRoute.start()
     }
+    var body: some Scene {
+        WindowGroup {
+            Root().tint(.accent)
+                // The system Camera opens nekocloud://pair links from the web's QR code here.
+                .onOpenURL { url in if Auth.shared.session == nil { PairFlow.shared.start(url.absoluteString) } }
+        }
+    }
+}
+
+/**
+ * QR pairing, kept outside the views: the one-time code is spent on claim, so leaving the
+ * login screen while waiting for web approval must not drop the polling.
+ */
+@Observable final class PairFlow {
+    static let shared = PairFlow()
+    private(set) var verifyCode: String?
+    private(set) var busy = false
+    var error: String?
+    private var task: Task<Void, Never>?
+
+    func start(_ raw: String) {
+        guard !busy else { return }
+        busy = true; error = nil
+        task = Task {
+            defer { busy = false; verifyCode = nil }
+            do {
+                var r = try await Api.claimPair(raw)
+                // The web approves within the code's 3-minute life; poll every 2 s until then.
+                for _ in 0..<90 {
+                    guard case let .waiting(_, _, _, code, _) = r else { break }
+                    verifyCode = code
+                    try await Task.sleep(for: .seconds(2))
+                    r = try await Api.pollPair(r)
+                }
+                switch r {
+                case .done(let s): Auth.shared.set(s)
+                case .waiting: error = "等待網頁核准逾時，請重新產生 QR Code。"
+                }
+            } catch is CancellationError {
+            } catch {
+                self.error = error.localizedDescription
+            }
+        }
+    }
+
+    func cancel() { task?.cancel() }
 }
 
 enum Route: Hashable {
@@ -111,22 +157,53 @@ struct LoginScreen: View {
     @State private var user = ""
     @State private var pass = ""
     @State private var busy = false
-    @State private var error: String?
+    @State private var loginError: String?
+    @State private var pair = PairFlow.shared
+    private var error: String? { loginError ?? pair.error }
 
     var body: some View {
         NavigationStack {
+            if let code = pair.verifyCode {
+                Form {
+                    Section {
+                        VStack(spacing: 16) {
+                            Text("等待網頁核准").font(.title2.bold())
+                            Text("請確認電腦網頁上顯示相同的核對碼，再按「核准並登入」。").font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                            Text(code).font(.system(size: 44, design: .monospaced))
+                        }
+                        .frame(maxWidth: .infinity).padding(.vertical, 8)
+                    }
+                    .listRowBackground(Color.clear)
+                    Section { Button("取消", role: .cancel) { pair.cancel() }.frame(maxWidth: .infinity) }
+                }
+                .formStyle(.grouped).frame(maxWidth: 520).frame(maxWidth: .infinity)
+            } else {
+                form
+            }
+        }
+    }
+
+    private var form: some View {
             Form {
                 Section {
                     VStack(spacing: 12) {
                         Image(systemName: "cloud.fill").font(.system(size: 44)).foregroundStyle(Color.accent)
                         Text("連線到你的 NAS").font(.title2.bold())
-                        Text("用 Neko Cloud 的帳號登入，就能看全家的相片、開啟 NAS 上的檔案。").font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                        #if os(iOS)
+                        Text("在電腦開 Neko Cloud 網頁，從右上角選「掃碼配對手機」，再用 iPhone 的相機掃描畫面上的 QR Code。").font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                        #else
+                        Text("在 Neko Cloud 網頁右上角選「掃碼配對手機」並複製配對連結，貼到下方「NAS 位址」即可登入。").font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                        #endif
+                        if pair.busy { ProgressView() }
                     }
                     .frame(maxWidth: .infinity).padding(.vertical, 8)
                 }
                 .listRowBackground(Color.clear)
                 Section {
-                    TextField("NAS 位址", text: $server, prompt: Text("nas.local:8080"))
+                    TextField("NAS 位址", text: Binding(get: { server }, set: { v in
+                        // A pasted pairing link signs in directly.
+                        if v.trimmingCharacters(in: .whitespaces).hasPrefix("nekocloud://pair?") { loginError = nil; pair.start(v) } else { server = v }
+                    }), prompt: Text("nas.local:8080 或貼上配對連結"))
                         .textContentType(.URL)
                     #if os(iOS)
                         .keyboardType(.URL).textInputAutocapitalization(.never)
@@ -151,15 +228,14 @@ struct LoginScreen: View {
             .formStyle(.grouped)
             .frame(maxWidth: 520)
             .frame(maxWidth: .infinity)
-        }
     }
 
     private func go() {
-        guard !busy, !server.isEmpty, !user.isEmpty, !pass.isEmpty else { return }
-        busy = true; error = nil
+        guard !busy, !pair.busy, !server.isEmpty, !user.isEmpty, !pass.isEmpty else { return }
+        busy = true; loginError = nil; pair.error = nil
         Task {
             do { Auth.shared.set(try await Api.login(server: server, user: user.trimmingCharacters(in: .whitespaces), password: pass)) }
-            catch { self.error = error.localizedDescription }
+            catch { self.loginError = error.localizedDescription }
             busy = false
         }
     }

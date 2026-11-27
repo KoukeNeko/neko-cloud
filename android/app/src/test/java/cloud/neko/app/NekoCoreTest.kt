@@ -18,6 +18,20 @@ import org.junit.Test
 import java.io.File
 
 class NekoCoreTest {
+    @Test fun lanRouteProofMatchesServer() {
+        // Same construction as nekod's routeProof: key = sha256hex(token)[:16], proof = HMAC-SHA256(sha256hex(token), nonce).
+        assertEquals("1a7674eb4ee78df7" to "6df89b9563a90dbfbdca33a7e6c68a717e9140521986d499e3075e67b9c8a945", Route.proofFor("tok", "nonce"))
+    }
+
+    @Test fun adoptsOnlyNewSafeWan() {
+        val cur = "https://old.tail1.ts.net"
+        assertEquals("https://neko.tail1.ts.net", Route.adoptWan(cur, "https://neko.tail1.ts.net/"))
+        assertEquals(null, Route.adoptWan(cur, cur))
+        assertEquals(null, Route.adoptWan(cur, ""))
+        assertEquals(null, Route.adoptWan(cur, "http://evil.example.com"))
+        assertEquals("https://neko.tail1.ts.net", Route.adoptWan("http://192.168.1.24:8080", "https://neko.tail1.ts.net"))
+    }
+
     private fun loadFixtures(): JsonObject {
         // Gradle runs unit tests with working directory at android/app.
         val candidates = listOf(

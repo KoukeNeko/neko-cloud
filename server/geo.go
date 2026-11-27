@@ -18,6 +18,7 @@ import (
 	"unicode"
 
 	"github.com/jackc/pgx/v5"
+	"golang.org/x/text/encoding/traditionalchinese"
 )
 
 // Offline reverse geocoding: the GeoNames "cities15000" table (towns with 15k+ people), downloaded once
@@ -153,15 +154,14 @@ func parseGeoNames(r io.Reader) (*geocoder, error) {
 	return g, sc.Err()
 }
 
-// Characters that tell Traditional from Simplified Chinese apart in common place names.
-const (
-	tradChars = "臺灣蓮門東車馬長樂張區縣羅漢陽慶廣蘭鄉義島雲豐興寧義會鳳廈閩黃龍鹽銀圖嶺彰淡蘆園里頭橋樹壢邊雞籠瀋陽灘澤濱鎮溝"
-	simpChars = "台湾莲门东车马长乐张区县罗汉阳庆广兰乡义岛云丰兴宁会凤厦闽黄龙盐银图岭彰淡芦园头桥树坜边鸡笼沈滩泽滨镇沟"
-)
+// Traditional forms preferred when both spellings encode in Big5 (臺北 over 台北).
+const tradChars = "臺灣蓮門東車馬長樂張區縣羅漢陽慶廣蘭鄉義島雲豐興寧義會鳳廈閩黃龍鹽銀圖嶺彰淡蘆園里頭橋樹壢邊雞籠瀋陽灘澤濱鎮溝"
 
 // cityName prefers a Traditional Chinese name from the alternate names, then the GeoNames name.
-// shortcut: guesses the script from a short character list; switch to alternateNamesV2 (has language tags) if names look wrong.
+// A name with a character Big5 cannot encode is Simplified (or Japanese shinjitai), so it is skipped
+// rather than shown next to Traditional names; among the rest, tradChars breaks ties like 臺北 vs 台北.
 func cityName(name, alternates string) string {
+	big5 := traditionalchinese.Big5.NewEncoder()
 	best, bestScore := "", math.MinInt
 	for _, a := range strings.Split(alternates, ",") {
 		han := 0
@@ -173,13 +173,13 @@ func cityName(name, alternates string) string {
 		if han == 0 || han != len([]rune(a)) {
 			continue
 		}
+		if _, err := big5.String(a); err != nil {
+			continue
+		}
 		score := 0
 		for _, r := range a {
 			if strings.ContainsRune(tradChars, r) {
 				score += 2
-			}
-			if strings.ContainsRune(simpChars, r) && !strings.ContainsRune(tradChars, r) {
-				score -= 3
 			}
 		}
 		score = score*10 - len([]rune(a)) // then the shorter name
@@ -230,21 +230,28 @@ func (s *Server) placeName(lat, lon float64) *string {
 // backfill fills in place names, Live Photo pairs and ML results for rows indexed before those existed.
 func (s *Server) backfill(ctx context.Context) {
 	if s.loadGeocoder(ctx) != nil {
-		rows, err := s.db.Query(ctx, `SELECT id::text, lat, lon FROM assets WHERE lat IS NOT NULL AND place IS NULL`)
+		// Recompute every name, not only missing ones, so a naming fix (e.g. Simplified → Traditional) reaches old rows.
+		// shortcut: reads all geotagged rows each start; track a naming version once libraries reach ~1M photos.
+		rows, err := s.db.Query(ctx, `SELECT id::text, lat, lon, place FROM assets WHERE lat IS NOT NULL`)
 		if err == nil {
 			type r struct {
 				id       string
+				place    *string // nil: never looked up; "": no town nearby
 				lat, lon float64
 			}
 			list, _ := pgx.CollectRows(rows, func(row pgx.CollectableRow) (r, error) {
 				var x r
-				return x, row.Scan(&x.id, &x.lat, &x.lon)
+				return x, row.Scan(&x.id, &x.lat, &x.lon, &x.place)
 			})
+			n := 0
 			for _, x := range list {
-				s.db.Exec(ctx, `UPDATE assets SET place=$2 WHERE id=$1`, x.id, *s.placeName(x.lat, x.lon))
+				if p := *s.placeName(x.lat, x.lon); x.place == nil || *x.place != p {
+					s.db.Exec(ctx, `UPDATE assets SET place=$2 WHERE id=$1`, x.id, p)
+					n++
+				}
 			}
-			if len(list) > 0 {
-				log.Printf("place names: filled %d photos", len(list))
+			if n > 0 {
+				log.Printf("place names: updated %d photos", n)
 			}
 		}
 	}

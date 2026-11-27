@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>C 機架面板</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Noto+Sans+TC:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Sharp:opsz,wght,FILL,GRAD@20..48,400,0..1,0&display=block">
+<style>
+:root {
+  --chassis: #E8E9EB; --panel: #F6F7F8; --graphite: #1F2328; --muted: #59616C; --line: #CDD1D6; --line-strong: #AEB4BC;
+  --ok: #2FA866; --warn: #E8A33A; --slot: #D9DCE0; --sel: #E2E6EB;
+  --sans: "IBM Plex Sans", "Noto Sans TC", system-ui, sans-serif; --mono: "IBM Plex Mono", ui-monospace, monospace;
+}
+* { box-sizing: border-box; }
+body { margin: 0; height: 100vh; overflow: hidden; background: var(--chassis); color: var(--graphite); font: 14px/1.5 var(--sans); }
+.i { font-family: "Material Symbols Sharp"; font-size: 18px; line-height: 1; display: inline-block; vertical-align: middle; font-feature-settings: "liga"; }
+.mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+.dim { color: var(--muted); }
+button { font: inherit; color: inherit; border: 0; background: none; cursor: pointer; }
+.led { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 2px rgba(47,168,102,.18); display: inline-block; }
+.led.warn { background: var(--warn); box-shadow: 0 0 0 2px rgba(232,163,58,.2); }
+.app { display: grid; grid-template-rows: 52px auto 1fr 40px; height: 100vh; }
+
+.faceplate { display: flex; align-items: center; gap: 28px; padding: 0 24px; background: var(--panel); border-bottom: 1px solid var(--line); }
+.model { display: flex; align-items: center; gap: 10px; }
+.model b { letter-spacing: .14em; font-size: 13px; }
+.tabs { display: flex; gap: 4px; height: 100%; }
+.tabs a { display: flex; align-items: center; padding: 0 14px; color: var(--muted); text-decoration: none; position: relative; }
+.tabs a.on { color: var(--graphite); font-weight: 600; }
+.tabs a.on::after { content: ""; position: absolute; left: 10px; right: 10px; bottom: -1px; height: 3px; background: var(--graphite); }
+.find { flex: 0 1 460px; margin-left: auto; height: 34px; border: 1px solid var(--line-strong); background: #fff; display: flex; align-items: center; gap: 8px; padding: 0 10px; color: var(--muted); border-radius: 4px; }
+.find .k { margin-left: auto; font: 500 11px var(--mono); border: 1px solid var(--line); padding: 0 5px; border-radius: 3px; }
+.who { display: flex; align-items: center; gap: 12px; color: var(--muted); }
+
+.bays { display: grid; grid-template-columns: repeat(3, 1fr) 200px; gap: 12px; padding: 16px 24px 0; }
+.bay { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 12px 14px 12px; display: grid; grid-template-columns: auto 1fr auto; gap: 4px 10px; align-items: center; }
+.bay.on { border-color: var(--graphite); box-shadow: inset 0 0 0 1px var(--graphite); }
+.bay .name { font-weight: 600; }
+.bay .num { font-size: 12px; color: var(--muted); }
+.meter { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(24, 1fr); gap: 2px; margin-top: 6px; }
+.meter i { height: 8px; background: var(--slot); border-radius: 1px; }
+.meter i.u { background: var(--graphite); }
+.meter i.u.hot { background: var(--warn); }
+.bay.add { display: flex; align-items: center; justify-content: center; gap: 8px; color: var(--muted); border-style: dashed; background: transparent; }
+
+.body { display: grid; grid-template-columns: 220px 1fr; gap: 12px; padding: 12px 24px 12px; min-height: 0; }
+.tree { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 10px 8px; overflow: hidden; }
+.tree .t { display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 8px; border-radius: 4px; color: var(--muted); white-space: nowrap; }
+.tree .t.on { background: var(--sel); color: var(--graphite); font-weight: 500; }
+.tree .t.l2 { padding-left: 28px; }
+.tree .h { font: 500 11px var(--mono); color: var(--muted); letter-spacing: .1em; padding: 12px 8px 4px; }
+.tree .h:first-child { padding-top: 2px; }
+
+.files { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; display: flex; flex-direction: column; min-height: 0; position: relative; }
+.bar { display: flex; align-items: center; gap: 8px; padding: 10px 12px 10px 16px; border-bottom: 1px solid var(--line); }
+.path { display: flex; align-items: center; gap: 6px; font-size: 16px; }
+.path .s { color: var(--muted); }
+.path .c { font-weight: 600; }
+.bar .grow { flex: 1; }
+.btn { height: 32px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: 4px; background: #fff; display: inline-flex; align-items: center; gap: 6px; }
+.btn.pri { background: var(--graphite); color: #fff; border-color: var(--graphite); }
+.btn.sq { width: 32px; padding: 0; justify-content: center; }
+.btn.sq.on { background: var(--sel); }
+table { width: 100%; border-collapse: collapse; }
+th { text-align: left; font: 500 11px var(--mono); color: var(--muted); letter-spacing: .08em; height: 34px; border-bottom: 1px solid var(--line); }
+td { height: 38px; border-bottom: 1px solid #E3E6E9; white-space: nowrap; }
+th:first-child, td:first-child { padding-left: 16px; width: 74px; }
+td.r, th.r { text-align: right; padding-right: 20px; }
+.kt { font: 500 10px var(--mono); letter-spacing: .04em; padding: 2px 0; width: 44px; text-align: center; display: inline-block; border-radius: 2px; color: #fff; }
+.kt.dir { background: transparent; color: var(--muted); border: 1px solid var(--line-strong); }
+tr.sel td { background: var(--sel); }
+tr.sel td:first-child { box-shadow: inset 3px 0 0 var(--graphite); }
+.nm { font-weight: 500; }
+.badge { font: 500 10px var(--mono); color: var(--muted); border: 1px solid var(--line); padding: 0 4px; border-radius: 2px; margin-left: 8px; }
+
+.menu { position: absolute; left: 400px; top: 300px; width: 268px; background: #fff; border: 1px solid var(--line-strong); border-radius: 6px; box-shadow: 0 12px 32px rgba(31,35,40,.18); padding: 6px; }
+.menu .m { display: flex; align-items: center; gap: 12px; height: 32px; padding: 0 10px; border-radius: 4px; }
+.menu .m.hl { background: var(--sel); }
+.menu .m .k { margin-left: auto; font: 11px var(--mono); color: var(--muted); }
+.menu .m.bad { color: #B3261E; }
+.menu hr { border: 0; border-top: 1px solid #E3E6E9; margin: 5px 4px; }
+
+.tape { display: flex; align-items: center; gap: 22px; padding: 0 24px; background: var(--graphite); color: #C9CED4; font: 12px var(--mono); }
+.tape b { color: #fff; font-weight: 500; }
+.tape .seg { display: flex; align-items: center; gap: 10px; }
+.tape .m2 { display: grid; grid-template-columns: repeat(16, 6px); gap: 2px; }
+.tape .m2 i { height: 8px; background: #3A4048; }
+.tape .m2 i.u { background: var(--ok); }
+.tape .grow { flex: 1; }
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="faceplate">
+    <div class="model"><span class="led"></span><b>NEKO CLOUD</b><span class="mono dim" style="font-size:12px">0.1.0</span></div>
+    <nav class="tabs"><a class="on">檔案</a><a>相片</a><a>相簿</a><a>分享連結</a><a>垃圾桶</a></nav>
+    <div class="find"><span class="i">search</span>在所有儲存空間中搜尋<span class="k">/</span></div>
+    <div class="who"><span>我</span><span class="i">settings</span></div>
+  </header>
+
+  <div class="bays" id="bays"></div>
+
+  <div class="body">
+    <div class="tree">
+      <div class="h">家用 NAS</div>
+      <div class="t"><span class="i">folder</span>/</div>
+      <div class="t on"><span class="i">folder_open</span>文件</div>
+      <div id="tree"></div>
+      <div class="t"><span class="i">folder</span>相片</div>
+      <div class="t"><span class="i">folder</span>影片</div>
+      <div class="t"><span class="i">folder</span>備份</div>
+      <div class="h">常用</div>
+      <div class="t"><span class="i">push_pin</span>房屋租賃契約_2026</div>
+      <div class="t"><span class="i">push_pin</span>學校</div>
+      <div class="h">與我共用</div>
+      <div class="t"><span class="i">person</span>mom · 家庭預算</div>
+    </div>
+
+    <section class="files">
+      <div class="bar">
+        <div class="path"><span class="s">家用 NAS</span><span class="s">/</span><span class="c">文件</span><span class="mono dim" style="font-size:12px;margin-left:8px">14 項</span></div>
+        <div class="grow"></div>
+        <button class="btn sq on"><span class="i">view_list</span></button><button class="btn sq"><span class="i">grid_view</span></button>
+        <button class="btn"><span class="i">create_new_folder</span>新資料夾</button>
+        <button class="btn pri"><span class="i">upload</span>上傳</button>
+      </div>
+      <table>
+        <thead><tr><th>類型</th><th>名稱</th><th>擁有者</th><th>修改時間</th><th class="r">大小</th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+      <div class="menu">
+        <div class="m"><span class="i">visibility</span>預覽<span class="k">Space</span></div>
+        <div class="m"><span class="i">download</span>下載<span class="k">D</span></div>
+        <div class="m hl"><span class="i">link</span>建立分享連結<span class="k">S</span></div>
+        <hr>
+        <div class="m"><span class="i">edit</span>重新命名<span class="k">F2</span></div>
+        <div class="m"><span class="i">drive_file_move</span>移到…<span class="k">M</span></div>
+        <div class="m"><span class="i">push_pin</span>取消常用<span class="k">P</span></div>
+        <div class="m"><span class="i">info</span>詳細資料<span class="k">I</span></div>
+        <hr>
+        <div class="m bad"><span class="i">delete</span>移到垃圾桶<span class="k">Del</span></div>
+      </div>
+    </section>
+  </div>
+
+  <footer class="tape">
+    <span class="led"></span><span>傳輸</span>
+    <span class="seg"><b>年終聚餐.mov</b><span class="m2" id="m2"></span><span>64% · 18 MB/s · 剩 40 秒</span></span>
+    <span class="seg">保單掃描.pdf · 排隊中</span>
+    <span class="seg">IMG_4821.HEIC · 完成</span>
+    <span class="grow"></span>
+    <span>上傳到 家用 NAS/文件</span>
+  </footer>
+</div>
+<script src="data.js"></script>
+<script>
+const D = NEKO, K = D.kinds;
+document.getElementById("bays").innerHTML = D.libraries.map((l, i) => {
+  const used = Math.round(l.used / l.total * 24), hot = l.used / l.total > .8;
+  return `<div class="bay ${i === 0 ? "on" : ""}"><span class="led ${hot ? "warn" : ""}"></span><span class="name">${l.name}</span><span class="num mono">${TB(l.used)} / ${TB(l.total)}</span><div class="meter">${Array.from({ length: 24 }, (_, j) => `<i class="${j < used ? "u" + (hot ? " hot" : "") : ""}"></i>`).join("")}</div></div>`;
+}).join("") + `<div class="bay add"><span class="i">add</span>連接儲存空間</div>`;
+document.getElementById("tree").innerHTML = D.tree.map((t) => `<div class="t l2"><span class="i">folder</span>${t}</div>`).join("");
+const rows = [
+  ...D.folders.map((f) => `<tr><td><span class="kt dir">DIR</span></td><td class="nm">${f.name}${f.shared ? `<span class="badge">共用</span>` : ""}</td><td class="dim">${f.owner}</td><td class="mono dim">${f.mtime}</td><td class="r mono dim">${f.items} 項</td></tr>`),
+  ...D.files.map((f) => `<tr class="${f.name === "房屋租賃契約_2026.pdf" ? "sel" : ""}"><td><span class="kt" style="background:${K[f.kind].color}">${K[f.kind].label}</span></td><td class="nm">${f.name}${f.pinned ? `<span class="badge">常用</span>` : ""}${f.shared ? `<span class="badge">共用</span>` : ""}</td><td class="dim">${f.owner}</td><td class="mono dim">${f.mtime}</td><td class="r mono">${f.size}</td></tr>`),
+];
+document.getElementById("rows").innerHTML = rows.join("");
+document.getElementById("m2").innerHTML = Array.from({ length: 16 }, (_, j) => `<i class="${j < 10 ? "u" : ""}"></i>`).join("");
+</script>
+</body>
+</html>

@@ -1,0 +1,10 @@
+/* Neutral · fog: true grey with no temperature, a pale periwinkle accent, Manrope. */
+@import url("skin-neutral.css");
+@import url("https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700&display=swap");
+:root[data-theme="dark"] {
+  --chassis: #121212; --panel: #1A1A1A; --white: #232323; --hover: #1F1F1F; --hover2: #2C2C2C;
+  --ink: #E8E8E8; --muted: #A6A6A6; --faint: #929292; --line: #262626; --slot: #303030;
+  --blue: #B3B6F2; --blue-soft: #25263A; --blue-ink: #D9DAFA; --on-blue: #17182C;
+  --glass: rgba(35,35,35,.74); --glass-edge: rgba(255,255,255,.07);
+  --sans: "Manrope", "Noto Sans TC", system-ui, sans-serif;
+}

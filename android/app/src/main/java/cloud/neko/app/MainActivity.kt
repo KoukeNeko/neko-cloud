@@ -43,7 +43,19 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge() // draw under the status and gesture bars; bars that float over content are glass
+        takePairLink(intent)
         setContent { NekoTheme { Root() } }
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        takePairLink(intent)
+    }
+
+    // The system camera opens nekocloud://pair links here; only meaningful while signed out.
+    private fun takePairLink(i: android.content.Intent?) {
+        val uri = i?.data?.toString() ?: return
+        if (uri.startsWith("nekocloud://pair?") && Auth.session.value == null) PairIntent.uri.value = uri
     }
 }
 
@@ -63,10 +75,11 @@ fun Root() {
     LaunchedEffect(Unit) { Toast.flow.collect { snack.showSnackbar(it) } }
     // Android 17 blocks connections to the home network (where the NAS is) until the user allows it.
     val ctx = androidx.compose.ui.platform.LocalContext.current
-    val askLan = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) {}
+    val askLan = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { PairIntent.lanAnswered.value = true }
     LaunchedEffect(Unit) {
         val perm = "android.permission.ACCESS_LOCAL_NETWORK"
         if (android.os.Build.VERSION.SDK_INT >= 37 && ctx.checkSelfPermission(perm) != android.content.pm.PackageManager.PERMISSION_GRANTED) askLan.launch(perm)
+        else PairIntent.lanAnswered.value = true
     }
     val bg = MaterialTheme.colorScheme.background
     val backdrop = rememberLayerBackdrop { drawRect(bg); drawContent() }

@@ -1,0 +1,892 @@
+<!doctype html>
+<html lang="zh-Hant" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Neko Cloud 網頁版相片 UI</title>
+<style>
+/* Exact Neko Cloud Web "Stone + Sage" tokens from server/web/style.css */
+:root {
+  --chassis: #EFECE8; --panel: #FAF9F7; --raised: #FFFFFF; --hover: #F0EDE9; --hover2: #E7E3DE;
+  --ink: #23201D; --muted: #5F5952; --faint: #7A736B; --line: #E2DDD7; --slot: #DDD8D1;
+  --accent: #3E6A45; --accent-soft: #DFE9DB; --accent-ink: #1F3D26; --on-accent: #FFFFFF;
+  --ok: #2E8B4E; --warn: #B7791F; --bad: #B83A2B;
+  --glass: rgba(250,249,247,.84); --glass-edge: rgba(255,255,255,.7);
+  --shadow-pop: 0 6px 18px rgba(35,32,29,.12), 0 18px 42px rgba(35,32,29,.18);
+  --sans: "Figtree", "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif;
+  --mono: ui-monospace, "SF Mono", Consolas, monospace;
+  --ease: cubic-bezier(.2, .8, .2, 1);
+}
+:root[data-theme="dark"] {
+  --chassis: #131211; --panel: #1A1918; --raised: #232120; --hover: #211F1D; --hover2: #2C2A27;
+  --ink: #EAE6E1; --muted: #ABA59D; --faint: #8C867E; --line: #2C2A27; --slot: #34312D;
+  --accent: #A9C7A4; --accent-soft: #263023; --accent-ink: #D2E5CE; --on-accent: #142012;
+  --ok: #7FC48A; --warn: #E3A857; --bad: #EE8D7E;
+  --glass: rgba(35,33,32,.84); --glass-edge: rgba(255,255,255,.08);
+  --shadow-pop: 0 8px 24px rgba(0,0,0,.42), 0 22px 54px rgba(0,0,0,.55);
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; -webkit-font-smoothing: antialiased; }
+html, body { background: transparent; color: var(--ink); font: 13px/1.45 var(--sans); }
+button { font: inherit; color: inherit; border: 0; background: none; cursor: pointer; }
+.ico { width: 17px; height: 17px; display: block; flex: none; }
+.ico-sm { width: 14px; height: 14px; display: block; flex: none; }
+.num { font-variant-numeric: tabular-nums; }
+.mono { font-family: var(--mono); }
+
+/* Browser window frame */
+.frame {
+  width: 100%;
+  background: var(--chassis);
+  color: var(--ink);
+  border-radius: 16px;
+  border: 1px solid var(--line);
+  overflow: hidden;
+  box-shadow: 0 18px 46px rgba(0,0,0,.35);
+  position: relative;
+}
+
+/* App Shell: Rail + Sidebar + Main Panel */
+.app {
+  display: grid;
+  grid-template-columns: 56px 156px minmax(0, 1fr);
+  grid-template-rows: 52px 628px;
+}
+
+/* Left Rail */
+.rail {
+  grid-row: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 0 12px;
+}
+.mark {
+  width: 34px; height: 34px;
+  border-radius: 10px;
+  background: var(--raised);
+  display: grid; place-items: center;
+  position: relative;
+  margin-bottom: 6px;
+  color: var(--ink);
+}
+.led {
+  position: absolute; right: -2px; top: -2px;
+  width: 8px; height: 8px; border-radius: 50%;
+  background: var(--ok);
+  border: 2px solid var(--chassis);
+}
+.ri {
+  display: flex; flex-direction: column; align-items: center; gap: 3px;
+  font-size: 10.5px; font-weight: 500; color: var(--muted);
+}
+.ri .rp {
+  width: 40px; height: 28px; border-radius: 9px;
+  display: grid; place-items: center;
+  transition: background .15s var(--ease);
+}
+.ri:hover .rp { background: var(--hover2); }
+.ri.on { color: var(--ink); font-weight: 600; }
+.ri.on .rp { background: var(--raised); color: var(--accent); }
+.rail-grow { flex: 1; }
+.ver { font-size: 9.5px; color: var(--faint); font-family: var(--mono); }
+
+/* Brand & Header */
+.brand {
+  display: flex; align-items: center;
+  padding: 0 10px;
+  font-size: 16px; font-weight: 700;
+  letter-spacing: -0.01em;
+}
+header {
+  display: flex; align-items: center; gap: 8px;
+  padding: 0 12px 0 0;
+  min-width: 0;
+}
+.find {
+  flex: 1; max-width: 340px; height: 34px;
+  border-radius: 10px;
+  background: var(--raised);
+  display: flex; align-items: center; gap: 8px;
+  padding: 0 8px 0 10px;
+  color: var(--muted);
+}
+.find input {
+  flex: 1; min-width: 0; border: 0; background: none;
+  color: var(--ink); font: inherit; font-size: 12.5px; outline: 0;
+}
+.find input::placeholder { color: var(--muted); }
+.key {
+  font: 600 10px var(--mono);
+  padding: 1px 6px; border-radius: 5px;
+  background: var(--hover2); color: var(--muted);
+}
+.h-grow { flex: 1; }
+.ib {
+  width: 32px; height: 32px; border-radius: 9px;
+  display: grid; place-items: center;
+  color: var(--muted);
+  transition: background .14s var(--ease), color .14s;
+}
+.ib:hover, .ib.on { background: var(--hover2); color: var(--ink); }
+.me {
+  width: 30px; height: 30px; border-radius: 50%;
+  background: var(--accent-soft); color: var(--accent-ink);
+  font-size: 12px; font-weight: 700;
+  display: grid; place-items: center;
+}
+
+/* Sidebar */
+aside {
+  padding: 2px 10px 12px;
+  display: flex; flex-direction: column;
+  min-height: 0;
+}
+.btn-new {
+  height: 36px; border-radius: 11px;
+  background: var(--accent); color: var(--on-accent);
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 0 14px 0 11px;
+  font-size: 12.5px; font-weight: 600;
+  align-self: flex-start;
+  margin-bottom: 12px;
+}
+.btn-new:hover { filter: brightness(1.06); }
+aside nav { display: grid; gap: 2px; }
+aside nav button {
+  display: flex; align-items: center; gap: 9px;
+  height: 33px; padding: 0 10px; border-radius: 9px;
+  color: var(--muted); font-size: 12.5px; font-weight: 500;
+  text-align: left;
+  transition: background .12s, color .12s;
+}
+aside nav button:hover { background: var(--hover2); color: var(--ink); }
+aside nav button.on { background: var(--raised); color: var(--ink); font-weight: 600; }
+aside nav button.on svg { color: var(--accent); }
+aside nav .cnt-pill {
+  margin-left: auto;
+  font-size: 10.5px; color: var(--faint);
+  font-variant-numeric: tabular-nums;
+}
+.nav-sep { height: 8px; }
+
+/* Storage card */
+.store {
+  margin-top: auto;
+  padding: 10px;
+  border-radius: 12px;
+  background: var(--hover);
+}
+.store-top { display: flex; align-items: center; justify-content: space-between; font-size: 11.5px; }
+.store-top b { font-weight: 600; }
+.store-top span { color: var(--muted); font-size: 10.5px; }
+.stackbar { display: flex; gap: 2px; margin-top: 7px; height: 5px; }
+.stackbar span { border-radius: 3px; background: var(--slot); overflow: hidden; }
+.stackbar i { display: block; height: 100%; border-radius: 3px; }
+
+/* Main Rounded Panel */
+main {
+  background: var(--panel);
+  border-radius: 16px;
+  margin: 0 10px 10px 0;
+  display: flex; flex-direction: column;
+  min-height: 0; min-width: 0;
+  position: relative;
+  overflow: hidden;
+}
+
+/* View Header + Multi-select Overlay Bar */
+.head {
+  display: flex; align-items: center; gap: 8px;
+  padding: 10px 14px 8px 16px;
+  min-height: 48px;
+  position: relative;
+  flex: none;
+}
+.vtitle { font-size: 16px; font-weight: 700; letter-spacing: -0.01em; }
+.vmeta { font-size: 11.5px; color: var(--faint); margin-left: 2px; }
+.tg {
+  display: inline-flex; background: var(--raised);
+  border-radius: 9px; padding: 2.5px; gap: 2px;
+}
+.tg button {
+  height: 25px; padding: 0 9px; border-radius: 7px;
+  font-size: 11.5px; font-weight: 500; color: var(--muted);
+}
+.tg button.on { background: var(--hover2); color: var(--ink); font-weight: 600; }
+
+/* Exact .selbar sage selection bar */
+.selbar {
+  position: absolute; z-index: 4;
+  inset: 6px 10px auto 10px;
+  height: 38px; border-radius: 10px;
+  background: var(--accent-soft); color: var(--accent-ink);
+  display: none; align-items: center; gap: 2px;
+  padding: 0 8px 0 4px;
+}
+.selbar.show { display: flex; }
+.selbar .scnt { font-size: 12px; font-weight: 700; margin: 0 8px 0 2px; }
+.selbar .sact {
+  display: inline-flex; align-items: center; gap: 4px;
+  height: 28px; padding: 0 8px; border-radius: 7px;
+  font-size: 11.5px; font-weight: 600;
+}
+.selbar .sact:hover { background: rgba(127,160,122,.22); }
+.selbar .sact.del { color: var(--bad); }
+
+/* Scrollable body */
+.body-wrap { flex: 1; min-height: 0; position: relative; display: flex; }
+.scroll {
+  flex: 1; min-width: 0; overflow-y: auto;
+  padding: 2px 28px 16px 16px;
+}
+.scroll::-webkit-scrollbar { width: 5px; }
+.scroll::-webkit-scrollbar-thumb { background: var(--slot); border-radius: 99px; }
+
+/* Year scrubber on right edge */
+.scrubber {
+  position: absolute; right: 5px; top: 12px; bottom: 12px;
+  width: 20px; display: flex; flex-direction: column;
+  align-items: center; justify-content: space-between;
+  padding: 4px 0; pointer-events: auto;
+}
+.scrub-yr {
+  font: 600 9px var(--mono); color: var(--faint);
+  writing-mode: horizontal-tb;
+  padding: 2px 3px; border-radius: 4px;
+}
+.scrub-yr.on { color: var(--accent); background: var(--accent-soft); }
+.scrub-line { width: 2px; flex: 1; background: var(--line); margin: 4px 0; border-radius: 2px; position: relative; }
+.scrub-dot { position: absolute; top: 14%; left: -2px; width: 6px; height: 18px; border-radius: 99px; background: var(--accent); }
+
+/* Memories strip */
+.mem-strip {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin-bottom: 14px;
+}
+.mem-card {
+  height: 86px; border-radius: 13px;
+  position: relative; overflow: hidden;
+  cursor: pointer;
+  display: flex; flex-direction: column; justify-content: flex-end;
+  padding: 9px 10px;
+}
+.mem-card::after {
+  content: ""; position: absolute; inset: 0;
+  background: linear-gradient(180deg, transparent 28%, rgba(16,15,14,.74) 100%);
+}
+.mem-k { position: relative; z-index: 2; font-size: 9.5px; color: rgba(255,255,255,.78); font-weight: 600; }
+.mem-t { position: relative; z-index: 2; font-size: 12.5px; color: #fff; font-weight: 700; line-height: 1.2; }
+
+/* Day group header */
+.day-hdr {
+  display: flex; align-items: baseline; justify-content: space-between;
+  margin: 12px 0 7px;
+}
+.day-hdr:first-of-type { margin-top: 2px; }
+.day-t { font-size: 13px; font-weight: 700; color: var(--ink); }
+.day-loc { font-size: 11px; color: var(--faint); margin-left: 6px; font-weight: 500; }
+.day-sel { font-size: 11px; color: var(--accent); font-weight: 600; opacity: .85; }
+.day-sel:hover { opacity: 1; }
+
+/* Justified photo rows */
+.jrow {
+  display: flex; gap: 5px;
+  margin-bottom: 5px;
+}
+.ptile {
+  position: relative;
+  height: 112px;
+  border-radius: 8px;
+  overflow: hidden;
+  cursor: pointer;
+  background: var(--raised);
+  transition: transform .15s var(--ease), box-shadow .15s;
+}
+.ptile:hover { transform: translateY(-1px); }
+.ptile.picked {
+  box-shadow: 0 0 0 2.5px var(--accent);
+  border-radius: 10px;
+}
+.ptile.picked .pimg { transform: scale(.93); border-radius: 7px; }
+.pimg {
+  width: 100%; height: 100%;
+  transition: transform .18s var(--ease), border-radius .18s;
+  position: relative; overflow: hidden;
+}
+.pimg svg {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  opacity: .34; pointer-events: none;
+}
+
+/* Hover / selected checkbox */
+.pchk {
+  position: absolute; top: 6px; left: 6px; z-index: 3;
+  width: 19px; height: 19px; border-radius: 50%;
+  border: 1.5px solid rgba(255,255,255,.85);
+  background: rgba(19,18,17,.36);
+  display: grid; place-items: center;
+  opacity: 0; transition: opacity .14s;
+  color: var(--on-accent);
+}
+.ptile:hover .pchk, .ptile.picked .pchk { opacity: 1; }
+.ptile.picked .pchk { background: var(--accent); border-color: var(--accent); }
+
+/* Badges on photo tiles */
+.pbadge {
+  position: absolute; bottom: 5px; right: 5px; z-index: 2;
+  background: rgba(19,18,17,.72); color: #EAE6E1;
+  font: 600 9.5px var(--mono);
+  padding: 2px 5px; border-radius: 5px;
+  display: inline-flex; align-items: center; gap: 3px;
+}
+.pfav {
+  position: absolute; top: 6px; right: 6px; z-index: 2;
+  color: #fff; filter: drop-shadow(0 1px 3px rgba(0,0,0,.5));
+}
+
+/* Rich procedural photo art (realistic landscape / architecture / portrait silhouettes) */
+.art-coast { background: linear-gradient(175deg, #3a6073 0%, #5a8aa0 42%, #d4b08c 72%, #2b3c46 100%); }
+.art-kyoto { background: linear-gradient(160deg, #6e2d24 0%, #b85c38 45%, #e2a86b 78%, #2a1814 100%); }
+.art-night { background: linear-gradient(180deg, #121c2b 0%, #1f334d 55%, #3d5a73 82%, #0e131a 100%); }
+.art-forest { background: linear-gradient(170deg, #274032 0%, #486b52 48%, #8ea885 82%, #19261e 100%); }
+.art-cafe { background: linear-gradient(155deg, #5c4332 0%, #9c7455 50%, #d4b89c 85%, #2b1f17 100%); }
+.art-cat { background: linear-gradient(160deg, #8c6239 0%, #c9975b 52%, #e6caa0 84%, #3d2a18 100%); }
+.art-arch { background: linear-gradient(145deg, #4b5563 0%, #7d8794 46%, #cbd2d9 80%, #24292e 100%); }
+.art-sunset { background: linear-gradient(175deg, #3c315b 0%, #8f4f6d 42%, #e08d67 74%, #261d30 100%); }
+.art-mountain { background: linear-gradient(170deg, #2c4a52 0%, #537a82 44%, #a8c0c4 74%, #1c2e33 100%); }
+.art-film { background: linear-gradient(165deg, #3d4f3f 0%, #6b7d65 48%, #c2ba9f 82%, #212922 100%); }
+
+/* Albums View */
+.alb-grid {
+  display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px;
+}
+.alb-item { cursor: pointer; }
+.alb-cov {
+  height: 104px; border-radius: 12px; overflow: hidden;
+  position: relative; margin-bottom: 6px;
+}
+.alb-n { font-size: 12.5px; font-weight: 600; }
+.alb-c { font-size: 11px; color: var(--faint); }
+
+/* People View */
+.ppl-grid {
+  display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px;
+  padding-top: 6px;
+}
+.ppl-item { display: flex; flex-direction: column; align-items: center; gap: 6px; cursor: pointer; }
+.ppl-av {
+  width: 82px; height: 82px; border-radius: 50%;
+  display: grid; place-items: center;
+  color: rgba(255,255,255,.9); font-size: 20px; font-weight: 700;
+  position: relative; overflow: hidden;
+}
+.ppl-n { font-size: 12px; font-weight: 600; }
+.ppl-c { font-size: 10.5px; color: var(--faint); margin-top: -4px; }
+
+/* Places Map View */
+.map-box {
+  height: 520px; border-radius: 14px;
+  background:
+    radial-gradient(circle at 28% 36%, rgba(169,199,164,.14), transparent 36%),
+    radial-gradient(circle at 72% 62%, rgba(169,199,164,.10), transparent 40%),
+    var(--raised);
+  position: relative; overflow: hidden;
+  border: 1px solid var(--line);
+}
+.map-pin {
+  position: absolute;
+  display: flex; align-items: center; gap: 6px;
+  background: var(--glass);
+  backdrop-filter: blur(12px);
+  border: 1px solid var(--glass-edge);
+  padding: 4px 9px 4px 5px;
+  border-radius: 999px;
+  box-shadow: var(--shadow-pop);
+  cursor: pointer;
+}
+.map-thumb { width: 26px; height: 26px; border-radius: 50%; }
+.map-pin b { font-size: 11.5px; }
+.map-pin span { font: 600 10.5px var(--mono); color: var(--accent); }
+
+/* Lightbox + EXIF Inspector Overlay */
+.lightbox {
+  position: absolute; inset: 0; z-index: 20;
+  background: #0F0E0D;
+  color: #EAE6E1;
+  display: none;
+  grid-template-columns: minmax(0, 1fr) 232px;
+}
+.lightbox.open { display: grid; }
+.lb-stage {
+  position: relative;
+  display: flex; flex-direction: column;
+  padding: 12px 16px;
+}
+.lb-top {
+  display: flex; align-items: center; justify-content: space-between;
+}
+.lb-acts { display: flex; align-items: center; gap: 4px; }
+.lb-btn {
+  width: 32px; height: 32px; border-radius: 9px;
+  display: grid; place-items: center; color: #CFC9C2;
+}
+.lb-btn:hover, .lb-btn.on { background: rgba(255,255,255,.10); color: #fff; }
+.lb-canvas {
+  flex: 1; display: grid; place-items: center; padding: 14px 0;
+}
+.lb-photo {
+  width: 100%; height: 100%; max-height: 490px;
+  border-radius: 12px; position: relative; overflow: hidden;
+}
+.lb-strip {
+  display: flex; justify-content: center; gap: 6px; padding-top: 4px;
+}
+.lb-th {
+  width: 38px; height: 28px; border-radius: 5px;
+  opacity: .5; cursor: pointer;
+}
+.lb-th.on { opacity: 1; box-shadow: 0 0 0 2px #A9C7A4; }
+
+/* EXIF Side Panel */
+.exif {
+  background: #1A1918;
+  border-left: 1px solid #2C2A27;
+  padding: 14px;
+  display: flex; flex-direction: column; gap: 12px;
+  overflow-y: auto;
+}
+.exif-h { font-size: 13px; font-weight: 700; display: flex; justify-content: space-between; align-items: center; }
+.exif-file { font: 600 12px var(--mono); color: #EAE6E1; }
+.exif-date { font-size: 11px; color: #ABA59D; margin-top: 2px; }
+.exif-box {
+  background: #232120; border-radius: 11px; padding: 10px;
+  display: grid; gap: 7px;
+}
+.exif-cam { font-size: 12px; font-weight: 600; color: #EAE6E1; }
+.exif-specs {
+  display: flex; flex-wrap: wrap; gap: 5px;
+}
+.espec {
+  font: 600 10px var(--mono);
+  background: #2C2A27; color: #D2E5CE;
+  padding: 2.5px 6px; border-radius: 5px;
+}
+.exif-kv {
+  display: flex; justify-content: space-between; font-size: 11px;
+}
+.exif-kv span { color: #8C867E; }
+.exif-kv strong { font-family: var(--mono); font-weight: 600; color: #EAE6E1; }
+.exif-map {
+  height: 76px; border-radius: 10px;
+  background: radial-gradient(circle at 52% 48%, rgba(169,199,164,.28), #232120 72%);
+  display: flex; align-items: flex-end; padding: 8px;
+  font-size: 11px; font-weight: 600; color: #D2E5CE;
+}
+</style>
+</head>
+<body>
+<div class="frame">
+  <div class="app">
+    <!-- Left Rail -->
+    <nav class="rail" aria-label="應用">
+      <button class="mark" title="Neko Cloud">
+        <svg class="ico" viewBox="0 0 24 24" fill="currentColor"><circle cx="7.5" cy="9.5" r="2.1"/><circle cx="12" cy="7.5" r="2.1"/><circle cx="16.5" cy="9.5" r="2.1"/><path d="M12 12c-2.6 0-5 2.1-5 4.4 0 1.3 1 2.1 2.4 2.1 1 0 1.7-.4 2.6-.4s1.6.4 2.6.4c1.4 0 2.4-.8 2.4-2.1 0-2.3-2.4-4.4-5-4.4z"/></svg>
+        <span class="led"></span>
+      </button>
+      <button class="ri on">
+        <span class="rp"><svg class="ico" viewBox="0 0 24 24" fill="currentColor"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="8.5" cy="9.5" r="1.6" fill="var(--raised)"/><path d="m20 17-4.5-4.5-5.5 5.5-2.5-2.5L4 19h16z" fill="var(--raised)"/></svg></span>
+        相片
+      </button>
+      <button class="ri">
+        <span class="rp"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span>
+        檔案
+      </button>
+      <button class="ri">
+        <span class="rp"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg></span>
+        音樂
+      </button>
+      <span class="rail-grow"></span>
+      <button class="ri">
+        <span class="rp"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/></svg></span>
+        管理
+      </button>
+      <span class="ver">0.1</span>
+    </nav>
+
+    <!-- Brand -->
+    <div class="brand">相片</div>
+
+    <!-- Header -->
+    <header>
+      <div class="find">
+        <svg class="ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <input id="q" type="search" placeholder="搜尋相片、地點、相機" oninput="filterPhotos(this.value)">
+        <span class="key">/</span>
+      </div>
+      <span class="h-grow"></span>
+      <button class="ib" id="lbTrigger" title="光箱與 EXIF" onclick="openLightbox(0)">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M15 4v16"/></svg>
+      </button>
+      <button class="ib" id="themeBtn" title="切換深淺色" onclick="toggleTheme()">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>
+      </button>
+      <button class="me">A</button>
+    </header>
+
+    <!-- Left Sidebar -->
+    <aside>
+      <button class="btn-new" onclick="openLightbox(0)">
+        <svg class="ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 16V4m0 0-4 4m4-4 4 4M4 20h16"/></svg>
+        上傳
+      </button>
+      <nav id="sideNav">
+        <button class="on" onclick="switchView('timeline', this)">
+          <svg class="ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="8.5" cy="9.5" r="1.4"/><path d="m21 16-5-5-6 6-2.5-2.5L3 19"/></svg>
+          <span>所有相片</span><span class="cnt-pill">4,812</span>
+        </button>
+        <button onclick="switchView('albums', this)">
+          <svg class="ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="3" width="16" height="18" rx="2.5"/><path d="M9 8h6M9 12h6"/></svg>
+          <span>相簿</span><span class="cnt-pill">18</span>
+        </button>
+        <button onclick="switchView('people', this)">
+          <svg class="ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="4"/><path d="M4 20a8 8 0 0 1 16 0"/></svg>
+          <span>人物</span><span class="cnt-pill">12</span>
+        </button>
+        <button onclick="switchView('places', this)">
+          <svg class="ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 21s-6-5.6-6-11a6 6 0 1 1 12 0c0 5.4-6 11-6 11z"/><circle cx="12" cy="10" r="2"/></svg>
+          <span>地點</span><span class="cnt-pill">24</span>
+        </button>
+        <div class="nav-sep"></div>
+        <button onclick="switchView('fav', this)">
+          <svg class="ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 17.3 6.2 20.4l1.1-6.5L2.6 9.3l6.5-.9L12 2.5l2.9 5.9 6.5.9-4.7 4.6 1.1 6.5z"/></svg>
+          <span>最愛</span><span class="cnt-pill">146</span>
+        </button>
+        <button onclick="switchView('video', this)">
+          <svg class="ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2.5" y="5" width="19" height="14" rx="2.5"/><path d="m10 9.5 5 2.5-5 2.5z" fill="currentColor" stroke="none"/></svg>
+          <span>影片</span><span class="cnt-pill">84</span>
+        </button>
+        <button onclick="switchView('albums', this)">
+          <svg class="ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+          <span>共享</span><span class="cnt-pill">6</span>
+        </button>
+        <button onclick="switchView('timeline', this)">
+          <svg class="ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/></svg>
+          <span>回收桶</span>
+        </button>
+      </nav>
+
+      <div class="store">
+        <div class="store-top"><b>NAS 空間</b><span class="num">2.4 / 8 TB</span></div>
+        <div class="stackbar">
+          <span style="flex:3"><i style="width:100%;background:var(--accent)"></i></span>
+          <span style="flex:1.4"><i style="width:100%;background:var(--warn)"></i></span>
+          <span style="flex:5.6"><i style="width:0"></i></span>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Rounded Panel -->
+    <main>
+      <div class="head">
+        <span class="vtitle" id="vTitle">所有相片</span>
+        <span class="vmeta num" id="vMeta">4,812</span>
+        <span class="h-grow"></span>
+        <div class="tg" id="scaleTg">
+          <button onclick="setScale('year', this)">年</button>
+          <button onclick="setScale('month', this)">月</button>
+          <button class="on" onclick="setScale('day', this)">日</button>
+        </div>
+
+        <!-- Sage Selection Bar -->
+        <div class="selbar" id="selbar">
+          <button class="ib" style="color:inherit;width:28px;height:28px" onclick="clearSel()">
+            <svg class="ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M18 6 6 18M6 6l12 12"/></svg>
+          </button>
+          <span class="scnt num" id="selCnt">已選 0</span>
+          <button class="sact"><svg class="ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v12m0 0-4-4m4 4 4-4M5 20h14"/></svg>下載</button>
+          <button class="sact"><svg class="ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="3" width="16" height="18" rx="2.5"/><path d="M12 8v8M8 12h8"/></svg>相簿</button>
+          <button class="sact"><svg class="ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/></svg>分享</button>
+          <button class="sact del" onclick="clearSel()"><svg class="ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/></svg>刪除</button>
+        </div>
+      </div>
+
+      <div class="body-wrap">
+        <div class="scroll" id="scrollArea"></div>
+        <div class="scrubber" id="scrubber">
+          <span class="scrub-yr on">26</span>
+          <div class="scrub-line"><div class="scrub-dot"></div></div>
+          <span class="scrub-yr">25</span>
+          <span class="scrub-yr">24</span>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <!-- Lightbox + EXIF Side Panel -->
+  <div class="lightbox" id="lightbox">
+    <div class="lb-stage">
+      <div class="lb-top">
+        <button class="lb-btn" onclick="closeLightbox()">
+          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+        <div class="lb-acts">
+          <button class="lb-btn" title="最愛"><svg class="ico" viewBox="0 0 24 24" fill="currentColor" style="color:#A9C7A4"><path d="M12 17.3 6.2 20.4l1.1-6.5L2.6 9.3l6.5-.9L12 2.5l2.9 5.9 6.5.9-4.7 4.6 1.1 6.5z"/></svg></button>
+          <button class="lb-btn" title="分享"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg></button>
+          <button class="lb-btn" title="下載原圖"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v12m0 0-4-4m4 4 4-4M5 20h14"/></svg></button>
+          <button class="lb-btn on" title="EXIF 資訊"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/></svg></button>
+        </div>
+      </div>
+      <div class="lb-canvas">
+        <div class="lb-photo art-coast" id="lbPhoto"></div>
+      </div>
+      <div class="lb-strip" id="lbStrip"></div>
+    </div>
+
+    <div class="exif">
+      <div class="exif-h"><span>資訊</span><span class="espec">RAW + JPG</span></div>
+      <div>
+        <div class="exif-file" id="exFile">DSCF4812.RAF</div>
+        <div class="exif-date" id="exDate">2026 年 11 月 27 日 16:42</div>
+      </div>
+      <div class="exif-box">
+        <div class="exif-cam" id="exCam">FUJIFILM X100VI</div>
+        <div class="exif-specs" id="exSpecs">
+          <span class="espec">23mm</span>
+          <span class="espec">f/2.0</span>
+          <span class="espec">1/500s</span>
+          <span class="espec">ISO 160</span>
+        </div>
+      </div>
+      <div class="exif-box">
+        <div class="exif-kv"><span>解析度</span><strong id="exRes">7728 × 5152</strong></div>
+        <div class="exif-kv"><span>檔案大小</span><strong id="exSize">42.6 MB</strong></div>
+        <div class="exif-kv"><span>色彩空間</span><strong>Display P3</strong></div>
+        <div class="exif-kv"><span>路徑</span><strong>/Photos/2026</strong></div>
+      </div>
+      <div class="exif-map" id="exLoc">花蓮 · 七星潭海岸</div>
+    </div>
+  </div>
+</div>
+
+<script>
+const photos = [
+  { id: 'p1', day: '今天 · 11 月 27 日', loc: '花蓮', art: 'art-coast', w: 1.55, file: 'DSCF4812.RAF', date: '2026 年 11 月 27 日 16:42', cam: 'FUJIFILM X100VI', specs: ['23mm','f/2.0','1/500s','ISO 160'], res: '7728 × 5152', size: '42.6 MB', badge: 'RAW', fav: true },
+  { id: 'p2', day: '今天 · 11 月 27 日', loc: '花蓮', art: 'art-sunset', w: 1.0, file: 'IMG_8921.HEIC', date: '2026 年 11 月 27 日 17:18', cam: 'iPhone 16 Pro', specs: ['24mm','f/1.8','1/250s','ISO 80'], res: '4032 × 3024', size: '4.8 MB', badge: '', fav: false },
+  { id: 'p3', day: '今天 · 11 月 27 日', loc: '花蓮', art: 'art-mountain', w: 1.25, file: 'VID_0419.MOV', date: '2026 年 11 月 27 日 17:30', cam: 'iPhone 16 Pro', specs: ['4K 60','HDR10'], res: '3840 × 2160', size: '186 MB', badge: '0:24', video: true, fav: false },
+  { id: 'p4', day: '11 月 24 日', loc: '京都', art: 'art-kyoto', w: 1.15, file: 'DSCF4690.RAF', date: '2026 年 11 月 24 日 15:09', cam: 'FUJIFILM X100VI', specs: ['23mm','f/2.8','1/320s','ISO 200'], res: '7728 × 5152', size: '41.2 MB', badge: 'RAW', fav: true },
+  { id: 'p5', day: '11 月 24 日', loc: '京都', art: 'art-cafe', w: 0.9, file: 'DSCF4688.JPG', date: '2026 年 11 月 24 日 14:22', cam: 'FUJIFILM X100VI', specs: ['23mm','f/2.0','1/125s','ISO 400'], res: '7728 × 5152', size: '12.4 MB', badge: '', fav: false },
+  { id: 'p6', day: '11 月 24 日', loc: '京都', art: 'art-forest', w: 1.4, file: 'DSCF4672.JPG', date: '2026 年 11 月 24 日 11:05', cam: 'FUJIFILM X100VI', specs: ['23mm','f/4.0','1/400s','ISO 125'], res: '7728 × 5152', size: '11.9 MB', badge: '', fav: true },
+  { id: 'p7', day: '11 月 24 日', loc: '京都', art: 'art-night', w: 1.0, file: 'IMG_8810.MOV', date: '2026 年 11 月 24 日 19:48', cam: 'iPhone 16 Pro', specs: ['4K 30','ProRes'], res: '3840 × 2160', size: '312 MB', badge: '0:42', video: true, fav: false },
+  { id: 'p8', day: '11 月 18 日', loc: '台北', art: 'art-cat', w: 1.2, file: 'IMG_8740.HEIC', date: '2026 年 11 月 18 日 10:15', cam: 'iPhone 16 Pro', specs: ['77mm','f/2.8','1/120s','ISO 320'], res: '4032 × 3024', size: '3.9 MB', badge: '', fav: true },
+  { id: 'p9', day: '11 月 18 日', loc: '台北', art: 'art-arch', w: 1.5, file: 'DSCF4512.RAF', date: '2026 年 11 月 18 日 13:50', cam: 'FUJIFILM X100VI', specs: ['23mm','f/5.6','1/1000s','ISO 125'], res: '7728 × 5152', size: '44.0 MB', badge: 'RAW', fav: false },
+  { id: 'p10', day: '11 月 18 日', loc: '台北', art: 'art-film', w: 1.1, file: 'DSCF4504.JPG', date: '2026 年 11 月 18 日 16:02', cam: 'FUJIFILM X100VI', specs: ['23mm','f/2.0','1/640s','ISO 160'], res: '7728 × 5152', size: '13.1 MB', badge: '', fav: false },
+];
+
+const selected = new Set();
+let curView = 'timeline';
+let curQuery = '';
+
+function render() {
+  const el = document.getElementById('scrollArea');
+  const scrub = document.getElementById('scrubber');
+  const tg = document.getElementById('scaleTg');
+
+  if (curView === 'albums') {
+    scrub.style.display = 'none'; tg.style.display = 'none';
+    document.getElementById('vTitle').textContent = '相簿';
+    document.getElementById('vMeta').textContent = '18';
+    const albs = [
+      { n: '花蓮海岸', c: '86 項', art: 'art-coast' },
+      { n: '京都秋色', c: '214 項', art: 'art-kyoto' },
+      { n: '小橘日常', c: '142 項', art: 'art-cat' },
+      { n: '建築光影', c: '64 項', art: 'art-arch' },
+      { n: '深夜街拍', c: '53 項', art: 'art-night' },
+      { n: '共享 · 家庭', c: '312 項', art: 'art-forest' },
+    ];
+    el.innerHTML = `<div class="alb-grid">${albs.map((a,i) => `
+      <div class="alb-item" onclick="openLightbox(${i % photos.length})">
+        <div class="alb-cov ${a.art}"></div>
+        <div class="alb-n">${a.n}</div>
+        <div class="alb-c num">${a.c}</div>
+      </div>`).join('')}</div>`;
+    return;
+  }
+
+  if (curView === 'people') {
+    scrub.style.display = 'none'; tg.style.display = 'none';
+    document.getElementById('vTitle').textContent = '人物';
+    document.getElementById('vMeta').textContent = '12';
+    const ppl = [
+      { n: 'Alice', c: '412', art: 'art-sunset', ch: 'A' },
+      { n: 'Kenji', c: '286', art: 'art-coast', ch: 'K' },
+      { n: 'Momo', c: '194', art: 'art-kyoto', ch: 'M' },
+      { n: '小橘', c: '142', art: 'art-cat', ch: '橘' },
+      { n: '林爸', c: '98', art: 'art-forest', ch: '林' },
+      { n: '林媽', c: '115', art: 'art-cafe', ch: '媽' },
+      { n: 'Yuki', c: '64', art: 'art-night', ch: 'Y' },
+      { n: 'Sora', c: '51', art: 'art-mountain', ch: 'S' },
+    ];
+    el.innerHTML = `<div class="ppl-grid">${ppl.map(p => `
+      <div class="ppl-item" onclick="switchView('timeline')">
+        <div class="ppl-av ${p.art}">${p.ch}</div>
+        <div class="ppl-n">${p.n}</div>
+        <div class="ppl-c num">${p.c}</div>
+      </div>`).join('')}</div>`;
+    return;
+  }
+
+  if (curView === 'places') {
+    scrub.style.display = 'none'; tg.style.display = 'none';
+    document.getElementById('vTitle').textContent = '地點';
+    document.getElementById('vMeta').textContent = '24';
+    el.innerHTML = `<div class="map-box">
+      <div class="map-pin" style="left:16%;top:24%" onclick="openLightbox(0)"><div class="map-thumb art-coast"></div><b>花蓮</b><span>86</span></div>
+      <div class="map-pin" style="left:54%;top:18%" onclick="openLightbox(3)"><div class="map-thumb art-kyoto"></div><b>京都</b><span>214</span></div>
+      <div class="map-pin" style="left:28%;top:56%" onclick="openLightbox(7)"><div class="map-thumb art-arch"></div><b>台北</b><span>142</span></div>
+      <div class="map-pin" style="left:62%;top:62%" onclick="openLightbox(6)"><div class="map-thumb art-night"></div><b>東京</b><span>95</span></div>
+    </div>`;
+    return;
+  }
+
+  scrub.style.display = 'flex'; tg.style.display = 'inline-flex';
+  let list = photos.slice();
+  if (curView === 'fav') {
+    list = list.filter(p => p.fav);
+    document.getElementById('vTitle').textContent = '最愛';
+    document.getElementById('vMeta').textContent = String(list.length);
+  } else if (curView === 'video') {
+    list = list.filter(p => p.video);
+    document.getElementById('vTitle').textContent = '影片';
+    document.getElementById('vMeta').textContent = String(list.length);
+  } else {
+    document.getElementById('vTitle').textContent = '所有相片';
+    document.getElementById('vMeta').textContent = '4,812';
+  }
+  if (curQuery) {
+    const q = curQuery.toLowerCase();
+    list = list.filter(p => p.loc.toLowerCase().includes(q) || p.cam.toLowerCase().includes(q) || p.file.toLowerCase().includes(q));
+  }
+
+  let html = '';
+  if (curView === 'timeline' && !curQuery) {
+    html += `<div class="mem-strip">
+      <div class="mem-card art-coast" onclick="openLightbox(0)"><div class="mem-k">精選回憶</div><div class="mem-t">花蓮海岸</div></div>
+      <div class="mem-card art-kyoto" onclick="openLightbox(3)"><div class="mem-k">去年今日</div><div class="mem-t">京都秋色</div></div>
+      <div class="mem-card art-cat" onclick="openLightbox(7)"><div class="mem-k">寵物特輯</div><div class="mem-t">小橘日常</div></div>
+    </div>`;
+  }
+
+  const groups = new Map();
+  for (const p of list) {
+    if (!groups.has(p.day)) groups.set(p.day, []);
+    groups.get(p.day).push(p);
+  }
+
+  for (const [day, items] of groups) {
+    html += `<div class="day-hdr">
+      <div><span class="day-t">${day}</span><span class="day-loc">${items[0].loc}</span></div>
+      <button class="day-sel" onclick="selectDay('${day}')">全選</button>
+    </div>`;
+    // Balanced justified rows: never leave a lonely 1-item orphan row
+    const rows = [];
+    for (let i = 0; i < items.length; ) {
+      const rem = items.length - i;
+      const take = rem === 4 ? 2 : Math.min(3, rem);
+      rows.push(items.slice(i, i + take));
+      i += take;
+    }
+    for (const chunk of rows) {
+      html += `<div class="jrow">${chunk.map(p => {
+        const idx = photos.indexOf(p);
+        const picked = selected.has(p.id);
+        return `<div class="ptile ${picked ? 'picked' : ''}" style="flex:${p.w}" onclick="onTileClick(event, '${p.id}', ${idx})">
+          <div class="pimg ${p.art}">${photoScene(p.art)}</div>
+          <button class="pchk" onclick="togglePick(event, '${p.id}')">
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="M20 6 9 17l-5-5"/></svg>
+          </button>
+          ${p.fav ? `<span class="pfav"><svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><path d="M12 17.3 6.2 20.4l1.1-6.5L2.6 9.3l6.5-.9L12 2.5l2.9 5.9 6.5.9-4.7 4.6 1.1 6.5z"/></svg></span>` : ''}
+          ${p.badge ? `<span class="pbadge">${p.badge}</span>` : ''}
+        </div>`;
+      }).join('')}</div>`;
+    }
+  }
+  el.innerHTML = html;
+}
+
+function photoScene(art) {
+  if (art === 'art-coast' || art === 'art-mountain') {
+    return `<svg viewBox="0 0 200 120" preserveAspectRatio="none"><circle cx="152" cy="30" r="14" fill="#fff"/><path d="M0 92 L58 54 L106 80 L152 46 L200 78 L200 120 L0 120 Z" fill="#0d1419"/></svg>`;
+  }
+  if (art === 'art-kyoto' || art === 'art-sunset') {
+    return `<svg viewBox="0 0 200 120" preserveAspectRatio="none"><circle cx="102" cy="44" r="18" fill="#fff"/><path d="M0 98 Q60 72 120 88 T200 76 L200 120 L0 120 Z" fill="#1a0f0c"/></svg>`;
+  }
+  if (art === 'art-night' || art === 'art-arch') {
+    return `<svg viewBox="0 0 200 120" preserveAspectRatio="none"><path d="M0 120 V68 H26 V44 H54 V78 H82 V32 H114 V62 H148 V48 H178 V84 H200 V120 Z" fill="#0b1016"/></svg>`;
+  }
+  return `<svg viewBox="0 0 200 120" preserveAspectRatio="none"><circle cx="62" cy="36" r="24" fill="#fff" opacity=".45"/><path d="M0 100 Q80 66 200 94 L200 120 L0 120 Z" fill="#141814"/></svg>`;
+}
+
+function onTileClick(e, id, idx) {
+  if (selected.size > 0) { togglePick(e, id); return; }
+  openLightbox(idx);
+}
+function togglePick(e, id) {
+  e.stopPropagation();
+  if (selected.has(id)) selected.delete(id); else selected.add(id);
+  updateSelbar(); render();
+}
+function selectDay(day) {
+  photos.filter(p => p.day === day).forEach(p => selected.add(p.id));
+  updateSelbar(); render();
+}
+function clearSel() { selected.clear(); updateSelbar(); render(); }
+function updateSelbar() {
+  const bar = document.getElementById('selbar');
+  document.getElementById('selCnt').textContent = `已選 ${selected.size}`;
+  bar.classList.toggle('show', selected.size > 0);
+}
+function switchView(v, btn) {
+  curView = v;
+  if (btn) {
+    document.querySelectorAll('#sideNav button').forEach(b => b.classList.remove('on'));
+    btn.classList.add('on');
+  }
+  render();
+}
+function setScale(s, btn) {
+  document.querySelectorAll('#scaleTg button').forEach(b => b.classList.remove('on'));
+  btn.classList.add('on');
+  document.querySelectorAll('.ptile').forEach(el => {
+    el.style.height = s === 'year' ? '72px' : s === 'month' ? '90px' : '112px';
+  });
+}
+function filterPhotos(q) { curQuery = q; render(); }
+function toggleTheme() {
+  const root = document.documentElement;
+  root.setAttribute('data-theme', root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark');
+}
+function openLightbox(idx) {
+  const p = photos[idx] || photos[0];
+  document.getElementById('lbPhoto').className = 'lb-photo ' + p.art;
+  document.getElementById('exFile').textContent = p.file;
+  document.getElementById('exDate').textContent = p.date;
+  document.getElementById('exCam').textContent = p.cam;
+  document.getElementById('exSpecs').innerHTML = p.specs.map(s => `<span class="espec">${s}</span>`).join('');
+  document.getElementById('exRes').textContent = p.res;
+  document.getElementById('exSize').textContent = p.size;
+  document.getElementById('exLoc').textContent = `${p.loc} · 23.97°N 121.60°E`;
+  document.getElementById('lbStrip').innerHTML = photos.slice(0, 7).map((item, i) =>
+    `<div class="lb-th ${item.art} ${i === idx ? 'on' : ''}" onclick="openLightbox(${i})"></div>`
+  ).join('');
+  document.getElementById('lightbox').classList.add('open');
+}
+function closeLightbox() { document.getElementById('lightbox').classList.remove('open'); }
+
+render();
+</script>
+</body>
+</html>

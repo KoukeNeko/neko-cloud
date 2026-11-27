@@ -95,6 +95,8 @@ func (s *Server) runOneJob(ctx context.Context) (bool, error) {
 		err = s.jobGeo(ctx, p["asset"])
 	case "ml_asset":
 		err = s.jobML(ctx, p["asset"])
+	case "index_track":
+		err = s.jobIndexTrack(ctx, p["track"]) // music.go
 	default:
 		err = fmt.Errorf("unknown job kind %q", kind)
 	}
@@ -167,6 +169,9 @@ func (s *Server) jobScan(ctx context.Context, libID string) error {
 		if err := s.trackFile(ctx, l.ID, f.rel, f.info); err != nil {
 			return err
 		}
+	}
+	if err := s.scanMusic(ctx, l); err != nil { // music.go
+		return err
 	}
 	// Rows indexed before locations were stored: read just their location.
 	rows, err := s.db.Query(ctx, `SELECT id FROM assets WHERE library_id=$1 AND thumb_ready AND NOT geo_checked AND NOT missing AND deleted_at IS NULL`, l.ID)

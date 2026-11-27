@@ -31,6 +31,7 @@ MIN_FACE_SCORE = 0.85
 MIN_FACE_PX = 24  # smaller faces in a 512px thumbnail are too blurry to recognise
 
 _lock = threading.Lock()
+_recog_lock = threading.Lock()
 _models = {}
 
 
@@ -74,12 +75,13 @@ def analyze(jpeg: bytes):
         x, y, fw, fh = (float(v) for v in row[:4])
         if min(fw, fh) < MIN_FACE_PX:
             continue
-        crop = m["recog"].alignCrop(bgr, row)
-        emb = m["recog"].feature(crop)
+        # The shared SFace net reuses its output buffer: parallel calls returned each other's embeddings.
+        with _recog_lock:
+            emb = unit(m["recog"].feature(m["recog"].alignCrop(bgr, row)))
         faces.append({
             "box": [max(x, 0) / w, max(y, 0) / h, fw / w, fh / h],
             "score": float(row[-1]),
-            "embedding": unit(emb),
+            "embedding": emb,
         })
     return {"clip": unit(clip), "faces": faces}
 

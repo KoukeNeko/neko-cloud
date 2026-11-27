@@ -1,0 +1,216 @@
+package main
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"testing"
+)
+
+func TestParseProbe(t *testing.T) {
+	// FLAC: tags on the format; a 24-bit stream and an attached cover.
+	flac := []byte(`{"streams":[{"codec_type":"audio","codec_name":"flac","sample_rate":"96000","bits_per_raw_sample":"24"},
+		{"codec_type":"video","codec_name":"mjpeg","disposition":{"attached_pic":1}}],
+		"format":{"duration":"201.5","bit_rate":"2800000","tags":{"TITLE":"窗邊的午後","ARTIST":"青苔樂隊","ALBUM":"雨天的貓","track":"2/7","DATE":"2025-03-01","LYRICS-eng":"la la"}}}`)
+	m := parseProbe(flac, "音樂/青苔樂隊/雨天的貓/02.flac")
+	if m.Title != "窗邊的午後" || m.Artist != "青苔樂隊" || m.AlbumArtist != "青苔樂隊" || m.Album != "雨天的貓" || m.Track != 2 || m.Year != 2025 {
+		t.Fatalf("flac tags: %+v", m)
+	}
+	if m.Codec != "FLAC" || m.BitDepth != 24 || m.SampleRate != 96000 || m.DurationMs != 201500 || !m.HasPic || m.Lyrics != "la la" || m.Bitrate != 2800 {
+		t.Fatalf("flac stream: %+v", m)
+	}
+	// Opus keeps its comments on the stream; lossy codecs have no bit depth.
+	opus := []byte(`{"streams":[{"codec_type":"audio","codec_name":"opus","sample_rate":"48000","bit_rate":"128000","tags":{"title":"Song","album_artist":"Various","artist":"Guest","album":"Mix","TRACKNUMBER":"5","DISCNUMBER":"2/2"}}],
+		"format":{"duration":"60"}}`)
+	m = parseProbe(opus, "a/b.opus")
+	if m.AlbumArtist != "Various" || m.Artist != "Guest" || m.Track != 5 || m.Disc != 2 || m.Codec != "Opus" || m.BitDepth != 0 || m.Bitrate != 128 {
+		t.Fatalf("opus: %+v", m)
+	}
+	// No tags at all: file and folder names, 16-bit PCM in a WAV.
+	m = parseProbe([]byte(`{"streams":[{"codec_type":"audio","codec_name":"pcm_s16le","sample_rate":"44100","bits_per_sample":16}],"format":{}}`), "Live Tapes/Take 1.wav")
+	if m.Title != "Take 1" || m.Album != "Live Tapes" || m.AlbumArtist != "未知的演出者" || m.Codec != "WAV" || m.BitDepth != 16 {
+		t.Fatalf("untagged: %+v", m)
+	}
+	// Albums group by album artist + title, ignoring case.
+	if groupID("Moss", "Rain") != groupID("moss", "RAIN") || groupID("Moss", "Rain") == groupID("Moss", "Rain 2") {
+		t.Fatal("groupID")
+	}
+}
+
+func TestMusicEndToEnd(t *testing.T) {
+	dsn := os.Getenv("NEKO_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("set NEKO_TEST_DATABASE_URL to a scratch database to run")
+	}
+	cfg := loadConfig()
+	if _, err := exec.LookPath(cfg.FFmpeg); err != nil {
+		t.Skip("ffmpeg not on PATH")
+	}
+	ctx := context.Background()
+	cfg.DatabaseURL, cfg.DataDir, cfg.GeoNamesURL, cfg.MLURL = dsn, t.TempDir(), "off", ""
+	s, err := openServer(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.db.Close()
+	if _, err := s.db.Exec(ctx, `DROP SCHEMA public CASCADE; CREATE SCHEMA public;`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(ctx, schemaSQL); err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(s.routes())
+	defer ts.Close()
+	c := &client{t: t, base: ts.URL}
+	c.token = c.do("POST", "/api/setup", map[string]string{"username": "admin", "password": "correct horse"}, 200)["token"].(string)
+
+	// Two tracks of one album (embedded cover on the first) plus a sidecar .lrc.
+	dir := t.TempDir()
+	alb := filepath.Join(dir, "音樂", "Moss", "Rain")
+	os.MkdirAll(alb, 0o755)
+	tone := func(name, title string, n int, cover bool) {
+		args := []string{"-v", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=3"}
+		if cover {
+			args = append(args, "-f", "lavfi", "-i", "color=c=red:s=64x64:d=1", "-map", "0:a", "-map", "1:v", "-frames:v", "1", "-disposition:v", "attached_pic")
+		}
+		args = append(args, "-metadata", "title="+title, "-metadata", "artist=Moss", "-metadata", "album=Rain",
+			"-metadata", "track="+string(rune('0'+n)), "-metadata", "date=2025", filepath.Join(alb, name))
+		if out, err := exec.Command(cfg.FFmpeg, args...).CombinedOutput(); err != nil {
+			t.Fatalf("ffmpeg: %v %s", err, out)
+		}
+	}
+	tone("02 B.flac", "Second", 2, false)
+	tone("01 A.flac", "First", 1, true)
+	os.WriteFile(filepath.Join(alb, "01 A.lrc"), []byte("[00:00.50]hello\n[00:01.80]world\n"), 0o644)
+	lib := c.do("POST", "/api/admin/libraries", map[string]any{"name": "Home", "path": dir, "photos": true}, 201)["id"].(string)
+	drain(t, s)
+
+	sum := c.do("GET", "/api/music", nil, 200)
+	if sum["albums"] != 1.0 || sum["tracks"] != 2.0 || sum["source"] != "Home / 音樂" || sum["uploadDir"] != "音樂" {
+		t.Fatalf("summary: %v", sum)
+	}
+	albums := c.do("GET", "/api/music/albums", nil, 200)["list"].([]any)
+	al := albums[0].(map[string]any)
+	if len(albums) != 1 || al["title"] != "Rain" || al["tracks"] != 2.0 || al["codec"] != "FLAC" || al["coverId"] == nil || al["year"] != 2025.0 {
+		t.Fatalf("albums: %v", albums)
+	}
+	detail := c.do("GET", "/api/music/albums/"+al["id"].(string), nil, 200)["tracks"].([]any)
+	first := detail[0].(map[string]any)
+	if len(detail) != 2 || first["title"] != "First" || detail[1].(map[string]any)["title"] != "Second" {
+		t.Fatalf("album tracks out of order: %v", detail)
+	}
+	id, second := first["id"].(string), detail[1].(map[string]any)["id"].(string)
+	c.do("GET", "/api/music/tracks/"+id+"/cover", nil, 200)
+	c.do("GET", "/api/music/tracks/"+second+"/cover", nil, 404)
+	if ly := c.do("GET", "/api/music/tracks/"+id+"/lyrics", nil, 200); ly["synced"] != true {
+		t.Fatalf("lyrics: %v", ly)
+	}
+	// Seeking: a Range request is answered with 206.
+	req, _ := http.NewRequest("GET", ts.URL+"/api/music/tracks/"+id+"/stream", nil)
+	req.Header.Set("Authorization", "Bearer "+c.token)
+	req.Header.Set("Range", "bytes=10-99")
+	res, err := http.DefaultClient.Do(req)
+	if err != nil || res.StatusCode != 206 || res.ContentLength != 90 {
+		t.Fatalf("range: %v %v", res, err)
+	}
+	res.Body.Close()
+	if a := c.do("GET", "/api/music/artists", nil, 200)["list"].([]any); len(a) != 1 || a[0].(map[string]any)["albums"] != 1.0 {
+		t.Fatalf("artists: %v", a)
+	}
+
+	// Favorites are per user.
+	c.do("PUT", "/api/music/tracks/"+second+"/favorite", nil, 204)
+	if f := c.do("GET", "/api/music/tracks?fav=1", nil, 200)["list"].([]any); len(f) != 1 || f[0].(map[string]any)["id"] != second {
+		t.Fatalf("favorites: %v", f)
+	}
+
+	// Playlists: add (twice is fine), reorder, remove; the order holds.
+	pl := c.do("POST", "/api/music/playlists", map[string]any{"name": " Drive ", "trackIds": []string{id, second}}, 201)
+	if pl["name"] != "Drive" || pl["tracks"] != 2.0 {
+		t.Fatalf("playlist: %v", pl)
+	}
+	pid := pl["id"].(string)
+	c.do("POST", "/api/music/playlists", map[string]any{"name": "  "}, 400)
+	c.do("POST", "/api/music/playlists/"+pid+"/items", map[string]any{"trackIds": []string{id, "not-a-track"}}, 204)
+	items := func() []map[string]any {
+		var out []map[string]any
+		for _, x := range c.do("GET", "/api/music/playlists/"+pid, nil, 200)["tracks"].([]any) {
+			out = append(out, x.(map[string]any))
+		}
+		return out
+	}
+	it := items()
+	if len(it) != 3 || it[0]["id"] != id || it[1]["id"] != second || it[2]["id"] != id {
+		t.Fatalf("items: %v", it)
+	}
+	i0, i1, i2 := it[0]["itemId"], it[1]["itemId"], it[2]["itemId"]
+	c.do("PUT", "/api/music/playlists/"+pid+"/items", map[string]any{"itemIds": []any{i2, i0}}, 400)     // not every item
+	c.do("PUT", "/api/music/playlists/"+pid+"/items", map[string]any{"itemIds": []any{i2, i0, i0}}, 400) // duplicate
+	c.do("PUT", "/api/music/playlists/"+pid+"/items", map[string]any{"itemIds": []any{i1, i2, i0}}, 204)
+	if it = items(); it[0]["id"] != second || it[1]["itemId"] != i2 || it[2]["itemId"] != i0 {
+		t.Fatalf("reordered: %v", it)
+	}
+	c.do("DELETE", "/api/music/playlists/"+pid+"/items/"+jsonNum(i2), nil, 204)
+	if it = items(); len(it) != 2 || it[1]["itemId"] != i0 {
+		t.Fatalf("after remove: %v", it)
+	}
+	c.do("PUT", "/api/music/playlists/"+pid, map[string]string{"name": "Road"}, 204)
+
+	// Someone without access to the library sees no music, and nobody else's playlists.
+	c.do("POST", "/api/admin/users", map[string]any{"username": "kid", "password": "kidpassword"}, 201)
+	kid := &client{t: t, base: ts.URL}
+	kid.token = kid.do("POST", "/api/login", map[string]string{"username": "kid", "password": "kidpassword"}, 200)["token"].(string)
+	if n := kid.do("GET", "/api/music", nil, 200)["tracks"]; n != 0.0 {
+		t.Fatalf("kid sees %v tracks", n)
+	}
+	kid.do("GET", "/api/music/tracks/"+id+"/stream", nil, 404)
+	kid.do("GET", "/api/music/albums/"+al["id"].(string), nil, 404)
+	kid.do("PUT", "/api/music/tracks/"+id+"/favorite", nil, 404)
+	kid.do("GET", "/api/music/playlists/"+pid, nil, 404)
+	kid.do("DELETE", "/api/music/playlists/"+pid, nil, 404)
+	kp := kid.do("POST", "/api/music/playlists", map[string]any{"name": "Mine", "trackIds": []string{id}}, 201)
+	if kp["tracks"] != 0.0 {
+		t.Fatalf("kid added a track he can't see: %v", kp)
+	}
+	// Once shared (view), the music shows up for him too.
+	c.do("PUT", "/api/libraries/"+lib+"/members", map[string]any{"username": "kid"}, 204)
+	if n := kid.do("GET", "/api/music", nil, 200)["tracks"]; n != 2.0 {
+		t.Fatalf("shared: kid sees %v tracks", n)
+	}
+
+	// Moving the album through the API keeps the playlist; deleting it hides the tracks until restored.
+	c.do("POST", "/api/files/move", map[string]string{"lib": lib, "from": "音樂/Moss", "to": "音樂/Moss2"}, 204)
+	if it = items(); len(it) != 2 {
+		t.Fatalf("playlist lost tracks on move: %v", it)
+	}
+	trash := c.do("DELETE", "/api/files?lib="+lib+"&path="+url.QueryEscape("音樂/Moss2"), nil, 200)["trash"].(string)
+	if n := c.do("GET", "/api/music", nil, 200)["tracks"]; n != 0.0 {
+		t.Fatalf("deleted tracks still listed: %v", n)
+	}
+	c.do("POST", "/api/admin/libraries/"+lib+"/scan", nil, 202) // a rescan must not forget trashed tracks
+	drain(t, s)
+	c.do("POST", "/api/files/restore", map[string]string{"lib": lib, "path": trash}, 200)
+	if it = items(); len(it) != 2 {
+		t.Fatalf("playlist lost tracks on restore: %v", it)
+	}
+	c.do("DELETE", "/api/music/playlists/"+pid, nil, 204)
+	c.do("GET", "/api/music/playlists/"+pid, nil, 404)
+
+	// An uploaded song is indexed too.
+	song, err := os.ReadFile(filepath.Join(dir, "音樂", "Moss2", "Rain", "02 B.flac"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.do("PUT", "/api/files/upload?lib="+lib+"&path="+url.QueryEscape("音樂/new.flac"), song, 201)
+	drain(t, s)
+	if n := c.do("GET", "/api/music", nil, 200)["tracks"]; n != 3.0 {
+		t.Fatalf("after upload: %v tracks", n)
+	}
+}
+
+func jsonNum(v any) string { return strconv.FormatFloat(v.(float64), 'f', 0, 64) }

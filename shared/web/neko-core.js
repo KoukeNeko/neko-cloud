@@ -6,10 +6,45 @@ export { API_PREFIX, NekoRules, ApiPaths };
 
 // ---- Pure rules & formatting ----
 
-/** "nas.local:8080" -> "http://nas.local:8080" */
+/** True for loopback, RFC1918 private IPs, CGNAT, .local/.lan/.home.arpa, or single-label hostnames. */
+export function isLocalHost(host) {
+  const h = String(host ?? "").trim().toLowerCase().replace(/^\[|\]$/g, "");
+  if (!h || h === "localhost" || h === "::1") return true;
+  if (h.endsWith(".local") || h.endsWith(".lan") || h.endsWith(".home.arpa")) return true;
+  if (!h.includes(".") && !h.includes(":")) return true;
+  const parts = h.split(".");
+  if (parts.length === 4 && parts.every((p) => /^\d+$/.test(p))) {
+    const [a, b] = parts.map(Number);
+    if (a === 127 || a === 10) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
+  }
+  return false;
+}
+
+/** "nas.local:8080" -> "http://nas.local:8080", "cloud.example.com" -> "https://cloud.example.com" */
 export function normalizeServer(s) {
   const t = String(s ?? "").trim().replace(/\/+$/, "");
-  return t.startsWith("http://") || t.startsWith("https://") ? t : `http://${t}`;
+  if (t.startsWith("http://") || t.startsWith("https://")) return t;
+  const auth = t.split("/")[0];
+  const host = auth.startsWith("[") ? auth.slice(1, auth.indexOf("]") > 0 ? auth.indexOf("]") : auth.length) : auth.split(":")[0];
+  return `${isLocalHost(host) ? "http" : "https"}://${t}`;
+}
+
+/** Parses a nekocloud://pair?w=...&l=...&c=... pairing URI. Returns null if invalid. */
+export function parsePairUri(raw) {
+  const s = String(raw ?? "").trim();
+  const prefix = "nekocloud://pair?";
+  if (!s.startsWith(prefix)) return null;
+  const q = new URLSearchParams(s.slice(prefix.length));
+  const code = (q.get("c") ?? "").trim();
+  const wRaw = (q.get("w") ?? "").trim();
+  const lRaw = (q.get("l") ?? "").trim();
+  const wan = wRaw ? normalizeServer(wRaw) : "";
+  const lan = lRaw ? normalizeServer(lRaw) : "";
+  if (!code || (!wan && !lan)) return null;
+  return { wan, lan, code };
 }
 
 /** Same device name validation rule as nekod's validDeviceName. Returns null if valid. */
@@ -239,7 +274,7 @@ export class NekoClient {
   motionUrl(id) { return this.url(ApiPaths.photoMotion(id)); }
   faceUrl(id) { return this.url(ApiPaths.personFace(id)); }
   downloadUrl(lib, path) { return this.url(ApiPaths.fileDownload, { lib, path }); }
-  shareUrl(share) { return `${this.baseUrl}${share.path}`; }
+  shareUrl(share) { return share.url || `${this.baseUrl}${share.path}`; } // url: the server's public link (older servers omit it)
 
   async request(method, path, { query, body, signal, headers } = {}) {
     const h = {

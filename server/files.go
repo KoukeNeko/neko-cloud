@@ -72,6 +72,10 @@ func (s *Server) openFor(r *http.Request, lib, rel string, write bool) (*os.Root
 	var role *string
 	err := s.db.QueryRow(r.Context(), `SELECT id, name, path, photos, lib_role(id, $2::uuid) FROM libraries WHERE id::text=$1`,
 		lib, userOf(r).ID).Scan(&l.ID, &l.Name, &l.Path, &l.Photos, &role)
+	if err == nil && role == nil && !nekoPath(cleanRel(rel)) && s.itemShared(r, l.ID, cleanRel(rel)) {
+		view := "view" // one item shared with this user: read-only, and only inside it
+		role = &view
+	}
 	if err != nil || role == nil { // no access looks the same as no library
 		return nil, l, "", errNotFound("找不到這個儲存空間")
 	}
@@ -128,6 +132,9 @@ type Entry struct {
 	Lib   string    `json:"lib,omitempty"`
 	Asset string    `json:"asset,omitempty"` // photo id when a thumbnail exists
 	Star  bool      `json:"starred,omitempty"`
+	Owner string    `json:"owner,omitempty"`  // who created it through Neko, else the library's owner
+	Items *int      `json:"items,omitempty"`  // a folder's entry count, in listings
+	Share bool      `json:"shared,omitempty"` // shared with other users one by one
 }
 
 // annotate fills in thumbnails and the caller's stars for entries that already carry Lib.
@@ -142,9 +149,15 @@ func (s *Server) annotate(r *http.Request, es []Entry) error {
 		at[e.Lib+"\x00"+e.Path] = i
 	}
 	rows, err := s.db.Query(r.Context(), `
-		SELECT k.lib, k.p, a.id::text, sf.user_id IS NOT NULL FROM unnest($1::text[], $2::text[]) AS k(lib, p)
+		SELECT k.lib, k.p, a.id::text, sf.user_id IS NOT NULL, coalesce(ou.username, lu.username, ''),
+		       EXISTS (SELECT 1 FROM item_shares i WHERE i.library_id::text = k.lib AND i.rel_path = k.p)
+		FROM unnest($1::text[], $2::text[]) AS k(lib, p)
 		LEFT JOIN assets a ON a.library_id::text = k.lib AND a.rel_path = k.p AND a.thumb_ready AND a.deleted_at IS NULL
-		LEFT JOIN starred_files sf ON sf.user_id = $3 AND sf.library_id::text = k.lib AND sf.rel_path = k.p`, libs, paths, userOf(r).ID)
+		LEFT JOIN starred_files sf ON sf.user_id = $3 AND sf.library_id::text = k.lib AND sf.rel_path = k.p
+		LEFT JOIN file_owners fo ON fo.library_id::text = k.lib AND fo.rel_path = k.p
+		LEFT JOIN users ou ON ou.id = fo.user_id
+		LEFT JOIN libraries l ON l.id::text = k.lib
+		LEFT JOIN users lu ON lu.id = l.owner_id`, libs, paths, userOf(r).ID)
 	if err != nil {
 		return err
 	}
@@ -153,11 +166,13 @@ func (s *Server) annotate(r *http.Request, es []Entry) error {
 		var lib, p string
 		var asset *string
 		var star bool
-		if err := rows.Scan(&lib, &p, &asset, &star); err != nil {
+		var owner string
+		var shared bool
+		if err := rows.Scan(&lib, &p, &asset, &star, &owner, &shared); err != nil {
 			return err
 		}
 		e := &es[at[lib+"\x00"+p]]
-		e.Star = star
+		e.Star, e.Owner, e.Share = star, owner, shared
 		if asset != nil {
 			e.Asset = *asset
 		}
@@ -190,7 +205,11 @@ func (s *Server) listDir(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			continue
 		}
-		out = append(out, Entry{Name: de.Name(), Path: path.Join(rel, de.Name()), Dir: de.IsDir(), Size: info.Size(), Mtime: info.ModTime(), Lib: lib.ID})
+		e := Entry{Name: de.Name(), Path: path.Join(rel, de.Name()), Dir: de.IsDir(), Size: info.Size(), Mtime: info.ModTime(), Lib: lib.ID}
+		if e.Dir {
+			e.Items = countItems(root, e.Path)
+		}
+		out = append(out, e)
 	}
 	if err := s.annotate(r, out); err != nil {
 		return err
@@ -207,7 +226,7 @@ func (s *Server) listDir(w http.ResponseWriter, r *http.Request) error {
 
 func (s *Server) statFile(w http.ResponseWriter, r *http.Request) error {
 	q := r.URL.Query()
-	root, _, rel, err := s.open(r, q.Get("lib"), q.Get("path"))
+	root, lib, rel, err := s.open(r, q.Get("lib"), q.Get("path"))
 	if err != nil {
 		return err
 	}
@@ -216,8 +235,35 @@ func (s *Server) statFile(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	writeJSON(w, 200, Entry{Name: info.Name(), Path: rel, Dir: info.IsDir(), Size: info.Size(), Mtime: info.ModTime()})
+	e := []Entry{{Name: info.Name(), Path: rel, Dir: info.IsDir(), Size: info.Size(), Mtime: info.ModTime(), Lib: lib.ID}}
+	if e[0].Dir {
+		e[0].Items = countItems(root, rel)
+	}
+	if err := s.annotate(r, e); err != nil {
+		return err
+	}
+	writeJSON(w, 200, e[0])
 	return nil
+}
+
+// countItems is how many entries a folder shows (Neko's own folders excluded); nil if unreadable.
+func countItems(root *os.Root, rel string) *int {
+	d, err := root.Open(rel)
+	if err != nil {
+		return nil
+	}
+	defer d.Close()
+	names, err := d.Readdirnames(-1)
+	if err != nil {
+		return nil
+	}
+	n := 0
+	for _, name := range names {
+		if !strings.HasPrefix(name, ".neko") {
+			n++
+		}
+	}
+	return &n
 }
 
 func (s *Server) download(w http.ResponseWriter, r *http.Request) error {
@@ -277,6 +323,12 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) error {
 		}
 		rel = freeName(root, path.Dir(rel), path.Base(rel)) // keep both, like a second copy from the browser
 	}
+	created := []string{} // folders this upload creates belong to the uploader too
+	for _, dir := range ancestors(rel) {
+		if _, err := root.Stat(dir); err != nil {
+			created = append(created, dir)
+		}
+	}
 	if err := root.MkdirAll(path.Dir(rel), 0o755); err != nil {
 		return err
 	}
@@ -317,11 +369,18 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	s.indexPaths(r.Context(), root, lib.ID, rel)
+	uid := userOf(r).ID
+	if saved != "" {
+		s.logActivity(r.Context(), uid, lib.ID, rel, false, "modify", "")
+	} else {
+		s.setOwner(r.Context(), uid, lib.ID, append(created, rel)...)
+		s.logActivity(r.Context(), uid, lib.ID, rel, false, "upload", "")
+	}
 	info, err := root.Stat(rel)
 	if err != nil {
 		return err
 	}
-	if lib.Photos {
+	if lib.Photos || isAudio(rel) { // music is indexed in every library
 		if err := s.trackFile(r.Context(), lib.ID, rel, info); err != nil {
 			return err
 		}
@@ -344,6 +403,8 @@ func (s *Server) mkdir(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	s.indexPaths(r.Context(), root, lib.ID, rel)
+	s.setOwner(r.Context(), userOf(r).ID, lib.ID, rel)
+	s.logActivity(r.Context(), userOf(r).ID, lib.ID, rel, true, "mkdir", "")
 	w.WriteHeader(204)
 	return nil
 }
@@ -371,13 +432,21 @@ func (s *Server) move(w http.ResponseWriter, r *http.Request) error {
 	err = s.relocate(r.Context(), root, lib.ID, from, to, func(tx pgx.Tx) error {
 		// Photos (albums etc.), stars and share links follow the move. A star left on the
 		// destination by a file deleted outside Neko would collide, so drop it first.
-		if _, err := tx.Exec(r.Context(), `DELETE FROM starred_files WHERE library_id = $1 AND `+under("rel_path"), lib.ID, to); err != nil {
-			return err
+		for _, t := range []string{"starred_files", "file_owners", "item_shares", "tracks"} {
+			if _, err := tx.Exec(r.Context(), `DELETE FROM `+t+` WHERE library_id = $1 AND `+under("rel_path"), lib.ID, to); err != nil {
+				return err
+			}
 		}
-		return repoint(r.Context(), tx, lib.ID, from, to, "assets", "starred_files", "shares")
+		return repoint(r.Context(), tx, lib.ID, from, to, "assets", "starred_files", "shares", "file_owners", "item_shares", "file_activity", "tracks")
 	})
 	if err != nil {
 		return err
+	}
+	info, _ := root.Stat(to)
+	if path.Dir(from) == path.Dir(to) {
+		s.logActivity(r.Context(), userOf(r).ID, lib.ID, to, info != nil && info.IsDir(), "rename", path.Base(from))
+	} else {
+		s.logActivity(r.Context(), userOf(r).ID, lib.ID, to, info != nil && info.IsDir(), "move", from)
 	}
 	w.WriteHeader(204)
 	return nil
@@ -443,7 +512,8 @@ func (s *Server) deleteFile(w http.ResponseWriter, r *http.Request) error {
 	if rel == "." || rel == trashDir {
 		return errBad("不能刪除根目錄或垃圾桶")
 	}
-	if _, err := root.Lstat(rel); err != nil {
+	orig, err := root.Lstat(rel)
+	if err != nil {
 		return err
 	}
 	if strings.HasPrefix(rel, trashDir+"/") {
@@ -464,7 +534,7 @@ func (s *Server) deleteFile(w http.ResponseWriter, r *http.Request) error {
 	err = s.relocate(r.Context(), root, lib.ID, rel, to, func(tx pgx.Tx) error {
 		// Links go into the trash with the item: dead while it's there, alive again on restore,
 		// and never handed to a new file that later takes the old name.
-		if err := repoint(r.Context(), tx, lib.ID, rel, to, "shares"); err != nil {
+		if err := repoint(r.Context(), tx, lib.ID, rel, to, "shares", "file_owners", "item_shares", "tracks"); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(r.Context(), `INSERT INTO trash_files (library_id, trash_path, orig_path) VALUES ($1, $2, $3)
@@ -477,6 +547,7 @@ func (s *Server) deleteFile(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	s.logActivity(r.Context(), userOf(r).ID, lib.ID, rel, orig.IsDir(), "delete", "")
 	writeJSON(w, 200, map[string]string{"trash": to}) // where it went, so the client can undo
 	return nil
 }

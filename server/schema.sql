@@ -105,6 +105,16 @@ CREATE TABLE IF NOT EXISTS album_members (
     user_id  uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     PRIMARY KEY (album_id, user_id)
 );
+-- Who put each photo into an album (a shared album shows 「mom 加入的 38」).
+ALTER TABLE album_assets ADD COLUMN IF NOT EXISTS added_by uuid REFERENCES users(id) ON DELETE SET NULL;
+
+-- Photo pairs a user marked 「不是重複」 in Duplicates (a < b), so they never group again.
+CREATE TABLE IF NOT EXISTS duplicate_dismissals (
+    user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    a       uuid NOT NULL REFERENCES assets(id) ON DELETE CASCADE,
+    b       uuid NOT NULL REFERENCES assets(id) ON DELETE CASCADE,
+    PRIMARY KEY (user_id, a, b)
+);
 
 -- Public share links: an album or a fixed set of photos, opened at /s/<token> without signing in.
 CREATE TABLE IF NOT EXISTS shares (
@@ -213,3 +223,133 @@ CREATE TABLE IF NOT EXISTS workers (
     name      text PRIMARY KEY,
     last_seen timestamptz NOT NULL
 );
+
+-- Persistent server identity and remote-access settings.
+CREATE TABLE IF NOT EXISTS server_meta (
+    key   text PRIMARY KEY,
+    value text NOT NULL
+);
+
+-- Device session tracking for single-device revocation and 30-day idle expiry.
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS id uuid NOT NULL DEFAULT gen_random_uuid();
+CREATE UNIQUE INDEX IF NOT EXISTS sessions_id_idx ON sessions (id);
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS device_name text NOT NULL DEFAULT '';
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS platform text NOT NULL DEFAULT '';
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS last_ip text NOT NULL DEFAULT '';
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS via text NOT NULL DEFAULT 'lan';
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS last_seen_at timestamptz NOT NULL DEFAULT now();
+
+-- Short-lived single-use QR pairing codes (stored only as SHA-256 hashes).
+CREATE TABLE IF NOT EXISTS pairing_codes (
+    id               uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    code_hash        text NOT NULL UNIQUE,
+    poll_hash        text,
+    user_id          uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_by       uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    require_approval boolean NOT NULL DEFAULT true,
+    status           text NOT NULL DEFAULT 'open', -- open | pending | approved | rejected
+    verify_code      text NOT NULL DEFAULT '',
+    device_name      text NOT NULL DEFAULT '',
+    platform         text NOT NULL DEFAULT '',
+    claim_ip         text NOT NULL DEFAULT '',
+    claim_via        text NOT NULL DEFAULT 'lan',
+    issued_token     text,
+    created_at       timestamptz NOT NULL DEFAULT now(),
+    expires_at       timestamptz NOT NULL
+);
+CREATE INDEX IF NOT EXISTS pairing_codes_expires ON pairing_codes (expires_at);
+
+-- ---- Files: activity, owners, per-item sharing, link options ----
+-- Who did what to which item (open, upload, modify, mkdir, copy, move, rename, delete, restore,
+-- link, share). Paths follow moves made through the API, like stars.
+CREATE TABLE IF NOT EXISTS file_activity (
+    id         bigserial PRIMARY KEY,
+    user_id    uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    library_id uuid NOT NULL REFERENCES libraries(id) ON DELETE CASCADE,
+    rel_path   text NOT NULL,
+    dir        boolean NOT NULL DEFAULT false,
+    action     text NOT NULL,
+    detail     text NOT NULL DEFAULT '',
+    at         timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS file_activity_at ON file_activity (at DESC);
+CREATE INDEX IF NOT EXISTS file_activity_item ON file_activity (library_id, rel_path);
+-- Who created each file or folder through Neko; anything else belongs to the library's owner.
+CREATE TABLE IF NOT EXISTS file_owners (
+    library_id uuid NOT NULL REFERENCES libraries(id) ON DELETE CASCADE,
+    rel_path   text NOT NULL,
+    user_id    uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (library_id, rel_path)
+);
+-- One file or folder shared read-only with another user, without access to the rest of the library.
+CREATE TABLE IF NOT EXISTS item_shares (
+    library_id uuid NOT NULL REFERENCES libraries(id) ON DELETE CASCADE,
+    rel_path   text NOT NULL,
+    user_id    uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    shared_by  uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (library_id, rel_path, user_id)
+);
+CREATE INDEX IF NOT EXISTS item_shares_user ON item_shares (user_id);
+ALTER TABLE library_members ADD COLUMN IF NOT EXISTS created_at timestamptz NOT NULL DEFAULT now();
+ALTER TABLE album_members ADD COLUMN IF NOT EXISTS created_at timestamptz NOT NULL DEFAULT now();
+-- Public links: optional password (bcrypt, never returned), preview-only mode and a view counter.
+ALTER TABLE shares ADD COLUMN IF NOT EXISTS password_hash text;
+ALTER TABLE shares ADD COLUMN IF NOT EXISTS allow_download boolean NOT NULL DEFAULT true;
+ALTER TABLE shares ADD COLUMN IF NOT EXISTS views int NOT NULL DEFAULT 0;
+
+-- Music (music.go): one row per audio file; albums and artists are groups of these (album_id,
+-- artist_id hash the album artist + album names). ready once its tags have been read.
+CREATE TABLE IF NOT EXISTS tracks (
+    id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    library_id   uuid NOT NULL REFERENCES libraries(id) ON DELETE CASCADE,
+    rel_path     text NOT NULL,
+    size         bigint NOT NULL,
+    mtime        timestamptz NOT NULL,
+    ready        boolean NOT NULL DEFAULT false,
+    missing      boolean NOT NULL DEFAULT false,
+    title        text NOT NULL DEFAULT '',
+    artist       text NOT NULL DEFAULT '',
+    album_artist text NOT NULL DEFAULT '',
+    album        text NOT NULL DEFAULT '',
+    album_id     text NOT NULL DEFAULT '',
+    artist_id    text NOT NULL DEFAULT '',
+    track_no     int NOT NULL DEFAULT 0,
+    disc_no      int NOT NULL DEFAULT 0,
+    year         int NOT NULL DEFAULT 0,
+    genre        text NOT NULL DEFAULT '',
+    duration_ms  int NOT NULL DEFAULT 0,
+    codec        text NOT NULL DEFAULT '',
+    sample_rate  int NOT NULL DEFAULT 0,
+    bit_depth    int NOT NULL DEFAULT 0,
+    bitrate      int NOT NULL DEFAULT 0,
+    lyrics       text NOT NULL DEFAULT '',
+    has_cover    boolean NOT NULL DEFAULT false,
+    created_at   timestamptz NOT NULL DEFAULT now(),
+    UNIQUE (library_id, rel_path)
+);
+CREATE INDEX IF NOT EXISTS tracks_album ON tracks (album_id);
+CREATE INDEX IF NOT EXISTS tracks_artist ON tracks (artist_id);
+CREATE TABLE IF NOT EXISTS track_favorites (
+    user_id    uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    track_id   uuid NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (user_id, track_id)
+);
+CREATE TABLE IF NOT EXISTS playlists (
+    id         uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    owner_id   uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name       text NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now()
+);
+-- Items, not tracks: the same song may appear twice; pos orders them.
+CREATE TABLE IF NOT EXISTS playlist_items (
+    id          bigserial PRIMARY KEY,
+    playlist_id uuid NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
+    track_id    uuid NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+    pos         int NOT NULL,
+    added_at    timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS playlist_items_order ON playlist_items (playlist_id, pos);

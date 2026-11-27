@@ -60,6 +60,9 @@ main { padding: 0 0 calc(24px + env(safe-area-inset-bottom)); }
 .files .s { color: var(--muted); font-size: 13px; white-space: nowrap; }
 .one { max-width: 860px; margin: 24px auto 0; padding: 0 16px; text-align: center; }
 .one img { max-width: 100%; max-height: 70vh; border-radius: var(--r); }
+#pw input { display: block; width: 100%; margin: 20px 0 8px; padding: 12px 14px; border: 0; border-radius: 12px; background: var(--tile); color: var(--fg); font: inherit; }
+#pw .err { color: #C0392B; min-height: 1.5em; margin: 0 0 12px; }
+.msg .btn { display: inline-block; margin-top: 16px; }
 </style>
 </head>
 <body>
@@ -93,10 +96,25 @@ function fail(title, body) { $('main').innerHTML = `<div class="msg"><h2>${title
 // A file or folder link: ?path= walks inside the shared folder; the server keeps it there.
 const at = new URLSearchParams(location.search).get('path') || '';
 const q = p => p ? `?path=${encodeURIComponent(p)}` : '';
-fetch(api('') + q(at)).then(async r => {
+let canDownload = true;
+// A link with a password: ask once; the server then remembers it in a cookie for this link only.
+function askPassword(err) {
+  $('main').innerHTML = `<form class="msg" id="pw"><h2>這個連結需要密碼</h2><p>請輸入分享的人給你的密碼。</p>
+    <input type="password" id="pwIn" autocomplete="off" aria-label="密碼" required autofocus><p class="err" id="pwErr">${err || ''}</p><button class="btn">開啟</button></form>`;
+  $('pw').onsubmit = async e => {
+    e.preventDefault();
+    const r = await fetch(api('/unlock'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: $('pwIn').value }) }).catch(() => null);
+    if (r?.status === 204) return load();
+    $('pwErr').textContent = r?.status === 429 ? '嘗試太多次，請稍後再試。' : '密碼不正確。';
+  };
+}
+const load = () => fetch(api('') + q(at)).then(async r => {
   if (r.status === 404) return fail('這個連結無法使用', '分享連結可能已被取消或已過期。請向分享的人要一個新的連結。');
+  if (r.status === 401) return askPassword();
   if (!r.ok) throw new Error();
   const data = await r.json();
+  canDownload = data.allowDownload !== false;
+  if (!canDownload) $('dl').hidden = true;
   if (data.file) return showFiles(data);
   list = data.assets;
   document.title = `${data.title} · Neko Cloud`;
@@ -123,6 +141,7 @@ fetch(api('') + q(at)).then(async r => {
   });
   const f = document.createElement('div'); f.className = 'foot'; f.textContent = '透過 Neko Cloud 分享'; main.append(f);
 }).catch(() => fail('暫時無法載入', '請檢查網路連線後重新整理這個頁面。'));
+load();
 
 const size = n => n < 1024 ? `${n} B` : n < 1048576 ? `${(n/1024).toFixed(1)} KB` : n < 1073741824 ? `${(n/1048576).toFixed(1)} MB` : `${(n/1073741824).toFixed(2)} GB`;
 const esc = s => s.replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -130,23 +149,27 @@ function showFiles(data) {
   const f = data.file;
   document.title = `${data.title} · Neko Cloud`;
   $('title').textContent = data.path ? f.name : data.title;
-  const dl = document.createElement('a');
-  dl.className = 'btn'; dl.textContent = f.dir ? '全部下載' : '下載';
-  dl.href = f.dir ? api('/zip') + q(data.path) : api('/file') + q(data.path);
-  $('hdr').append(dl);
+  const view = p => `${api('/file')}?inline=1&path=${encodeURIComponent(p)}`;
+  if (canDownload) {
+    const dl = document.createElement('a');
+    dl.className = 'btn'; dl.textContent = f.dir ? '全部下載' : '下載';
+    dl.href = f.dir ? api('/zip') + q(data.path) : api('/file') + q(data.path);
+    $('hdr').querySelector('a.btn')?.remove();
+    $('hdr').append(dl);
+  }
   $('hdr').hidden = false;
   const main = $('main');
   if (!f.dir) {
-    $('count').textContent = size(f.size);
+    $('count').textContent = size(f.size) + (canDownload ? '' : ' · 只能線上預覽');
     main.innerHTML = /\.(jpe?g|png|gif|webp|avif)$/i.test(f.name)
-      ? `<div class="one"><img alt="${esc(f.name)}" src="${api('/file')}?inline=1&path=${encodeURIComponent(data.path)}"></div>`
-      : `<div class="msg"><h2>${esc(f.name)}</h2><p>${size(f.size)}</p></div>`;
+      ? `<div class="one"><img alt="${esc(f.name)}" src="${view(data.path)}"></div>`
+      : `<div class="msg"><h2>${esc(f.name)}</h2><p>${size(f.size)}</p><p><a class="btn" href="${view(data.path)}" target="_blank" rel="noopener">線上預覽</a></p></div>`;
     return;
   }
   $('count').textContent = `${data.entries.length} 個項目`;
   const up = data.path ? `<li><a href="${q(data.path.split('/').slice(0, -1).join('/')) || location.pathname}"><span>↩</span><span class="n">上一層</span></a></li>` : '';
   main.innerHTML = data.entries.length || up
-    ? `<ul class="files">${up}${data.entries.map(e => `<li><a href="${e.dir ? q(e.path) : api('/file') + q(e.path)}"${e.dir ? '' : ' download'}>
+    ? `<ul class="files">${up}${data.entries.map(e => `<li><a href="${e.dir ? q(e.path) : canDownload ? api('/file') + q(e.path) : view(e.path)}"${e.dir ? '' : canDownload ? ' download' : ' target="_blank" rel="noopener"'}>
         <span aria-hidden="true">${e.dir ? '📁' : '📄'}</span><span class="n">${esc(e.name)}</span><span class="s">${e.dir ? '' : size(e.size)}</span></a></li>`).join('')}</ul>`
     : `<div class="msg"><h2>這個資料夾是空的</h2></div>`;
 }

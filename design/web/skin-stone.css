@@ -1,0 +1,10 @@
+/* Neutral · stone: warm grey like unglazed clay, a soft sage accent, Figtree. */
+@import url("skin-neutral.css");
+@import url("https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&display=swap");
+:root[data-theme="dark"] {
+  --chassis: #131211; --panel: #1A1918; --white: #232120; --hover: #1F1D1C; --hover2: #2B2927;
+  --ink: #EAE6E1; --muted: #ABA59D; --faint: #969088; --line: #262422; --slot: #302D2A;
+  --blue: #A9C7A4; --blue-soft: #23291F; --blue-ink: #D2E5CE; --on-blue: #142012;
+  --glass: rgba(35,33,32,.74); --glass-edge: rgba(255,255,255,.07);
+  --sans: "Figtree", "Noto Sans TC", system-ui, sans-serif;
+}

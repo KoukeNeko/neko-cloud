@@ -28,6 +28,9 @@ var likeEscape = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 
 // trackFile upserts an asset row for a media file and queues indexing when it is new or changed.
 func (s *Server) trackFile(ctx context.Context, libID, rel string, info fs.FileInfo) error {
+	if isAudio(rel) && !info.IsDir() {
+		return s.trackAudio(ctx, libID, rel, info) // uploads of music land in the music index (music.go)
+	}
 	kind := mediaKind(rel)
 	if kind == "" || info.IsDir() {
 		return nil
@@ -89,8 +92,7 @@ func scanAssets(rows interface {
 
 const maxID = "ffffffff-ffff-ffff-ffff-ffffffffffff"
 
-// timeline pages newest-first with a keyset cursor "<RFC3339Nano>_<id>".
-// Filters: kind=image|video, fav=1, lib=<id>[&dir=<folder>], q=<filename text>.
+// timeline pages newest-first with a keyset cursor "<RFC3339Nano>_<id>"; filters as in photoFilters.
 func (s *Server) timeline(w http.ResponseWriter, r *http.Request) error {
 	q := r.URL.Query()
 	limit, _ := strconv.Atoi(q.Get("limit"))
@@ -106,8 +108,32 @@ func (s *Server) timeline(w http.ResponseWriter, r *http.Request) error {
 		}
 		before, beforeID = t, id
 	}
-	where := []string{"NOT a.missing", "NOT a.hidden", "a.deleted_at IS NULL", "(coalesce(a.taken_at, a.mtime), a.id) < ($1, $2::uuid)", canSee(r, "a.library_id")}
-	args := []any{before, beforeID}
+	where, args := photoFilters(r, []string{"NOT a.missing", "NOT a.hidden", "a.deleted_at IS NULL", "(coalesce(a.taken_at, a.mtime), a.id) < ($1, $2::uuid)", canSee(r, "a.library_id")},
+		[]any{before, beforeID})
+	args = append(args, limit)
+	rows, err := s.db.Query(r.Context(), `SELECT `+assetCols+` FROM assets a WHERE `+strings.Join(where, " AND ")+`
+		ORDER BY coalesce(a.taken_at, a.mtime) DESC, a.id DESC LIMIT $`+strconv.Itoa(len(args)), args...)
+	if err != nil {
+		return err
+	}
+	assets, err := scanAssets(rows)
+	if err != nil {
+		return err
+	}
+	next := ""
+	if len(assets) == limit {
+		last := assets[len(assets)-1]
+		next = last.TakenAt.UTC().Format(time.RFC3339Nano) + "_" + last.ID
+	}
+	writeJSON(w, 200, map[string]any{"assets": assets, "next": next})
+	return nil
+}
+
+// photoFilters adds the timeline's optional filters to a query: kind=image|video, fav=1,
+// lib=<id>[&dir=<folder>], q=<name, place or person>, place=<name>, and person=<id> with
+// with=<id> (also in the photo) or only=1 (nobody else in it).
+func photoFilters(r *http.Request, where []string, args []any) ([]string, []any) {
+	q := r.URL.Query()
 	add := func(cond string, v any) {
 		args = append(args, v)
 		where = append(where, strings.ReplaceAll(cond, "?", "$"+strconv.Itoa(len(args))))
@@ -132,27 +158,17 @@ func (s *Server) timeline(w http.ResponseWriter, r *http.Request) error {
 	}
 	if p := q.Get("person"); p != "" {
 		add("EXISTS (SELECT 1 FROM faces f WHERE f.asset_id = a.id AND f.person_id::text = ?)", p)
+		if w := q.Get("with"); w != "" {
+			add("EXISTS (SELECT 1 FROM faces f WHERE f.asset_id = a.id AND f.person_id::text = ?)", w)
+		}
+		if q.Get("only") == "1" {
+			add("NOT EXISTS (SELECT 1 FROM faces f WHERE f.asset_id = a.id AND f.person_id::text IS DISTINCT FROM ?)", p)
+		}
 	}
 	if p := q.Get("place"); p != "" {
 		add("a.place = ?", p)
 	}
-	args = append(args, limit)
-	rows, err := s.db.Query(r.Context(), `SELECT `+assetCols+` FROM assets a WHERE `+strings.Join(where, " AND ")+`
-		ORDER BY coalesce(a.taken_at, a.mtime) DESC, a.id DESC LIMIT $`+strconv.Itoa(len(args)), args...)
-	if err != nil {
-		return err
-	}
-	assets, err := scanAssets(rows)
-	if err != nil {
-		return err
-	}
-	next := ""
-	if len(assets) == limit {
-		last := assets[len(assets)-1]
-		next = last.TakenAt.UTC().Format(time.RFC3339Nano) + "_" + last.ID
-	}
-	writeJSON(w, 200, map[string]any{"assets": assets, "next": next})
-	return nil
+	return where, args
 }
 
 func (s *Server) assetByID(ctx context.Context, id string) (Asset, error) {
@@ -200,6 +216,66 @@ func (s *Server) getAsset(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	writeJSON(w, 200, a)
+	return nil
+}
+
+// photoInfo fills the viewer's info panel: camera settings read from the file, the faces in it,
+// the albums (of this user) it is in, and the library folder it lives in.
+func (s *Server) photoInfo(w http.ResponseWriter, r *http.Request) error {
+	a, err := s.assetFor(r, r.PathValue("id"), false)
+	if err != nil {
+		return err
+	}
+	ctx := r.Context()
+	camera := map[string]string{}
+	if a.Kind == "image" && a.DeletedAt == nil {
+		if root, err := s.assetRoot(ctx, a); err == nil {
+			camera = readCamera(root, a.Path)
+			root.Close()
+		}
+	}
+	type face struct {
+		ID     string    `json:"id"`
+		Person *string   `json:"person"`
+		Name   string    `json:"name"`
+		Box    []float32 `json:"box"`
+	}
+	rows, err := s.db.Query(ctx, `SELECT f.id::text, p.id::text, coalesce(p.name, ''), f.box FROM faces f
+		LEFT JOIN people p ON p.id = f.person_id WHERE f.asset_id = $1 AND NOT coalesce(p.hidden, false) ORDER BY f.box[1]`, a.ID)
+	if err != nil {
+		return err
+	}
+	faces, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (face, error) {
+		var f face
+		return f, row.Scan(&f.ID, &f.Person, &f.Name, &f.Box)
+	})
+	if err != nil {
+		return err
+	}
+	type album struct {
+		ID   string `json:"id"`
+		Name string `json:"name"`
+	}
+	rows, err = s.db.Query(ctx, `SELECT al.id::text, al.name FROM album_assets aa JOIN albums al ON al.id = aa.album_id
+		WHERE aa.asset_id = $1 AND (al.owner_id = $2 OR EXISTS (SELECT 1 FROM album_members m WHERE m.album_id = al.id AND m.user_id = $2)) ORDER BY al.name`, a.ID, userOf(r).ID)
+	if err != nil {
+		return err
+	}
+	albums, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (album, error) {
+		var x album
+		return x, row.Scan(&x.ID, &x.Name)
+	})
+	if err != nil {
+		return err
+	}
+	folder := ""
+	if l, err := s.library(ctx, a.LibraryID); err == nil {
+		folder = l.Name
+		if d := path.Dir(a.Path); d != "." {
+			folder += "/" + d
+		}
+	}
+	writeJSON(w, 200, map[string]any{"camera": camera, "faces": faces, "albums": albums, "folder": folder})
 	return nil
 }
 
@@ -252,31 +328,62 @@ func (s *Server) serveOriginal(w http.ResponseWriter, r *http.Request, a Asset) 
 	return serveFile(w, r, root, p, false)
 }
 
-// months lists how many photos each month has, newest first, with the
-// timeline cursor that starts at that month (for the date rail).
+// months lists how many photos each month (by=year: each year) has, newest first, with the
+// timeline cursor that starts there, its videos, most photographed places and three cover photos:
+// the date rail and the month and year views. Takes the timeline's filters.
 func (s *Server) months(w http.ResponseWriter, r *http.Request) error {
-	rows, err := s.db.Query(r.Context(), `SELECT to_char(m, 'YYYY-MM'), n, m + interval '1 month' FROM (
-		SELECT date_trunc('month', coalesce(taken_at, mtime)) m, count(*) n FROM assets a
-		WHERE NOT missing AND NOT hidden AND deleted_at IS NULL AND `+canSee(r, "a.library_id")+` GROUP BY 1) t ORDER BY m DESC`)
+	unit, format := "month", "YYYY-MM"
+	if r.URL.Query().Get("by") == "year" {
+		unit, format = "year", "YYYY"
+	}
+	where, args := photoFilters(r, []string{"NOT a.missing", "NOT a.hidden", "a.deleted_at IS NULL", canSee(r, "a.library_id")}, nil)
+	cond := strings.Join(where, " AND ")
+	period := `date_trunc('` + unit + `', coalesce(a.taken_at, a.mtime))`
+	rows, err := s.db.Query(r.Context(), `SELECT to_char(m, '`+format+`'), n, v, m + interval '1 `+unit+`', coalesce(covers, '{}') FROM (
+		SELECT `+period+` m, count(*) n, count(*) FILTER (WHERE a.kind = 'video') v,
+			(array_agg(a.id::text ORDER BY a.id) FILTER (WHERE a.thumb_ready))[1:3] covers
+		FROM assets a WHERE `+cond+` GROUP BY 1) t ORDER BY m DESC`, args...)
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
 	type month struct {
-		Month  string `json:"month"`
-		Count  int    `json:"count"`
-		Cursor string `json:"cursor"`
+		Month  string   `json:"month"`
+		Count  int      `json:"count"`
+		Videos int      `json:"videos"`
+		Cursor string   `json:"cursor"`
+		Covers []string `json:"covers"`
+		Places []string `json:"places"` // most photos first, at most 3
 	}
-	out := []month{}
-	for rows.Next() {
+	out, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (month, error) {
 		var m month
 		var end time.Time
-		if err := rows.Scan(&m.Month, &m.Count, &end); err != nil {
+		err := row.Scan(&m.Month, &m.Count, &m.Videos, &end, &m.Covers)
+		m.Cursor, m.Places = end.UTC().Format(time.RFC3339Nano)+"_"+maxID, []string{}
+		return m, err
+	})
+	if err != nil {
+		return err
+	}
+	rows, err = s.db.Query(r.Context(), `SELECT to_char(`+period+`, '`+format+`'), a.place FROM assets a
+		WHERE `+cond+` AND a.place <> '' GROUP BY 1, 2 ORDER BY 1, count(*) DESC, 2`, args...)
+	if err != nil {
+		return err
+	}
+	at := map[string]int{}
+	for i, m := range out {
+		at[m.Month] = i
+	}
+	for rows.Next() {
+		var key, place string
+		if err := rows.Scan(&key, &place); err != nil {
+			rows.Close()
 			return err
 		}
-		m.Cursor = end.UTC().Format(time.RFC3339Nano) + "_" + maxID
-		out = append(out, m)
+		if i, ok := at[key]; ok && len(out[i].Places) < 3 {
+			out[i].Places = append(out[i].Places, place)
+		}
 	}
+	rows.Close()
 	writeJSON(w, 200, out)
 	return rows.Err()
 }

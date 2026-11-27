@@ -43,4 +43,7 @@ targets:
         ITSAppUsesNonExemptEncryption: false
         CFBundleLocalizations: [zh-Hant]
         BGTaskSchedulerPermittedIdentifiers: [cloud.neko.app.backup]
+        CFBundleURLTypes:
+          - CFBundleURLName: cloud.neko.app.pair
+            CFBundleURLSchemes: [nekocloud]
         UIBackgroundModes: [processing]

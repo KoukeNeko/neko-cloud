@@ -33,21 +33,206 @@ fn err(e: ureq::Error) -> String {
     }
 }
 
+pub fn computer_name() -> String {
+    std::env::var("COMPUTERNAME").ok().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "Windows 電腦".into())
+}
+
+/// Cleartext only inside the home network; a public host over http:// would expose the token and photos.
+fn check_cleartext(base: &str) -> R<()> {
+    let Some(rest) = base.strip_prefix("http://") else { return Ok(()) };
+    let auth = rest.split('/').next().unwrap_or("");
+    let host = match auth.strip_prefix('[') {
+        Some(v6) => v6.split(']').next().unwrap_or(v6),
+        None => auth.split(':').next().unwrap_or(auth),
+    };
+    if is_local_host(host) { Ok(()) } else { Err("拒絕以未加密的 http:// 連線外網位址，請改用 https://".into()) }
+}
+
+/// The WAN address a proven server offers, if it is new and safe to switch to.
+fn adopt_wan(current: &str, offered: &str) -> Option<String> {
+    if offered.trim().is_empty() {
+        return None; // LAN-only server, or WAN not set
+    }
+    let offered = normalize_server(offered);
+    (offered != current && check_cleartext(&offered).is_ok()).then_some(offered)
+}
+
 pub fn login(server: &str, username: &str, password: &str) -> R<Session> {
     let server = normalize_server(server);
+    check_cleartext(&server)?;
     let r: LoginReply = agent()
         .post(&format!("{server}{}{}", rules::API_PREFIX, paths::LOGIN))
-        .send_json(serde_json::json!({ "username": username, "password": password }))
+        .send_json(serde_json::json!({
+            "username": username,
+            "password": password,
+            "deviceName": computer_name(),
+            "platform": "windows",
+        }))
         .map_err(err)?
         .into_json()
         .map_err(|e| e.to_string())?;
-    Ok(Session { server, token: r.token, username: r.user.username })
+    Ok(Session {
+        server,
+        token: r.token,
+        username: r.user.username,
+        server_id: r.server_id,
+        lan_server: r.lan_server,
+    })
+}
+
+fn quick_agent() -> ureq::Agent {
+    ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_millis(450))
+        .timeout_read(Duration::from_millis(600))
+        .build()
+}
+
+/// Checks whether `base/api/health` is reachable and matches `expected_server_id` (if non-empty).
+pub fn probe_health(base: &str, expected_server_id: &str) -> bool {
+    let url = format!("{}{}{}", base.trim_end_matches('/'), rules::API_PREFIX, paths::HEALTH);
+    let Ok(resp) = quick_agent().get(&url).call() else { return false };
+    let Ok(h) = resp.into_json::<HealthStatus>() else { return false };
+    h.status == "ok" && (expected_server_id.is_empty() || h.server_id.is_empty() || h.server_id == expected_server_id)
+}
+
+/// Picks LAN when reachable on the home network, otherwise falls back to WAN.
+pub fn pick_best_server(wan: &str, lan: &str, expected_server_id: &str) -> String {
+    if !lan.is_empty() && probe_health(lan, expected_server_id) {
+        return lan.to_string();
+    }
+    if !wan.is_empty() {
+        return wan.to_string();
+    }
+    lan.to_string()
+}
+
+pub enum PairOutcome {
+    Approved(Session),
+    Pending { base: String, id: String, verify_code: String, poll_token: String, wan: String, lan: String },
+}
+
+/// Claims a `nekocloud://pair?...` URI copied from Web Admin.
+pub fn claim_pair_uri(raw: &str) -> R<PairOutcome> {
+    let link = parse_pair_uri(raw).ok_or_else(|| "配對連結格式無效，請從網頁重新複製".to_string())?;
+    let base = pick_best_server(&link.wan, &link.lan, "");
+    check_cleartext(&base)?;
+    let reply: PairClaimReply = agent()
+        .post(&format!("{base}{}{}", rules::API_PREFIX, paths::PAIR_CLAIM))
+        .send_json(serde_json::json!({
+            "code": link.code,
+            "deviceName": computer_name(),
+            "platform": "windows",
+        }))
+        .map_err(err)?
+        .into_json()
+        .map_err(|e| e.to_string())?;
+    pair_reply_to_outcome(base, &link.wan, &link.lan, reply)
+}
+
+/// Polls once for approval of a pending pairing request.
+pub fn poll_pair(base: &str, id: &str, poll_token: &str, wan: &str, lan: &str) -> R<PairOutcome> {
+    let reply: PairClaimReply = agent()
+        .post(&format!("{base}{}{}", rules::API_PREFIX, paths::PAIR_POLL))
+        .send_json(serde_json::json!({ "id": id, "pollToken": poll_token }))
+        .map_err(err)?
+        .into_json()
+        .map_err(|e| e.to_string())?;
+    pair_reply_to_outcome(base.to_string(), wan, lan, reply)
+}
+
+fn pair_reply_to_outcome(base: String, fallback_wan: &str, fallback_lan: &str, reply: PairClaimReply) -> R<PairOutcome> {
+    let wan = if !reply.wan_server.is_empty() { reply.wan_server } else { fallback_wan.to_string() };
+    let lan = if !reply.lan_server.is_empty() { reply.lan_server } else { fallback_lan.to_string() };
+    match reply.status.as_str() {
+        "approved" => {
+            let token = reply.token.ok_or_else(|| "伺服器未回傳登入憑證".to_string())?;
+            let user = reply.user.ok_or_else(|| "伺服器未回傳使用者資訊".to_string())?;
+            // Save WAN as the canonical address; Session::base() switches to LAN while at home.
+            Ok(PairOutcome::Approved(Session {
+                server: if !wan.is_empty() { wan } else if !lan.is_empty() { lan.clone() } else { base },
+                token,
+                username: user.username,
+                server_id: reply.server_id,
+                lan_server: lan,
+            }))
+        }
+        "pending" => Ok(PairOutcome::Pending {
+            base,
+            id: reply.id,
+            verify_code: reply.verify_code,
+            poll_token: reply.poll_token.unwrap_or_default(),
+            wan,
+            lan,
+        }),
+        "rejected" => Err("配對請求已在網頁上被拒絕".into()),
+        "expired" => Err("配對碼已過期，請在網頁重新產生".into()),
+        other => Err(format!("未知的配對狀態：{other}")),
+    }
 }
 
 impl Session {
+    /// The route to use right now: LAN when it answers as the same server, else the saved (WAN) address.
+    /// Never persisted, so leaving home falls back to WAN on the next re-probe.
+    fn base(&self) -> String {
+        use std::sync::Mutex;
+        use std::time::Instant;
+        // shortcut: re-probes LAN at most once a minute instead of watching network changes; fine for desktop.
+        // (token, active route, current WAN, probed at)
+        static ROUTE: Mutex<Option<(String, String, String, Instant)>> = Mutex::new(None);
+        let mut wan = self.server.clone();
+        if let Some((tok, active, cur, at)) = ROUTE.lock().unwrap().as_ref() {
+            if *tok == self.token {
+                wan = cur.clone();
+                if at.elapsed() < Duration::from_secs(60) {
+                    return active.clone();
+                }
+            }
+        }
+        // http:// servers are LAN-only pairings (cleartext rule), so they can also learn a WAN address.
+        let lan = if !self.lan_server.is_empty() { self.lan_server.clone() } else { self.server.clone() };
+        if self.lan_server.is_empty() && !self.server.starts_with("http://") {
+            return wan;
+        }
+        let active = match self.lan_proof(&lan) {
+            Some(offered) => {
+                if let Some(next) = adopt_wan(&wan, &offered) {
+                    self.persist_wan(&next);
+                    wan = next;
+                }
+                lan
+            }
+            None => wan.clone(),
+        };
+        *ROUTE.lock().unwrap() = Some((self.token.clone(), active.clone(), wan, Instant::now()));
+        active
+    }
+
+    /// The server's current WAN address if the LAN host proves it holds this session (HMAC over a
+    /// fresh nonce), so the token never goes over cleartext to a look-alike host on someone else's Wi-Fi.
+    fn lan_proof(&self, lan: &str) -> Option<String> {
+        let th = cng_hash(None, self.token.as_bytes());
+        let nonce = new_uuid().replace('-', "");
+        let url = format!("{}{}{}", lan.trim_end_matches('/'), rules::API_PREFIX, paths::HEALTH);
+        let resp = quick_agent().get(&url).query("key", &th[..16]).query("nonce", &nonce).call().ok()?;
+        let h = resp.into_json::<HealthStatus>().ok()?;
+        (h.status == "ok" && h.proof == cng_hash(Some(th.as_bytes()), nonce.as_bytes())).then_some(h.wan)
+    }
+
+    /// Saves a renamed / newly added WAN address so the next launch outside home uses it.
+    fn persist_wan(&self, wan: &str) {
+        update_settings(|s| {
+            if let Some(sess) = s.session.as_mut().filter(|x| x.token == self.token) {
+                if sess.lan_server.is_empty() {
+                    sess.lan_server = sess.server.clone(); // was a LAN-only pairing
+                }
+                sess.server = wan.to_string();
+            }
+        });
+    }
+
     fn req(&self, method: &str, path: &str, query: &[(&str, &str)]) -> ureq::Request {
         let mut r = agent()
-            .request(method, &format!("{}{}{path}", self.server, rules::API_PREFIX))
+            .request(method, &format!("{}{}{path}", self.base(), rules::API_PREFIX))
             .set("Authorization", &format!("Bearer {}", self.token));
         for (k, v) in query {
             r = r.query(k, v);
@@ -231,6 +416,19 @@ impl BackupDevice {
     }
 }
 
+fn hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+/// SHA-256 (no secret) or HMAC-SHA256 (with secret) via CNG's one-shot BCryptHash.
+fn cng_hash(secret: Option<&[u8]>, input: &[u8]) -> String {
+    use windows::Win32::Security::Cryptography::{BCRYPT_HMAC_SHA256_ALG_HANDLE, BCRYPT_SHA256_ALG_HANDLE, BCryptHash};
+    let mut out = [0u8; 32];
+    let alg = if secret.is_some() { BCRYPT_HMAC_SHA256_ALG_HANDLE } else { BCRYPT_SHA256_ALG_HANDLE };
+    let _ = unsafe { BCryptHash(alg, secret, input, &mut out) };
+    hex(&out)
+}
+
 /// A random version-4 UUID for the device ID, from the OS RNG (no extra crate).
 pub fn new_uuid() -> String {
     let mut b = [0u8; 16];
@@ -248,15 +446,80 @@ fn settings_path() -> PathBuf {
     base.join("NekoCloud").join("settings.json")
 }
 
-pub fn load_settings() -> Settings {
-    std::fs::read(settings_path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+const DPAPI_PREFIX: &str = "dpapi:";
+
+fn dpapi_protect(plain: &str) -> Option<String> {
+    use windows::Win32::Foundation::{HLOCAL, LocalFree};
+    use windows::Win32::Security::Cryptography::{CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData};
+    if plain.is_empty() {
+        return Some(String::new());
+    }
+    let mut input = plain.as_bytes().to_vec();
+    let in_blob = CRYPT_INTEGER_BLOB { cbData: input.len() as u32, pbData: input.as_mut_ptr() };
+    let mut out_blob = CRYPT_INTEGER_BLOB::default();
+    let ok = unsafe { CryptProtectData(&in_blob, None, None, None, None, CRYPTPROTECT_UI_FORBIDDEN, &mut out_blob) };
+    if ok.is_err() || out_blob.pbData.is_null() {
+        return None;
+    }
+    let bytes = unsafe { std::slice::from_raw_parts(out_blob.pbData, out_blob.cbData as usize) };
+    let mut hex = String::with_capacity(DPAPI_PREFIX.len() + bytes.len() * 2);
+    hex.push_str(DPAPI_PREFIX);
+    for b in bytes {
+        hex.push_str(&format!("{b:02x}"));
+    }
+    unsafe { let _ = LocalFree(Some(HLOCAL(out_blob.pbData as *mut _))); }
+    Some(hex)
 }
 
-// shortcut: the session token is stored as plain JSON in the user's roaming profile; move it to DPAPI/Credential Manager before shipping to shared PCs.
+fn dpapi_unprotect(stored: &str) -> Option<String> {
+    use windows::Win32::Foundation::{HLOCAL, LocalFree};
+    use windows::Win32::Security::Cryptography::{CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptUnprotectData};
+    let Some(hex) = stored.strip_prefix(DPAPI_PREFIX) else {
+        return Some(stored.to_string()); // legacy plaintext token: accepted once, encrypted on next save
+    };
+    if hex.len() % 2 != 0 {
+        return None;
+    }
+    let mut raw = Vec::with_capacity(hex.len() / 2);
+    for i in (0..hex.len()).step_by(2) {
+        raw.push(u8::from_str_radix(&hex[i..i + 2], 16).ok()?);
+    }
+    let in_blob = CRYPT_INTEGER_BLOB { cbData: raw.len() as u32, pbData: raw.as_mut_ptr() };
+    let mut out_blob = CRYPT_INTEGER_BLOB::default();
+    let ok = unsafe { CryptUnprotectData(&in_blob, None, None, None, None, CRYPTPROTECT_UI_FORBIDDEN, &mut out_blob) };
+    if ok.is_err() || out_blob.pbData.is_null() {
+        return None;
+    }
+    let bytes = unsafe { std::slice::from_raw_parts(out_blob.pbData, out_blob.cbData as usize) };
+    let plain = String::from_utf8(bytes.to_vec()).ok();
+    unsafe { let _ = LocalFree(Some(HLOCAL(out_blob.pbData as *mut _))); }
+    plain
+}
+
+pub fn load_settings() -> Settings {
+    let mut s: Settings = std::fs::read(settings_path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    if let Some(sess) = s.session.as_mut() {
+        match dpapi_unprotect(&sess.token) {
+            Some(tok) if !tok.is_empty() => sess.token = tok,
+            _ => s.session = None,
+        }
+    }
+    s
+}
+
+/// Persists settings to %APPDATA%\NekoCloud\settings.json with the session token protected by Windows DPAPI.
 pub fn save_settings(s: &Settings) {
     let p = settings_path();
     let _ = std::fs::create_dir_all(p.parent().unwrap());
-    if let Ok(b) = serde_json::to_vec_pretty(s) {
+    let mut to_save = s.clone();
+    if let Some(sess) = to_save.session.as_mut() {
+        if !sess.token.is_empty() && !sess.token.starts_with(DPAPI_PREFIX) {
+            if let Some(enc) = dpapi_protect(&sess.token) {
+                sess.token = enc;
+            }
+        }
+    }
+    if let Ok(b) = serde_json::to_vec_pretty(&to_save) {
         let _ = std::fs::write(p, b);
     }
 }
@@ -302,7 +565,46 @@ mod tests {
         assert_eq!(fmt_bytes(1536), "1.5 KB");
         assert_eq!(fmt_time("2026-11-25T14:02:11+08:00"), "2026/11/25 14:02");
         assert_eq!(normalize_server(" nas.local:8080/ "), "http://nas.local:8080");
+        assert_eq!(normalize_server("my-neko.duckdns.org"), "https://my-neko.duckdns.org");
         assert_eq!(normalize_server("https://x"), "https://x");
+    }
+
+    #[test]
+    fn cleartext_only_on_lan() {
+        assert!(check_cleartext("http://192.168.1.24:8080").is_ok());
+        assert!(check_cleartext("http://nas.local").is_ok());
+        assert!(check_cleartext("https://my-neko.duckdns.org").is_ok());
+        assert!(check_cleartext("http://my-neko.duckdns.org").is_err());
+        assert!(check_cleartext("http://8.8.8.8:8080").is_err());
+    }
+
+    #[test]
+    fn adopts_only_new_safe_wan() {
+        let cur = "https://old.tail1.ts.net";
+        assert_eq!(adopt_wan(cur, "https://neko.tail1.ts.net/").as_deref(), Some("https://neko.tail1.ts.net"));
+        assert_eq!(adopt_wan(cur, cur), None);
+        assert_eq!(adopt_wan(cur, ""), None);
+        assert_eq!(adopt_wan(cur, "http://evil.example.com"), None);
+        assert_eq!(adopt_wan("http://192.168.1.24:8080", "https://neko.tail1.ts.net").as_deref(), Some("https://neko.tail1.ts.net"));
+    }
+
+    #[test]
+    fn cng_hash_vectors() {
+        assert_eq!(cng_hash(None, b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+        assert_eq!(
+            cng_hash(Some(b"key"), b"The quick brown fox jumps over the lazy dog"),
+            "f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8"
+        );
+    }
+
+    #[test]
+    fn dpapi_token_roundtrip() {
+        let secret = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        let enc = dpapi_protect(secret).expect("dpapi_protect");
+        assert!(enc.starts_with(DPAPI_PREFIX));
+        assert!(!enc.contains(secret));
+        let dec = dpapi_unprotect(&enc).expect("dpapi_unprotect");
+        assert_eq!(dec, secret);
     }
 
     #[test]
@@ -311,6 +613,7 @@ mod tests {
         #[serde(rename_all = "camelCase")]
         struct Fixtures {
             normalize_server: Vec<StrCase>,
+            parse_pair_uri: Vec<PairUriCase>,
             validate_device_name: Vec<ValidCase>,
             default_backup_folder: Vec<FolderCase>,
             fmt_bytes: Vec<BytesCase>,
@@ -320,6 +623,8 @@ mod tests {
         }
         #[derive(Deserialize)]
         struct StrCase { input: String, want: String }
+        #[derive(Deserialize)]
+        struct PairUriCase { input: String, valid: bool, wan: String, lan: String, code: String }
         #[derive(Deserialize)]
         struct ValidCase { input: String, valid: bool }
         #[derive(Deserialize)]
@@ -356,6 +661,15 @@ mod tests {
 
         for c in &fx.normalize_server {
             assert_eq!(normalize_server(&c.input), c.want, "normalize_server({:?})", c.input);
+        }
+        for c in &fx.parse_pair_uri {
+            let got = parse_pair_uri(&c.input);
+            assert_eq!(got.is_some(), c.valid, "parse_pair_uri({:?})", c.input);
+            if let Some(p) = got {
+                assert_eq!(p.wan, c.wan);
+                assert_eq!(p.lan, c.lan);
+                assert_eq!(p.code, c.code);
+            }
         }
         for c in &fx.validate_device_name {
             assert_eq!(validate_device_name(&c.input).is_none(), c.valid, "validate_device_name({:?})", c.input);

@@ -13,6 +13,7 @@ import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.add
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -29,7 +30,7 @@ class ApiException(message: String, val code: Int = 0) : IOException(message)
 
 val json = Json { ignoreUnknownKeys = true; explicitNulls = false; coerceInputValues = true }
 
-/** Holds the signed-in session; persisted in app-private prefs (sandboxed per app on Android). */
+/** Holds the signed-in session; stored in app-private prefs, sealed with a Keystore key so backups and device transfers carry no usable token. */
 object Auth {
     val session = MutableStateFlow<Session?>(null)
     private lateinit var ctx: Context
@@ -37,14 +38,89 @@ object Auth {
 
     fun init(c: Context) {
         ctx = c.applicationContext
-        session.value = prefs.getString("session", null)?.let { runCatching { json.decodeFromString<Session>(it) }.getOrNull() }
+        val stored = prefs.getString("session", null)
+        session.value = stored?.let { Vault.open(it) }?.let { runCatching { json.decodeFromString<Session>(it) }.getOrNull() }
+        if (stored != null && !stored.startsWith(Vault.PREFIX)) set(session.value) // migrate a legacy plaintext session
     }
     val lastServer: String get() = prefs.getString("lastServer", "") ?: ""
     fun set(s: Session?) {
         prefs.edit().apply {
-            if (s == null) remove("session") else putString("session", json.encodeToString(Session.serializer(), s)).putString("lastServer", s.server)
+            if (s == null) remove("session") else putString("session", Vault.seal(json.encodeToString(Session.serializer(), s))).putString("lastServer", s.server)
         }.apply()
+        Route.lan = null
         session.value = s
+    }
+}
+
+/** AES-GCM with a non-exportable Android Keystore key. */
+private object Vault {
+    const val PREFIX = "v1:"
+    private const val ALIAS = "neko-session"
+    private fun key(): javax.crypto.SecretKey {
+        val ks = java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        (ks.getKey(ALIAS, null) as? javax.crypto.SecretKey)?.let { return it }
+        val p = android.security.keystore.KeyProperties.PURPOSE_ENCRYPT or android.security.keystore.KeyProperties.PURPOSE_DECRYPT
+        return javax.crypto.KeyGenerator.getInstance("AES", "AndroidKeyStore").apply {
+            init(android.security.keystore.KeyGenParameterSpec.Builder(ALIAS, p)
+                .setBlockModes(android.security.keystore.KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(android.security.keystore.KeyProperties.ENCRYPTION_PADDING_NONE).build())
+        }.generateKey()
+    }
+    private val b64 = java.util.Base64.getEncoder()
+    fun seal(plain: String): String {
+        val c = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding").apply { init(javax.crypto.Cipher.ENCRYPT_MODE, key()) }
+        return PREFIX + b64.encodeToString(c.iv) + ":" + b64.encodeToString(c.doFinal(plain.toByteArray()))
+    }
+    /** Legacy plaintext passes through; anything that fails to decrypt (e.g. restored onto a new phone) reads as signed out. */
+    fun open(stored: String): String? = if (!stored.startsWith(PREFIX)) stored else runCatching {
+        val (iv, ct) = stored.removePrefix(PREFIX).split(':').map { java.util.Base64.getDecoder().decode(it) }
+        javax.crypto.Cipher.getInstance("AES/GCM/NoPadding").apply {
+            init(javax.crypto.Cipher.DECRYPT_MODE, key(), javax.crypto.spec.GCMParameterSpec(128, iv))
+        }.doFinal(ct).decodeToString()
+    }.getOrNull()
+}
+
+/**
+ * Home-network shortcut. URLs are always built from the saved (WAN) server; while [lan] is set, the
+ * interceptor sends them to the LAN address instead. [lan] is only set after the LAN host proves it holds
+ * this session, so the token never goes over cleartext to a look-alike host on someone else's Wi-Fi.
+ */
+object Route {
+    @Volatile var lan: String? = null
+    private val quick = OkHttpClient.Builder().connectTimeout(450, TimeUnit.MILLISECONDS).readTimeout(800, TimeUnit.MILLISECONDS).build()
+
+    private fun hex(b: ByteArray) = b.joinToString("") { "%02x".format(it) }
+    fun proofFor(token: String, nonce: String): Pair<String, String> {
+        val th = hex(java.security.MessageDigest.getInstance("SHA-256").digest(token.toByteArray()))
+        val mac = javax.crypto.Mac.getInstance("HmacSHA256").apply { init(javax.crypto.spec.SecretKeySpec(th.toByteArray(), "HmacSHA256")) }
+        return th.take(16) to hex(mac.doFinal(nonce.toByteArray()))
+    }
+
+    /** The WAN address a proven server offers, if it is new and safe to switch to (renamed Funnel, new domain). */
+    fun adoptWan(current: String, offered: String): String? {
+        if (offered.isBlank()) return null
+        val next = normalizeServer(offered)
+        val host = next.toHttpUrlOrNull()?.host ?: return null
+        return next.takeIf { it != current && (it.startsWith("https://") || isLocalHost(host)) }
+    }
+
+    /** Re-checks which route to use; call on start and whenever the network changes. */
+    suspend fun refresh() = withContext(Dispatchers.IO) {
+        val s = Auth.session.value
+        // http:// servers are LAN-only pairings (cleartext rule), so they can also learn a WAN address.
+        val probe = s?.lanServer?.ifEmpty { s.server.takeIf { it.startsWith("http://") } }
+        if (s == null || probe == null) { lan = null; return@withContext }
+        val nonce = hex(ByteArray(16).also { java.security.SecureRandom().nextBytes(it) })
+        val (key, want) = proofFor(s.token, nonce)
+        val health = runCatching {
+            val url = "$probe${NekoRules.API_PREFIX}${ApiPaths.HEALTH}".toHttpUrl().newBuilder().addQueryParameter("key", key).addQueryParameter("nonce", nonce).build()
+            quick.newCall(Request.Builder().url(url).build()).execute().use { if (it.isSuccessful) json.decodeFromString<HealthStatus>(it.body.string()) else null }
+        }.getOrNull()
+        if (health == null || health.proof != want || Auth.session.value != s) { lan = null; return@withContext }
+        val next = adoptWan(s.server, health.wan)
+        // Saving re-emits the session, which runs refresh() again against the new WAN.
+        if (next != null) { Auth.set(s.copy(server = next, lanServer = s.lanServer.ifEmpty { s.server })); return@withContext }
+        lan = probe.takeIf { it != s.server }
     }
 }
 
@@ -57,7 +133,22 @@ object Api {
             val req = chain.request()
             val s = Auth.session.value
             val b = req.newBuilder().header("User-Agent", "NekoCloud-Android/0.1")
-            if (s != null && req.url.toString().startsWith(s.server)) b.header("Authorization", "Bearer ${s.token}")
+            val url = req.url.toString()
+            if (s != null && url.startsWith(s.server)) {
+                b.header("Authorization", "Bearer ${s.token}")
+                val lan = Route.lan
+                if (lan != null) {
+                    try {
+                        return@addInterceptor chain.proceed(b.url(lan + url.removePrefix(s.server)).build())
+                    } catch (e: IOException) {
+                        Route.lan = null // left home: fall back to WAN from now on
+                        if (req.body?.isOneShot() == true) throw e
+                    }
+                    b.url(url)
+                }
+            }
+            // Cleartext only inside the home network; a public host over http:// would expose the token and photos.
+            if (!req.url.isHttps && !isLocalHost(req.url.host)) throw IOException("拒絕以未加密的 http:// 連線外網位址，請改用 https://")
             chain.proceed(b.build())
         }
         .build()
@@ -97,16 +188,60 @@ object Api {
         call(Request.Builder().url(url(path, *q)).method(method, rb).build()).close()
     }
 
-    suspend fun login(server: String, user: String, password: String): Session = withContext(Dispatchers.IO) {
-        val base = normalizeServer(server)
-        val body = buildJsonObject { put("username", user); put("password", password) }.toString().toRequestBody(JSON)
-        val r = try { http.newCall(Request.Builder().url("$base${NekoRules.API_PREFIX}${ApiPaths.LOGIN}").post(body).build()).execute() } catch (e: IOException) { android.util.Log.w("Neko", "login", e); throw ApiException("連不上 $base（${e.message}）") }
+    /** POSTs JSON before sign-in (login and pairing) and decodes the reply, turning server errors into readable messages. */
+    private suspend inline fun <reified T> postPublic(base: String, path: String, body: JsonObject): T = withContext(Dispatchers.IO) {
+        val r = try { http.newCall(Request.Builder().url("$base${NekoRules.API_PREFIX}$path").post(body.toString().toRequestBody(JSON)).build()).execute() } catch (e: IOException) { android.util.Log.w("Neko", path, e); throw ApiException("連不上 $base（${e.message}）") }
         r.use {
             val text = it.body.string()
-            if (!it.isSuccessful) throw ApiException(runCatching { json.decodeFromString<JsonObject>(text)["error"]?.jsonPrimitive?.content }.getOrNull() ?: "登入失敗（${it.code}）")
-            val lr = json.decodeFromString<LoginReply>(text)
-            Session(base, lr.token, lr.user.username)
+            if (!it.isSuccessful) throw ApiException(runCatching { json.decodeFromString<JsonObject>(text)["error"]?.jsonPrimitive?.content }.getOrNull() ?: "伺服器回應 ${it.code}", it.code)
+            json.decodeFromString<T>(text)
         }
+    }
+
+    private val device get() = buildJsonObject { put("deviceName", android.os.Build.MODEL); put("platform", "android") }
+
+    suspend fun login(server: String, user: String, password: String): Session {
+        val base = normalizeServer(server)
+        val lr = postPublic<LoginReply>(base, ApiPaths.LOGIN, JsonObject(device + buildJsonObject { put("username", user); put("password", password) }))
+        return Session(base, lr.token, lr.user.username, lr.serverId, lr.lanServer)
+    }
+
+    /** Result of claiming or polling a pairing link: signed in, or waiting for approval on the web. */
+    sealed interface Pairing {
+        data class Done(val session: Session) : Pairing
+        data class Waiting(val base: String, val link: PairLink, val id: String, val verifyCode: String, val pollToken: String) : Pairing
+    }
+
+    private fun pairResult(base: String, link: PairLink, r: PairClaimReply): Pairing = when (r.status) {
+        "approved" -> {
+            val wan = r.wanServer.ifEmpty { link.wan }
+            val lan = r.lanServer.ifEmpty { link.lan }
+            // Save WAN as the canonical address; Route switches to LAN while at home.
+            Pairing.Done(Session(wan.ifEmpty { lan }, r.token ?: throw ApiException("伺服器未回傳登入憑證"), r.user?.username.orEmpty(), r.serverId, lan))
+        }
+        "pending" -> Pairing.Waiting(base, link, r.id, r.verifyCode, r.pollToken.orEmpty())
+        "rejected" -> throw ApiException("配對請求已在網頁上被拒絕")
+        "expired" -> throw ApiException("配對碼已過期，請在網頁重新產生")
+        else -> throw ApiException("未知的配對狀態：${r.status}")
+    }
+
+    /** Claims a nekocloud://pair link (from the QR code), trying the home address first. */
+    suspend fun claimPair(raw: String): Pairing {
+        val link = parsePairUri(raw) ?: throw ApiException("這不是 Neko Cloud 的配對 QR Code，請在網頁重新產生")
+        val base = if (link.lan.isNotEmpty() && (link.wan.isEmpty() || answers(link.lan))) link.lan else link.wan
+        return pairResult(base, link, postPublic(base, ApiPaths.PAIR_CLAIM, JsonObject(device + buildJsonObject { put("code", link.code) })))
+    }
+
+    /** A still-pending poll reply carries no id/pollToken, so keep the ones from the claim. */
+    suspend fun pollPair(w: Pairing.Waiting): Pairing =
+        pairResult(w.base, w.link, postPublic(w.base, ApiPaths.PAIR_POLL, buildJsonObject { put("id", w.id); put("pollToken", w.pollToken) }))
+            .let { if (it is Pairing.Waiting) w else it }
+
+    private suspend fun answers(base: String) = withContext(Dispatchers.IO) {
+        runCatching {
+            OkHttpClient.Builder().connectTimeout(450, TimeUnit.MILLISECONDS).readTimeout(800, TimeUnit.MILLISECONDS).build()
+                .newCall(Request.Builder().url("$base${NekoRules.API_PREFIX}${ApiPaths.HEALTH}").build()).execute().use { it.isSuccessful }
+        }.getOrDefault(false)
     }
 
     suspend fun reachable(): Boolean = runCatching { call(Request.Builder().url(url(ApiPaths.HEALTH)).build()).close(); true }.getOrDefault(false)
@@ -138,10 +273,10 @@ object Api {
             if (days > 0) put("days", days)
         }
         val r = call(Request.Builder().url(url(ApiPaths.SHARE_CREATE)).post(body.toString().toRequestBody(JSON)).build())
-        val path = withContext(Dispatchers.IO) { r.use { json.decodeFromString<Share>(it.body.string()).path } }
-        return s.server + path
+        return shareUrl(withContext(Dispatchers.IO) { r.use { json.decodeFromString<Share>(it.body.string()) } })
     }
-    fun shareUrl(sh: Share) = s.server + sh.path
+    // url: the server's public link (Funnel/WAN), so it works for people outside the LAN; older servers omit it.
+    fun shareUrl(sh: Share) = sh.url.ifEmpty { s.server + sh.path }
     suspend fun places() = get<Timeline>(ApiPaths.PHOTOS_PLACES).assets
     suspend fun deleted() = get<Timeline>(ApiPaths.PHOTOS_DELETED).assets
     suspend fun favoriteIds(): Set<String> = get<List<String>>(ApiPaths.PHOTOS_FAVORITES).toSet()

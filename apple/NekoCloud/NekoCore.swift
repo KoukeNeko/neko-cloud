@@ -32,6 +32,14 @@ enum ApiPaths {
     nonisolated static let logout = "/logout"
     nonisolated static let me = "/me"
     nonisolated static let changePassword = "/me/password"
+    nonisolated static let sessions = "/sessions"
+    nonisolated static func sessionDelete(_ id: String) -> String { "/sessions/\(id)" }
+    nonisolated static let pairCreate = "/pair/create"
+    nonisolated static func pairStatus(_ id: String) -> String { "/pair/\(id)" }
+    nonisolated static func pairApprove(_ id: String) -> String { "/pair/\(id)/approve" }
+    nonisolated static func pairReject(_ id: String) -> String { "/pair/\(id)/reject" }
+    nonisolated static let pairClaim = "/pair/claim"
+    nonisolated static let pairPoll = "/pair/poll"
     nonisolated static let libraries = "/libraries"
     nonisolated static func libraryMembers(_ id: String) -> String { "/libraries/\(id)/members" }
     nonisolated static func libraryMemberPut(_ id: String) -> String { "/libraries/\(id)/members" }
@@ -76,10 +84,14 @@ enum ApiPaths {
     nonisolated static func photoOriginal(_ id: String) -> String { "/photos/\(id)/original" }
     nonisolated static let photosMemories = "/photos/memories"
     nonisolated static let photosDuplicates = "/photos/duplicates"
+    nonisolated static let photosDuplicatesDismiss = "/photos/duplicates/dismiss"
     nonisolated static let photosSearch = "/photos/search"
     nonisolated static func photoMotion(_ id: String) -> String { "/photos/\(id)/motion" }
+    nonisolated static func photoInfo(_ id: String) -> String { "/photos/\(id)/info" }
     nonisolated static let people = "/people"
+    nonisolated static func person(_ id: String) -> String { "/people/\(id)" }
     nonisolated static func personUpdate(_ id: String) -> String { "/people/\(id)" }
+    nonisolated static func faceAssign(_ id: String) -> String { "/faces/\(id)" }
     nonisolated static func personMerge(_ id: String) -> String { "/people/\(id)/merge" }
     nonisolated static func personFace(_ id: String) -> String { "/people/\(id)/face" }
     nonisolated static let albums = "/albums"
@@ -99,6 +111,35 @@ enum ApiPaths {
     nonisolated static func publicShareFile(_ token: String, _ asset: String, _ what: String) -> String { "/s/\(token)/\(asset)/\(what)" }
     nonisolated static func publicShareDownload(_ token: String) -> String { "/s/\(token)/file" }
     nonisolated static func publicShareZip(_ token: String) -> String { "/s/\(token)/zip" }
+    nonisolated static func publicShareUnlock(_ token: String) -> String { "/s/\(token)/unlock" }
+    nonisolated static func shareUpdate(_ token: String) -> String { "/shares/\(token)" }
+    nonisolated static let fileOpened = "/files/opened"
+    nonisolated static let fileActivity = "/files/activity"
+    nonisolated static let fileMembers = "/files/members"
+    nonisolated static let fileMemberAdd = "/files/members"
+    nonisolated static let fileMemberRemove = "/files/members"
+    nonisolated static let filesSharedWithMe = "/files/shared"
+    nonisolated static let activityFeed = "/activity"
+    nonisolated static let activityRecent = "/activity/recent"
+    nonisolated static let music = "/music"
+    nonisolated static let musicAlbums = "/music/albums"
+    nonisolated static func musicAlbum(_ id: String) -> String { "/music/albums/\(id)" }
+    nonisolated static let musicArtists = "/music/artists"
+    nonisolated static func musicArtist(_ id: String) -> String { "/music/artists/\(id)" }
+    nonisolated static let musicTracks = "/music/tracks"
+    nonisolated static func musicCover(_ id: String) -> String { "/music/tracks/\(id)/cover" }
+    nonisolated static func musicStream(_ id: String) -> String { "/music/tracks/\(id)/stream" }
+    nonisolated static func musicLyrics(_ id: String) -> String { "/music/tracks/\(id)/lyrics" }
+    nonisolated static func musicFavoritePut(_ id: String) -> String { "/music/tracks/\(id)/favorite" }
+    nonisolated static func musicFavoriteDelete(_ id: String) -> String { "/music/tracks/\(id)/favorite" }
+    nonisolated static let playlists = "/music/playlists"
+    nonisolated static let playlistCreate = "/music/playlists"
+    nonisolated static func playlist(_ id: String) -> String { "/music/playlists/\(id)" }
+    nonisolated static func playlistRename(_ id: String) -> String { "/music/playlists/\(id)" }
+    nonisolated static func playlistDelete(_ id: String) -> String { "/music/playlists/\(id)" }
+    nonisolated static func playlistAddItems(_ id: String) -> String { "/music/playlists/\(id)/items" }
+    nonisolated static func playlistReorder(_ id: String) -> String { "/music/playlists/\(id)/items" }
+    nonisolated static func playlistRemoveItem(_ id: String, _ item: String) -> String { "/music/playlists/\(id)/items/\(item)" }
 }
 
 struct User: Codable, Sendable, Hashable, Identifiable {
@@ -111,22 +152,85 @@ struct Session: Codable, Sendable, Hashable {
     let server: String
     let token: String
     let username: String
+    var serverId: String? = nil
+    var lanServer: String? = nil
 }
 
 struct HealthStatus: Codable, Sendable, Hashable {
     let status: String
     var version: String? = nil
+    var serverId: String? = nil
+    var proof: String? = nil
+    var wan: String? = nil
 }
 
 struct SetupStatus: Codable, Sendable, Hashable {
     let needsSetup: Bool
     var version: String? = nil
+    var requiresToken: Bool? = nil
 }
 
 struct LoginReply: Codable, Sendable, Hashable {
     let token: String
     var expiresAt: String? = nil
     let user: User
+    var serverId: String? = nil
+    var lanServer: String? = nil
+}
+
+struct SessionInfo: Codable, Sendable, Hashable, Identifiable {
+    let id: String
+    var userId: String? = nil
+    var username: String? = nil
+    var deviceName: String? = nil
+    var platform: String? = nil
+    var lastIp: String? = nil
+    var via: String? = nil
+    var createdAt: String? = nil
+    var lastSeenAt: String? = nil
+    var expiresAt: String? = nil
+    var current: Bool? = nil
+}
+
+struct PairCreateReply: Codable, Sendable, Hashable, Identifiable {
+    let id: String
+    let code: String
+    let uri: String
+    let expiresAt: String
+    var wanServer: String? = nil
+    var lanServer: String? = nil
+    var requireApproval: Bool? = nil
+}
+
+struct PairClaimReply: Codable, Sendable, Hashable {
+    let status: String
+    var id: String? = nil
+    var verifyCode: String? = nil
+    var pollToken: String? = nil
+    var expiresAt: String? = nil
+    var token: String? = nil
+    var user: User? = nil
+    var serverId: String? = nil
+    var wanServer: String? = nil
+    var lanServer: String? = nil
+}
+
+struct PairStatusReply: Codable, Sendable, Hashable, Identifiable {
+    let id: String
+    let status: String
+    var username: String? = nil
+    var deviceName: String? = nil
+    var platform: String? = nil
+    var ip: String? = nil
+    var via: String? = nil
+    var verifyCode: String? = nil
+    var expiresAt: String? = nil
+}
+
+struct PairLink: Codable, Sendable, Hashable {
+    var wan: String = ""
+    var lan: String = ""
+    let code: String
 }
 
 struct Library: Codable, Sendable, Hashable, Identifiable {
@@ -159,6 +263,9 @@ struct Entry: Codable, Sendable, Hashable {
     var lib: String? = nil
     var asset: String? = nil
     var starred: Bool? = nil
+    var owner: String? = nil
+    var items: Int? = nil
+    var shared: Bool? = nil
 }
 
 struct TrashItem: Codable, Sendable, Hashable {
@@ -276,8 +383,12 @@ struct Share: Codable, Sendable, Hashable, Identifiable {
     var createdAt: String = ""
     var expiresAt: String? = nil
     let path: String
+    var url: String? = nil
     var lib: String? = nil
     var file: String? = nil
+    var hasPassword: Bool? = nil
+    var allowDownload: Bool? = nil
+    var views: Int? = nil
     var id: String { token }
 }
 
@@ -352,11 +463,49 @@ nonisolated func parseDate(_ s: String) -> Date? {
     return f.date(from: s)
 }
 
-/** "nas.local:8080" -> "http://nas.local:8080" */
+/** True for loopback, RFC1918 private IPs, CGNAT, .local/.lan/.home.arpa, or single-label hostnames. */
+nonisolated func isLocalHost(_ host: String) -> Bool {
+    var h = host.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    if h.hasPrefix("[") { h.removeFirst() }
+    if h.hasSuffix("]") { h.removeLast() }
+    if h.isEmpty || h == "localhost" || h == "::1" { return true }
+    if h.hasSuffix(".local") || h.hasSuffix(".lan") || h.hasSuffix(".home.arpa") { return true }
+    if !h.contains(".") && !h.contains(":") { return true }
+    let parts = h.split(separator: ".")
+    if parts.count == 4, let a = Int(parts[0]), let b = Int(parts[1]), Int(parts[2]) != nil, Int(parts[3]) != nil {
+        if a == 127 || a == 10 { return true }
+        if a == 192 && b == 168 { return true }
+        if a == 172 && (16...31).contains(b) { return true }
+        if a == 100 && (64...127).contains(b) { return true }
+    }
+    return false
+}
+
+/** "nas.local:8080" -> "http://nas.local:8080", "cloud.example.com" -> "https://cloud.example.com" */
 nonisolated func normalizeServer(_ s: String) -> String {
     var t = s.trimmingCharacters(in: .whitespacesAndNewlines)
     while t.hasSuffix("/") { t.removeLast() }
-    return t.hasPrefix("http://") || t.hasPrefix("https://") ? t : "http://" + t
+    if t.hasPrefix("http://") || t.hasPrefix("https://") { return t }
+    let auth = String(t.split(separator: "/", maxSplits: 1).first ?? "")
+    let host: String
+    if auth.hasPrefix("["), let end = auth.firstIndex(of: "]") {
+        host = String(auth[auth.index(after: auth.startIndex)..<end])
+    } else {
+        host = String(auth.split(separator: ":", maxSplits: 1).first ?? "")
+    }
+    return (isLocalHost(host) ? "http://" : "https://") + t
+}
+
+/** Parses a nekocloud://pair?w=...&l=...&c=... pairing URI. Returns nil if invalid. */
+nonisolated func parsePairUri(_ raw: String) -> PairLink? {
+    let s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard s.hasPrefix("nekocloud://pair?"), let comps = URLComponents(string: s) else { return nil }
+    let items = Dictionary(uniqueKeysWithValues: (comps.queryItems ?? []).map { ($0.name, ($0.value ?? "").trimmingCharacters(in: .whitespacesAndNewlines)) })
+    let code = items["c"] ?? ""
+    let wan = (items["w"] ?? "").isEmpty ? "" : normalizeServer(items["w"]!)
+    let lan = (items["l"] ?? "").isEmpty ? "" : normalizeServer(items["l"]!)
+    guard !code.isEmpty && (!wan.isEmpty || !lan.isEmpty) else { return nil }
+    return PairLink(wan: wan, lan: lan, code: code)
 }
 
 /** Same device name validation rule as nekod's validDeviceName. Returns nil if valid. */

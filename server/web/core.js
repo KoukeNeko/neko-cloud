@@ -14,12 +14,17 @@ export const every = (fn, ms) => {
   const g = nav.gen;
   const h = setInterval(() => (g !== nav.gen ? clearInterval(h) : document.visibilityState === "visible" && fn().catch(() => {})), ms);
 };
-try { session.token = localStorage.getItem("neko.token"); } catch {}
+try { session.token = localStorage.getItem("neko.token") ?? sessionStorage.getItem("neko.token"); } catch {}
 
-export function setToken(t) {
+// remember=false keeps the token for this tab only (the server also ends that session sooner).
+export function setToken(t, remember = true) {
   session.token = t;
   if (!t) session.me = null;
-  try { t ? localStorage.setItem("neko.token", t) : localStorage.removeItem("neko.token"); } catch {}
+  try {
+    localStorage.removeItem("neko.token");
+    sessionStorage.removeItem("neko.token");
+    if (t) (remember ? localStorage : sessionStorage).setItem("neko.token", t);
+  } catch {}
 }
 
 // Builds "/api/files/download?lib=..&path=.." style URLs; arrays repeat the key.

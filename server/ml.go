@@ -279,9 +279,11 @@ func (s *Server) clipMatches(ctx context.Context, text string) ([]string, error)
 	if len(hits) == 0 {
 		return nil, nil
 	}
-	// CLIP scores are relative: keep what is close to the best match and above a floor.
-	// Measured with clip-ViT-B-32(-multilingual): true matches score ≥ ~0.26, unrelated photos ≤ ~0.22.
-	floor := max(float32(0.25), hits[0].score-0.04)
+	scores := make([]float32, len(hits))
+	for i, h := range hits {
+		scores[i] = h.score
+	}
+	floor := clipFloor(scores)
 	var ids []string
 	for _, h := range hits {
 		if h.score < floor || len(ids) == 300 {
@@ -290,6 +292,18 @@ func (s *Server) clipMatches(ctx context.Context, text string) ([]string, error)
 		ids = append(ids, h.id)
 	}
 	return ids, nil
+}
+
+// clipFloor picks the cutoff for scores sorted best first. CLIP scores are relative and the multilingual
+// text model scores Chinese ~0.01 lower than English, so a fixed floor dropped correct zh results
+// (「食物」 tops at 0.249). Measured on ~300 photos: unrelated photos sit at the median (~0.18–0.20), true
+// matches ≥ median+0.05. Small libraries have no meaningful median, so they keep the fixed floor.
+func clipFloor(sorted []float32) float32 {
+	base := float32(0.25)
+	if len(sorted) >= 20 {
+		base = sorted[len(sorted)/2] + 0.045
+	}
+	return max(base, sorted[0]-0.04)
 }
 
 // ---- people ----
@@ -332,6 +346,75 @@ func (s *Server) listPeople(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	writeJSON(w, 200, map[string]any{"people": list, "enabled": s.cfg.MLURL != ""})
+	return nil
+}
+
+// getPerson sums up one person for their page: photos in view, since when, and who they appear with most.
+// Someone with none of their photos in view is not found, as in seesPerson.
+func (s *Server) getPerson(w http.ResponseWriter, r *http.Request) error {
+	ctx := r.Context()
+	live := `NOT a.missing AND NOT a.hidden AND a.deleted_at IS NULL AND ` + canSee(r, "a.library_id")
+	var p struct {
+		person
+		Since *time.Time `json:"since"`
+		With  []person   `json:"with"` // most photos together first; count = photos together
+	}
+	err := s.db.QueryRow(ctx, `SELECT p.id::text, p.name, p.hidden, count(DISTINCT a.id), min(coalesce(a.taken_at, a.mtime))
+		FROM people p JOIN faces f ON f.person_id = p.id JOIN assets a ON a.id = f.asset_id AND `+live+`
+		WHERE p.id::text = $1 GROUP BY p.id`, r.PathValue("id")).Scan(&p.ID, &p.Name, &p.Hidden, &p.Count, &p.Since)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return errNotFound("找不到這個人")
+	} else if err != nil {
+		return err
+	}
+	rows, err := s.db.Query(ctx, `SELECT q.id::text, q.name, count(DISTINCT a.id), q.hidden FROM faces f
+		JOIN faces g ON g.asset_id = f.asset_id AND g.person_id <> f.person_id JOIN people q ON q.id = g.person_id
+		JOIN assets a ON a.id = f.asset_id AND `+live+`
+		WHERE f.person_id = $1 AND NOT q.hidden GROUP BY q.id ORDER BY 3 DESC, q.name = '', q.name LIMIT 5`, p.ID)
+	if err != nil {
+		return err
+	}
+	if p.With, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (person, error) {
+		var q person
+		return q, row.Scan(&q.ID, &q.Name, &q.Count, &q.Hidden)
+	}); err != nil {
+		return err
+	}
+	writeJSON(w, 200, p)
+	return nil
+}
+
+// assignFace tags one face: it is person {person}, or a new person called {name} (the viewer's 「標記」).
+func (s *Server) assignFace(w http.ResponseWriter, r *http.Request) error {
+	var in struct{ Person, Name string }
+	if err := decode(r, &in); err != nil {
+		return err
+	}
+	ctx := r.Context()
+	var face string
+	if err := s.db.QueryRow(ctx, `SELECT f.id FROM faces f JOIN assets a ON a.id = f.asset_id
+		WHERE f.id::text = $1 AND `+canSee(r, "a.library_id"), r.PathValue("id")).Scan(&face); err != nil {
+		return errNotFound("找不到這張臉")
+	}
+	target := in.Person
+	if target != "" {
+		if err := s.db.QueryRow(ctx, `SELECT p.id::text FROM people p WHERE p.id::text = $1 AND `+seesPerson(r, "p.id"), target).Scan(&target); err != nil {
+			return errNotFound("找不到這個人")
+		}
+	} else {
+		name := strings.TrimSpace(in.Name)
+		if name == "" || len(name) > 100 {
+			return errBad("請輸入 1 到 100 個字元的名字")
+		}
+		if err := s.db.QueryRow(ctx, `INSERT INTO people (name) VALUES ($1) RETURNING id::text`, name).Scan(&target); err != nil {
+			return err
+		}
+	}
+	if _, err := s.db.Exec(ctx, `UPDATE faces SET person_id = $2 WHERE id = $1`, face, target); err != nil {
+		return err
+	}
+	resetFaceIndex()
+	writeJSON(w, 200, map[string]string{"person": target})
 	return nil
 }
 

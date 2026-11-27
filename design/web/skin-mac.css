@@ -1,0 +1,91 @@
+/* Skin: macOS desktop (the same language as the SwiftUI app). Inter stands in for SF Pro off Apple devices. Dark only. */
+@import url("https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,300,0..1,0&display=block");
+:root[data-theme="dark"] {
+  --chassis: #1E1E1E; --panel: #1E1E1E; --white: #2A2A2C; --ink: #FFFFFF; --muted: rgba(235,235,245,.6); --faint: rgba(235,235,245,.5);
+  --line: rgba(255,255,255,.08); --hover: rgba(255,255,255,.06);
+  --blue: #0A84FF; --blue-soft: #0A84FF; --blue-ink: #FFFFFF; --on-blue: #FFFFFF; --slot: rgba(255,255,255,.14);
+  --glass: rgba(40,40,42,.7); --glass-edge: rgba(255,255,255,.12);
+  --shadow-1: none; --shadow-2: 0 1px 2px rgba(0,0,0,.4); --shadow-pop: 0 0 0 .5px rgba(0,0,0,.6), 0 18px 50px rgba(0,0,0,.55);
+  --sans: -apple-system, "SF Pro Text", "Inter", "PingFang TC", "Noto Sans TC", sans-serif;
+}
+body { font-size: 13px; background: #1E1E1E; }
+.i { font-family: "Material Symbols Outlined"; font-variation-settings: "wght" 300; font-size: 17px; }
+.f { font-variation-settings: "wght" 300, "FILL" 1; }
+
+/* the rail and sidebar share one translucent source list, the content sits on the opaque window */
+.app { grid-template-columns: 68px 220px 1fr; grid-template-rows: 52px 1fr; }
+.rail, .brand, aside { background: rgba(48,46,52,.72); -webkit-backdrop-filter: blur(30px) saturate(180%); backdrop-filter: blur(30px) saturate(180%); }
+.rail { padding-top: 14px; gap: 4px; box-shadow: inset -1px 0 0 rgba(0,0,0,.35); }
+.rail .mark { width: 30px; height: 30px; border-radius: 8px; background: linear-gradient(#5E5CE6, #0A84FF); margin-bottom: 14px; }
+.rail .ri { font-size: 11px; font-weight: 500; }
+.ri .rp { width: 40px; height: 30px; border-radius: 7px; }
+.ri.on .rp { background: rgba(255,255,255,.14); color: #FFFFFF; }
+.brand { box-shadow: inset 0 -1px 0 rgba(0,0,0,.25); }
+.brand b { font-size: 13px; font-weight: 600; color: var(--muted); }
+header { box-shadow: inset 0 -1px 0 rgba(0,0,0,.5); background: #2A2A2C; }
+.find { height: 28px; border-radius: 7px; background: rgba(255,255,255,.08); box-shadow: none; flex-basis: 420px; margin-left: auto; order: 2; }
+header .grow { display: none; }
+.key { display: none; }
+.ib { width: 30px; height: 28px; border-radius: 6px; }
+.me { width: 26px; height: 26px; }
+
+aside { padding-top: var(--item); }
+.new { height: 26px; border-radius: 6px; padding: 0 10px 0 6px; background: rgba(255,255,255,.12); box-shadow: 0 .5px 0 rgba(255,255,255,.15) inset; font-weight: 500; }
+.new .plus { width: 18px; height: 18px; border-radius: 4px; background: none; color: var(--ink); }
+nav a { height: 28px; border-radius: 6px; padding: 0 8px; gap: 8px; font-weight: 400; color: var(--ink); }
+nav a .i { color: #4BA3FF; }
+nav a.on { background: rgba(255,255,255,.12); color: var(--ink); font-weight: 400; }
+nav a .n { background: none; color: var(--muted); }
+.store { border-radius: 8px; }
+.stackbar span, .stackbar i { border-radius: 2px; }
+
+main { border-radius: 0; margin: 0; background: #1E1E1E; box-shadow: none; }
+.head { padding-top: var(--item); }
+.path { font-size: 15px; font-weight: 700; }
+.path a { padding: 2px 6px; border-radius: 5px; }
+.path a.c { background: none; }
+.tg { border-radius: 7px; padding: 2px; background: rgba(255,255,255,.08); }
+.tg button { height: 22px; width: 32px; border-radius: 5px; }
+.tg button.on { background: rgba(255,255,255,.2); box-shadow: none; }
+
+.selbar { height: 34px; border-radius: 8px; background: #2A2A2C; color: var(--ink); }
+.selbar .act { height: 26px; border-radius: 6px; font-weight: 400; }
+.selbar .act.hl { background: rgba(255,255,255,.12); }
+.selbar .ib { color: var(--ink); }
+.sec { font-size: 13px; font-weight: 700; color: var(--ink); }
+.card { border-radius: 10px; background: #2A2A2C; }
+.card.lift, .card:hover { transform: none; }
+.thumb { border-radius: 6px; }
+.ft { background: none; width: 22px; }
+.nm { font-weight: 400; }
+th { font-weight: 500; color: var(--muted); font-size: 12px; box-shadow: inset 0 -1px 0 var(--line); }
+td { height: 28px; }
+td:first-child { border-radius: 6px 0 0 6px; } td:last-child { border-radius: 0 6px 6px 0; }
+tbody tr:nth-child(even) td { background: rgba(255,255,255,.03); }
+tbody tr:hover td, tr.hov td { background: rgba(255,255,255,.06); }
+tr.sel td, tr.sel:hover td, tbody tr.sel:nth-child(even) td { background: #0058D0; color: #FFFFFF; }
+tr.sel .nm, tr.sel .who, tr.sel .dim { color: #FFFFFF; }
+tr.sel .ft { color: #FFFFFF !important; }
+.cb { display: none; }
+.badge { border-radius: 4px; font-weight: 500; }
+tr.sel .badge { background: rgba(0,0,0,.25); color: #FFFFFF; }
+.av { width: 18px; height: 18px; font-size: 9px; }
+
+.tx, .pop { border-radius: 12px; }
+.chip { border-radius: 6px; height: 24px; font-weight: 500; font-size: 12px; }
+.chip.on { background: #0A84FF; color: #FFFFFF; }
+.btn { height: 28px; border-radius: 7px; font-weight: 500; }
+.btn.ton { background: rgba(255,255,255,.12); color: var(--ink); }
+.mi { border-radius: 5px; height: 26px; }
+.mi.hl { background: #0A84FF; color: #FFFFFF; }
+.dialog { border-radius: 14px; }
+.field { border-radius: 7px; }
+.jrow .p, .jrow .p:first-child { border-radius: 0; }
+.jrow { gap: 2px; }
+body .np { border-radius: 12px; }
+body .mal img { border-radius: 8px; }
+body .ahead img { border-radius: 10px; }
+body .mal small, body .np small { font-size: 11px; }
+.badge { background: rgba(255,255,255,.1); color: var(--ink); }
+header > * { order: 3; }
+header > .find { order: 2; }

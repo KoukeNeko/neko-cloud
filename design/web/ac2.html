@@ -1,0 +1,252 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A+C 柔和版</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&family=Noto+Sans+TC:wght@400;500;700&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@20..48,400,0..1,0&display=block">
+<style>
+:root {
+  --chassis: #ECEEF1; --panel: #FBFBFC; --white: #FFFFFF; --ink: #1F2328; --muted: #5E6672; --faint: #626A75;
+  --line: #E3E6EA; --hover: #F1F3F6;
+  --blue: #00658F; --blue-soft: #DDF0FB; --blue-ink: #003A55;
+  --ok: #2FA866; --warn: #E8A33A; --slot: #DDE1E6;
+  --sans: "Plus Jakarta Sans", "Noto Sans TC", system-ui, sans-serif; --mono: "IBM Plex Mono", ui-monospace, monospace;
+  --ease: cubic-bezier(.2, .8, .2, 1);
+  /* spacing: page edge, inside panels, inside rows and pills, between stacked items */
+  --gutter: 20px; --pad: 16px; --item: 12px; --stack: 8px;
+  --shadow-1: 0 1px 2px rgba(31,35,40,.06); --shadow-2: 0 1px 2px rgba(31,35,40,.06), 0 4px 14px rgba(31,35,40,.08); --shadow-pop: 0 4px 10px rgba(31,35,40,.08), 0 16px 40px rgba(31,35,40,.16);
+  --on-blue: #FFFFFF; --ok-ink: #1C7D48; --paper: #FFFFFF; --paper-line: #E4E7EB; --tintamt: 100%;
+  --glass: rgba(255,255,255,.62); --glass-edge: rgba(255,255,255,.7);
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --chassis: #0F1114; --panel: #171A1E; --white: #20242A; --ink: #E7E9EC; --muted: #A4ACB6; --faint: #959DA7; --line: #2A2F35; --hover: #262B31; --blue: #60CDFF; --blue-soft: #10344A; --blue-ink: #CBEBFF; --slot: #30363D; --shadow-1: 0 1px 2px rgba(0,0,0,.4); --shadow-2: 0 1px 2px rgba(0,0,0,.4), 0 6px 18px rgba(0,0,0,.35); --shadow-pop: 0 6px 14px rgba(0,0,0,.35), 0 20px 48px rgba(0,0,0,.5); --on-blue: #00344D; --ok-ink: #4ED08A; --ftink: 55%; --paper: #E3E6EA; --paper-line: #B9BFC7; --tintamt: 20%; --glass: rgba(32,36,42,.6); --glass-edge: rgba(255,255,255,.09); color-scheme: dark; } }
+:root[data-theme="dark"] { --chassis: #0F1114; --panel: #171A1E; --white: #20242A; --ink: #E7E9EC; --muted: #A4ACB6; --faint: #959DA7; --line: #2A2F35; --hover: #262B31; --blue: #60CDFF; --blue-soft: #10344A; --blue-ink: #CBEBFF; --slot: #30363D; --shadow-1: 0 1px 2px rgba(0,0,0,.4); --shadow-2: 0 1px 2px rgba(0,0,0,.4), 0 6px 18px rgba(0,0,0,.35); --shadow-pop: 0 6px 14px rgba(0,0,0,.35), 0 20px 48px rgba(0,0,0,.5); --on-blue: #00344D; --ok-ink: #4ED08A; --ftink: 55%; --paper: #E3E6EA; --paper-line: #B9BFC7; --tintamt: 20%; --glass: rgba(32,36,42,.6); --glass-edge: rgba(255,255,255,.09); color-scheme: dark; }
+* { box-sizing: border-box; }
+body { margin: 0; height: 100vh; overflow: hidden; background: var(--chassis); color: var(--ink); font: 14px/1.5 var(--sans); }
+.i { font-family: "Material Symbols Rounded"; font-size: 20px; line-height: 1; display: inline-block; vertical-align: middle; font-feature-settings: "liga"; }
+.f { font-variation-settings: "FILL" 1; }
+.mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+.num { font-variant-numeric: tabular-nums; }
+.dim { color: var(--muted); }
+button { font: inherit; color: inherit; border: 0; background: none; cursor: pointer; transition: background .18s var(--ease), transform .18s var(--ease); }
+button:active { transform: scale(.96); }
+.led { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 3px rgba(47,168,102,.16), 0 0 8px rgba(47,168,102,.5); display: inline-block; flex: none; }
+.led.warn { background: var(--warn); box-shadow: 0 0 0 3px rgba(232,163,58,.18), 0 0 8px rgba(232,163,58,.5); }
+.app { display: grid; grid-template-columns: 264px 1fr; grid-template-rows: 68px 1fr; height: 100vh; }
+
+.brand { display: flex; align-items: center; gap: 10px; padding: 0 var(--gutter); }
+.mark { width: 34px; height: 34px; border-radius: 11px; background: linear-gradient(145deg, #1F2328, #3A424C); color: #fff; display: grid; place-items: center; position: relative; }
+.mark .led { position: absolute; right: -2px; top: -2px; width: 9px; height: 9px; border: 2px solid var(--chassis); box-sizing: content-box; }
+.brand b { font-weight: 700; font-size: 17px; letter-spacing: -.01em; }
+header { display: flex; align-items: center; gap: 6px; padding-right: var(--gutter); }
+.find { flex: 0 1 680px; height: 46px; background: var(--white); border-radius: 23px; display: flex; align-items: center; gap: 10px; padding: 0 var(--stack) 0 var(--pad); color: var(--muted); box-shadow: var(--shadow-1); }
+.find span.t { flex: 1; }
+.key { font: 500 11px var(--mono); padding: 1px 7px; border-radius: 6px; color: var(--muted); background: var(--hover); }
+.grow { flex: 1; }
+.ib { width: 38px; height: 38px; border-radius: 19px; display: grid; place-items: center; color: var(--muted); }
+.ib:hover { background: var(--hover); }
+.me { width: 34px; height: 34px; border-radius: 50%; background: linear-gradient(145deg, #7C6CF2, #5B4BD6); color: #fff; display: grid; place-items: center; font-size: 13px; font-weight: 700; margin-left: 6px; }
+
+aside { padding: 0 var(--gutter) var(--gutter); display: flex; flex-direction: column; min-height: 0; }
+.new { height: 52px; border-radius: 18px; background: var(--white); display: flex; align-items: center; gap: 10px; padding: 0 var(--gutter) 0 var(--item); font-weight: 700; margin: 0 0 var(--pad); align-self: flex-start; box-shadow: var(--shadow-2); }
+.new .plus { width: 28px; height: 28px; border-radius: 10px; background: var(--blue); color: var(--on-blue); display: grid; place-items: center; }
+.new:hover { box-shadow: 0 2px 4px rgba(31,35,40,.1), 0 8px 22px rgba(31,35,40,.12); }
+nav a { display: flex; align-items: center; gap: 12px; height: 36px; padding: 0 var(--item); border-radius: 18px; color: var(--muted); text-decoration: none; font-weight: 500; transition: background .18s var(--ease); }
+nav a:hover { background: color-mix(in srgb, var(--white) 60%, transparent); }
+nav a.on { background: var(--blue-soft); color: var(--blue-ink); font-weight: 700; }
+nav a .n { margin-left: auto; font-size: 12px; background: var(--white); border-radius: 10px; padding: 0 8px; }
+.h { font-size: 12px; font-weight: 600; color: var(--faint); padding: var(--pad) var(--item) var(--stack); margin-top: auto; }
+.bay { background: color-mix(in srgb, var(--white) 55%, transparent); border-radius: 16px; padding: var(--item); margin-bottom: var(--stack); transition: background .18s var(--ease); }
+.bay:hover { background: color-mix(in srgb, var(--white) 85%, transparent); }
+.bay.on { background: var(--white); box-shadow: var(--shadow-2); }
+.bay .top { display: flex; align-items: center; gap: var(--stack); }
+.bay .top b { font-weight: 600; flex: 1; }
+.bay .top .num { font-size: 12px; color: var(--muted); }
+.meter { display: grid; grid-template-columns: repeat(20, 1fr); gap: 3px; margin-top: var(--stack); }
+.meter i { height: 6px; background: var(--slot); border-radius: 3px; }
+.meter i.u { background: var(--muted); }
+.bay.on .meter i.u { background: var(--blue); }
+.meter i.hot { background: var(--warn); }
+.attach { color: var(--muted); display: flex; align-items: center; gap: var(--stack); padding: var(--stack) var(--item) 0; font-size: 13px; font-weight: 500; }
+
+main { background: var(--panel); border-radius: 24px; margin: 0 var(--gutter) var(--gutter) 0; display: flex; flex-direction: column; min-height: 0; position: relative; overflow: hidden; box-shadow: var(--shadow-1); }
+.head { display: flex; align-items: center; gap: var(--stack); padding: var(--pad) var(--pad) var(--stack); }
+.path { display: flex; align-items: center; gap: 2px; font-size: 21px; font-weight: 600; letter-spacing: -.01em; }
+.path a { color: var(--muted); padding: 2px var(--item); border-radius: 14px; font-weight: 500; }
+.path a.c { color: var(--ink); font-weight: 700; display: inline-flex; align-items: center; background: var(--hover); }
+.path .sl { color: var(--faint); }
+.path .cnt { font-size: 13px; font-weight: 500; color: var(--faint); margin-left: var(--stack); }
+.tg { display: inline-flex; background: var(--hover); border-radius: 18px; padding: 3px; }
+.tg button { width: 40px; height: 30px; border-radius: 15px; display: grid; place-items: center; color: var(--muted); }
+.tg button.on { background: var(--white); color: var(--ink); box-shadow: 0 1px 3px rgba(31,35,40,.12); }
+
+.selbar { margin: 0 var(--pad) var(--stack); height: 46px; border-radius: 23px; background: var(--blue-soft); color: var(--blue-ink); display: flex; align-items: center; gap: 2px; padding: 0 var(--stack); animation: rise .28s var(--ease); }
+@keyframes rise { from { opacity: 0; transform: translateY(-6px); } }
+.selbar .cnt { font-weight: 700; margin: 0 var(--item) 0 0; }
+.selbar .act { display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 var(--item); border-radius: 17px; font-weight: 600; }
+.selbar .act:hover, .selbar .act.hl { background: color-mix(in srgb, var(--white) 70%, transparent); }
+.selbar .sz { margin-left: auto; font-size: 12px; font-weight: 600; opacity: .7; padding-right: var(--stack); }
+.selbar .ib { color: var(--blue-ink); width: 34px; height: 34px; }
+
+.scroll { overflow: auto; flex: 1; min-height: 0; padding: 0 var(--pad) var(--pad); }
+.sec { display: flex; align-items: center; gap: 4px; font-weight: 600; font-size: 13px; color: var(--muted); padding: var(--stack) var(--item); }
+.sugg { display: grid; grid-template-columns: repeat(4, 1fr); gap: var(--item); padding-bottom: var(--stack); }
+.card { background: var(--white); border-radius: 18px; overflow: hidden; box-shadow: var(--shadow-1); transition: transform .22s var(--ease), box-shadow .22s var(--ease); }
+.card:hover, .card.lift { transform: translateY(-2px); box-shadow: 0 2px 4px rgba(31,35,40,.06), 0 10px 24px rgba(31,35,40,.10); }
+.thumb { height: 100px; margin: var(--stack) var(--stack) 0; border-radius: 12px; background: color-mix(in srgb, var(--tint, #EEF1F4) var(--tintamt), var(--white)); position: relative; overflow: hidden; }
+.page { position: absolute; inset: 14px 22% -6px; background: var(--paper); border-radius: 6px 6px 0 0; box-shadow: 0 2px 8px rgba(31,35,40,.12); padding: 12px; }
+.page i { display: block; height: 4px; border-radius: 2px; background: var(--paper-line); margin-bottom: 7px; }
+.page i.h1 { background: #9AA2AD; width: 50%; height: 6px; margin-bottom: 10px; }
+.card .meta { padding: var(--item) var(--stack) var(--stack); display: grid; grid-template-columns: auto 1fr; gap: 1px var(--item); align-items: center; }
+.card .nm { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.card .why { grid-column: 2; font-size: 12px; color: var(--muted); }
+
+.ft { width: 32px; height: 32px; border-radius: 10px; display: inline-grid; place-items: center; vertical-align: middle; color: color-mix(in srgb, var(--c) var(--ftink, 100%), white); background: color-mix(in srgb, var(--c) 15%, var(--white)); }
+.ft .i { font-size: 18px; }
+.card .ft { grid-row: span 2; }
+table { width: 100%; border-collapse: separate; border-spacing: 0; margin-top: var(--stack); }
+th { text-align: left; font-size: 12px; font-weight: 600; color: var(--faint); height: 36px; position: sticky; top: 0; background: var(--panel); z-index: 1; }
+td { height: 46px; white-space: nowrap; transition: background .15s var(--ease); }
+th:first-child, td:first-child { padding-left: var(--item); width: calc(var(--item) * 2 + 62px); }
+td:first-child { border-radius: 14px 0 0 14px; }
+td:last-child { border-radius: 0 14px 14px 0; }
+td.r, th.r { text-align: right; padding-right: var(--pad); }
+th:last-child, td:last-child { padding-right: var(--stack); text-align: right; }
+.cb { width: 20px; height: 20px; border: 2px solid var(--faint); border-radius: 6px; display: inline-grid; place-items: center; vertical-align: middle; margin-right: var(--item); background: var(--white); opacity: 0; transition: opacity .15s var(--ease); }
+.cb.on { background: var(--blue); border-color: var(--blue); color: var(--on-blue); opacity: 1; }
+.cb.on .i { font-size: 16px; font-weight: 700; }
+tr:hover .cb, tr.hov .cb { opacity: 1; }
+tbody tr:hover td, tr.hov td { background: var(--hover); }
+tr.sel td, tr.sel:hover td { background: var(--blue-soft); }
+tr.sel .nm { color: var(--blue-ink); }
+.nm { font-weight: 600; }
+.badge { font-size: 11px; font-weight: 600; color: var(--muted); background: var(--hover); padding: 1px var(--stack); border-radius: 10px; margin-left: var(--stack); display: inline-flex; align-items: center; gap: 3px; }
+.badge .i { font-size: 13px; }
+tr.sel .badge { background: color-mix(in srgb, var(--white) 70%, transparent); }
+.ra { display: inline-flex; opacity: 0; transform: translateX(6px); transition: opacity .18s var(--ease), transform .18s var(--ease); }
+tr:hover .ra, tr.hov .ra { opacity: 1; transform: none; }
+.ra .ib { width: 32px; height: 32px; color: var(--ink); }
+.ra .ib:hover { background: var(--white); }
+.who { display: inline-flex; align-items: center; gap: var(--stack); color: var(--muted); }
+.av { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; font: 700 11px var(--sans); color: #fff; }
+
+.tx { position: absolute; right: var(--pad); bottom: var(--pad); width: 360px; background: var(--glass); -webkit-backdrop-filter: blur(22px) saturate(180%); backdrop-filter: blur(22px) saturate(180%); border: 1px solid var(--glass-edge); border-radius: 20px; box-shadow: var(--shadow-pop); overflow: hidden; animation: rise .32s var(--ease); }
+.tx .th { display: flex; align-items: center; gap: var(--stack); padding: 0 var(--stack) 0 var(--pad); height: 50px; font-weight: 700; }
+.tx .th .sub { font-weight: 500; font-size: 12px; color: var(--muted); }
+.tx .r { padding: var(--stack) var(--pad); display: grid; grid-template-columns: auto 1fr auto; gap: 4px var(--item); align-items: center; }
+.tx .r:last-child { padding-bottom: var(--pad); }
+.tx .r .n { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tx .r .s { font-size: 12px; color: var(--muted); font-weight: 500; }
+.tx .m2 { grid-column: 2 / -1; display: grid; grid-template-columns: repeat(28, 1fr); gap: 2px; }
+.tx .m2 i { height: 5px; background: var(--slot); border-radius: 3px; }
+.tx .m2 i.u { background: var(--blue); }
+.tx .ft { width: 30px; height: 30px; grid-row: span 2; }
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="brand"><span class="mark"><span class="i f">pets</span><span class="led"></span></span><b>Neko Cloud</b></div>
+  <header>
+    <div class="find"><span class="i">search</span><span class="t">搜尋檔名、類型或擁有者</span><span class="key">/</span><button class="ib"><span class="i">tune</span></button></div>
+    <div class="grow"></div>
+    <button class="ib" id="theme" title="切換深色／淺色"><span class="i">dark_mode</span></button>
+    <button class="ib" title="說明"><span class="i">help</span></button>
+    <button class="ib" title="設定"><span class="i">settings</span></button>
+    <div class="me">我</div>
+  </header>
+
+  <aside>
+    <button class="new"><span class="plus"><span class="i">add</span></span>新增</button>
+    <nav>
+      <a href="#"><span class="i">home</span>首頁</a>
+      <a href="#" class="on"><span class="i f">folder</span>所有檔案</a>
+      <a href="#"><span class="i">photo</span>相片</a>
+      <a href="#"><span class="i">photo_album</span>相簿</a>
+      <a href="#"><span class="i">group</span>與我共用<span class="n">3</span></a>
+      <a href="#"><span class="i">schedule</span>最近</a>
+      <a href="#"><span class="i">push_pin</span>常用</a>
+      <a href="#"><span class="i">link</span>分享連結<span class="n">4</span></a>
+      <a href="#"><span class="i">delete</span>垃圾桶</a>
+    </nav>
+    <div class="h">儲存空間</div>
+    <div id="bays"></div>
+    <div class="attach"><span class="i">add_circle</span>連接儲存空間</div>
+  </aside>
+
+  <main>
+    <div class="head">
+      <div class="path"><a>家用 NAS</a><span class="i sl">chevron_right</span><a class="c">文件<span class="i">arrow_drop_down</span></a><span class="cnt">14 個項目</span></div>
+      <div class="grow"></div>
+      <div class="tg"><button class="on" title="清單"><span class="i">view_list</span></button><button title="格狀"><span class="i">grid_view</span></button></div>
+      <button class="ib" title="詳細資料"><span class="i">info</span></button>
+    </div>
+
+    <div class="selbar">
+      <button class="ib" title="取消選取"><span class="i">close</span></button><span class="cnt">已選取 2 個</span>
+      <button class="act"><span class="i">link</span>分享連結</button>
+      <button class="act"><span class="i">download</span>下載</button>
+      <button class="act hl"><span class="i">drive_file_move</span>移到…</button>
+      <button class="act"><span class="i">delete</span>移到垃圾桶</button>
+      <button class="ib" title="更多"><span class="i">more_horiz</span></button>
+      <span class="sz">1.19 MB</span>
+    </div>
+
+    <div class="scroll">
+      <div class="sec"><span class="i" style="font-size:18px">expand_more</span>建議</div>
+      <div class="sugg" id="sugg"></div>
+      <table>
+        <thead><tr><th></th><th>名稱 <span class="i" style="font-size:15px">arrow_upward</span></th><th>擁有者</th><th>修改時間</th><th class="r">大小</th><th style="width:140px"></th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+
+    <div class="tx">
+      <div class="th"><span class="led"></span>上傳到「文件」<span class="sub">2/3 · 約 40 秒</span><span class="grow"></span><button class="ib"><span class="i">expand_more</span></button><button class="ib"><span class="i">close</span></button></div>
+      <div id="tx"></div>
+    </div>
+  </main>
+</div>
+<script src="data.js"></script>
+<script>
+const D = NEKO, K = D.kinds, root = document.documentElement;
+const qp = new URLSearchParams(location.search).get("theme"); if (qp) root.dataset.theme = qp;
+const isDark = () => root.dataset.theme ? root.dataset.theme === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
+const syncIcon = () => (document.querySelector("#theme .i").textContent = isDark() ? "light_mode" : "dark_mode");
+document.getElementById("theme").onclick = () => { root.dataset.theme = isDark() ? "light" : "dark"; syncIcon(); };
+syncIcon();
+const seg = (n, of, hot) => Array.from({ length: of }, (_, j) => `<i class="${j < n ? (hot ? "u hot" : "u") : ""}"></i>`).join("");
+document.getElementById("bays").innerHTML = D.libraries.map((l, i) => {
+  const r = l.used / l.total, hot = r > .8;
+  return `<div class="bay ${i === 0 ? "on" : ""}"><div class="top"><span class="led ${hot ? "warn" : ""}"></span><b>${l.name}</b><span class="num">${TB(l.used)} / ${TB(l.total).replace(".00", "")}</span></div><div class="meter">${seg(Math.round(r * 20), 20, hot)}</div></div>`;
+}).join("");
+const ft = (k) => `<span class="ft" style="--c:${K[k].color}"><span class="i f">${K[k].icon}</span></span>`;
+const thumb = (f) => f.kind === "img"
+  ? `<div class="thumb" style="--tint:#E9E1D2"><div class="page" style="background:#F6EFDF"><i class="h1" style="background:#A58B5C"></i><div style="width:30px;height:38px;background:#C8B48A;border-radius:4px;margin-top:6px"></div></div></div>`
+  : f.kind === "xls"
+  ? `<div class="thumb" style="--tint:#E3F1E7"><div class="page" style="background:repeating-linear-gradient(#fff 0 12px,#E8ECEF 12px 13px)"><i class="h1" style="background:${K.xls.color}"></i></div></div>`
+  : `<div class="thumb" style="--tint:${f.kind === "pdf" ? "#F8E5E3" : "#E1ECFB"}"><div class="page"><i class="h1"></i><i></i><i style="width:84%"></i><i></i><i style="width:60%"></i><i></i></div></div>`;
+document.getElementById("sugg").innerHTML = D.suggested.map((s, n) => {
+  const f = D.files[s.file];
+  return `<div class="card ${n === 1 ? "lift" : ""}">${thumb(f)}<div class="meta">${ft(f.kind)}<span class="nm">${f.name}</span><span class="why">${s.why}</span></div></div>`;
+}).join("");
+const av = (o) => `<span class="who"><span class="av" style="background:${o === "我" ? "linear-gradient(145deg,#7C6CF2,#5B4BD6)" : o === "kid" ? "linear-gradient(145deg,#3CC07A,#22945A)" : "linear-gradient(145deg,#F0A04B,#D07A1E)"}">${o === "我" ? "我" : o[0].toUpperCase()}</span>${o}</span>`;
+const sel = new Set(["家庭預算.xlsx", "京都行程.docx"]), hov = "房屋租賃契約_2026.pdf";
+const acts = `<span class="ra"><button class="ib" title="分享連結"><span class="i">link</span></button><button class="ib" title="下載"><span class="i">download</span></button><button class="ib" title="從常用移除"><span class="i f">push_pin</span></button><button class="ib" title="更多"><span class="i">more_vert</span></button></span>`;
+const cb = (on) => `<span class="cb ${on ? "on" : ""}">${on ? `<span class="i">check</span>` : ""}</span>`;
+const folder = (sh) => `<span class="ft" style="--c:#5E6672"><span class="i f">${sh ? "folder_shared" : "folder"}</span></span>`;
+document.getElementById("rows").innerHTML = [
+  ...D.folders.map((f) => `<tr><td>${cb()}${folder(f.shared)}</td><td class="nm">${f.name}${f.shared ? `<span class="badge"><span class="i">group</span>共用</span>` : ""}</td><td>${av(f.owner)}</td><td class="dim num">${f.mtime}</td><td class="r dim num">${f.items} 項</td><td>${acts}</td></tr>`),
+  ...D.files.map((f) => { const s = sel.has(f.name), h = f.name === hov;
+    return `<tr class="${s ? "sel" : h ? "hov" : ""}"><td>${cb(s)}${ft(f.kind)}</td><td class="nm">${f.name}${f.pinned ? `<span class="badge"><span class="i f">push_pin</span>常用</span>` : ""}${f.shared ? `<span class="badge"><span class="i">group</span>共用</span>` : ""}</td><td>${av(f.owner)}</td><td class="dim num">${f.mtime}</td><td class="r num">${f.size}</td><td>${acts}</td></tr>`; }),
+].join("");
+const tx = [
+  { n: "年終聚餐.mov", k: "vid", s: "64% · 18 MB/s", p: 64 },
+  { n: "保單掃描.pdf", k: "pdf", s: "等待中", p: 0 },
+  { n: "IMG_4821.HEIC", k: "img", s: "完成", p: 100 },
+];
+document.getElementById("tx").innerHTML = tx.map((t) => `<div class="r">${ft(t.k)}<span class="n">${t.n}</span><span class="s">${t.p === 100 ? `<span class="i f" style="color:var(--ok-ink);font-size:20px">check_circle</span>` : t.s}</span>${t.p && t.p < 100 ? `<div class="m2">${seg(Math.round(t.p / 100 * 28), 28)}</div>` : `<span class="s" style="grid-column:2/-1">${t.p ? "已上傳 3.8 MB" : "排在第 1 個"}</span>`}</div>`).join("");
+</script>
+</body>
+</html>

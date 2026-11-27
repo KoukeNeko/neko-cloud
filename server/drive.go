@@ -282,7 +282,12 @@ func (s *Server) restoreFile(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	err = s.relocate(r.Context(), root, lib.ID, rel, to, func(tx pgx.Tx) error {
-		if err := repoint(r.Context(), tx, lib.ID, rel, to, "shares"); err != nil {
+		for _, t := range []string{"file_owners", "item_shares", "tracks"} { // stale rows of something deleted outside Neko
+			if _, err := tx.Exec(r.Context(), `DELETE FROM `+t+` WHERE library_id = $1 AND `+under("rel_path"), lib.ID, to); err != nil {
+				return err
+			}
+		}
+		if err := repoint(r.Context(), tx, lib.ID, rel, to, "shares", "file_owners", "item_shares", "tracks"); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(r.Context(), `DELETE FROM trash_files WHERE library_id=$1 AND trash_path=$2`, lib.ID, rel); err != nil {
@@ -294,6 +299,8 @@ func (s *Server) restoreFile(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	info, _ := root.Stat(to)
+	s.logActivity(r.Context(), userOf(r).ID, lib.ID, to, info != nil && info.IsDir(), "restore", "")
 	writeJSON(w, 200, map[string]string{"path": to})
 	return nil
 }
@@ -381,6 +388,8 @@ func (s *Server) copyFile(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	s.indexPaths(r.Context(), root, lib.ID, to)
+	s.setOwner(r.Context(), userOf(r).ID, lib.ID, to)
+	s.logActivity(r.Context(), userOf(r).ID, lib.ID, to, src.IsDir(), "copy", rel)
 	if lib.Photos {
 		err = fs.WalkDir(root.FS(), to, func(p string, d fs.DirEntry, err error) error {
 			if err != nil || !d.Type().IsRegular() {
@@ -461,6 +470,8 @@ func (s *Server) destroy(ctx context.Context, root *os.Root, libID, rel string) 
 		for _, q := range []string{
 			`DELETE FROM trash_files WHERE library_id::text = $1 AND ` + under("trash_path"),
 			`DELETE FROM shares WHERE library_id::text = $1 AND ` + under("rel_path"),
+			`DELETE FROM file_owners WHERE library_id::text = $1 AND ` + under("rel_path"),
+			`DELETE FROM item_shares WHERE library_id::text = $1 AND ` + under("rel_path"),
 			`UPDATE assets SET missing = true WHERE library_id::text = $1 AND ` + under("rel_path"),
 		} {
 			if _, err := tx.Exec(ctx, q, libID, rel); err != nil {
@@ -476,14 +487,19 @@ func (s *Server) destroy(ctx context.Context, root *os.Root, libID, rel string) 
 
 func (s *Server) zipFiles(w http.ResponseWriter, r *http.Request) error {
 	q := r.URL.Query()
-	root, _, _, err := s.open(r, q.Get("lib"), "")
+	root, _, _, err := s.open(r, q.Get("lib"), q.Get("path"))
 	if err != nil {
 		return err
 	}
 	defer root.Close()
 	var rels []string
 	for _, p := range q["path"] {
-		rels = append(rels, cleanRel(p))
+		rt, _, rel, err := s.open(r, q.Get("lib"), p) // each path: a user with one shared item may zip only inside it
+		if err != nil {
+			return err
+		}
+		rt.Close()
+		rels = append(rels, rel)
 	}
 	return writeZip(w, root.FS(), rels, "Neko Cloud 下載")
 }

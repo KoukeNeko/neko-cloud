@@ -39,6 +39,14 @@ object ApiPaths {
     const val LOGOUT = "/logout"
     const val ME = "/me"
     const val CHANGE_PASSWORD = "/me/password"
+    const val SESSIONS = "/sessions"
+    fun sessionDelete(id: String): String = "/sessions/$id"
+    const val PAIR_CREATE = "/pair/create"
+    fun pairStatus(id: String): String = "/pair/$id"
+    fun pairApprove(id: String): String = "/pair/$id/approve"
+    fun pairReject(id: String): String = "/pair/$id/reject"
+    const val PAIR_CLAIM = "/pair/claim"
+    const val PAIR_POLL = "/pair/poll"
     const val LIBRARIES = "/libraries"
     fun libraryMembers(id: String): String = "/libraries/$id/members"
     fun libraryMemberPut(id: String): String = "/libraries/$id/members"
@@ -83,10 +91,14 @@ object ApiPaths {
     fun photoOriginal(id: String): String = "/photos/$id/original"
     const val PHOTOS_MEMORIES = "/photos/memories"
     const val PHOTOS_DUPLICATES = "/photos/duplicates"
+    const val PHOTOS_DUPLICATES_DISMISS = "/photos/duplicates/dismiss"
     const val PHOTOS_SEARCH = "/photos/search"
     fun photoMotion(id: String): String = "/photos/$id/motion"
+    fun photoInfo(id: String): String = "/photos/$id/info"
     const val PEOPLE = "/people"
+    fun person(id: String): String = "/people/$id"
     fun personUpdate(id: String): String = "/people/$id"
+    fun faceAssign(id: String): String = "/faces/$id"
     fun personMerge(id: String): String = "/people/$id/merge"
     fun personFace(id: String): String = "/people/$id/face"
     const val ALBUMS = "/albums"
@@ -106,6 +118,35 @@ object ApiPaths {
     fun publicShareFile(token: String, asset: String, what: String): String = "/s/$token/$asset/$what"
     fun publicShareDownload(token: String): String = "/s/$token/file"
     fun publicShareZip(token: String): String = "/s/$token/zip"
+    fun publicShareUnlock(token: String): String = "/s/$token/unlock"
+    fun shareUpdate(token: String): String = "/shares/$token"
+    const val FILE_OPENED = "/files/opened"
+    const val FILE_ACTIVITY = "/files/activity"
+    const val FILE_MEMBERS = "/files/members"
+    const val FILE_MEMBER_ADD = "/files/members"
+    const val FILE_MEMBER_REMOVE = "/files/members"
+    const val FILES_SHARED_WITH_ME = "/files/shared"
+    const val ACTIVITY_FEED = "/activity"
+    const val ACTIVITY_RECENT = "/activity/recent"
+    const val MUSIC = "/music"
+    const val MUSIC_ALBUMS = "/music/albums"
+    fun musicAlbum(id: String): String = "/music/albums/$id"
+    const val MUSIC_ARTISTS = "/music/artists"
+    fun musicArtist(id: String): String = "/music/artists/$id"
+    const val MUSIC_TRACKS = "/music/tracks"
+    fun musicCover(id: String): String = "/music/tracks/$id/cover"
+    fun musicStream(id: String): String = "/music/tracks/$id/stream"
+    fun musicLyrics(id: String): String = "/music/tracks/$id/lyrics"
+    fun musicFavoritePut(id: String): String = "/music/tracks/$id/favorite"
+    fun musicFavoriteDelete(id: String): String = "/music/tracks/$id/favorite"
+    const val PLAYLISTS = "/music/playlists"
+    const val PLAYLIST_CREATE = "/music/playlists"
+    fun playlist(id: String): String = "/music/playlists/$id"
+    fun playlistRename(id: String): String = "/music/playlists/$id"
+    fun playlistDelete(id: String): String = "/music/playlists/$id"
+    fun playlistAddItems(id: String): String = "/music/playlists/$id/items"
+    fun playlistReorder(id: String): String = "/music/playlists/$id/items"
+    fun playlistRemoveItem(id: String, item: String): String = "/music/playlists/$id/items/$item"
 }
 
 @Serializable
@@ -120,18 +161,24 @@ data class Session(
     val server: String,
     val token: String,
     val username: String,
+    val serverId: String = "",
+    val lanServer: String = "",
 )
 
 @Serializable
 data class HealthStatus(
     val status: String,
     val version: String = "",
+    val serverId: String = "",
+    val proof: String = "",
+    val wan: String = "",
 )
 
 @Serializable
 data class SetupStatus(
     val needsSetup: Boolean,
     val version: String = "",
+    val requiresToken: Boolean = false,
 )
 
 @Serializable
@@ -139,6 +186,68 @@ data class LoginReply(
     val token: String,
     val expiresAt: String? = null,
     val user: User,
+    val serverId: String = "",
+    val lanServer: String = "",
+)
+
+@Serializable
+data class SessionInfo(
+    val id: String,
+    val userId: String = "",
+    val username: String = "",
+    val deviceName: String = "",
+    val platform: String = "",
+    val lastIp: String = "",
+    val via: String = "lan",
+    val createdAt: String = "",
+    val lastSeenAt: String = "",
+    val expiresAt: String = "",
+    val current: Boolean = false,
+)
+
+@Serializable
+data class PairCreateReply(
+    val id: String,
+    val code: String,
+    val uri: String,
+    val expiresAt: String,
+    val wanServer: String = "",
+    val lanServer: String = "",
+    val requireApproval: Boolean = true,
+)
+
+@Serializable
+data class PairClaimReply(
+    val status: String,
+    val id: String = "",
+    val verifyCode: String = "",
+    val pollToken: String? = null,
+    val expiresAt: String? = null,
+    val token: String? = null,
+    val user: User? = null,
+    val serverId: String = "",
+    val wanServer: String = "",
+    val lanServer: String = "",
+)
+
+@Serializable
+data class PairStatusReply(
+    val id: String,
+    val status: String,
+    val username: String = "",
+    val deviceName: String = "",
+    val platform: String = "",
+    val ip: String = "",
+    val via: String = "lan",
+    val verifyCode: String = "",
+    val expiresAt: String = "",
+)
+
+@Serializable
+data class PairLink(
+    val wan: String = "",
+    val lan: String = "",
+    val code: String,
 )
 
 @Serializable
@@ -175,6 +284,9 @@ data class Entry(
     val lib: String = "",
     val asset: String = "",
     val starred: Boolean = false,
+    val owner: String = "",
+    val items: Int? = null,
+    val shared: Boolean = false,
 )
 
 @Serializable
@@ -305,8 +417,12 @@ data class Share(
     val createdAt: String = "",
     val expiresAt: String? = null,
     val path: String,
+    val url: String = "",
     val lib: String? = null,
     val file: String? = null,
+    val hasPassword: Boolean = false,
+    val allowDownload: Boolean = true,
+    val views: Long = 0L,
 )
 
 @Serializable
@@ -382,10 +498,51 @@ data class ApiErrorBody(
     val error: String,
 )
 
-/** "nas.local:8080" -> "http://nas.local:8080" */
+/** True for loopback, RFC1918 private IPs, CGNAT, .local/.lan/.home.arpa, or single-label hostnames. */
+fun isLocalHost(host: String): Boolean {
+    val h = host.trim().lowercase().removePrefix("[").removeSuffix("]")
+    if (h.isEmpty() || h == "localhost" || h == "::1") return true
+    if (h.endsWith(".local") || h.endsWith(".lan") || h.endsWith(".home.arpa")) return true
+    if ('.' !in h && ':' !in h) return true
+    val parts = h.split('.')
+    if (parts.size == 4 && parts.all { it.isNotEmpty() && it.all(Char::isDigit) }) {
+        val a = parts[0].toIntOrNull() ?: return false
+        val b = parts[1].toIntOrNull() ?: return false
+        if (a == 127 || a == 10) return true
+        if (a == 192 && b == 168) return true
+        if (a == 172 && b in 16..31) return true
+        if (a == 100 && b in 64..127) return true
+    }
+    return false
+}
+
+/** "nas.local:8080" -> "http://nas.local:8080", "cloud.example.com" -> "https://cloud.example.com" */
 fun normalizeServer(s: String): String {
     val t = s.trim().trimEnd('/')
-    return if (t.startsWith("http://") || t.startsWith("https://")) t else "http://$t"
+    if (t.startsWith("http://") || t.startsWith("https://")) return t
+    val auth = t.substringBefore('/')
+    val host = if (auth.startsWith("[")) auth.substring(1, auth.indexOf(']').takeIf { it > 0 } ?: auth.length) else auth.substringBefore(':')
+    return (if (isLocalHost(host)) "http://" else "https://") + t
+}
+
+/** Parses a nekocloud://pair?w=...&l=...&c=... pairing URI. Returns null if invalid. */
+fun parsePairUri(raw: String): PairLink? {
+    val s = raw.trim()
+    val prefix = "nekocloud://pair?"
+    if (!s.startsWith(prefix)) return null
+    val params = mutableMapOf<String, String>()
+    for (part in s.removePrefix(prefix).split('&')) {
+        if (part.isEmpty()) continue
+        val eq = part.indexOf('=')
+        val k = if (eq >= 0) part.substring(0, eq) else part
+        val v = if (eq >= 0) java.net.URLDecoder.decode(part.substring(eq + 1), "UTF-8") else ""
+        params[k] = v.trim()
+    }
+    val code = params["c"].orEmpty()
+    val wan = params["w"].orEmpty().let { if (it.isNotEmpty()) normalizeServer(it) else "" }
+    val lan = params["l"].orEmpty().let { if (it.isNotEmpty()) normalizeServer(it) else "" }
+    if (code.isEmpty() || (wan.isEmpty() && lan.isEmpty())) return null
+    return PairLink(wan = wan, lan = lan, code = code)
 }
 
 /** Same device name validation rule as nekod's validDeviceName. Returns null if valid. */

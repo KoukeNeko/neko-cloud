@@ -1,5 +1,6 @@
-// 管理: overview, storage, users and the job queue (admins only).
+// 管理: overview, storage, remote access, users and the job queue (admins only).
 import { $, esc, api, toast, busy, dialog, fmtBytes, fmtTime, since, session, nav, every } from "./core.js";
+import { connectPage } from "./connect.js";
 
 function meter(used, total) {
   const pct = total ? used / total : 0;
@@ -167,7 +168,7 @@ async function users(view) {
   await draw();
 }
 
-const jobNames = { scan_library: "掃描儲存空間", index_asset: "建立縮圖與索引" };
+const jobNames = { scan_library: "掃描儲存空間", index_asset: "建立縮圖與索引", index_track: "讀取音樂資訊" };
 const statusNames = { queued: ["warn", "排隊中"], running: ["busy", "執行中"], done: ["ok", "完成"], failed: ["bad", "失敗"] };
 function jobsTable(list) {
   if (!list.length) return `<table class="grid-t"><tbody><tr><td class="dim">最近一小時沒有工作。</td></tr></tbody></table>`;
@@ -192,5 +193,5 @@ async function jobs(view) {
   await draw();
 }
 
-export const adminPages = { "": overview, storage, users, jobs };
-export const adminNav = [["", "monitoring", "總覽"], ["storage", "hard_drive", "儲存空間"], ["users", "group", "使用者"], ["jobs", "pending_actions", "工作佇列"]];
+export const adminPages = { "": overview, storage, connect: connectPage, users, jobs };
+export const adminNav = [["", "monitoring", "總覽"], ["storage", "hard_drive", "儲存空間"], ["connect", "lan", "連線與裝置"], ["users", "group", "使用者"], ["jobs", "pending_actions", "工作佇列"]];

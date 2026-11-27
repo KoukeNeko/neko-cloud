@@ -31,6 +31,14 @@ export declare const ApiPaths: Readonly<{
   logout: string;
   me: string;
   changePassword: string;
+  sessions: string;
+  sessionDelete: (id: string) => string;
+  pairCreate: string;
+  pairStatus: (id: string) => string;
+  pairApprove: (id: string) => string;
+  pairReject: (id: string) => string;
+  pairClaim: string;
+  pairPoll: string;
   libraries: string;
   libraryMembers: (id: string) => string;
   libraryMemberPut: (id: string) => string;
@@ -75,10 +83,14 @@ export declare const ApiPaths: Readonly<{
   photoOriginal: (id: string) => string;
   photosMemories: string;
   photosDuplicates: string;
+  photosDuplicatesDismiss: string;
   photosSearch: string;
   photoMotion: (id: string) => string;
+  photoInfo: (id: string) => string;
   people: string;
+  person: (id: string) => string;
   personUpdate: (id: string) => string;
+  faceAssign: (id: string) => string;
   personMerge: (id: string) => string;
   personFace: (id: string) => string;
   albums: string;
@@ -98,6 +110,35 @@ export declare const ApiPaths: Readonly<{
   publicShareFile: (token: string, asset: string, what: string) => string;
   publicShareDownload: (token: string) => string;
   publicShareZip: (token: string) => string;
+  publicShareUnlock: (token: string) => string;
+  shareUpdate: (token: string) => string;
+  fileOpened: string;
+  fileActivity: string;
+  fileMembers: string;
+  fileMemberAdd: string;
+  fileMemberRemove: string;
+  filesSharedWithMe: string;
+  activityFeed: string;
+  activityRecent: string;
+  music: string;
+  musicAlbums: string;
+  musicAlbum: (id: string) => string;
+  musicArtists: string;
+  musicArtist: (id: string) => string;
+  musicTracks: string;
+  musicCover: (id: string) => string;
+  musicStream: (id: string) => string;
+  musicLyrics: (id: string) => string;
+  musicFavoritePut: (id: string) => string;
+  musicFavoriteDelete: (id: string) => string;
+  playlists: string;
+  playlistCreate: string;
+  playlist: (id: string) => string;
+  playlistRename: (id: string) => string;
+  playlistDelete: (id: string) => string;
+  playlistAddItems: (id: string) => string;
+  playlistReorder: (id: string) => string;
+  playlistRemoveItem: (id: string, item: string) => string;
 }>;
 
 export interface User {
@@ -110,22 +151,85 @@ export interface Session {
   server: string;
   token: string;
   username: string;
+  serverId?: string;
+  lanServer?: string;
 }
 
 export interface HealthStatus {
   status: string;
   version?: string;
+  serverId?: string;
+  proof?: string;
+  wan?: string;
 }
 
 export interface SetupStatus {
   needsSetup: boolean;
   version?: string;
+  requiresToken?: boolean;
 }
 
 export interface LoginReply {
   token: string;
   expiresAt?: string | null;
   user: User;
+  serverId?: string;
+  lanServer?: string;
+}
+
+export interface SessionInfo {
+  id: string;
+  userId?: string;
+  username?: string;
+  deviceName?: string;
+  platform?: string;
+  lastIp?: string;
+  via?: string;
+  createdAt?: string;
+  lastSeenAt?: string;
+  expiresAt?: string;
+  current?: boolean;
+}
+
+export interface PairCreateReply {
+  id: string;
+  code: string;
+  uri: string;
+  expiresAt: string;
+  wanServer?: string;
+  lanServer?: string;
+  requireApproval?: boolean;
+}
+
+export interface PairClaimReply {
+  status: string;
+  id?: string;
+  verifyCode?: string;
+  pollToken?: string | null;
+  expiresAt?: string | null;
+  token?: string | null;
+  user?: User | null;
+  serverId?: string;
+  wanServer?: string;
+  lanServer?: string;
+}
+
+export interface PairStatusReply {
+  id: string;
+  status: string;
+  username?: string;
+  deviceName?: string;
+  platform?: string;
+  ip?: string;
+  via?: string;
+  verifyCode?: string;
+  expiresAt?: string;
+}
+
+export interface PairLink {
+  wan: string;
+  lan: string;
+  code: string;
 }
 
 export interface Library {
@@ -158,6 +262,9 @@ export interface Entry {
   lib?: string;
   asset?: string;
   starred?: boolean;
+  owner?: string;
+  items?: number | null;
+  shared?: boolean;
 }
 
 export interface TrashItem {
@@ -268,8 +375,12 @@ export interface Share {
   createdAt: string;
   expiresAt?: string | null;
   path: string;
+  url?: string;
   lib?: string | null;
   file?: string | null;
+  hasPassword?: boolean;
+  allowDownload?: boolean;
+  views?: number;
 }
 
 export interface PublicAsset {

@@ -2,8 +2,19 @@
   "normalizeServer": [
     { "input": "nas.local:8080", "want": "http://nas.local:8080" },
     { "input": "  nas.local:8080///  ", "want": "http://nas.local:8080" },
+    { "input": "192.168.1.24:8080", "want": "http://192.168.1.24:8080" },
+    { "input": "localhost:8080", "want": "http://localhost:8080" },
+    { "input": "my-neko.duckdns.org", "want": "https://my-neko.duckdns.org" },
+    { "input": "neko.family.ts.net/", "want": "https://neko.family.ts.net" },
     { "input": "http://192.168.1.10:8080/", "want": "http://192.168.1.10:8080" },
     { "input": "https://cloud.example.com/", "want": "https://cloud.example.com" }
+  ],
+  "parsePairUri": [
+    { "input": "nekocloud://pair?w=https%3A%2F%2Fneko.ts.net&l=http%3A%2F%2F192.168.1.24%3A8080&c=abc123", "valid": true, "wan": "https://neko.ts.net", "lan": "http://192.168.1.24:8080", "code": "abc123" },
+    { "input": "nekocloud://pair?l=192.168.1.24%3A8080&c=onlylan", "valid": true, "wan": "", "lan": "http://192.168.1.24:8080", "code": "onlylan" },
+    { "input": "nekocloud://pair?w=my-neko.duckdns.org&c=wanonly", "valid": true, "wan": "https://my-neko.duckdns.org", "lan": "", "code": "wanonly" },
+    { "input": "nekocloud://pair?w=https%3A%2F%2Fneko.ts.net", "valid": false, "wan": "", "lan": "", "code": "" },
+    { "input": "https://example.com", "valid": false, "wan": "", "lan": "", "code": "" }
   ],
   "validateDeviceName": [
     { "input": "Pixel 9 Pro", "valid": true },

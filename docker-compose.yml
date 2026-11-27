@@ -27,8 +27,12 @@ services:
       NEKO_DATABASE_URL: postgres://neko:${NEKO_DB_PASSWORD:-change-me}@db:5432/neko
       NEKO_ROLE: all
       NEKO_ML_URL: ${NEKO_ML_URL:-}
+      NEKO_TRUST_PROXY: ${NEKO_TRUST_PROXY:-0}
+      NEKO_PUBLIC_URL: ${NEKO_PUBLIC_URL:-}
+      NEKO_LAN_URL: ${NEKO_LAN_URL:-}
+      NEKO_SETUP_TOKEN: ${NEKO_SETUP_TOKEN:-}
     ports:
-      - "8080:8080"
+      - "${NEKO_BIND:-0.0.0.0:8080}:8080"
     volumes:
       - nekodata:/data
       - ./media:/media
@@ -62,7 +66,45 @@ services:
     volumes:
       - mlmodels:/models
 
+  # Mode 1: Tailscale Funnel (zero port-forwarding, free *.ts.net HTTPS, phones need no VPN).
+  #   TS_AUTHKEY=tskey-auth-... NEKO_TRUST_PROXY=1 docker compose --profile tailscale up -d
+  tailscale:
+    image: tailscale/tailscale:stable
+    profiles: [tailscale]
+    restart: unless-stopped
+    hostname: ${NEKO_TS_HOSTNAME:-neko}
+    environment:
+      TS_AUTHKEY: ${TS_AUTHKEY:?set TS_AUTHKEY}
+      TS_STATE_DIR: /var/lib/tailscale
+      TS_SERVE_CONFIG: /config/tailscale-serve.json
+      TS_USERSPACE: "true"
+    volumes:
+      - tsstate:/var/lib/tailscale
+      - ./deploy/tailscale-serve.json:/config/tailscale-serve.json:ro
+
+  # Mode 2: Standard HTTPS via Caddy (free DuckDNS / custom domain, full-speed direct).
+  #   NEKO_DOMAIN=my-neko.duckdns.org NEKO_TRUST_PROXY=1 docker compose --profile caddy up -d
+  caddy:
+    image: caddy:2-alpine
+    profiles: [caddy]
+    restart: unless-stopped
+    depends_on:
+      - nekod
+    environment:
+      NEKO_DOMAIN: ${NEKO_DOMAIN:-localhost}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddydata:/data
+      - caddyconfig:/config
+
 volumes:
   pgdata:
   nekodata:
   mlmodels:
+  tsstate:
+  caddydata:
+  caddyconfig:

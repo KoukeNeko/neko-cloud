@@ -13,6 +13,7 @@ import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.Options
 import coil3.request.crossfade
 import coil3.video.VideoFrameDecoder
+import kotlinx.coroutines.launch
 
 class NekoApp : Application(), SingletonImageLoader.Factory {
     override fun onCreate() {
@@ -20,6 +21,13 @@ class NekoApp : Application(), SingletonImageLoader.Factory {
         Auth.init(this)
         Backup.init(this)
         FileShelf.init(this)
+        // Pick LAN vs WAN on sign-in and whenever Wi-Fi/mobile data switches.
+        val scope = kotlinx.coroutines.MainScope()
+        scope.launch { Auth.session.collect { Route.refresh() } }
+        getSystemService(android.net.ConnectivityManager::class.java).registerDefaultNetworkCallback(object : android.net.ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: android.net.Network) { Route.lan = null; scope.launch { Route.refresh() } }
+            override fun onLost(network: android.net.Network) { Route.lan = null }
+        })
     }
 
     // Thumbnails go through the same OkHttp client, so they carry the session token.

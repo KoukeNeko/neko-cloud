@@ -129,7 +129,22 @@ func (s *Server) getAlbum(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	writeJSON(w, 200, map[string]any{"id": al.ID, "name": al.Name, "owner": al.Owner, "mine": al.Mine, "members": members, "assets": assets})
+	// Who added each photo, for 「mom 加入的 38」; photos added before this was recorded have none.
+	rows, err = s.db.Query(r.Context(), `SELECT aa.asset_id::text, u.username FROM album_assets aa JOIN users u ON u.id = aa.added_by WHERE aa.album_id = $1`, al.ID)
+	if err != nil {
+		return err
+	}
+	addedBy := map[string]string{}
+	for rows.Next() {
+		var id, who string
+		if err := rows.Scan(&id, &who); err != nil {
+			rows.Close()
+			return err
+		}
+		addedBy[id] = who
+	}
+	rows.Close()
+	writeJSON(w, 200, map[string]any{"id": al.ID, "name": al.Name, "owner": al.Owner, "mine": al.Mine, "members": members, "assets": assets, "addedBy": addedBy})
 	return nil
 }
 
@@ -174,8 +189,8 @@ func (s *Server) addAlbumAssets(w http.ResponseWriter, r *http.Request) error {
 	if err := decode(r, &in); err != nil {
 		return err
 	}
-	_, err = s.db.Exec(r.Context(), `INSERT INTO album_assets (album_id, asset_id)
-		SELECT $1, a.id FROM assets a WHERE a.id::text = ANY($2) AND `+canSee(r, "a.library_id")+` ON CONFLICT DO NOTHING`, al.ID, in.IDs)
+	_, err = s.db.Exec(r.Context(), `INSERT INTO album_assets (album_id, asset_id, added_by)
+		SELECT $1, a.id, $3 FROM assets a WHERE a.id::text = ANY($2) AND `+canSee(r, "a.library_id")+` ON CONFLICT DO NOTHING`, al.ID, in.IDs, userOf(r).ID)
 	w.WriteHeader(204)
 	return err
 }

@@ -21,7 +21,9 @@ import type {
   User,
 } from "./contract.js";
 
+export declare function isLocalHost(host: string): boolean;
 export declare function normalizeServer(s: string): string;
+export declare function parsePairUri(raw: string): { wan: string; lan: string; code: string } | null;
 export declare function validateDeviceName(name: string): string | null;
 export declare function defaultBackupFolder(platform: string, name: string): string;
 export declare function assetName(path: string): string;
@@ -90,7 +92,7 @@ export declare class NekoClient {
   motionUrl(id: string): string;
   faceUrl(id: string): string;
   downloadUrl(lib: string, path: string): string;
-  shareUrl(share: Pick<Share, "path">): string;
+  shareUrl(share: Pick<Share, "path" | "url">): string;
   request<T = unknown>(
     method: string,
     path: string,

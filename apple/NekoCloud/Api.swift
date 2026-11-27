@@ -1,6 +1,11 @@
 import Foundation
 import Security
 import Observation
+import Network
+import CryptoKit
+#if canImport(UIKit)
+import UIKit
+#endif
 
 // Models, rules, ApiPaths, parseDate, normalizeServer, fmtBytes, fmtDuration live in NekoCore.swift (generated from shared/contract.json).
 
@@ -16,7 +21,7 @@ struct ApiError: LocalizedError { let message: String; var code = 0; var errorDe
     private init() {
         let d = UserDefaults.standard
         if let server = d.string(forKey: "server"), let user = d.string(forKey: "username"), let token = Keychain.read() {
-            session = Session(server: server, token: token, username: user)
+            session = Session(server: server, token: token, username: user, serverId: d.string(forKey: "serverId"), lanServer: d.string(forKey: "lanServer"))
         }
         #if DEBUG // TEMP-DEBUG
         if let s = ProcessInfo.processInfo.environment["NEKO_SERVER"], let t = ProcessInfo.processInfo.environment["NEKO_TOKEN"] { session = Session(server: s, token: t, username: "admin") } // TEMP-DEBUG
@@ -28,11 +33,72 @@ struct ApiError: LocalizedError { let message: String; var code = 0; var errorDe
         if let s {
             Keychain.write(s.token)
             d.set(s.server, forKey: "server"); d.set(s.server, forKey: "lastServer"); d.set(s.username, forKey: "username")
+            d.set(s.serverId, forKey: "serverId"); d.set(s.lanServer, forKey: "lanServer")
         } else {
             Keychain.write(nil)
-            d.removeObject(forKey: "server"); d.removeObject(forKey: "username")
+            for k in ["server", "username", "serverId", "lanServer"] { d.removeObject(forKey: k) }
         }
+        LanRoute.lan = nil
+        Marks.shared.reset()
         session = s
+        Task { await LanRoute.refresh() }
+    }
+
+    /** A renamed / newly added WAN address learned from the proven home server; nothing else changes. */
+    func moveServer(to wan: String) {
+        guard let s = session else { return }
+        let lan = (s.lanServer ?? "").isEmpty ? s.server : s.lanServer // was a LAN-only pairing
+        let next = Session(server: wan, token: s.token, username: s.username, serverId: s.serverId, lanServer: lan)
+        let d = UserDefaults.standard
+        d.set(next.server, forKey: "server"); d.set(next.server, forKey: "lastServer"); d.set(next.lanServer, forKey: "lanServer")
+        session = next
+    }
+}
+
+/**
+ * Home-network shortcut. URLs are always built from the saved (WAN) server; while [lan] is set, requests
+ * go to the LAN address instead. [lan] is only set after the LAN host proves it holds this session
+ * (HMAC over a fresh nonce), so the token never goes over cleartext to a look-alike host on someone else's Wi-Fi.
+ */
+enum LanRoute {
+    static var lan: String?
+    private static let monitor = NWPathMonitor()
+
+    /** Re-check on every network change (Wi-Fi ↔ cellular). Call once at launch. */
+    static func start() {
+        monitor.pathUpdateHandler = { _ in Task { @MainActor in lan = nil; await refresh() } }
+        monitor.start(queue: .main)
+    }
+
+    nonisolated static func proof(token: String, nonce: String) -> (key: String, proof: String) {
+        let th = SHA256.hash(data: Data(token.utf8)).map { String(format: "%02x", $0) }.joined()
+        let mac = HMAC<SHA256>.authenticationCode(for: Data(nonce.utf8), using: SymmetricKey(data: Data(th.utf8)))
+        return (String(th.prefix(16)), Data(mac).map { String(format: "%02x", $0) }.joined())
+    }
+
+    /** The WAN address a proven server offers, if it is new and safe to switch to (renamed Funnel, new domain). */
+    static func adoptWan(current: String, offered: String?) -> String? {
+        guard let offered, !offered.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
+        let next = normalizeServer(offered)
+        guard next != current, (try? Api.checkCleartext(next)) != nil else { return nil }
+        return next
+    }
+
+    static func refresh() async {
+        // http:// servers are LAN-only pairings (cleartext rule), so they can also learn a WAN address.
+        guard let s = Auth.shared.session,
+              let lan = (s.lanServer ?? "").isEmpty ? (s.server.hasPrefix("http://") ? s.server : nil) : s.lanServer
+        else { LanRoute.lan = nil; return }
+        let nonce = (0..<16).map { _ in String(format: "%02x", UInt8.random(in: 0...255)) }.joined()
+        let want = proof(token: s.token, nonce: nonce)
+        var c = URLComponents(string: lan + NekoRules.apiPrefix + ApiPaths.health)
+        c?.queryItems = [URLQueryItem(name: "key", value: want.key), URLQueryItem(name: "nonce", value: nonce)]
+        guard let url = c?.url else { return }
+        var r = URLRequest(url: url); r.timeoutInterval = 0.8
+        let h = (try? await URLSession.shared.data(for: r)).flatMap { try? JSONDecoder().decode(HealthStatus.self, from: $0.0) }
+        guard let h, h.proof == want.proof, Auth.shared.session == s else { LanRoute.lan = nil; return }
+        if let next = adoptWan(current: s.server, offered: h.wan) { Auth.shared.moveServer(to: next) }
+        LanRoute.lan = lan == Auth.shared.session?.server ? nil : lan
     }
 }
 
@@ -78,10 +144,23 @@ enum Api {
 
     /** An authorized request for [url]; used for thumbnails and video too. */
     static func request(_ url: URL, method: String = "GET") -> URLRequest {
-        var r = URLRequest(url: url)
+        var r = URLRequest(url: routed(url))
         r.httpMethod = method
         if let s = Auth.shared.session, url.absoluteString.hasPrefix(s.server) { r.setValue("Bearer \(s.token)", forHTTPHeaderField: "Authorization") }
         return r
+    }
+
+    /** [url] (built from the saved server) pointed at the LAN while Route has proven it. */
+    static func routed(_ url: URL) -> URL {
+        guard let s = Auth.shared.session, let lan = LanRoute.lan, url.absoluteString.hasPrefix(s.server) else { return url }
+        return URL(string: lan + url.absoluteString.dropFirst(s.server.count)) ?? url
+    }
+
+    /** Cleartext only inside the home network; a public host over http:// would expose the token and photos. */
+    static func checkCleartext(_ base: String) throws {
+        if let u = URL(string: base), u.scheme == "http", !isLocalHost(u.host ?? "") {
+            throw ApiError(message: "拒絕以未加密的 http:// 連線外網位址，請改用 https://")
+        }
     }
 
     static var authHeaders: [String: String] { Auth.shared.session.map { ["Authorization": "Bearer \($0.token)"] } ?? [:] }
@@ -100,7 +179,16 @@ enum Api {
     @discardableResult
     static func call(_ req: URLRequest) async throws -> Data {
         let data: Data, resp: URLResponse
-        do { (data, resp) = try await http.data(for: req) } catch { throw offline(error) }
+        do { (data, resp) = try await http.data(for: req) } catch {
+            // Left home mid-session: drop the LAN route and retry once over WAN.
+            if let lan = LanRoute.lan, let s = Auth.shared.session, let u = req.url?.absoluteString, u.hasPrefix(lan), (error as? URLError)?.code != .cancelled {
+                LanRoute.lan = nil
+                var again = req
+                again.url = URL(string: s.server + u.dropFirst(lan.count))
+                return try await call(again)
+            }
+            throw offline(error)
+        }
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
         if (200..<300).contains(code) { return data }
         if code == 401 { Auth.shared.set(nil) }
@@ -126,20 +214,80 @@ enum Api {
         return try await call(r)
     }
 
-    static func login(server: String, user: String, password: String) async throws -> Session {
-        let base = normalizeServer(server)
-        guard let u = URL(string: base + NekoRules.apiPrefix + ApiPaths.login) else { throw ApiError(message: "NAS 位址格式錯誤") }
+    /** POSTs JSON before sign-in (login and pairing) and decodes the reply, turning server errors into readable messages. */
+    private static func postPublic<T: Decodable>(_ base: String, _ path: String, _ body: [String: Any]) async throws -> T {
+        try checkCleartext(base)
+        guard let u = URL(string: base + NekoRules.apiPrefix + path) else { throw ApiError(message: "NAS 位址格式錯誤") }
         var r = URLRequest(url: u)
         r.httpMethod = "POST"
-        r.httpBody = try JSONSerialization.data(withJSONObject: ["username": user, "password": password])
+        r.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        r.httpBody = try JSONSerialization.data(withJSONObject: body)
         let data: Data, resp: URLResponse
         do { (data, resp) = try await http.data(for: r) } catch { throw ApiError(message: "連不上 \(base)（\(error.localizedDescription)）") }
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(code) else {
-            throw ApiError(message: (try? JSONDecoder().decode(ApiErrorBody.self, from: data))?.error ?? "登入失敗（\(code)）", code: code)
+            throw ApiError(message: (try? JSONDecoder().decode(ApiErrorBody.self, from: data))?.error ?? "伺服器回應 \(code)", code: code)
         }
-        let reply = try JSONDecoder().decode(LoginReply.self, from: data)
-        return Session(server: base, token: reply.token, username: reply.user.username)
+        return try JSONDecoder().decode(T.self, from: data)
+    }
+
+    private static var device: [String: Any] {
+        #if os(macOS)
+        ["deviceName": Host.current().localizedName ?? "Mac", "platform": "macos"]
+        #else
+        ["deviceName": UIDevice.current.name, "platform": "ios"]
+        #endif
+    }
+
+    static func login(server: String, user: String, password: String) async throws -> Session {
+        let base = normalizeServer(server)
+        let reply: LoginReply = try await postPublic(base, ApiPaths.login, device.merging(["username": user, "password": password]) { $1 })
+        return Session(server: base, token: reply.token, username: reply.user.username, serverId: reply.serverId, lanServer: reply.lanServer)
+    }
+
+    /** Result of claiming or polling a pairing link: signed in, or waiting for approval on the web. */
+    enum Pairing {
+        case done(Session)
+        case waiting(base: String, link: PairLink, id: String, verifyCode: String, pollToken: String)
+    }
+
+    private static func pairResult(_ base: String, _ link: PairLink, _ r: PairClaimReply) throws -> Pairing {
+        switch r.status {
+        case "approved":
+            guard let token = r.token else { throw ApiError(message: "伺服器未回傳登入憑證") }
+            let wan = r.wanServer.flatMap { $0.isEmpty ? nil : $0 } ?? link.wan
+            let lan = r.lanServer.flatMap { $0.isEmpty ? nil : $0 } ?? link.lan
+            // Save WAN as the canonical address; Route switches to LAN while at home.
+            return .done(Session(server: wan.isEmpty ? lan : wan, token: token, username: r.user?.username ?? "", serverId: r.serverId, lanServer: lan))
+        case "pending":
+            return .waiting(base: base, link: link, id: r.id ?? "", verifyCode: r.verifyCode ?? "", pollToken: r.pollToken ?? "")
+        case "rejected": throw ApiError(message: "配對請求已在網頁上被拒絕")
+        case "expired": throw ApiError(message: "配對碼已過期，請在網頁重新產生")
+        default: throw ApiError(message: "未知的配對狀態：\(r.status)")
+        }
+    }
+
+    /** Claims a nekocloud://pair link (from the QR code), trying the home address first. */
+    static func claimPair(_ raw: String) async throws -> Pairing {
+        guard let link = parsePairUri(raw) else { throw ApiError(message: "這不是 Neko Cloud 的配對 QR Code，請在網頁重新產生") }
+        // await can't sit inside a && / || autoclosure; probe only when both routes exist.
+        let lanFirst = link.lan.isEmpty ? false : link.wan.isEmpty ? true : await answers(link.lan)
+        let base = lanFirst ? link.lan : link.wan
+        return try pairResult(base, link, try await postPublic(base, ApiPaths.pairClaim, device.merging(["code": link.code]) { $1 }))
+    }
+
+    /** A still-pending poll reply carries no id/pollToken, so keep the ones from the claim. */
+    static func pollPair(_ w: Pairing) async throws -> Pairing {
+        guard case let .waiting(base, link, id, _, pollToken) = w else { return w }
+        let next = try pairResult(base, link, try await postPublic(base, ApiPaths.pairPoll, ["id": id, "pollToken": pollToken]))
+        if case .waiting = next { return w }
+        return next
+    }
+
+    private static func answers(_ base: String) async -> Bool {
+        guard let u = URL(string: base + NekoRules.apiPrefix + ApiPaths.health) else { return false }
+        var r = URLRequest(url: u); r.timeoutInterval = 0.8
+        return ((try? await URLSession.shared.data(for: r))?.1 as? HTTPURLResponse)?.statusCode == 200
     }
 
     // ---- photos ----
@@ -162,7 +310,8 @@ enum Api {
     static func mergePerson(_ id: String, into: String) async throws { try await send("POST", ApiPaths.personMerge(id), ["into": into]) }
     static func shares() async throws -> [Share] { try await get(ApiPaths.shares) }
     static func deleteShare(_ token: String) async throws { try await send("DELETE", ApiPaths.shareDelete(token)) }
-    static func shareURL(_ s: Share) -> URL? { Auth.shared.session.flatMap { URL(string: $0.server + s.path) } }
+    // url: the server's public link (Funnel/WAN), so it works outside the LAN; older servers omit it.
+    static func shareURL(_ s: Share) -> URL? { s.url.isEmpty ? Auth.shared.session.flatMap { URL(string: $0.server + s.path) } : URL(string: s.url) }
     /** Creates a public link for an album or some photos; [days] 0 means it never expires. */
     static func createShare(albumId: String? = nil, ids: [String] = [], days: Int = 0) async throws -> URL? {
         var body: [String: Any] = albumId != nil ? ["albumId": albumId!] : ["ids": ids]

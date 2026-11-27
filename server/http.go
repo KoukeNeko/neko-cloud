@@ -2,8 +2,8 @@ package main
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"embed"
 	"encoding/hex"
 	"encoding/json"
@@ -28,8 +28,13 @@ type User struct {
 }
 
 type ctxKey struct{}
+type sessionIDKey struct{}
 
 func userOf(r *http.Request) User { return r.Context().Value(ctxKey{}).(User) }
+func sessionIDOf(r *http.Request) string {
+	v, _ := r.Context().Value(sessionIDKey{}).(string)
+	return v
+}
 
 func writeJSON(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json")
@@ -85,7 +90,14 @@ func (s *Server) routes() http.Handler {
 	admin := func(p string, h handler) { mux.Handle(p, s.requireUser(h, true)) }
 
 	pub("GET /api/health", func(w http.ResponseWriter, r *http.Request) error {
-		writeJSON(w, 200, map[string]string{"status": "ok", "version": version})
+		out := map[string]string{"status": "ok", "version": version, "serverId": s.getServerID(r.Context())}
+		if p := s.routeProof(r.Context(), r.URL.Query().Get("key"), r.URL.Query().Get("nonce")); p != "" {
+			out["proof"] = p
+			// Only proven clients learn the current WAN address, so a renamed Funnel / new
+			// domain reaches paired devices the next time they see this server on the LAN.
+			out["wan"] = s.effectiveWanURL(r.Context())
+		}
+		writeJSON(w, 200, out)
 		return nil
 	})
 	pub("GET /api/setup", s.getSetup)
@@ -96,12 +108,20 @@ func (s *Server) routes() http.Handler {
 		if tok, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok {
 			// The web app's <img>, <video> and download links can't send headers: hand it a cookie.
 			http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: tok, Path: "/api/", MaxAge: 30 * 24 * 3600,
-				HttpOnly: true, Secure: r.TLS != nil, SameSite: http.SameSiteStrictMode})
+				HttpOnly: true, Secure: s.isHTTPS(r), SameSite: http.SameSiteStrictMode})
 		}
 		writeJSON(w, 200, userOf(r))
 		return nil
 	})
 	auth("POST /api/me/password", s.changeOwnPassword)
+	auth("GET /api/sessions", s.listOwnSessions)
+	auth("DELETE /api/sessions/{id}", s.deleteOwnSession)
+	auth("POST /api/pair/create", s.createPair)
+	auth("GET /api/pair/{id}", s.getPairStatus)
+	auth("POST /api/pair/{id}/approve", s.approvePair)
+	auth("POST /api/pair/{id}/reject", s.rejectPair)
+	pub("POST /api/pair/claim", s.claimPair)
+	pub("POST /api/pair/poll", s.pollPair)
 
 	auth("GET /api/libraries", s.listLibraries)
 	auth("GET /api/libraries/{id}/members", s.listMembers)
@@ -149,10 +169,14 @@ func (s *Server) routes() http.Handler {
 	auth("GET /api/photos/{id}/original", s.original)
 	auth("GET /api/photos/memories", s.memories)
 	auth("GET /api/photos/duplicates", s.duplicates)
+	auth("POST /api/photos/duplicates/dismiss", s.dismissDuplicates)
 	auth("GET /api/photos/search", s.smartSearch)
 	auth("GET /api/photos/{id}/motion", s.motion)
+	auth("GET /api/photos/{id}/info", s.photoInfo)
 	auth("GET /api/people", s.listPeople)
+	auth("GET /api/people/{id}", s.getPerson)
 	auth("PUT /api/people/{id}", s.updatePerson)
+	auth("PUT /api/faces/{id}", s.assignFace)
 	auth("POST /api/people/{id}/merge", s.mergePerson)
 	auth("GET /api/people/{id}/face", s.personFace)
 	auth("GET /api/albums", s.listAlbums)
@@ -173,6 +197,9 @@ func (s *Server) routes() http.Handler {
 	pub("GET /api/s/{token}/file", s.publicShareFile)
 	pub("GET /api/s/{token}/zip", s.publicShareZip)
 	pub("GET /s/{token}", s.sharePage)
+	s.musicRoutes(auth) // music.go
+
+	s.filesRoutes(auth, pub) // activity.go
 
 	admin("GET /api/admin/system", s.system)
 	admin("GET /api/admin/users", s.listUsers)
@@ -185,15 +212,27 @@ func (s *Server) routes() http.Handler {
 	admin("POST /api/admin/libraries/{id}/scan", s.scanLibrary)
 	admin("GET /api/admin/jobs", s.listJobs)
 	admin("POST /api/admin/jobs/retry", s.retryJobs)
+	admin("GET /api/admin/connect", s.getAdminConnect)
+	admin("PUT /api/admin/connect", s.putAdminConnect)
+	admin("POST /api/admin/connect/probe", s.probeAdminConnect)
+	admin("GET /api/admin/connect/funnel", s.getFunnelStatus)
+	admin("POST /api/admin/connect/funnel/rename", s.renameMachine)
+	admin("POST /api/admin/connect/funnel/{action}", s.runFunnelAction)
+	admin("GET /api/admin/sessions", s.listAdminSessions)
+	admin("DELETE /api/admin/sessions/{id}", s.deleteAdminSession)
 
 	mux.Handle("/api/", handler(func(w http.ResponseWriter, r *http.Request) error { return errNotFound("沒有這個 API") }))
 	web, _ := fs.Sub(webFS, "web")
 	static := http.FileServerFS(web)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "no-cache") // embedded files have no mtime; without this, upgrades show stale UI
+		if strings.HasPrefix(r.URL.Path, "/fonts/") && strings.HasSuffix(r.URL.Path, ".woff2") {
+			w.Header().Set("Cache-Control", "public, max-age=2592000") // 3 MB icon font: no-cache would refetch it on every load
+		} else {
+			w.Header().Set("Cache-Control", "no-cache") // embedded files have no mtime; without this, upgrades show stale UI
+		}
 		static.ServeHTTP(w, r)
 	})
-	return mux
+	return s.securityMiddleware(mux)
 }
 
 // ---- auth ----
@@ -215,18 +254,34 @@ func (s *Server) requireUser(h handler, adminOnly bool) http.Handler {
 			return httpError{401, "請先登入"}
 		}
 		var u User
+		var sid string
+		var lastSeen time.Time
+		tokHash := hashToken(tok)
 		err := s.db.QueryRow(r.Context(), `
-			SELECT u.id, u.username, u.is_admin FROM sessions s JOIN users u ON u.id = s.user_id
-			WHERE s.token_hash = $1 AND s.expires_at > now()`, hashToken(tok)).Scan(&u.ID, &u.Username, &u.IsAdmin)
+			SELECT s.id::text, u.id, u.username, u.is_admin, s.last_seen_at
+			FROM sessions s JOIN users u ON u.id = s.user_id
+			WHERE s.token_hash = $1 AND s.expires_at > now()
+			  AND s.last_seen_at > now() - interval '30 days'`, tokHash).Scan(&sid, &u.ID, &u.Username, &u.IsAdmin, &lastSeen)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return httpError{401, "登入已過期，請重新登入"}
 		} else if err != nil {
 			return err
 		}
-		if adminOnly && !u.IsAdmin {
-			return httpError{403, "需要管理員權限"}
+		if adminOnly {
+			if !u.IsAdmin {
+				return httpError{403, "需要管理員權限"}
+			}
+			if s.adminBlockedForRequest(r) {
+				return httpError{403, "管理介面目前僅限區網存取"}
+			}
 		}
-		return h(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, u)))
+		if time.Since(lastSeen) > 5*time.Minute {
+			_, _ = s.db.Exec(r.Context(), `UPDATE sessions SET last_seen_at=now(), last_ip=$2, via=$3 WHERE token_hash=$1`,
+				tokHash, s.clientIP(r), s.requestVia(r))
+		}
+		ctx := context.WithValue(r.Context(), ctxKey{}, u)
+		ctx = context.WithValue(ctx, sessionIDKey{}, sid)
+		return h(w, r.WithContext(ctx))
 	})
 }
 
@@ -262,15 +317,30 @@ func (s *Server) getSetup(w http.ResponseWriter, r *http.Request) error {
 	if err := s.db.QueryRow(r.Context(), `SELECT count(*) FROM users`).Scan(&n); err != nil {
 		return err
 	}
-	writeJSON(w, 200, map[string]any{"needsSetup": n == 0, "version": version})
+	writeJSON(w, 200, map[string]any{
+		"needsSetup":    n == 0,
+		"version":       version,
+		"requiresToken": n == 0 && s.setupNeedsToken(r),
+	})
 	return nil
 }
 
 // postSetup creates the first admin. Only works while there are no users.
 func (s *Server) postSetup(w http.ResponseWriter, r *http.Request) error {
-	var in struct{ Username, Password string }
+	var in struct {
+		Username   string `json:"username"`
+		Password   string `json:"password"`
+		SetupToken string `json:"setupToken"`
+		DeviceName string `json:"deviceName"`
+		Platform   string `json:"platform"`
+	}
 	if err := decode(r, &in); err != nil {
 		return err
+	}
+	if s.setupNeedsToken(r) {
+		if len(in.SetupToken) == 0 || subtle.ConstantTimeCompare([]byte(strings.TrimSpace(in.SetupToken)), []byte(s.setupToken)) != 1 {
+			return httpError{403, "從外網初始化需要設定安全碼（請查看伺服器啟動日誌或 NEKO_SETUP_TOKEN）"}
+		}
 	}
 	tx, err := s.db.Begin(r.Context())
 	if err != nil {
@@ -296,19 +366,33 @@ func (s *Server) postSetup(w http.ResponseWriter, r *http.Request) error {
 	if err := tx.Commit(r.Context()); err != nil {
 		return err
 	}
-	return s.login(w, r.WithContext(context.WithValue(r.Context(), loginBody{}, in)))
+	return s.login(w, r.WithContext(context.WithValue(r.Context(), loginBody{}, loginInput{
+		Username: in.Username, Password: in.Password, DeviceName: in.DeviceName, Platform: in.Platform,
+	})))
 }
 
 type loginBody struct{}
+type loginInput struct {
+	Username   string `json:"username"`
+	Password   string `json:"password"`
+	DeviceName string `json:"deviceName"`
+	Platform   string `json:"platform"`
+	Remember   *bool  `json:"remember"` // false: a short session for a shared computer
+}
 
 var dummyHash, _ = bcrypt.GenerateFromPassword([]byte("not-a-user"), bcrypt.DefaultCost)
 
 func (s *Server) login(w http.ResponseWriter, r *http.Request) error {
-	in, ok := r.Context().Value(loginBody{}).(struct{ Username, Password string })
+	in, ok := r.Context().Value(loginBody{}).(loginInput)
 	if !ok {
 		if err := decode(r, &in); err != nil {
 			return err
 		}
+	}
+	ip := s.clientIP(r)
+	userKey := strings.ToLower(strings.TrimSpace(in.Username))
+	if s.limiter != nil && (s.limiter.isLocked("login:ip:"+ip) || (userKey != "" && s.limiter.isLocked("login:u:"+userKey))) {
+		return httpError{429, "登入失敗次數過多，請 5 分鐘後再試"}
 	}
 	var u User
 	var hash []byte
@@ -316,22 +400,46 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) error {
 		Scan(&u.ID, &u.Username, &u.IsAdmin, &hash)
 	if errors.Is(err, pgx.ErrNoRows) {
 		bcrypt.CompareHashAndPassword(dummyHash, []byte(in.Password)) // same timing as a real user
+		if s.limiter != nil {
+			s.limiter.recordFailure("login:ip:" + ip)
+			if userKey != "" {
+				s.limiter.recordFailure("login:u:" + userKey)
+			}
+		}
 		return httpError{401, "帳號或密碼錯誤"}
 	} else if err != nil {
 		return err
 	}
 	if bcrypt.CompareHashAndPassword(hash, []byte(in.Password)) != nil {
+		if s.limiter != nil {
+			s.limiter.recordFailure("login:ip:" + ip)
+			if userKey != "" {
+				s.limiter.recordFailure("login:u:" + userKey)
+			}
+		}
 		return httpError{401, "帳號或密碼錯誤"}
 	}
-	b := make([]byte, 32)
-	rand.Read(b)
-	tok := hex.EncodeToString(b)
-	exp := time.Now().Add(30 * 24 * time.Hour)
-	if _, err := s.db.Exec(r.Context(), `INSERT INTO sessions (token_hash, user_id, expires_at) VALUES ($1,$2,$3)`, hashToken(tok), u.ID, exp); err != nil {
+	if s.limiter != nil {
+		s.limiter.reset("login:u:" + userKey)
+	}
+	tok, exp, err := s.createSession(r.Context(), u.ID, in.DeviceName, in.Platform, r)
+	if err != nil {
 		return err
 	}
-	s.db.Exec(r.Context(), `DELETE FROM sessions WHERE expires_at < now()`)
-	writeJSON(w, 200, map[string]any{"token": tok, "expiresAt": exp, "user": u})
+	if in.Remember != nil && !*in.Remember {
+		exp = time.Now().Add(12 * time.Hour)
+		if _, err := s.db.Exec(r.Context(), `UPDATE sessions SET expires_at=$2 WHERE token_hash=$1`, hashToken(tok), exp); err != nil {
+			return err
+		}
+	}
+	cfg := s.getConnectSettings(r.Context())
+	writeJSON(w, 200, map[string]any{
+		"token":     tok,
+		"expiresAt": exp,
+		"user":      u,
+		"serverId":  cfg.ServerID,
+		"lanServer": cfg.LanURL,
+	})
 	return nil
 }
 

@@ -40,21 +40,27 @@
       "fields": [
         { "name": "server", "type": "string" },
         { "name": "token", "type": "string" },
-        { "name": "username", "type": "string" }
+        { "name": "username", "type": "string" },
+        { "name": "serverId", "type": "string", "default": "", "wireOptional": true },
+        { "name": "lanServer", "type": "string", "default": "", "wireOptional": true }
       ]
     },
     {
       "name": "HealthStatus",
       "fields": [
         { "name": "status", "type": "string" },
-        { "name": "version", "type": "string", "default": "", "wireOptional": true }
+        { "name": "version", "type": "string", "default": "", "wireOptional": true },
+        { "name": "serverId", "type": "string", "default": "", "wireOptional": true },
+        { "name": "proof", "type": "string", "default": "", "wireOptional": true },
+        { "name": "wan", "type": "string", "default": "", "wireOptional": true }
       ]
     },
     {
       "name": "SetupStatus",
       "fields": [
         { "name": "needsSetup", "type": "bool" },
-        { "name": "version", "type": "string", "default": "", "wireOptional": true }
+        { "name": "version", "type": "string", "default": "", "wireOptional": true },
+        { "name": "requiresToken", "type": "bool", "default": false, "wireOptional": true }
       ]
     },
     {
@@ -62,7 +68,77 @@
       "fields": [
         { "name": "token", "type": "string" },
         { "name": "expiresAt", "type": "string", "nullable": true },
-        { "name": "user", "type": "User" }
+        { "name": "user", "type": "User" },
+        { "name": "serverId", "type": "string", "default": "", "wireOptional": true },
+        { "name": "lanServer", "type": "string", "default": "", "wireOptional": true }
+      ]
+    },
+    {
+      "name": "SessionInfo",
+      "identifiable": "id",
+      "fields": [
+        { "name": "id", "type": "string" },
+        { "name": "userId", "type": "string", "default": "", "wireOptional": true },
+        { "name": "username", "type": "string", "default": "", "wireOptional": true },
+        { "name": "deviceName", "type": "string", "default": "", "wireOptional": true },
+        { "name": "platform", "type": "string", "default": "", "wireOptional": true },
+        { "name": "lastIp", "type": "string", "default": "", "wireOptional": true },
+        { "name": "via", "type": "string", "default": "lan", "wireOptional": true },
+        { "name": "createdAt", "type": "string", "default": "", "wireOptional": true },
+        { "name": "lastSeenAt", "type": "string", "default": "", "wireOptional": true },
+        { "name": "expiresAt", "type": "string", "default": "", "wireOptional": true },
+        { "name": "current", "type": "bool", "default": false, "wireOptional": true }
+      ]
+    },
+    {
+      "name": "PairCreateReply",
+      "identifiable": "id",
+      "fields": [
+        { "name": "id", "type": "string" },
+        { "name": "code", "type": "string" },
+        { "name": "uri", "type": "string" },
+        { "name": "expiresAt", "type": "string" },
+        { "name": "wanServer", "type": "string", "default": "", "wireOptional": true },
+        { "name": "lanServer", "type": "string", "default": "", "wireOptional": true },
+        { "name": "requireApproval", "type": "bool", "default": true, "wireOptional": true }
+      ]
+    },
+    {
+      "name": "PairClaimReply",
+      "fields": [
+        { "name": "status", "type": "string" },
+        { "name": "id", "type": "string", "default": "", "wireOptional": true },
+        { "name": "verifyCode", "type": "string", "default": "", "wireOptional": true },
+        { "name": "pollToken", "type": "string", "nullable": true },
+        { "name": "expiresAt", "type": "string", "nullable": true },
+        { "name": "token", "type": "string", "nullable": true },
+        { "name": "user", "type": "User", "nullable": true },
+        { "name": "serverId", "type": "string", "default": "", "wireOptional": true },
+        { "name": "wanServer", "type": "string", "default": "", "wireOptional": true },
+        { "name": "lanServer", "type": "string", "default": "", "wireOptional": true }
+      ]
+    },
+    {
+      "name": "PairStatusReply",
+      "identifiable": "id",
+      "fields": [
+        { "name": "id", "type": "string" },
+        { "name": "status", "type": "string" },
+        { "name": "username", "type": "string", "default": "", "wireOptional": true },
+        { "name": "deviceName", "type": "string", "default": "", "wireOptional": true },
+        { "name": "platform", "type": "string", "default": "", "wireOptional": true },
+        { "name": "ip", "type": "string", "default": "", "wireOptional": true },
+        { "name": "via", "type": "string", "default": "lan", "wireOptional": true },
+        { "name": "verifyCode", "type": "string", "default": "", "wireOptional": true },
+        { "name": "expiresAt", "type": "string", "default": "", "wireOptional": true }
+      ]
+    },
+    {
+      "name": "PairLink",
+      "fields": [
+        { "name": "wan", "type": "string", "default": "" },
+        { "name": "lan", "type": "string", "default": "" },
+        { "name": "code", "type": "string" }
       ]
     },
     {
@@ -104,7 +180,10 @@
         { "name": "mtime", "type": "string", "default": "" },
         { "name": "lib", "type": "string", "default": "", "wireOptional": true },
         { "name": "asset", "type": "string", "default": "", "wireOptional": true },
-        { "name": "starred", "type": "bool", "default": false, "wireOptional": true }
+        { "name": "starred", "type": "bool", "default": false, "wireOptional": true },
+        { "name": "owner", "type": "string", "default": "", "wireOptional": true },
+        { "name": "items", "type": "int", "nullable": true, "wireOptional": true },
+        { "name": "shared", "type": "bool", "default": false, "wireOptional": true }
       ]
     },
     {
@@ -246,8 +325,12 @@
         { "name": "createdAt", "type": "string", "default": "" },
         { "name": "expiresAt", "type": "string", "nullable": true },
         { "name": "path", "type": "string" },
+        { "name": "url", "type": "string", "default": "", "wireOptional": true },
         { "name": "lib", "type": "string", "nullable": true },
-        { "name": "file", "type": "string", "nullable": true }
+        { "name": "file", "type": "string", "nullable": true },
+        { "name": "hasPassword", "type": "bool", "default": false, "wireOptional": true },
+        { "name": "allowDownload", "type": "bool", "default": true, "wireOptional": true },
+        { "name": "views", "type": "count", "default": 0, "wireOptional": true }
       ]
     },
     {
@@ -344,6 +427,14 @@
     { "id": "logout", "method": "POST", "path": "/logout", "auth": "user" },
     { "id": "me", "method": "GET", "path": "/me", "auth": "user" },
     { "id": "changePassword", "method": "POST", "path": "/me/password", "auth": "user" },
+    { "id": "sessions", "method": "GET", "path": "/sessions", "auth": "user" },
+    { "id": "sessionDelete", "method": "DELETE", "path": "/sessions/{id}", "auth": "user" },
+    { "id": "pairCreate", "method": "POST", "path": "/pair/create", "auth": "user" },
+    { "id": "pairStatus", "method": "GET", "path": "/pair/{id}", "auth": "user" },
+    { "id": "pairApprove", "method": "POST", "path": "/pair/{id}/approve", "auth": "user" },
+    { "id": "pairReject", "method": "POST", "path": "/pair/{id}/reject", "auth": "user" },
+    { "id": "pairClaim", "method": "POST", "path": "/pair/claim", "auth": "public" },
+    { "id": "pairPoll", "method": "POST", "path": "/pair/poll", "auth": "public" },
 
     { "id": "libraries", "method": "GET", "path": "/libraries", "auth": "user" },
     { "id": "libraryMembers", "method": "GET", "path": "/libraries/{id}/members", "auth": "user" },
@@ -376,8 +467,8 @@
     { "id": "backupCheck", "method": "POST", "path": "/backup/devices/{id}/check", "auth": "user" },
     { "id": "backupUpload", "method": "PUT", "path": "/backup/devices/{id}/upload", "auth": "user", "query": ["source", "name"] },
 
-    { "id": "photosTimeline", "method": "GET", "path": "/photos/timeline", "auth": "user", "query": ["cursor", "kind", "fav", "q", "lib", "dir", "person", "place", "limit"] },
-    { "id": "photosMonths", "method": "GET", "path": "/photos/months", "auth": "user" },
+    { "id": "photosTimeline", "method": "GET", "path": "/photos/timeline", "auth": "user", "query": ["cursor", "kind", "fav", "q", "lib", "dir", "person", "with", "only", "place", "limit"] },
+    { "id": "photosMonths", "method": "GET", "path": "/photos/months", "auth": "user", "query": ["by", "kind", "fav", "q", "person", "with", "only", "place"] },
     { "id": "photosFavorites", "method": "GET", "path": "/photos/favorites", "auth": "user" },
     { "id": "photosDeleted", "method": "GET", "path": "/photos/deleted", "auth": "user" },
     { "id": "photosPlaces", "method": "GET", "path": "/photos/places", "auth": "user" },
@@ -390,12 +481,16 @@
     { "id": "photoThumb", "method": "GET", "path": "/photos/{id}/thumb", "auth": "user" },
     { "id": "photoOriginal", "method": "GET", "path": "/photos/{id}/original", "auth": "user" },
     { "id": "photosMemories", "method": "GET", "path": "/photos/memories", "auth": "user" },
-    { "id": "photosDuplicates", "method": "GET", "path": "/photos/duplicates", "auth": "user" },
+    { "id": "photosDuplicates", "method": "GET", "path": "/photos/duplicates", "auth": "user", "query": ["threshold"] },
+    { "id": "photosDuplicatesDismiss", "method": "POST", "path": "/photos/duplicates/dismiss", "auth": "user" },
     { "id": "photosSearch", "method": "GET", "path": "/photos/search", "auth": "user", "query": ["q"] },
     { "id": "photoMotion", "method": "GET", "path": "/photos/{id}/motion", "auth": "user" },
+    { "id": "photoInfo", "method": "GET", "path": "/photos/{id}/info", "auth": "user" },
 
     { "id": "people", "method": "GET", "path": "/people", "auth": "user" },
+    { "id": "person", "method": "GET", "path": "/people/{id}", "auth": "user" },
     { "id": "personUpdate", "method": "PUT", "path": "/people/{id}", "auth": "user" },
+    { "id": "faceAssign", "method": "PUT", "path": "/faces/{id}", "auth": "user" },
     { "id": "personMerge", "method": "POST", "path": "/people/{id}/merge", "auth": "user" },
     { "id": "personFace", "method": "GET", "path": "/people/{id}/face", "auth": "user" },
 
@@ -416,6 +511,36 @@
     { "id": "publicShare", "method": "GET", "path": "/s/{token}", "auth": "public" },
     { "id": "publicShareFile", "method": "GET", "path": "/s/{token}/{asset}/{what}", "auth": "public" },
     { "id": "publicShareDownload", "method": "GET", "path": "/s/{token}/file", "auth": "public", "query": ["path", "inline"] },
-    { "id": "publicShareZip", "method": "GET", "path": "/s/{token}/zip", "auth": "public", "query": ["path"] }
+    { "id": "publicShareZip", "method": "GET", "path": "/s/{token}/zip", "auth": "public", "query": ["path"] },
+    { "id": "publicShareUnlock", "method": "POST", "path": "/s/{token}/unlock", "auth": "public" },
+    { "id": "shareUpdate", "method": "PUT", "path": "/shares/{token}", "auth": "user" },
+    { "id": "fileOpened", "method": "POST", "path": "/files/opened", "auth": "user" },
+    { "id": "fileActivity", "method": "GET", "path": "/files/activity", "auth": "user", "query": ["lib", "path"] },
+    { "id": "fileMembers", "method": "GET", "path": "/files/members", "auth": "user", "query": ["lib", "path"] },
+    { "id": "fileMemberAdd", "method": "PUT", "path": "/files/members", "auth": "user" },
+    { "id": "fileMemberRemove", "method": "DELETE", "path": "/files/members", "auth": "user", "query": ["lib", "path", "user"] },
+    { "id": "filesSharedWithMe", "method": "GET", "path": "/files/shared", "auth": "user" },
+    { "id": "activityFeed", "method": "GET", "path": "/activity", "auth": "user" },
+    { "id": "activityRecent", "method": "GET", "path": "/activity/recent", "auth": "user", "query": ["kind"] },
+
+    { "id": "music", "method": "GET", "path": "/music", "auth": "user" },
+    { "id": "musicAlbums", "method": "GET", "path": "/music/albums", "auth": "user", "query": ["sort"] },
+    { "id": "musicAlbum", "method": "GET", "path": "/music/albums/{id}", "auth": "user" },
+    { "id": "musicArtists", "method": "GET", "path": "/music/artists", "auth": "user" },
+    { "id": "musicArtist", "method": "GET", "path": "/music/artists/{id}", "auth": "user" },
+    { "id": "musicTracks", "method": "GET", "path": "/music/tracks", "auth": "user", "query": ["fav", "q", "artist"] },
+    { "id": "musicCover", "method": "GET", "path": "/music/tracks/{id}/cover", "auth": "user" },
+    { "id": "musicStream", "method": "GET", "path": "/music/tracks/{id}/stream", "auth": "user" },
+    { "id": "musicLyrics", "method": "GET", "path": "/music/tracks/{id}/lyrics", "auth": "user" },
+    { "id": "musicFavoritePut", "method": "PUT", "path": "/music/tracks/{id}/favorite", "auth": "user" },
+    { "id": "musicFavoriteDelete", "method": "DELETE", "path": "/music/tracks/{id}/favorite", "auth": "user" },
+    { "id": "playlists", "method": "GET", "path": "/music/playlists", "auth": "user" },
+    { "id": "playlistCreate", "method": "POST", "path": "/music/playlists", "auth": "user" },
+    { "id": "playlist", "method": "GET", "path": "/music/playlists/{id}", "auth": "user" },
+    { "id": "playlistRename", "method": "PUT", "path": "/music/playlists/{id}", "auth": "user" },
+    { "id": "playlistDelete", "method": "DELETE", "path": "/music/playlists/{id}", "auth": "user" },
+    { "id": "playlistAddItems", "method": "POST", "path": "/music/playlists/{id}/items", "auth": "user" },
+    { "id": "playlistReorder", "method": "PUT", "path": "/music/playlists/{id}/items", "auth": "user" },
+    { "id": "playlistRemoveItem", "method": "DELETE", "path": "/music/playlists/{id}/items/{item}", "auth": "user" }
   ]
 }

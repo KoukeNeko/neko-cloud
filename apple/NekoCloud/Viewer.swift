@@ -275,7 +275,7 @@ private struct ClipPlayer: View {
 
 func authorizedPlayer(_ url: URL) -> AVPlayer {
     // AVFoundation has no public API for request headers; this options key is the widely used one.
-    let item = AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": Api.authHeaders])
+    let item = AVURLAsset(url: Api.routed(url), options: ["AVURLAssetHTTPHeaderFieldsKey": Api.authHeaders])
     return AVPlayer(playerItem: AVPlayerItem(asset: item))
 }
 

@@ -68,6 +68,9 @@ func (s *Server) reindex(ctx context.Context, l Library) error {
 		return err
 	}
 	defer tx.Rollback(ctx)
+	if err := lockIndex(ctx, tx, l.ID); err != nil {
+		return err
+	}
 	if len(rows) == 0 {
 		// An empty folder where files were indexed is far likelier an unmounted disk than a
 		// library emptied behind Neko's back: keep the old rows rather than blank out search.
@@ -94,6 +97,9 @@ func (s *Server) indexPaths(ctx context.Context, root *os.Root, lib string, rels
 			return err
 		}
 		defer tx.Rollback(ctx)
+		if err := lockIndex(ctx, tx, lib); err != nil {
+			return err
+		}
 		for _, rel := range rels {
 			if rel == "." || rel == "" || nekoPath(rel) { // trash and history are never indexed
 				continue
@@ -120,6 +126,14 @@ func (s *Server) indexPaths(ctx context.Context, root *os.Root, lib string, rels
 	if err != nil {
 		log.Printf("index %s %v: %v", lib, rels, err) // the next full rebuild repairs it
 	}
+}
+
+// lockIndex serialises index writes per library until the transaction ends: two uploads into one
+// folder each delete-then-copy the shared parent rows, and without it the later commit hit
+// file_index_pkey because neither delete saw the other's uncommitted rows.
+func lockIndex(ctx context.Context, tx pgx.Tx, lib string) error {
+	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('file_index:' || $1))`, lib)
+	return err
 }
 
 func ancestors(rel string) []string {

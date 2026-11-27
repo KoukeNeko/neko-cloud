@@ -122,6 +122,7 @@ func (s *Server) restoreVersion(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	s.indexPaths(r.Context(), root, lib.ID, rel)
+	s.logActivity(r.Context(), userOf(r).ID, lib.ID, rel, false, "modify", "")
 	info, err := root.Stat(rel)
 	if err != nil {
 		return err

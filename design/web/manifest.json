@@ -1,0 +1,30 @@
+{
+  "title": "Neko Cloud 網頁版檔案：三個方向",
+  "nativeViewport": "1440x900",
+  "candidates": [
+    {
+      "source": "a.html",
+      "name": "A 雲端硬碟基線",
+      "concept": "用過 Google 雲端硬碟就會用：和 Android 版同一套 Material 3，大搜尋列、建議檔案，選取後工具列換成動作列。",
+      "typography": "Roboto Flex 與 Noto Sans TC，標題 22px，內文 14px",
+      "palette": ["#F3F6FB", "#FFFFFF", "#1A1C1E", "#00658F", "#C7E7FF"],
+      "traits": ["新增按鈕", "建議檔案卡", "選取動作列", "列上快速動作", "右下上傳面板"]
+    },
+    {
+      "source": "b.html",
+      "name": "B 鍵盤欄位瀏覽器",
+      "concept": "給資料夾很深的 NAS：欄位一路往下鑽，右邊直接預覽，所有動作都有快捷鍵和 Ctrl+K。",
+      "typography": "Inter 與 Noto Sans TC 13px，大小與路徑用 JetBrains Mono",
+      "palette": ["#F4F4F5", "#FFFFFF", "#18181B", "#00658F", "#E1F1FA"],
+      "traits": ["欄位瀏覽", "即時預覽與詳細資料", "Ctrl+K 指令列", "可復原的提示", "底部快捷鍵列"]
+    },
+    {
+      "source": "c.html",
+      "name": "C 機架面板",
+      "concept": "和管理後台同一台機器：儲存空間是插在機架上的硬碟槽，檔案是一排排讀數。",
+      "typography": "IBM Plex Sans 與 Noto Sans TC，類型、時間、大小用 IBM Plex Mono",
+      "palette": ["#E8E9EB", "#F6F7F8", "#1F2328", "#2FA866", "#E8A33A"],
+      "traits": ["硬碟槽切換儲存空間", "資料夾樹", "類型標籤", "帶快捷鍵的右鍵選單", "底部傳輸條"]
+    }
+  ]
+}

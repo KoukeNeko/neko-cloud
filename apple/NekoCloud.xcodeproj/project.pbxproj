@@ -1,0 +1,372 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		23007DAA5CE520A29A917DB3 /* Files.swift in Sources */ = {isa = PBXBuildFile; fileRef = 622B18B836BF3DB9BA21282D /* Files.swift */; };
+		2B6DA212D5DEA85D7D58A31D /* Photos.swift in Sources */ = {isa = PBXBuildFile; fileRef = 03FC9C9D68036C833DF67FCC /* Photos.swift */; };
+		3CA2D0854B249A95B80D01CF /* Manage.swift in Sources */ = {isa = PBXBuildFile; fileRef = D65BF9F7F23230AF36DCF0C5 /* Manage.swift */; };
+		5BDFC99DE2009B35BC63B92C /* Api.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0347475090136DFAB0F2B98 /* Api.swift */; };
+		6E6F3FF64E7EA3C42AB76E16 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2E2BE9291FA0EEBCD2D15A2 /* Theme.swift */; };
+		7472F6F2B261D96BE1713805 /* App.swift in Sources */ = {isa = PBXBuildFile; fileRef = 435D7A4839559F72D2F6B61C /* App.swift */; };
+		76BC321949266A9E9F5B3BFB /* Images.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2ECF74CC74671EA41D0EC6A /* Images.swift */; };
+		80B5A40A7E7FC2D97F8FF756 /* Viewer.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4030DEF6E3D687B92BF751F /* Viewer.swift */; };
+		85256797132C32BB14E4F330 /* Albums.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52C5501ED0D898D5DFD31387 /* Albums.swift */; };
+		961B10ACC8227E4D1FE12AEC /* Backup.swift in Sources */ = {isa = PBXBuildFile; fileRef = D66B5D924ABB51F718B73641 /* Backup.swift */; };
+		E9F4D73C4C6E707C2E652364 /* Selection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 270680E0F7EA1575E4CC8583 /* Selection.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		03FC9C9D68036C833DF67FCC /* Photos.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Photos.swift; sourceTree = "<group>"; };
+		270680E0F7EA1575E4CC8583 /* Selection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Selection.swift; sourceTree = "<group>"; };
+		3651DAF978DB3751BD120E86 /* NekoCloud.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = NekoCloud.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		435D7A4839559F72D2F6B61C /* App.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App.swift; sourceTree = "<group>"; };
+		52C5501ED0D898D5DFD31387 /* Albums.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Albums.swift; sourceTree = "<group>"; };
+		622B18B836BF3DB9BA21282D /* Files.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Files.swift; sourceTree = "<group>"; };
+		7D0B1E63325BBAD33FF5F6FD /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		A2E2BE9291FA0EEBCD2D15A2 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
+		A4030DEF6E3D687B92BF751F /* Viewer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Viewer.swift; sourceTree = "<group>"; };
+		D65BF9F7F23230AF36DCF0C5 /* Manage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Manage.swift; sourceTree = "<group>"; };
+		D66B5D924ABB51F718B73641 /* Backup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Backup.swift; sourceTree = "<group>"; };
+		F0347475090136DFAB0F2B98 /* Api.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Api.swift; sourceTree = "<group>"; };
+		F2ECF74CC74671EA41D0EC6A /* Images.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Images.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXGroup section */
+		0C47CA45D4599E5CBFF3E414 = {
+			isa = PBXGroup;
+			children = (
+				15331CA6F604254D2A74BD1C /* NekoCloud */,
+				E23CEFE96A7B73C0A5720CBC /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		15331CA6F604254D2A74BD1C /* NekoCloud */ = {
+			isa = PBXGroup;
+			children = (
+				52C5501ED0D898D5DFD31387 /* Albums.swift */,
+				F0347475090136DFAB0F2B98 /* Api.swift */,
+				435D7A4839559F72D2F6B61C /* App.swift */,
+				D66B5D924ABB51F718B73641 /* Backup.swift */,
+				622B18B836BF3DB9BA21282D /* Files.swift */,
+				F2ECF74CC74671EA41D0EC6A /* Images.swift */,
+				7D0B1E63325BBAD33FF5F6FD /* Info.plist */,
+				D65BF9F7F23230AF36DCF0C5 /* Manage.swift */,
+				03FC9C9D68036C833DF67FCC /* Photos.swift */,
+				270680E0F7EA1575E4CC8583 /* Selection.swift */,
+				A2E2BE9291FA0EEBCD2D15A2 /* Theme.swift */,
+				A4030DEF6E3D687B92BF751F /* Viewer.swift */,
+			);
+			path = NekoCloud;
+			sourceTree = "<group>";
+		};
+		E23CEFE96A7B73C0A5720CBC /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				3651DAF978DB3751BD120E86 /* NekoCloud.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		4CD80D5235E3319428074C78 /* NekoCloud */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 1424C9AFD89C371645FD2FC6 /* Build configuration list for PBXNativeTarget "NekoCloud" */;
+			buildPhases = (
+				19DAFE1617C4973A783CB213 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = NekoCloud;
+			packageProductDependencies = (
+			);
+			productName = NekoCloud;
+			productReference = 3651DAF978DB3751BD120E86 /* NekoCloud.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		DF1842DE265A3B890D65D8F5 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1430;
+				TargetAttributes = {
+					4CD80D5235E3319428074C78 = {
+						DevelopmentTeam = 33832Z66QU;
+						ProvisioningStyle = Automatic;
+					};
+				};
+			};
+			buildConfigurationList = 49181E033B6D8E9AC64A394C /* Build configuration list for PBXProject "NekoCloud" */;
+			developmentRegion = "zh-Hant";
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				"zh-Hant",
+			);
+			mainGroup = 0C47CA45D4599E5CBFF3E414;
+			minimizedProjectReferenceProxies = 1;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = E23CEFE96A7B73C0A5720CBC /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				4CD80D5235E3319428074C78 /* NekoCloud */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXSourcesBuildPhase section */
+		19DAFE1617C4973A783CB213 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				85256797132C32BB14E4F330 /* Albums.swift in Sources */,
+				5BDFC99DE2009B35BC63B92C /* Api.swift in Sources */,
+				7472F6F2B261D96BE1713805 /* App.swift in Sources */,
+				961B10ACC8227E4D1FE12AEC /* Backup.swift in Sources */,
+				23007DAA5CE520A29A917DB3 /* Files.swift in Sources */,
+				76BC321949266A9E9F5B3BFB /* Images.swift in Sources */,
+				3CA2D0854B249A95B80D01CF /* Manage.swift in Sources */,
+				2B6DA212D5DEA85D7D58A31D /* Photos.swift in Sources */,
+				E9F4D73C4C6E707C2E652364 /* Selection.swift in Sources */,
+				6E6F3FF64E7EA3C42AB76E16 /* Theme.swift in Sources */,
+				80B5A40A7E7FC2D97F8FF756 /* Viewer.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		09C5F8C84EE9F873426C22D1 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				DEVELOPMENT_TEAM = 33832Z66QU;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				MACOSX_DEPLOYMENT_TARGET = 15.0;
+				MARKETING_VERSION = 0.1.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = auto;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 6.0;
+			};
+			name = Debug;
+		};
+		2AB8E41C844DE47152233A13 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				ENABLE_APP_SANDBOX = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				ENABLE_OUTGOING_NETWORK_CONNECTIONS = YES;
+				ENABLE_USER_SELECTED_FILES = readwrite;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = NekoCloud/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "Neko Cloud";
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.photography";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "連線到家裡網路上的 NAS。";
+				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "把相片和影片備份到 NAS。";
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = cloud.neko.app;
+				PRODUCT_NAME = "Neko Cloud";
+				SDKROOT = auto;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		C6F06A6B3972482E7DC1CD0B /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				ENABLE_APP_SANDBOX = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				ENABLE_OUTGOING_NETWORK_CONNECTIONS = YES;
+				ENABLE_USER_SELECTED_FILES = readwrite;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = NekoCloud/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "Neko Cloud";
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.photography";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "連線到家裡網路上的 NAS。";
+				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "把相片和影片備份到 NAS。";
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = cloud.neko.app;
+				PRODUCT_NAME = "Neko Cloud";
+				SDKROOT = auto;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		F3A9F653D28899D025F97530 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				DEVELOPMENT_TEAM = 33832Z66QU;
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				MACOSX_DEPLOYMENT_TARGET = 15.0;
+				MARKETING_VERSION = 0.1.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = auto;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 6.0;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		1424C9AFD89C371645FD2FC6 /* Build configuration list for PBXNativeTarget "NekoCloud" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				2AB8E41C844DE47152233A13 /* Debug */,
+				C6F06A6B3972482E7DC1CD0B /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		49181E033B6D8E9AC64A394C /* Build configuration list for PBXProject "NekoCloud" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				09C5F8C84EE9F873426C22D1 /* Debug */,
+				F3A9F653D28899D025F97530 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = DF1842DE265A3B890D65D8F5 /* Project object */;
+}

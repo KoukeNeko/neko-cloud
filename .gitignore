@@ -3,3 +3,5 @@ server/data/
 ml/.venv/
 ml/models/
 __pycache__/
+apple/build/
+xcuserdata/

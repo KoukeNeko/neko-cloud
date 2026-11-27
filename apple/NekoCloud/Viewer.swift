@@ -1,0 +1,350 @@
+import SwiftUI
+import AVKit
+import MapKit
+
+/** Full-screen photos: swipe between them, pinch or double-tap to zoom, play videos. Always dark. */
+struct ViewerScreen: View {
+    @State private var v = Viewer.shared
+    @State private var marks = Marks.shared
+    @State private var position: String?
+    @State private var chrome = true
+    @State private var zoomed = false
+    @State private var confirm = false
+    @State private var info = false
+    @State private var picking = false
+    @State private var sharing = false
+    @State private var playingMotion = false
+
+    private var current: Asset? { v.list.first { $0.id == position } ?? v.list[safe: v.index] }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView(.horizontal) {
+                LazyHStack(spacing: 0) {
+                    ForEach(v.list) { a in
+                        Group {
+                            if a.isVideo { VideoPage(asset: a, active: a.id == position) }
+                            else if playingMotion && a.id == position, let url = Api.motionURL(a.id) { ClipPlayer(url: url) { playingMotion = false } }
+                            else { ZoomImage(asset: a, zoomed: a.id == position ? $zoomed : .constant(false)) }
+                        }
+                        .containerRelativeFrame([.horizontal, .vertical])
+                        .contentShape(.rect)
+                        .onTapGesture { withAnimation(.easeOut(duration: 0.2)) { chrome.toggle() } }
+                    }
+                }
+                .scrollTargetLayout()
+            }
+            .scrollTargetBehavior(.paging)
+            .scrollPosition(id: $position)
+            .scrollIndicators(.hidden)
+            .scrollDisabled(zoomed)
+            .ignoresSafeArea()
+            .background(Color.black.ignoresSafeArea())
+            .onChange(of: position) { zoomed = false; playingMotion = false; v.current = position }
+            .safeAreaInset(edge: .bottom) { if chrome && v.list.count > 1 { Filmstrip(list: v.list, position: $position) } }
+            .toolbar { if let a = current { toolbar(a) } }
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar(chrome ? .visible : .hidden, for: .navigationBar, .bottomBar)
+            .statusBarHidden(!chrome)
+            #endif
+        }
+        .preferredColorScheme(.dark)
+        .onAppear { position = v.list[safe: v.index]?.id }
+        #if os(macOS)
+        .onKeyPress(.leftArrow) { step(-1); return .handled }
+        .onKeyPress(.rightArrow) { step(1); return .handled }
+        #endif
+        .sheet(isPresented: $info) { if let a = current { InfoSheet(asset: a) } }
+        .sheet(isPresented: $picking) { if let a = current { AlbumPicker(ids: [a.id]) } }
+        .confirmationDialog(current?.deletedAt != nil ? "永久刪除這個項目？" : "刪除這個項目？", isPresented: $confirm, titleVisibility: .visible) {
+            Button(current?.deletedAt != nil ? "永久刪除" : "刪除", role: .destructive) { if let a = current { Task { await delete(a) } } }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text(current?.deletedAt != nil ? "檔案會從 NAS 上移除，無法復原。" : "會移到「最近刪除」，之後可以還原。")
+        }
+    }
+
+    private func close() { v.open = false }
+    private func step(_ d: Int) {
+        guard let i = v.list.firstIndex(where: { $0.id == position }), v.list.indices.contains(i + d) else { return }
+        withAnimation { position = v.list[i + d].id }
+    }
+
+    @ToolbarContentBuilder private func toolbar(_ a: Asset) -> some ToolbarContent {
+        ToolbarItem(placement: .cancellationAction) {
+            Button { close() } label: { Image(systemName: "xmark") }.accessibilityLabel("關閉")
+        }
+        ToolbarItem(placement: .principal) {
+            // As in Photos: the place on top when there is one, then the day and time.
+            VStack(spacing: 0) {
+                Text(a.place ?? a.date.map { dayLabel($0) } ?? "日期不明").font(.headline)
+                if let d = a.date {
+                    Text((a.place != nil ? dayLabel(d) + " " : "") + d.formatted(date: .omitted, time: .shortened)).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
+        ToolbarItemGroup(placement: .primaryAction) {
+            if a.motion == true && !a.isVideo {
+                Button { playingMotion.toggle() } label: { Image(systemName: playingMotion ? "stop.circle" : "livephoto") }.accessibilityLabel(playingMotion ? "停止" : "動態")
+            }
+            Button { info = true } label: { Image(systemName: "info.circle") }.accessibilityLabel("資訊")
+        }
+        #if os(iOS)
+        let bottom = ToolbarItemPlacement.bottomBar
+        #else
+        let bottom = ToolbarItemPlacement.automatic
+        #endif
+        ToolbarItemGroup(placement: bottom) {
+            if a.deletedAt != nil {
+                Button("還原") { Task { await restore(a) } }
+                Spacer()
+                Button("永久刪除", role: .destructive) { confirm = true }
+            } else {
+                Button { Task { await share(a) } } label: { Image(systemName: "square.and.arrow.up") }.accessibilityLabel("分享").disabled(sharing)
+                Spacer()
+                let fav = marks.favs.contains(a.id)
+                Button { Task { await marks.toggleFav(a.id) } } label: { Image(systemName: fav ? "heart.fill" : "heart") }.accessibilityLabel(fav ? "取消我的最愛" : "加入我的最愛")
+                Spacer()
+                Button { picking = true } label: { Image(systemName: "rectangle.stack.badge.plus") }.accessibilityLabel("加入相簿")
+                Spacer()
+                Button(role: .destructive) { confirm = true } label: { Image(systemName: "trash") }.accessibilityLabel("刪除")
+            }
+        }
+    }
+
+    private func remove(_ a: Asset) {
+        v.onRemove?(a)
+        guard let i = v.list.firstIndex(of: a) else { return }
+        v.list.remove(at: i)
+        if v.list.isEmpty { close() } else { position = v.list[min(i, v.list.count - 1)].id }
+    }
+
+    private func delete(_ a: Asset) async {
+        await attempt {
+            try await Api.deletePhoto(a.id, permanent: a.deletedAt != nil)
+            marks.deleted.insert(a.id)
+            remove(a)
+        }
+    }
+
+    private func restore(_ a: Asset) async {
+        await attempt {
+            try await Api.restorePhoto(a.id)
+            marks.deleted.remove(a.id)
+            remove(a)
+            Toast.shared.show("已還原")
+        }
+    }
+
+    private func share(_ a: Asset) async {
+        guard let url = Api.originalURL(a.id) else { return }
+        sharing = true; defer { sharing = false }
+        await attempt { presentShare([try await Api.download(url, name: a.name)]) }
+    }
+}
+
+extension Array { subscript(safe i: Int) -> Element? { indices.contains(i) ? self[i] : nil } }
+
+/** Small thumbnails under the photo, as in Photos: the current one wider, tap one to go there. */
+private struct Filmstrip: View {
+    let list: [Asset]
+    @Binding var position: String?
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(spacing: 2) {
+                    ForEach(list) { a in
+                        let on = a.id == position
+                        RemoteImage(url: Api.thumbURL(a.id), maxPixel: 128)
+                            .frame(width: on ? 44 : 26, height: 40).clipShape(.rect(cornerRadius: 3))
+                            .padding(.horizontal, on ? 6 : 0)
+                            .id(a.id)
+                            .onTapGesture { position = a.id }
+                    }
+                }
+            }
+            .contentMargins(.horizontal, 180, for: .scrollContent)
+            .frame(height: 40)
+            .padding(.vertical, 6)
+            .animation(.easeOut(duration: 0.2), value: position)
+            .onChange(of: position, initial: true) { proxy.scrollTo(position, anchor: .center) }
+        }
+    }
+}
+
+/** The thumbnail at once, then the original; pinch, double-tap and drag (kept inside the photo's edges). */
+private struct ZoomImage: View {
+    let asset: Asset
+    @Binding var zoomed: Bool
+    @State private var thumb: CGImage?
+    @State private var full: CGImage?
+    @State private var scale = 1.0
+    @State private var base = 1.0
+    @State private var offset = CGSize.zero
+    @State private var start = CGSize.zero
+
+    var body: some View {
+        GeometryReader { g in
+            let img = full ?? thumb
+            ZStack {
+                if let img {
+                    Image(decorative: img, scale: 1).resizable().aspectRatio(contentMode: .fit)
+                        .scaleEffect(scale).offset(offset)
+                } else {
+                    ProgressView().tint(.white)
+                }
+            }
+            .frame(width: g.size.width, height: g.size.height)
+            .gesture(MagnifyGesture().onChanged { v in
+                scale = min(max(base * v.magnification, 1), 6)
+                offset = clamp(offset, g.size, img)
+            }.onEnded { _ in
+                base = scale
+                zoomed = scale > 1.01
+                if !zoomed { reset() }
+            })
+            .simultaneousGesture(zoomed ? DragGesture().onChanged { v in
+                offset = clamp(CGSize(width: start.width + v.translation.width, height: start.height + v.translation.height), g.size, img)
+            }.onEnded { _ in start = offset } : nil)
+            .onTapGesture(count: 2) {
+                withAnimation(.spring(duration: 0.3)) {
+                    if zoomed { reset() } else { scale = 2.5; base = 2.5; zoomed = true }
+                }
+            }
+        }
+        .onChange(of: zoomed) { if !zoomed && scale != 1 { withAnimation { reset() } } }
+        .task(id: asset.id) {
+            if let u = Api.thumbURL(asset.id) { thumb = await ImageStore.shared.image(u) }
+            if let u = Api.originalURL(asset.id) { full = await ImageStore.shared.image(u, maxPixel: 4096, disk: false) }
+        }
+    }
+
+    private func reset() { scale = 1; base = 1; offset = .zero; start = .zero; zoomed = false }
+
+    /** How far the photo may move: no further than its zoomed edges. */
+    private func clamp(_ o: CGSize, _ box: CGSize, _ img: CGImage?) -> CGSize {
+        guard let img else { return .zero }
+        let fit = min(box.width / CGFloat(img.width), box.height / CGFloat(img.height))
+        let w = CGFloat(img.width) * fit * scale, h = CGFloat(img.height) * fit * scale
+        let mx = max((w - box.width) / 2, 0), my = max((h - box.height) / 2, 0)
+        return CGSize(width: min(max(o.width, -mx), mx), height: min(max(o.height, -my), my))
+    }
+}
+
+/** A video from the NAS; plays while its page is the one shown. */
+private struct VideoPage: View {
+    let asset: Asset
+    let active: Bool
+    @State private var player: AVPlayer?
+
+    var body: some View {
+        ZStack {
+            RemoteImage(url: Api.thumbURL(asset.id), fit: true).background(Color.black)
+            if let player { VideoPlayer(player: player) }
+        }
+        .onChange(of: active, initial: true) {
+            if active {
+                if player == nil, let url = Api.originalURL(asset.id) { player = authorizedPlayer(url) }
+                player?.play()
+            } else { player?.pause() }
+        }
+        .onDisappear { player?.pause(); player = nil }
+    }
+}
+
+/** A motion photo's clip, played once. */
+private struct ClipPlayer: View {
+    let url: URL
+    let onDone: () -> Void
+    @State private var player: AVPlayer?
+    var body: some View {
+        VideoPlayer(player: player)
+            .onAppear { player = authorizedPlayer(url); player?.play() }
+            .onReceive(NotificationCenter.default.publisher(for: AVPlayerItem.didPlayToEndTimeNotification)) { n in
+                if (n.object as? AVPlayerItem) === player?.currentItem { onDone() }
+            }
+            .onDisappear { player?.pause() }
+    }
+}
+
+func authorizedPlayer(_ url: URL) -> AVPlayer {
+    // AVFoundation has no public API for request headers; this options key is the widely used one.
+    let item = AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": Api.authHeaders])
+    return AVPlayer(playerItem: AVPlayerItem(asset: item))
+}
+
+private struct InfoSheet: View {
+    let asset: Asset
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    LabeledContent("名稱", value: asset.name)
+                    LabeledContent("在 NAS 上的位置", value: asset.folder.isEmpty ? "（根目錄）" : asset.folder)
+                    if let d = asset.date { LabeledContent("拍攝時間", value: d.formatted(date: .long, time: .shortened)) }
+                    LabeledContent("大小", value: fmtBytes(asset.size))
+                    if let w = asset.width, let h = asset.height { LabeledContent("尺寸", value: "\(w) × \(h)") }
+                    if asset.isVideo { LabeledContent("長度", value: fmtDuration(asset.durationMs)) }
+                }
+                if let lat = asset.lat, let lon = asset.lon {
+                    Section("拍攝地點") {
+                        let c = CLLocationCoordinate2D(latitude: lat, longitude: lon)
+                        Map(initialPosition: .region(MKCoordinateRegion(center: c, latitudinalMeters: 3000, longitudinalMeters: 3000))) { Marker(asset.place ?? "", coordinate: c) }
+                            .frame(height: 220).listRowInsets(EdgeInsets())
+                        if let p = asset.place { Text(p) }
+                    }
+                }
+            }
+            .navigationTitle("資訊")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+        }
+        .presentationDetents([.medium, .large])
+    }
+}
+
+/** Adds [ids] to an album, or to a new one. */
+struct AlbumPicker: View {
+    let ids: [String]
+    @Environment(\.dismiss) private var dismiss
+    @State private var albums: [Album] = []
+    @State private var naming = false
+    @State private var name = ""
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Button { naming = true } label: { Label("新相簿", systemImage: "plus") }
+                ForEach(albums.filter(\.mine)) { a in
+                    Button { Task { await add(a.id) } } label: {
+                        HStack {
+                            RemoteImage(url: a.coverId.flatMap(Api.thumbURL)).frame(width: 44, height: 44).clipShape(.rect(cornerRadius: 10))
+                            VStack(alignment: .leading) { Text(a.name); Text("\(a.count) 項").font(.caption).foregroundStyle(.secondary) }
+                        }
+                    }.foregroundStyle(.primary)
+                }
+            }
+            .navigationTitle("加入相簿")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } } }
+            .task { await attempt { albums = try await Api.albums() } }
+            .alert("新相簿", isPresented: $naming) {
+                TextField("相簿名稱", text: $name)
+                Button("建立") { Task { await attempt { let id = try await Api.createAlbum(name); await add(id) } } }
+                Button("取消", role: .cancel) {}
+            }
+        }
+    }
+
+    private func add(_ id: String) async {
+        await attempt {
+            try await Api.addToAlbum(id, ids)
+            Toast.shared.show("已加入相簿")
+            dismiss()
+        }
+    }
+}

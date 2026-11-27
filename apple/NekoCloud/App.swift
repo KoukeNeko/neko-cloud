@@ -1,0 +1,211 @@
+import SwiftUI
+#if os(iOS)
+import UIKit
+#else
+import AppKit
+#endif
+
+@main
+struct NekoCloudApp: App {
+    #if os(iOS)
+    init() { Backup.registerBackgroundTask() }
+    #endif
+    var body: some Scene {
+        WindowGroup { Root().tint(.accent) }
+    }
+}
+
+enum Route: Hashable {
+    case account, favorites, videos, people, places, deleted, shares, duplicates
+    case album(String)
+    case person(Person)
+    case place(String)
+    case folder(lib: String, dir: String, title: String)
+    case drive(lib: String, dir: String)
+}
+
+struct Root: View {
+    @State private var auth = Auth.shared
+    @State private var viewer = Viewer.shared
+    @State private var toast = Toast.shared
+    @State private var tab = 0
+    @State private var paths = Array(repeating: NavigationPath(), count: 5)
+    @Namespace private var photoNS
+    @Environment(\.scenePhase) private var phase
+
+    var body: some View {
+        Group {
+            if auth.session == nil {
+                LoginScreen()
+            } else {
+                TabView(selection: $tab) {
+                    Tab("相片", systemImage: "photo.on.rectangle.angled", value: 0) { stack(0) { PhotosScreen() } }
+                    Tab("相簿", systemImage: "rectangle.stack", value: 1) { stack(1) { AlbumsScreen(path: $paths[1]) } }
+                    Tab("檔案", systemImage: "folder", value: 2) { stack(2) { FilesScreen() } }
+                    Tab("備份", systemImage: "icloud.and.arrow.up", value: 3) { stack(3) { BackupScreen() } }
+                    Tab("搜尋", systemImage: "magnifyingglass", value: 4, role: .search) { stack(4) { SearchScreen() } }
+                }
+                .tabViewStyle(.sidebarAdaptable)
+                .environment(\.photoNamespace, photoNS)
+                .viewerCover(isPresented: $viewer.open, from: viewer.current, in: photoNS)
+            }
+        }
+        .overlay(alignment: .bottom) {
+            if let m = toast.message {
+                Text(m).font(.subheadline).padding(.horizontal, 18).padding(.vertical, 12)
+                    .background(.regularMaterial, in: .capsule).shadow(color: .black.opacity(0.15), radius: 8, y: 2)
+                    .padding(.bottom, 100).padding(.horizontal, 16)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .animation(.easeInOut(duration: 0.3), value: auth.session == nil)
+        .animation(.easeOut(duration: 0.2), value: toast.message)
+        .onChange(of: auth.session) { if auth.session == nil { paths = Array(repeating: NavigationPath(), count: 5); tab = 0; viewer.open = false } }
+        .onChange(of: phase) { if phase == .active && auth.session != nil { Task { await Backup.shared.runIfEnabled() } } }
+    }
+
+    private func stack<V: View>(_ i: Int, @ViewBuilder _ root: () -> V) -> some View {
+        NavigationStack(path: $paths[i]) {
+            root().navigationDestination(for: Route.self) { destination($0, $paths[i]) }
+        }
+    }
+
+    @ViewBuilder private func destination(_ r: Route, _ path: Binding<NavigationPath>) -> some View {
+        switch r {
+        case .account: AccountScreen()
+        case .favorites:
+            FeedScreen(title: "我的最愛", empty: EmptyState(icon: "star", title: "還沒有我的最愛", message: "在相片上點星號，就會出現在這裡。"),
+                       feed: Feed { try await Api.timeline(cursor: $0, fav: true) })
+        case .videos:
+            FeedScreen(title: "影片", empty: EmptyState(icon: "film", title: "沒有影片", message: "NAS 上的影片會出現在這裡。"),
+                       feed: Feed { try await Api.timeline(cursor: $0, kind: "video") })
+        case .people: PeopleScreen()
+        case .places: PlacesScreen()
+        case .deleted: DeletedScreen()
+        case .album(let id): AlbumScreen(id: id)
+        case .person(let p): PersonScreen(person: p)
+        case .shares: SharesScreen()
+        case .duplicates: DuplicatesScreen()
+        case .place(let name):
+            FeedScreen(title: name, empty: EmptyState(icon: "mappin", title: "沒有相片", message: ""),
+                       feed: Feed { try await Api.timeline(cursor: $0, place: name) })
+        case .folder(let lib, let dir, let title): FolderScreen(lib: lib, dir: dir, title: title)
+        case .drive(let lib, let dir): DriveScreen(lib: lib, dir: dir)
+        }
+    }
+}
+
+private extension View {
+    /** The photo viewer zooms out of its tile on iOS (swipe down to close); on the Mac it is a large sheet. */
+    func viewerCover(isPresented: Binding<Bool>, from id: String?, in ns: Namespace.ID) -> some View {
+        #if os(iOS)
+        fullScreenCover(isPresented: isPresented) { ViewerScreen().navigationTransition(.zoom(sourceID: id ?? "", in: ns)) }
+        #else
+        sheet(isPresented: isPresented) { ViewerScreen().frame(minWidth: 900, minHeight: 640) }
+        #endif
+    }
+}
+
+struct LoginScreen: View {
+    @State private var server = Auth.shared.lastServer.replacingOccurrences(of: "http://", with: "")
+    @State private var user = ""
+    @State private var pass = ""
+    @State private var busy = false
+    @State private var error: String?
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    VStack(spacing: 12) {
+                        Image(systemName: "cloud.fill").font(.system(size: 44)).foregroundStyle(Color.accent)
+                        Text("連線到你的 NAS").font(.title2.bold())
+                        Text("用 Neko Cloud 的帳號登入，就能看全家的相片、開啟 NAS 上的檔案。").font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    }
+                    .frame(maxWidth: .infinity).padding(.vertical, 8)
+                }
+                .listRowBackground(Color.clear)
+                Section {
+                    TextField("NAS 位址", text: $server, prompt: Text("nas.local:8080"))
+                        .textContentType(.URL)
+                    #if os(iOS)
+                        .keyboardType(.URL).textInputAutocapitalization(.never)
+                    #endif
+                    TextField("帳號", text: $user)
+                        .textContentType(.username)
+                    #if os(iOS)
+                        .textInputAutocapitalization(.never)
+                    #endif
+                    SecureField("密碼", text: $pass).textContentType(.password).onSubmit(go)
+                } footer: {
+                    if let error { Text(error).foregroundStyle(.red) }
+                }
+                .autocorrectionDisabled()
+                Section {
+                    Button(action: go) {
+                        HStack { Spacer(); if busy { ProgressView() } else { Text("登入").bold() }; Spacer() }
+                    }
+                    .disabled(server.isEmpty || user.isEmpty || pass.isEmpty)
+                }
+            }
+            .formStyle(.grouped)
+            .frame(maxWidth: 520)
+            .frame(maxWidth: .infinity)
+        }
+    }
+
+    private func go() {
+        guard !busy, !server.isEmpty, !user.isEmpty, !pass.isEmpty else { return }
+        busy = true; error = nil
+        Task {
+            do { Auth.shared.set(try await Api.login(server: server, user: user.trimmingCharacters(in: .whitespaces), password: pass)) }
+            catch { self.error = error.localizedDescription }
+            busy = false
+        }
+    }
+}
+
+struct AccountScreen: View {
+    @State private var confirm = false
+    var body: some View {
+        let s = Auth.shared.session
+        Form {
+            Section {
+                HStack(spacing: 14) {
+                    Avatar(name: s?.username ?? "", size: 52)
+                    VStack(alignment: .leading) {
+                        Text(s?.username ?? "").font(.headline)
+                        Text(s?.server ?? "").font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
+            }
+            Section {
+                Button("清除縮圖快取") { ImageStore.shared.clear(); Toast.shared.show("已清除縮圖快取") }
+                Button("登出", role: .destructive) { confirm = true }
+            } footer: { Text("版本 0.1.0") }
+        }
+        .formStyle(.grouped)
+        .navigationTitle("帳號")
+        .confirmationDialog("登出？", isPresented: $confirm, titleVisibility: .visible) {
+            Button("登出", role: .destructive) {
+                Task { try? await Api.send("POST", "/logout"); ImageStore.shared.clear(); Auth.shared.set(nil) }
+            }
+            Button("取消", role: .cancel) {}
+        } message: { Text("會停止自動備份") }
+    }
+}
+
+/** The system share sheet for downloaded files or a link. */
+func presentShare(_ items: [Any]) {
+    #if os(iOS)
+    guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first, var top = scene.keyWindow?.rootViewController else { return }
+    while let p = top.presentedViewController { top = p }
+    let vc = UIActivityViewController(activityItems: items, applicationActivities: nil)
+    vc.popoverPresentationController?.sourceView = top.view
+    vc.popoverPresentationController?.sourceRect = CGRect(x: top.view.bounds.midX, y: top.view.bounds.maxY - 80, width: 1, height: 1)
+    top.present(vc, animated: true)
+    #else
+    guard let view = NSApp.keyWindow?.contentView else { return }
+    NSSharingServicePicker(items: items).show(relativeTo: CGRect(x: view.bounds.midX, y: 40, width: 1, height: 1), of: view, preferredEdge: .minY)
+    #endif
+}

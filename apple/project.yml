@@ -1,0 +1,46 @@
+name: NekoCloud
+options:
+  bundleIdPrefix: cloud.neko
+  developmentLanguage: zh-Hant
+  deploymentTarget:
+    iOS: "18.0"
+    macOS: "15.0"
+settings:
+  base:
+    DEVELOPMENT_TEAM: 33832Z66QU
+    CODE_SIGN_STYLE: Automatic
+    SWIFT_VERSION: "6.0"
+    SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
+    SWIFT_APPROACHABLE_CONCURRENCY: YES
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+targets:
+  NekoCloud:
+    type: application
+    supportedDestinations: [iOS, macOS]
+    sources: [NekoCloud]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: cloud.neko.app
+        PRODUCT_NAME: Neko Cloud
+        TARGETED_DEVICE_FAMILY: "1,2"
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: Neko Cloud
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
+        INFOPLIST_KEY_NSLocalNetworkUsageDescription: 連線到家裡網路上的 NAS。
+        INFOPLIST_KEY_NSPhotoLibraryUsageDescription: 把相片和影片備份到 NAS。
+        INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.photography
+        ENABLE_APP_SANDBOX: YES
+        ENABLE_OUTGOING_NETWORK_CONNECTIONS: YES
+        ENABLE_USER_SELECTED_FILES: readwrite
+        ENABLE_HARDENED_RUNTIME: YES
+    info:
+      path: NekoCloud/Info.plist
+      properties:
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+        ITSAppUsesNonExemptEncryption: false
+        CFBundleLocalizations: [zh-Hant]
+        BGTaskSchedulerPermittedIdentifiers: [cloud.neko.app.backup]
+        UIBackgroundModes: [processing]

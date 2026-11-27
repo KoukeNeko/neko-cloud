@@ -10,6 +10,7 @@ A self-hosted NAS app: one server (`nekod`, Go + PostgreSQL) with a Web Admin, a
 server/    nekod: REST API, Web Admin (embedded), job workers
 windows/   Neko Cloud for Windows (windows-reactor / WinUI 3)
 android/   Neko Cloud for Android (Kotlin / Jetpack Compose)
+apple/     Neko Cloud for iOS, iPadOS and macOS (SwiftUI)
 design/    UI mockups (open design/android/index.html?state=light|dark)
 ```
 
@@ -133,7 +134,7 @@ cd android; .\gradlew.bat assembleDebug   # app\build\outputs\apk\debug\app-debu
 Sign in with the nekod address. On the emulator, run `adb reverse tcp:8080 tcp:8080` and use `127.0.0.1:8080`.
 
 - **相片**: the timeline grouped by day, with paging and an offline cache of the first page. Filter by 全部 / 相片 / 影片 / 我的最愛, plus search over file names and folders. Long-press to select (or select a whole day), then share, add to an album or delete.
-- **Viewer**: swipe between photos, pinch and double-tap to zoom, play video (Media3), favourite, share, add to an album, an info sheet with a map, and delete. Recently deleted adds restore and permanent delete.
+- **Viewer**: zooms out of its tile, with the place and time as the title and a filmstrip; swipe between photos, pinch and double-tap to zoom, play video (Media3), favourite, share, add to an album, an info sheet with a map, and delete. Recently deleted adds restore and permanent delete.
 - **相簿**: albums (create, add, remove, delete), favourites, videos, 地點 (an OSM map with clustered pins), recently deleted, and a folder view for each photo library.
 - **檔案**: browse libraries, open files in another app, keep a copy on the phone, share, rename, move, delete, upload files or media, take a photo, and create folders.
 - **備份**: automatic backup of chosen phone folders (default: Camera), placed by the backup rules below (**備份位置** in backup settings). It runs about 5 s after a new photo appears and every 15 minutes, over Wi-Fi only by default. Videos wait for charging. Originals keep their GPS (`ACCESS_MEDIA_LOCATION`) and are dated by when they were taken. Files the NAS already has count as backed up. **騰出空間** deletes backed-up items from the phone through the system confirm dialog.
@@ -144,6 +145,25 @@ Sign in with the nekod address. On the emulator, run `adb reverse tcp:8080 tcp:8
 - **Sharing**: create a share link from a selection or an album (forever, 7 or 30 days), and manage links under 分享連結. Album owners invite other NAS users from the album's member row.
 - **編輯** (edit) in the viewer: crop with aspect ratios, rotate, flip, light/contrast/saturation/warmth, and filters. Saving uploads a copy next to the original (`<name>-edited.jpg`) with the original's date and GPS. The original is never changed.
 - Motion and Live Photos play from the **動態** button in the viewer.
+
+## Apple app (iOS, iPadOS, macOS)
+
+One multiplatform SwiftUI target with native controls (tab bar, navigation bars, lists). Needs Xcode 27 and [XcodeGen](https://github.com/yonaskolb/XcodeGen); `project.yml` is the source of the Xcode project.
+
+```sh
+cd apple && xcodegen generate && open NekoCloud.xcodeproj
+```
+
+Sign in with the nekod address. On a phone, use the Mac's or NAS's LAN address (e.g. `192.168.1.10:8080`); iOS asks for local network access the first time.
+
+- **相片**: laid out as in Apple Photos: 年 / 月 / 全部, with the newest photos at the bottom; tapping a year or month card opens 全部 at that month. Pinch to step between 3, 5 and 7 columns, long-press a photo for a menu, filter (全部 / 相片 / 影片 / 我的最愛), and search with people and places.
+- **選取**: share files, make a share link (永久 / 7 天 / 30 天), add to an album, delete, or remove from an album.
+- **Viewer**: zooms out of its tile, with the place and time as the title and a filmstrip; swipe between photos, pinch, double-tap and drag to zoom, play videos and motion photos, favourite, add to an album, share, delete, and an info sheet with a map. Recently deleted adds restore and permanent delete.
+- **相簿**: the latest albums, 我的最愛, 影片, 人物, 地點 (a map with a dot per spot), recently deleted, share links, duplicates, album shelves and photo folders. People can be renamed, merged and hidden.
+- **檔案**: storage with disk usage, search by file name, browse, Quick Look preview, share, upload, new folder, rename and delete.
+- **備份**: back up the photo library by the backup rules below, when the app opens and as a background task.
+- Photos the NAS cannot make a thumbnail for (HEIC without HEIF support in ffmpeg) are shown from the original.
+- The session token is kept in the Keychain.
 
 ## Backup rules
 
@@ -166,8 +186,9 @@ API: `GET /api/backup/devices`, `GET|PUT|DELETE /api/backup/devices/{id}` (`name
 
 ## Not done yet
 
-- The new photo features (memories, people, sharing, editing, smart search) are in nekod and the Android app only. The Web Admin and Windows apps don't show them yet.
-- Backup on Windows dates files without EXIF by their modified time. There's no backup client for macOS, iOS or the web yet.
+- The new photo features (memories, people, sharing, editing, smart search) are in nekod and the Android app. The Apple app has people and sharing but not memories or editing; the Web Admin and Windows apps show none of them.
+- Apple app: no drag-to-select, no File Provider drive in Files or Finder, and no backup settings beyond device name and library.
+- Backup on Windows dates files without EXIF by their modified time. There's no backup client for the web yet.
 - People: face clustering is greedy (threshold 0.42) and hasn't been tried on a real photo library yet. Expect to merge people by hand.
 - Smart albums, HDR, and near-duplicate (visually similar) detection. Duplicates are exact copies only.
 - Editing saves a copy; there is no undo history on the original and no video editing.
@@ -183,5 +204,4 @@ API: `GET /api/backup/devices`, `GET|PUT|DELETE /api/backup/devices/{id}` (`name
 - XMP sidecars.
 - Per-library permissions: every user sees every library. Albums are private unless shared.
 - Automatic rescans: you run Rescan by hand.
-- The macOS and iOS apps.
 - The Windows client stores its session token in plain text in `%APPDATA%\NekoCloud`.

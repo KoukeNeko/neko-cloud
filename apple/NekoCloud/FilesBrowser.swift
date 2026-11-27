@@ -83,7 +83,7 @@ struct DriveScreen: View {
             .navigationTitle(titleText)
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
-            .searchable(text: $searchQuery, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜尋")
+            .searchable(text: $searchQuery, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "搜尋")
             #else
             .searchable(text: $searchQuery, prompt: "搜尋")
             #endif
@@ -897,7 +897,11 @@ struct RecentFilesScreen: View {
             }
         }
         .navigationTitle("最近項目")
+        #if os(iOS)
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "搜尋")
+        #else
         .searchable(text: $query, prompt: "搜尋")
+        #endif
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Menu {

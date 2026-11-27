@@ -1,4 +1,5 @@
 import SwiftUI
+import QuickLook
 
 extension EnvironmentValues {
     /** Grid tiles and the viewer share it, so a photo zooms from its tile into the viewer and back. */
@@ -320,8 +321,7 @@ struct PhotosScreen: View {
                 FeedGrid(feed: home.feed, empty: home.filter == 3
                          ? EmptyState(icon: "heart", title: "還沒有我的最愛", message: "在相片上點愛心，就會出現在這裡。")
                          : EmptyState(icon: "photo.on.rectangle", title: "這裡還沒有相片", message: "開啟自動備份，或在 NAS 的相片儲存空間放入相片。"),
-                         selection: $selection, oldestFirst: true, position: $home.position, onVisible: { range = dateRange($0) },
-                         footer: home.filter == 0 ? AnyView(MemoriesStrip()) : nil)
+                         selection: $selection, oldestFirst: true, position: $home.position, onVisible: { range = dateRange($0) })
                     .id(home.filter)
             } else {
                 MonthCards(years: home.view == .years) { m in Task { await home.jump(to: m) } }
@@ -480,62 +480,548 @@ struct FeedScreen: View {
     var body: some View { FeedGrid(feed: feed, empty: empty, selection: $selection).selectable($selection).navigationTitle(title) }
 }
 
+enum UniversalSearchScope: String, CaseIterable, Identifiable {
+    case all = "全部"
+    case photos = "相片"
+    case music = "音樂"
+    case files = "檔案"
+    var id: String { rawValue }
+}
+
+/** Universal Search across Photos (assets, albums, people, places), Music (artists, albums, tracks), and Files. */
 struct SearchScreen: View {
     @State private var q = ""
-    @State private var result: [Asset]?
+    @State private var scope = UniversalSearchScope.all
     @State private var searching = false
+    @State private var hasSearched = false
+
+    // Server search results
+    @State private var photoHits: [Asset] = []
+    @State private var trackHits: [Track] = []
+    @State private var fileHits: [Entry] = []
+    @State private var fileTruncated = false
+
+    // Discovery / local filter sources
     @State private var people: [Person] = []
     @State private var places: [String] = []
+    @State private var photoAlbums: [Album] = []
+    @State private var musicCache = MusicCache.shared
+    @State private var filesCache = FilesCache.shared
+
+    // Interactions
     @State private var selection: Set<String>?
+    @State private var preview: URL?
+    @State private var infoTarget: (lib: String, libName: String, entry: Entry, canWrite: Bool)?
+
+    private var trimmed: String { q.trimmingCharacters(in: .whitespaces) }
+    private var visiblePhotos: [Asset] { photoHits.filter { !Marks.shared.deleted.contains($0.id) } }
+    private var libMap: [String: Library] { Dictionary(uniqueKeysWithValues: filesCache.libs.map { ($0.id, $0) }) }
+
+    private var matchedPeople: [Person] {
+        guard !trimmed.isEmpty else { return [] }
+        return people.filter { $0.name.localizedCaseInsensitiveContains(trimmed) }
+    }
+    private var matchedPlaces: [String] {
+        guard !trimmed.isEmpty else { return [] }
+        return places.filter { $0.localizedCaseInsensitiveContains(trimmed) }
+    }
+    private var matchedPhotoAlbums: [Album] {
+        guard !trimmed.isEmpty else { return [] }
+        return photoAlbums.filter { $0.name.localizedCaseInsensitiveContains(trimmed) }
+    }
+    private var matchedArtists: [MusicArtist] {
+        guard !trimmed.isEmpty else { return [] }
+        return musicCache.artists.filter { $0.name.localizedCaseInsensitiveContains(trimmed) }
+    }
+    private var matchedMusicAlbums: [MusicAlbum] {
+        guard !trimmed.isEmpty else { return [] }
+        return musicCache.albums.filter {
+            $0.title.localizedCaseInsensitiveContains(trimmed) || $0.artist.localizedCaseInsensitiveContains(trimmed)
+        }
+    }
 
     var body: some View {
         Group {
-            if let result {
-                if result.isEmpty && !searching {
-                    ContentUnavailableView.search(text: q)
-                } else {
-                    PhotoGrid(list: result.filter { !Marks.shared.deleted.contains($0.id) }, selection: $selection)
-                }
+            if trimmed.isEmpty {
+                discoveryView
             } else {
-                List {
-                    if !people.isEmpty {
-                        Section("人物") {
-                            ScrollView(.horizontal, showsIndicators: false) {
-                                HStack(spacing: 14) {
-                                    ForEach(people) { p in
-                                        NavigationLink(value: Route.person(p)) {
-                                            VStack {
-                                                RemoteImage(url: Api.faceURL(p.id), maxPixel: 256).frame(width: 64, height: 64).clipShape(.circle)
-                                                Text(p.name).font(.caption).lineLimit(1)
-                                            }.frame(width: 70)
-                                        }.buttonStyle(.plain)
+                switch scope {
+                case .all: allResultsView
+                case .photos: photosScopeView
+                case .music: musicScopeView
+                case .files: filesScopeView
+                }
+            }
+        }
+        .selectable($selection, toggle: scope == .photos && !trimmed.isEmpty && !visiblePhotos.isEmpty)
+        .navigationTitle("搜尋")
+        .searchable(text: $q, prompt: "搜尋相片、音樂和檔案")
+        .searchScopes($scope) {
+            ForEach(UniversalSearchScope.allCases) { s in
+                Text(s.rawValue).tag(s)
+            }
+        }
+        .onChange(of: scope) { if scope != .photos { selection = nil } }
+        .onChange(of: q) { if trimmed.isEmpty { selection = nil } }
+        .task { await loadDiscovery() }
+        .task(id: q) { await runUniversalSearch() }
+        .quickLookPreview($preview)
+        .sheet(isPresented: Binding(get: { infoTarget != nil }, set: { if !$0 { infoTarget = nil } })) {
+            if let t = infoTarget {
+                FileInfoSheet(lib: t.lib, libName: t.libName, entry: t.entry, canWrite: t.canWrite) {
+                    Task { await runUniversalSearch() }
+                }
+            }
+        }
+    }
+
+    // MARK: - Discovery (Empty Query)
+
+    @ViewBuilder private var discoveryView: some View {
+        List {
+            if scope == .all {
+                Section("快捷項目") {
+                    NavigationLink(value: Route.favorites) { Label("我的最愛相片", systemImage: "heart") }
+                    NavigationLink(value: Route.videos) { Label("影片", systemImage: "video") }
+                    NavigationLink(value: Route.musicTracks(.favorites)) { Label("最愛歌曲", systemImage: "star") }
+                    NavigationLink(value: Route.filesRecent) { Label("最近檔案", systemImage: "clock") }
+                }
+            }
+
+            if (scope == .all || scope == .photos) && !people.isEmpty {
+                Section("人物") {
+                    peopleStrip(people)
+                }
+            }
+
+            if (scope == .all || scope == .music) && !musicCache.artists.isEmpty {
+                Section("音樂演出者") {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 14) {
+                            ForEach(musicCache.artists.prefix(12)) { a in
+                                NavigationLink(value: Route.musicArtist(a.id)) {
+                                    VStack(spacing: 6) {
+                                        CoverArt(id: a.coverId, radius: 32, maxPixel: 256).frame(width: 64, height: 64)
+                                        Text(a.name).font(.caption).lineLimit(1)
                                     }
+                                    .frame(width: 72)
                                 }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(.vertical, 2)
+                    }
+                }
+            }
+
+            if scope == .music && !musicCache.albums.isEmpty {
+                Section("最近加入的專輯") {
+                    ForEach(musicCache.albums.prefix(8)) { a in
+                        musicAlbumRow(a)
+                    }
+                }
+            }
+
+            if (scope == .all || scope == .files), let recent = filesCache.recent, !recent.isEmpty {
+                Section("最近檔案") {
+                    ForEach(Array(recent.prefix(scope == .files ? 15 : 5)), id: \.self) { e in
+                        fileHitRow(e)
+                    }
+                }
+            }
+
+            if scope == .files && !filesCache.libs.isEmpty {
+                Section("儲存空間") {
+                    ForEach(filesCache.libs) { l in
+                        NavigationLink(value: Route.drive(lib: l.id, dir: "")) {
+                            Label(l.name, systemImage: l.photos ? "photo.on.rectangle" : "icloud")
+                        }
+                    }
+                }
+            }
+
+            if (scope == .all || scope == .photos) && !places.isEmpty {
+                Section("地點") {
+                    ForEach(Array(places.prefix(scope == .photos ? 25 : 8)), id: \.self) { name in
+                        NavigationLink(value: Route.place(name)) {
+                            Label(name, systemImage: "mappin.and.ellipse")
+                        }
+                    }
+                }
+            }
+
+            if scope == .photos && !photoAlbums.isEmpty {
+                Section("相簿") {
+                    ForEach(photoAlbums.prefix(12)) { a in
+                        photoAlbumRow(a)
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - Universal Results (All Scope)
+
+    @ViewBuilder private var allResultsView: some View {
+        let hasPhotos = !visiblePhotos.isEmpty || !matchedPeople.isEmpty || !matchedPlaces.isEmpty || !matchedPhotoAlbums.isEmpty
+        let hasMusic = !matchedArtists.isEmpty || !matchedMusicAlbums.isEmpty || !trackHits.isEmpty
+        let hasFiles = !fileHits.isEmpty
+        let empty = !hasPhotos && !hasMusic && !hasFiles
+
+        if empty && searching {
+            ProgressView("搜尋中…")
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if empty && hasSearched {
+            ContentUnavailableView.search(text: q)
+        } else {
+            List {
+                if !matchedPeople.isEmpty {
+                    Section("人物") {
+                        peopleStrip(matchedPeople)
+                    }
+                }
+
+                if !matchedPhotoAlbums.isEmpty || !matchedPlaces.isEmpty {
+                    Section("相簿與地點") {
+                        ForEach(matchedPhotoAlbums.prefix(4)) { a in photoAlbumRow(a) }
+                        ForEach(matchedPlaces.prefix(4), id: \.self) { name in
+                            NavigationLink(value: Route.place(name)) {
+                                Label(name, systemImage: "mappin.and.ellipse")
                             }
                         }
                     }
-                    if !places.isEmpty {
-                        Section("地點") {
-                            ForEach(places, id: \.self) { name in NavigationLink(value: Route.place(name)) { Label(name, systemImage: "mappin.and.ellipse") } }
+                }
+
+                if !visiblePhotos.isEmpty {
+                    Section {
+                        let previewList = Array(visiblePhotos.prefix(6))
+                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 3), spacing: 4) {
+                            ForEach(Array(previewList.enumerated()), id: \.element.id) { i, a in
+                                Color.clear.aspectRatio(1, contentMode: .fit)
+                                    .overlay { Thumb(asset: a) }
+                                    .clipShape(.rect(cornerRadius: 8))
+                                    .contentShape(.rect)
+                                    .onTapGesture { openViewer(visiblePhotos, i) }
+                            }
+                        }
+                        .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
+
+                        if visiblePhotos.count > 6 {
+                            Button { scope = .photos } label: {
+                                HStack {
+                                    Text("查看全部 \(visiblePhotos.count) 張相片")
+                                    Spacer()
+                                    Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                                }
+                            }
+                            .foregroundStyle(.primary)
+                        }
+                    } header: {
+                        HStack {
+                            Text("相片")
+                            Spacer()
+                            Text("\(visiblePhotos.count)").font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+
+                if hasMusic {
+                    Section {
+                        ForEach(matchedArtists.prefix(3)) { a in musicArtistRow(a) }
+                        ForEach(matchedMusicAlbums.prefix(4)) { a in musicAlbumRow(a) }
+                        TrackRows(tracks: Array(trackHits.prefix(5)))
+                        if matchedArtists.count > 3 || matchedMusicAlbums.count > 4 || trackHits.count > 5 {
+                            Button { scope = .music } label: {
+                                HStack {
+                                    Text("查看全部音樂結果")
+                                    Spacer()
+                                    Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                                }
+                            }
+                            .foregroundStyle(.primary)
+                        }
+                    } header: {
+                        Text("音樂")
+                    }
+                }
+
+                if hasFiles {
+                    Section {
+                        ForEach(Array(fileHits.prefix(6)), id: \.self) { e in
+                            fileHitRow(e)
+                        }
+                        if fileHits.count > 6 {
+                            Button { scope = .files } label: {
+                                HStack {
+                                    Text(fileTruncated ? "查看超過 \(fileHits.count) 個檔案" : "查看全部 \(fileHits.count) 個檔案")
+                                    Spacer()
+                                    Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                                }
+                            }
+                            .foregroundStyle(.primary)
+                        }
+                    } header: {
+                        HStack {
+                            Text("檔案")
+                            Spacer()
+                            Text(fileTruncated ? "\(fileHits.count)+" : "\(fileHits.count)").font(.caption).foregroundStyle(.secondary)
                         }
                     }
                 }
             }
         }
-        .selectable($selection)
-        .navigationTitle("搜尋")
-        .searchable(text: $q, prompt: "搜尋相片、地點和資料夾")
-        .task {
-            people = (try? await Api.people().people)?.filter { !$0.hidden && !$0.name.isEmpty } ?? []
-            places = (try? await Api.collections().places.names) ?? []
+    }
+
+    // MARK: - Dedicated Scopes
+
+    @ViewBuilder private var photosScopeView: some View {
+        let hasAny = !visiblePhotos.isEmpty || !matchedPeople.isEmpty || !matchedPlaces.isEmpty || !matchedPhotoAlbums.isEmpty
+        if !hasAny && searching {
+            ProgressView("搜尋中…").frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if !hasAny && hasSearched {
+            ContentUnavailableView.search(text: q)
+        } else {
+            PhotoGrid(list: visiblePhotos, selection: $selection) {
+                if !matchedPeople.isEmpty || !matchedPhotoAlbums.isEmpty || !matchedPlaces.isEmpty {
+                    VStack(alignment: .leading, spacing: 12) {
+                        if !matchedPeople.isEmpty {
+                            peopleStrip(matchedPeople).padding(.horizontal, 16)
+                        }
+                        if !matchedPhotoAlbums.isEmpty || !matchedPlaces.isEmpty {
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 8) {
+                                    ForEach(matchedPhotoAlbums) { a in
+                                        NavigationLink(value: Route.album(a.id)) {
+                                            Label(a.name, systemImage: "rectangle.stack")
+                                                .font(.subheadline)
+                                                .padding(.horizontal, 12).padding(.vertical, 7)
+                                                .background(Color.card, in: .capsule)
+                                        }.buttonStyle(.plain)
+                                    }
+                                    ForEach(matchedPlaces, id: \.self) { name in
+                                        NavigationLink(value: Route.place(name)) {
+                                            Label(name, systemImage: "mappin.and.ellipse")
+                                                .font(.subheadline)
+                                                .padding(.horizontal, 12).padding(.vertical, 7)
+                                                .background(Color.card, in: .capsule)
+                                        }.buttonStyle(.plain)
+                                    }
+                                }
+                                .padding(.horizontal, 16)
+                            }
+                        }
+                    }
+                    .padding(.vertical, 8)
+                }
+            }
         }
-        .task(id: q) {
-            let t = q.trimmingCharacters(in: .whitespaces)
-            guard !t.isEmpty else { result = nil; return }
-            try? await Task.sleep(for: .milliseconds(350))
-            guard !Task.isCancelled else { return }
-            searching = true; defer { searching = false }
-            await attempt { result = try await Api.search(t).assets ?? [] }
+    }
+
+    @ViewBuilder private var musicScopeView: some View {
+        let empty = matchedArtists.isEmpty && matchedMusicAlbums.isEmpty && trackHits.isEmpty
+        if empty && searching {
+            ProgressView("搜尋中…").frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if empty && hasSearched {
+            ContentUnavailableView.search(text: q)
+        } else {
+            List {
+                if !matchedArtists.isEmpty {
+                    Section("演出者") {
+                        ForEach(matchedArtists) { a in musicArtistRow(a) }
+                    }
+                }
+                if !matchedMusicAlbums.isEmpty {
+                    Section("專輯") {
+                        ForEach(matchedMusicAlbums) { a in musicAlbumRow(a) }
+                    }
+                }
+                if !trackHits.isEmpty {
+                    Section("歌曲") {
+                        TrackRows(tracks: trackHits)
+                    }
+                }
+            }
+            .listStyle(.plain)
+        }
+    }
+
+    @ViewBuilder private var filesScopeView: some View {
+        if fileHits.isEmpty && searching {
+            ProgressView("搜尋中…").frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if fileHits.isEmpty && hasSearched {
+            ContentUnavailableView.search(text: q)
+        } else {
+            List {
+                Section {
+                    ForEach(fileHits, id: \.self) { e in
+                        fileHitRow(e)
+                    }
+                } header: {
+                    Text(fileTruncated ? "找到超過 \(fileHits.count) 個項目" : "找到 \(fileHits.count) 個項目")
+                }
+            }
+        }
+    }
+
+    // MARK: - Reusable Rows
+
+    private func peopleStrip(_ list: [Person]) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 14) {
+                ForEach(list) { p in
+                    NavigationLink(value: Route.person(p)) {
+                        VStack(spacing: 4) {
+                            RemoteImage(url: Api.faceURL(p.id), maxPixel: 256).frame(width: 60, height: 60).clipShape(.circle)
+                            Text(p.name).font(.caption).lineLimit(1)
+                        }.frame(width: 68)
+                    }.buttonStyle(.plain)
+                }
+            }
+            .padding(.vertical, 2)
+        }
+    }
+
+    private func photoAlbumRow(_ a: Album) -> some View {
+        NavigationLink(value: Route.album(a.id)) {
+            HStack(spacing: 12) {
+                RemoteImage(url: a.coverId.flatMap(Api.thumbURL), maxPixel: 160)
+                    .frame(width: 44, height: 44).clipShape(.rect(cornerRadius: 8))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(a.name).lineLimit(1)
+                    Text("相簿 · \(a.count) 項").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    private func musicArtistRow(_ a: MusicArtist) -> some View {
+        NavigationLink(value: Route.musicArtist(a.id)) {
+            HStack(spacing: 12) {
+                CoverArt(id: a.coverId, radius: 22, maxPixel: 160).frame(width: 44, height: 44)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(a.name).lineLimit(1)
+                    Text("演出者 · \(a.albums) 張專輯").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    private func musicAlbumRow(_ a: MusicAlbum) -> some View {
+        NavigationLink(value: Route.musicAlbum(a.id)) {
+            HStack(spacing: 12) {
+                CoverArt(id: a.coverId, radius: 6, maxPixel: 160).frame(width: 44, height: 44)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(a.title).lineLimit(1)
+                    Text("專輯 · \(a.artist)").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private func fileHitRow(_ e: Entry) -> some View {
+        let libId = e.lib ?? ""
+        let libName = libMap[libId]?.name ?? ""
+        let whereText = breadcrumbLabel(libName: libName, path: e.path)
+        let sub = e.dir ? whereText : "\(whereText)  ·  \(fmtBytes(e.size))"
+        Group {
+            if e.dir {
+                NavigationLink(value: Route.drive(lib: libId, dir: e.path)) {
+                    FileListRow(entry: e, lib: libId, subtitle: sub)
+                }
+            } else {
+                Button { openFile(libId, e) } label: {
+                    FileListRow(entry: e, lib: libId, subtitle: sub)
+                }
+                .foregroundStyle(.primary)
+            }
+        }
+        .contextMenu {
+            Button("取得資訊", systemImage: "info.circle") {
+                infoTarget = (libId, libName, e, libMap[libId]?.role != "view")
+            }
+            if !e.dir {
+                Button("分享", systemImage: "square.and.arrow.up") {
+                    Task {
+                        await attempt {
+                            if let u = Api.downloadURL(libId, e.path) {
+                                presentShare([try await Api.download(u, name: e.name)])
+                            }
+                        }
+                    }
+                }
+            }
+            let isStarred = e.starred == true
+            Button(isStarred ? "從喜好項目移除" : "加入喜好項目", systemImage: isStarred ? "star.slash" : "star") {
+                Task { await attempt { try await Api.setFileStarred(libId, e.path, !isStarred) } }
+            }
+        }
+    }
+
+    // MARK: - Loading & Queries
+
+    private func loadDiscovery() async {
+        let needLibs = filesCache.libs.isEmpty
+        let needRecent = filesCache.recent == nil
+        let needMusicAlbums = musicCache.albums.isEmpty
+        let needMusicArtists = musicCache.artists.isEmpty
+
+        async let fetchedPeople = try? Api.people().people
+        async let fetchedPlaces = try? Api.collections().places.names
+        async let fetchedAlbums = try? Api.albums()
+        async let fetchedLibs: [Library]? = needLibs ? (try? await Api.libraries()) : nil
+        async let fetchedRecent: [Entry]? = needRecent ? (try? await Api.recentFiles()) : nil
+        async let fetchedMusicAlbums: [MusicAlbum]? = needMusicAlbums ? (try? await Api.musicAlbums()) : nil
+        async let fetchedMusicArtists: [MusicArtist]? = needMusicArtists ? (try? await Api.musicArtists()) : nil
+
+        if let p = await fetchedPeople { people = p.filter { !$0.hidden && !$0.name.isEmpty } }
+        if let pl = await fetchedPlaces { places = pl }
+        if let al = await fetchedAlbums { photoAlbums = al }
+        if let libs = await fetchedLibs { filesCache.libs = libs }
+        if let rec = await fetchedRecent { filesCache.recent = rec }
+        if let ma = await fetchedMusicAlbums { musicCache.albums = ma }
+        if let mar = await fetchedMusicArtists { musicCache.artists = mar }
+    }
+
+    private func runUniversalSearch() async {
+        let t = trimmed
+        guard !t.isEmpty else {
+            photoHits = []
+            trackHits = []
+            fileHits = []
+            fileTruncated = false
+            searching = false
+            hasSearched = false
+            return
+        }
+        try? await Task.sleep(for: .milliseconds(250))
+        guard !Task.isCancelled else { return }
+        searching = true
+        defer { searching = false }
+
+        async let pRes = try? Api.search(t)
+        async let mRes = try? Api.tracks(q: t)
+        async let fRes = try? Api.searchFiles(t)
+
+        let p = await pRes
+        let m = await mRes
+        let f = await fRes
+        guard !Task.isCancelled else { return }
+
+        photoHits = p?.assets ?? []
+        trackHits = m ?? []
+        fileHits = f?.entries ?? []
+        fileTruncated = f?.truncated == true
+        hasSearched = true
+    }
+
+    private func openFile(_ libId: String, _ e: Entry) {
+        Task {
+            await attempt {
+                if let u = Api.downloadURL(libId, e.path) {
+                    preview = try await Api.download(u, name: e.name)
+                    await Api.fileOpened(libId, e.path)
+                }
+            }
         }
     }
 }

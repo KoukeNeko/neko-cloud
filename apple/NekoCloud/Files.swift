@@ -691,7 +691,11 @@ struct FilesScreen: View {
             }
         }
         .navigationTitle("瀏覽")
+        #if os(iOS)
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "搜尋")
+        #else
         .searchable(text: $query, prompt: "搜尋")
+        #endif
         .toolbar { browseToolbar }
         .task { await loadAll() }
         .refreshable { await loadAll() }

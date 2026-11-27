@@ -14,6 +14,7 @@ struct ViewerScreen: View {
     @State private var picking = false
     @State private var sharing = false
     @State private var playingMotion = false
+    @State private var editing: Asset?
 
     private var current: Asset? { v.list.first { $0.id == position } ?? v.list[safe: v.index] }
 
@@ -39,7 +40,8 @@ struct ViewerScreen: View {
             .scrollIndicators(.hidden)
             .scrollDisabled(zoomed)
             .ignoresSafeArea()
-            .background(Color.black.ignoresSafeArea())
+            // As in Photos: the page colour with the bars, black when they are hidden.
+            .background((chrome ? Color.page : .black).ignoresSafeArea())
             .onChange(of: position) { zoomed = false; playingMotion = false; v.current = position }
             .safeAreaInset(edge: .bottom) { if chrome && v.list.count > 1 { Filmstrip(list: v.list, position: $position) } }
             .toolbar { if let a = current { toolbar(a) } }
@@ -49,7 +51,6 @@ struct ViewerScreen: View {
             .statusBarHidden(!chrome)
             #endif
         }
-        .preferredColorScheme(.dark)
         .onAppear { position = v.list[safe: v.index]?.id }
         .task { await marks.loadRoles() }
         #if os(macOS)
@@ -58,6 +59,7 @@ struct ViewerScreen: View {
         #endif
         .sheet(isPresented: $info) { if let a = current { InfoSheet(asset: a) } }
         .sheet(isPresented: $picking) { if let a = current { AlbumPicker(ids: [a.id]) } }
+        .editorCover($editing)
         .confirmationDialog(current?.deletedAt != nil ? "永久刪除這個項目？" : "刪除這個項目？", isPresented: $confirm, titleVisibility: .visible) {
             Button(current?.deletedAt != nil ? "永久刪除" : "刪除", role: .destructive) { if let a = current { Task { await delete(a) } } }
             Button("取消", role: .cancel) {}
@@ -74,28 +76,37 @@ struct ViewerScreen: View {
 
     @ToolbarContentBuilder private func toolbar(_ a: Asset) -> some ToolbarContent {
         ToolbarItem(placement: .cancellationAction) {
-            Button { close() } label: { Image(systemName: "xmark") }.accessibilityLabel("關閉")
+            Button { close() } label: { Image(systemName: "chevron.left") }.accessibilityLabel("返回")
         }
         ToolbarItem(placement: .principal) {
             // As in Photos: the place on top when there is one, then the day and time.
             VStack(spacing: 0) {
-                Text(a.place ?? a.date.map { dayLabel($0) } ?? "日期不明").font(.headline)
+                Text(a.place ?? a.date.map { dayLabel($0) } ?? "日期不明").font(.subheadline.weight(.semibold))
                 if let d = a.date {
-                    Text((a.place != nil ? dayLabel(d) + " " : "") + d.formatted(date: .omitted, time: .shortened)).font(.caption).foregroundStyle(.secondary)
+                    Text((a.place != nil ? dayLabel(d) + " " : "") + d.formatted(date: .omitted, time: .shortened)).font(.caption)
                 }
             }
+            .padding(.horizontal, 18).padding(.vertical, 5)
+            .glassCapsule()
         }
-        ToolbarItemGroup(placement: .primaryAction) {
-            if a.motion == true && !a.isVideo {
-                Button { playingMotion.toggle() } label: { Image(systemName: playingMotion ? "stop.circle" : "livephoto") }.accessibilityLabel(playingMotion ? "停止" : "動態")
-            }
-            Button { info = true } label: { Image(systemName: "info.circle") }.accessibilityLabel("資訊")
+        ToolbarItem(placement: .primaryAction) {
+            Menu {
+                if a.deletedAt == nil {
+                    Button("加入相簿", systemImage: "rectangle.stack.badge.plus") { picking = true }
+                }
+                if a.motion == true && !a.isVideo {
+                    Button(playingMotion ? "停止動態" : "播放動態", systemImage: "livephoto") { playingMotion.toggle() }
+                }
+                Button("資訊", systemImage: "info.circle") { info = true }
+            } label: { Image(systemName: "ellipsis") }
+            .accessibilityLabel("更多")
         }
         #if os(iOS)
         let bottom = ToolbarItemPlacement.bottomBar
         #else
         let bottom = ToolbarItemPlacement.automatic
         #endif
+        // Spacers split the bar into Photos' three glass groups: share, the middle three, delete.
         ToolbarItemGroup(placement: bottom) {
             if a.deletedAt != nil {
                 if marks.canWrite(a) {
@@ -108,10 +119,12 @@ struct ViewerScreen: View {
                 Spacer()
                 let fav = marks.favs.contains(a.id)
                 Button { Task { await marks.toggleFav(a.id) } } label: { Image(systemName: fav ? "heart.fill" : "heart") }.accessibilityLabel(fav ? "取消我的最愛" : "加入我的最愛")
+                Button { info = true } label: { Image(systemName: "info.circle") }.accessibilityLabel("資訊")
+                if marks.canWrite(a) && !a.isVideo {
+                    Button { editing = a } label: { Image(systemName: "slider.horizontal.3") }.accessibilityLabel("編輯")
+                }
                 Spacer()
-                Button { picking = true } label: { Image(systemName: "rectangle.stack.badge.plus") }.accessibilityLabel("加入相簿")
                 if marks.canWrite(a) {
-                    Spacer()
                     Button(role: .destructive) { confirm = true } label: { Image(systemName: "trash") }.accessibilityLabel("刪除")
                 }
             }
@@ -151,30 +164,70 @@ struct ViewerScreen: View {
 
 extension Array { subscript(safe i: Int) -> Element? { indices.contains(i) ? self[i] : nil } }
 
-/** Small thumbnails under the photo, as in Photos: the current one wider, tap one to go there. */
+private let stripH: CGFloat = 52, stripW: CGFloat = 34, stripGap: CGFloat = 6, openGap: CGFloat = 8
+
+/**
+ * The thumbnail strip, as on Android: drag it to scrub (the big photo follows the thumb in the middle, with a tick
+ * per photo), tap one to go there. While it moves every thumb is a narrow sliver; once it settles the middle one
+ * springs open to the photo's own shape, pushing its neighbours aside.
+ */
 private struct Filmstrip: View {
     let list: [Asset]
     @Binding var position: String?
+    /** The thumb under the middle of the strip, kept up to date by the scroll view while it moves. */
+    @State private var centered: String?
+    @State private var open: String?
+    @State private var dragging = false
+    @State private var width: CGFloat = 400
+
     var body: some View {
         ScrollViewReader { proxy in
-            ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(spacing: 2) {
+            ScrollView(.horizontal) {
+                LazyHStack(spacing: stripGap) {
                     ForEach(list) { a in
-                        let on = a.id == position
-                        RemoteImage(url: Api.thumbURL(a.id), maxPixel: 128)
-                            .frame(width: on ? 44 : 26, height: 40).clipShape(.rect(cornerRadius: 3))
-                            .padding(.horizontal, on ? 6 : 0)
-                            .id(a.id)
+                        let on = a.id == open && !dragging
+                        RemoteImage(url: Api.thumbURL(a.id), maxPixel: 160)
+                            .frame(width: on ? openWidth(a) : stripW, height: stripH)
+                            .clipShape(.rect(cornerRadius: 4))
+                            .padding(.horizontal, on ? openGap : 0)
+                            .contentShape(.rect)
                             .onTapGesture { position = a.id }
+                            .id(a.id)
                     }
                 }
+                .scrollTargetLayout()
             }
-            .contentMargins(.horizontal, 180, for: .scrollContent)
-            .frame(height: 40)
-            .padding(.vertical, 6)
-            .animation(.easeOut(duration: 0.2), value: position)
-            .onChange(of: position, initial: true) { proxy.scrollTo(position, anchor: .center) }
+            .scrollIndicators(.hidden)
+            .scrollPosition(id: $centered, anchor: .center)
+            .scrollTargetBehavior(.viewAligned)
+            .contentMargins(.horizontal, (width - stripW) / 2, for: .scrollContent)
+            .frame(height: stripH)
+            .padding(.vertical, 8)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+            .onScrollPhaseChange { _, phase in
+                let moving = phase == .tracking || phase == .interacting || phase == .decelerating
+                if moving && !dragging { withAnimation(.easeOut(duration: 0.2)) { dragging = true } }
+                if phase == .idle && dragging { dragging = false; reveal(proxy) }
+            }
+            .onChange(of: centered) {
+                if dragging, let centered, centered != position { position = centered }
+            }
+            .sensoryFeedback(.selection, trigger: centered) { _, _ in dragging }
+            .onChange(of: position, initial: true) { if !dragging { reveal(proxy) } }
         }
+    }
+
+    /** Springs the current thumb open, then centres it once the new widths are laid out. */
+    private func reveal(_ proxy: ScrollViewProxy) {
+        withAnimation(.spring(response: 0.4, dampingFraction: 0.5)) { open = position }
+        guard let position else { return }
+        Task { withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) { proxy.scrollTo(position, anchor: .center) } }
+    }
+
+    /** The open thumb takes the photo's shape, between a sliver and twice as wide as tall. */
+    private func openWidth(_ a: Asset) -> CGFloat {
+        guard let w = a.width, let h = a.height, w > 0, h > 0 else { return stripH }
+        return min(max(stripH * CGFloat(w) / CGFloat(h), stripW), stripH * 2)
     }
 }
 

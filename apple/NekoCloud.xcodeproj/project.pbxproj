@@ -22,6 +22,7 @@
 		926193BB2B6E3E91DE51FF50 /* NowPlaying.swift in Sources */ = {isa = PBXBuildFile; fileRef = 45C570F11FBA4F5B2BD1748A /* NowPlaying.swift */; };
 		92FEAFBCC3C372B19C4592EA /* NekoCore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 23F9586AA83D327D94D799B6 /* NekoCore.swift */; };
 		961B10ACC8227E4D1FE12AEC /* Backup.swift in Sources */ = {isa = PBXBuildFile; fileRef = D66B5D924ABB51F718B73641 /* Backup.swift */; };
+		DC3B56660321D65E175E69BB /* Editor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 40643B82DD8F627416E2CD51 /* Editor.swift */; };
 		E9F4D73C4C6E707C2E652364 /* Selection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 270680E0F7EA1575E4CC8583 /* Selection.swift */; };
 /* End PBXBuildFile section */
 
@@ -31,6 +32,7 @@
 		270680E0F7EA1575E4CC8583 /* Selection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Selection.swift; sourceTree = "<group>"; };
 		27C8FFACC318614DCB52A660 /* MusicScreens.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicScreens.swift; sourceTree = "<group>"; };
 		3651DAF978DB3751BD120E86 /* NekoCloud.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = NekoCloud.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		40643B82DD8F627416E2CD51 /* Editor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Editor.swift; sourceTree = "<group>"; };
 		4244B234710F93D323899A59 /* Memories.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Memories.swift; sourceTree = "<group>"; };
 		435D7A4839559F72D2F6B61C /* App.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App.swift; sourceTree = "<group>"; };
 		45C570F11FBA4F5B2BD1748A /* NowPlaying.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NowPlaying.swift; sourceTree = "<group>"; };
@@ -62,6 +64,7 @@
 				F0347475090136DFAB0F2B98 /* Api.swift */,
 				435D7A4839559F72D2F6B61C /* App.swift */,
 				D66B5D924ABB51F718B73641 /* Backup.swift */,
+				40643B82DD8F627416E2CD51 /* Editor.swift */,
 				622B18B836BF3DB9BA21282D /* Files.swift */,
 				F2ECF74CC74671EA41D0EC6A /* Images.swift */,
 				7D0B1E63325BBAD33FF5F6FD /* Info.plist */,
@@ -150,6 +153,7 @@
 				5BDFC99DE2009B35BC63B92C /* Api.swift in Sources */,
 				7472F6F2B261D96BE1713805 /* App.swift in Sources */,
 				961B10ACC8227E4D1FE12AEC /* Backup.swift in Sources */,
+				DC3B56660321D65E175E69BB /* Editor.swift in Sources */,
 				23007DAA5CE520A29A917DB3 /* Files.swift in Sources */,
 				76BC321949266A9E9F5B3BFB /* Images.swift in Sources */,
 				3CA2D0854B249A95B80D01CF /* Manage.swift in Sources */,

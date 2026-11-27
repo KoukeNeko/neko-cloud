@@ -22,6 +22,14 @@ extension Color {
         Color(nsColor: .controlBackgroundColor)
         #endif
     }()
+    /** The plain page background (white or black). */
+    static let page: Color = {
+        #if os(iOS)
+        Color(uiColor: .systemBackground)
+        #else
+        Color(nsColor: .windowBackgroundColor)
+        #endif
+    }()
     static let placeholder: Color = {
         #if os(iOS)
         Color(uiColor: .tertiarySystemFill)

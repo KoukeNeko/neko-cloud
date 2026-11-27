@@ -35,6 +35,22 @@ import UIKit
     var error: String?
     var lastRun: Date? { didSet { d.set(lastRun, forKey: "backup.last") } }
 
+    /** Photos and videos the NAS lacks, newest first; the Photos grid shows `localAssets` beside the NAS ones. */
+    private var local: [Item] = [] { didSet { localAssets = local.filter { !$0.source.hasSuffix(":live") }.map { $0.photo(library: library) } } }
+    private(set) var localAssets: [Asset] = []
+    /** The source being sent now, and those sent this run that the grid has not swapped for their NAS copy yet. */
+    private var uploading: String?
+    private(set) var finished: Set<String> = []
+    private var looked: Date?
+
+    func cloud(_ source: String) -> Cloud { uploading == source ? .uploading : finished.contains(source) ? .synced : .waiting }
+
+    /** Once the grid has the NAS copies, the device ones that were sent go away. */
+    func settle() {
+        local.removeAll { finished.contains($0.source) }
+        finished = []
+    }
+
     private init() {
         enabled = d.bool(forKey: "backup.enabled")
         library = d.string(forKey: "backup.library") ?? ""
@@ -73,26 +89,18 @@ import UIKit
     func run() async {
         guard !running, !library.isEmpty else { return }
         running = true; error = nil
-        defer { running = false }
+        defer { running = false; uploading = nil }
         let status = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
         guard status == .authorized || status == .limited else { error = "沒有存取相片的權限"; return }
         do {
-            try await syncDevice()
-            let items = await Self.items()
-            total = items.count
-            var missing: [Item] = []
-            for start in stride(from: 0, to: items.count, by: 200) {
-                let batch = Array(items[start..<min(start + 200, items.count)])
-                let done = try await Api.backupCheck(deviceId, batch.map { ($0.source, $0.size) })
-                missing += zip(batch, done).filter { !$1 }.map(\.0)
-                pending = missing.count + (items.count - start - batch.count)
-            }
-            pending = missing.count
+            let missing = try await scan()
             for item in missing {
                 try Task.checkCancellation()
+                uploading = item.source
                 let file = try await Self.export(item)
                 defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
                 try await Api.backupUpload(deviceId, source: item.source, name: item.resource.originalFilename, file: file, taken: item.taken)
+                finished.insert(item.source)
                 pending = (pending ?? 1) - 1
             }
             lastRun = .now
@@ -100,7 +108,37 @@ import UIKit
         } catch { self.error = error.localizedDescription }
     }
 
-    nonisolated struct Item: @unchecked Sendable { let source: String; let size: Int64; let taken: Date; let resource: PHAssetResource }
+    /** Lists the camera roll and asks the NAS which of it is already there; returns the rest, which also fills `local`. */
+    private func scan() async throws -> [Item] {
+        try await syncDevice()
+        let items = await Self.items()
+        total = items.count
+        var missing: [Item] = []
+        for start in stride(from: 0, to: items.count, by: 200) {
+            let batch = Array(items[start..<min(start + 200, items.count)])
+            let done = try await Api.backupCheck(deviceId, batch.map { ($0.source, $0.size) })
+            missing += zip(batch, done).filter { !$1 }.map(\.0)
+            pending = missing.count + (items.count - start - batch.count)
+        }
+        pending = missing.count
+        finished = []
+        local = missing
+        return missing
+    }
+
+    /**
+     * For the Photos grid: fills `local` without sending anything. It never asks for photo access, and does nothing
+     * until a backup place is chosen (the NAS cannot say what it has before that).
+     */
+    func look(force: Bool = false) async {
+        guard !running, !library.isEmpty, force || looked.map({ Date.now.timeIntervalSince($0) > 300 }) ?? true else { return }
+        let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        guard status == .authorized || status == .limited else { return }
+        looked = .now
+        _ = try? await scan()
+    }
+
+    nonisolated struct Item: @unchecked Sendable { let source: String; let size: Int64; let taken: Date; let resource: PHAssetResource; let asset: PHAsset }
 
     /** Every photo and video, newest first: its main file, plus the video half of a Live Photo. */
     @concurrent nonisolated private static func items() async -> [Item] {
@@ -116,7 +154,7 @@ import UIKit
                 guard let r else { continue }
                 // fileSize is not public API, but has been readable by KVC on every iOS release with PhotoKit resources.
                 let size = (r.value(forKey: "fileSize") as? NSNumber)?.int64Value ?? 0
-                out.append(Item(source: "ph:\(a.localIdentifier)\(tag)", size: size, taken: taken, resource: r))
+                out.append(Item(source: "ph:\(a.localIdentifier)\(tag)", size: size, taken: taken, resource: r, asset: a))
             }
         }
         return out

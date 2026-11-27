@@ -189,6 +189,9 @@ struct LibScopeSection: View {
         return added.isEmpty ? have : (added + have).sorted { ($0.takenAt ?? "") > ($1.takenAt ?? "") }
     }
 
+    /** What is loaded plus [local] photos the NAS lacks, placed by date; those older than the last loaded one wait for paging, as in `merge`. */
+    func visible(with local: [Asset]) -> [Asset] { local.isEmpty ? visible : Feed.merge(local, into: visible, done: done) }
+
     /** Loads pages until all of [month] ("2026-06") is in, and returns its oldest photo. */
     func loadUntil(_ month: String) async -> String? {
         while true {
@@ -452,6 +455,9 @@ struct PhotoGrid<Header: View>: View {
     @State private var width: CGFloat = 402
     @State private var adding: Asset?
     @State private var deleting: Asset?
+    /** A photo that is only on this device; the NAS viewer cannot open it. */
+    @State private var opening: Asset?
+    @Environment(\.cloudBadges) private var badges
     @State private var tracker = VisibleDayTracker()
     /** Continuous visible column density while pinching (nil when settled); always scaled >= 1.0 so edges never show black bars. */
     @State private var liveCols: CGFloat?
@@ -564,6 +570,7 @@ struct PhotoGrid<Header: View>: View {
         )
         .sensoryFeedback(.selection, trigger: columns)
         .sheet(item: $adding) { AlbumPicker(ids: [$0.id]) }
+        .sheet(item: $opening) { LocalViewer(asset: $0) } // not fullScreenCover: that is iOS only
         .confirmationDialog("刪除這個項目？", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible) {
             Button("刪除", role: .destructive) {
                 guard let a = deleting else { return }
@@ -592,6 +599,9 @@ struct PhotoGrid<Header: View>: View {
     private func cell(_ a: Asset, shown: [Asset], triggerId: String?, edgeId: String?, compact: Bool = false) -> some View {
         Color.clear.aspectRatio(1, contentMode: .fit)
             .overlay { Thumb(asset: a, compact: compact) }
+            .overlay(alignment: .bottomLeading) {
+                if badges && !compact { CloudBadge(state: a.isLocal ? Backup.shared.cloud(a.id) : .synced) }
+            }
             .overlay(alignment: .bottomTrailing) {
                 if let sel = selection.wrappedValue {
                     let on = sel.contains(a.id)
@@ -609,23 +619,28 @@ struct PhotoGrid<Header: View>: View {
             .transitionSource(a.id, ns)
             .onTapGesture {
                 if var sel = selection.wrappedValue {
+                    guard !a.isLocal else { return } // the selection bar's actions all go to the NAS
                     if sel.contains(a.id) { sel.remove(a.id) } else { sel.insert(a.id) }
                     if !Marks.shared.canWrite(a) { Marks.shared.readOnly.insert(a.id) } // the selection bar only sees ids
                     selection.wrappedValue = sel
+                } else if a.isLocal {
+                    opening = a
                 } else if let i = shown.firstIndex(where: { $0.id == a.id }) {
                     openViewer(shown, i, onRemove: onRemove)
                 }
             }
             .contextMenu {
-                Button("分享", systemImage: "square.and.arrow.up") {
-                    Task { await attempt { if let u = Api.originalURL(a.id) { presentShare([try await Api.download(u, name: a.name)]) } } }
-                }
-                let fav = Marks.shared.favs.contains(a.id)
-                Button(fav ? "取消我的最愛" : "加入我的最愛", systemImage: fav ? "heart.slash" : "heart") { Task { await Marks.shared.toggleFav(a.id) } }
-                Button("加入相簿", systemImage: "rectangle.stack.badge.plus") { adding = a }
-                if Marks.shared.canWrite(a) {
-                    Divider()
-                    Button("刪除", systemImage: "trash", role: .destructive) { deleting = a }
+                if !a.isLocal { // these all go to the NAS
+                    Button("分享", systemImage: "square.and.arrow.up") {
+                        Task { await attempt { if let u = Api.originalURL(a.id) { presentShare([try await Api.download(u, name: a.name)]) } } }
+                    }
+                    let fav = Marks.shared.favs.contains(a.id)
+                    Button(fav ? "取消我的最愛" : "加入我的最愛", systemImage: fav ? "heart.slash" : "heart") { Task { await Marks.shared.toggleFav(a.id) } }
+                    Button("加入相簿", systemImage: "rectangle.stack.badge.plus") { adding = a }
+                    if Marks.shared.canWrite(a) {
+                        Divider()
+                        Button("刪除", systemImage: "trash", role: .destructive) { deleting = a }
+                    }
                 }
             } preview: {
                 RemoteImage(url: Api.thumbURL(a.id), fit: true)
@@ -683,9 +698,11 @@ struct FeedGrid: View {
     var onZoomOut: (() -> Void)? = nil
     var viewScale: CGFloat = 1.0
     var footer: AnyView? = nil
+    /** Photos from this device that are not on the NAS yet. */
+    var local: [Asset] = []
 
     var body: some View {
-        let list = feed.visible
+        let list = feed.visible(with: local)
         Group {
             if list.isEmpty && !feed.loading {
                 if let e = feed.error {
@@ -697,7 +714,10 @@ struct FeedGrid: View {
                 PhotoGrid(list: list, oldestFirst: oldestFirst, onNearEnd: { Task { await feed.more() } }, selection: selection, position: position, onRange: onRange, onZoomOut: onZoomOut, viewScale: viewScale, footer: footer)
             }
         }
-        .refreshable { await feed.refresh() }
+        .refreshable {
+            await feed.refresh()
+            await Backup.shared.look(force: true)
+        }
         .task { if feed.assets.isEmpty { await feed.more() } }
     }
 }
@@ -711,9 +731,16 @@ struct FeedGrid: View {
 
 struct PhotosScreen: View {
     @State private var home = Home.shared
+    @State private var backup = Backup.shared
     @State private var selection: Set<String>?
     @State private var range = VisibleDateRange()
     @AppStorage("columns") private var columns = 3
+
+    /** Photos on this device that the NAS lacks, for the filter and storage space picked (not 我的最愛: they are not on the NAS to favourite). */
+    private var locals: [Asset] {
+        guard home.filter != 3, LibScope.photos.isOn(backup.library) else { return [] }
+        return home.filter == 0 ? backup.localAssets : backup.localAssets.filter { $0.isVideo == (home.filter == 2) }
+    }
 
     var body: some View {
         let isAll = home.view == .all
@@ -726,7 +753,8 @@ struct PhotosScreen: View {
                          if next != range.text { range.text = next }
                      }, onZoomOut: {
                          home.switchView(to: .months)
-                     }, viewScale: isAll ? 1.0 : 0.86)
+                     }, viewScale: isAll ? 1.0 : 0.86, local: locals)
+                .environment(\.cloudBadges, true)
                 .id(ObjectIdentifier(home.feed)) // a new filter or library choice is a new feed
                 .opacity(isAll ? 1.0 : 0.0)
                 .allowsHitTesting(isAll)
@@ -760,8 +788,14 @@ struct PhotosScreen: View {
         .photosFallbackPill(show: selection == nil)
         .onChange(of: selection != nil) { home.selecting = (selection != nil) }
         .onChange(of: LibScope.photos.libs) { home.scopeChanged() }
+        // When a backup run ends, bring in the NAS copies of what it sent, then drop the device ones.
+        .onChange(of: backup.running) {
+            guard !backup.running, !backup.finished.isEmpty else { return }
+            Task { await home.feed.refresh(); backup.settle() }
+        }
         .onDisappear { home.selecting = false }
         .task {
+            Task { await backup.look() } // a big camera roll takes a while; the NAS photos must not wait for it
             await Marks.shared.loadFavs()
             await Marks.shared.loadRoles()
             await Memories.shared.load()

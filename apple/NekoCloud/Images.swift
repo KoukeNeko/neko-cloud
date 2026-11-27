@@ -193,7 +193,7 @@ struct Thumb: View {
     var maxPixel = 256
     var compact = false
     var body: some View {
-        RemoteImage(url: Api.thumbURL(asset.id), maxPixel: maxPixel, fallback: asset.thumbReady || asset.isVideo ? nil : Api.originalURL(asset.id))
+        picture
             .overlay(alignment: .bottomTrailing) {
                 if !compact && asset.isVideo {
                     Text(fmtDuration(asset.durationMs)).font(.caption2.weight(.semibold)).foregroundStyle(.white)
@@ -204,5 +204,10 @@ struct Thumb: View {
                 if !compact && asset.motion == true { Image(systemName: "livephoto").font(.caption).foregroundStyle(.white).shadow(radius: 2).padding(5) }
             }
             .accessibilityLabel(asset.name)
+    }
+
+    @ViewBuilder private var picture: some View {
+        if asset.isLocal { LocalImage(id: asset.id, maxPixel: maxPixel * 2) } // 3x screens: 256 px would be soft
+        else { RemoteImage(url: Api.thumbURL(asset.id), maxPixel: maxPixel, fallback: asset.thumbReady || asset.isVideo ? nil : Api.originalURL(asset.id)) }
     }
 }

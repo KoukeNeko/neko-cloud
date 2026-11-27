@@ -15,7 +15,7 @@ struct NekoCloudApp: App {
     }
     var body: some Scene {
         WindowGroup {
-            Root().tint(.accent)
+            Root()
                 // The system Camera opens nekocloud://pair links from the web's QR code here.
                 .onOpenURL { url in if Auth.shared.session == nil { PairFlow.shared.start(url.absoluteString) } }
         }
@@ -69,7 +69,7 @@ enum Route: Hashable {
     case folder(lib: String, dir: String, title: String)
     case drive(lib: String, dir: String)
     case filesRecent, filesShared, filesTrash
-    case search, backupTarget, allAlbums
+    case search, backup, backupTarget, allAlbums
     case musicAlbum(String), musicAlbums, musicArtist(String), musicArtists, musicTracks(TrackListKind), playlists, playlist(String)
 }
 
@@ -93,7 +93,7 @@ struct Root: View {
                     Tab("相簿", systemImage: "rectangle.stack", value: 1) { stack(1) { AlbumsScreen(path: $paths[1]) } }
                     Tab("音樂", systemImage: "music.note", value: 2) { stack(2) { MusicScreen() } }
                     Tab("檔案", systemImage: "folder", value: 3) { stack(3) { FilesScreen(path: $paths[3]) } }
-                    Tab("備份", systemImage: "icloud.and.arrow.up", value: 4) { stack(4) { BackupScreen() } }
+                    Tab(value: 4, role: .search) { stack(4) { SearchScreen() } }
                 }
                 .tabViewStyle(.sidebarAdaptable)
                 .miniPlayer(music.current != nil)
@@ -148,6 +148,7 @@ struct Root: View {
         case .filesShared: SharedFilesScreen()
         case .filesTrash: FileTrashScreen()
         case .search: SearchScreen()
+        case .backup: BackupScreen()
         case .backupTarget: BackupTargetScreen()
         case .allAlbums: AllAlbumsScreen()
         case .musicAlbum(let id): MusicAlbumScreen(id: id)
@@ -276,6 +277,7 @@ struct LoginScreen: View {
 
 struct AccountScreen: View {
     @State private var confirm = false
+    @State private var backup = Backup.shared
     var body: some View {
         let s = Auth.shared.session
         Form {
@@ -285,6 +287,15 @@ struct AccountScreen: View {
                     VStack(alignment: .leading) {
                         Text(s?.username ?? "").font(.headline)
                         Text(s?.server ?? "").font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
+            }
+            Section {
+                NavigationLink(value: Route.backup) {
+                    HStack {
+                        Label("相片備份", systemImage: "icloud.and.arrow.up")
+                        Spacer()
+                        Text(backupStatus).font(.subheadline).foregroundStyle(.secondary)
                     }
                 }
             }
@@ -301,6 +312,13 @@ struct AccountScreen: View {
             }
             Button("取消", role: .cancel) {}
         } message: { Text("會停止自動備份") }
+    }
+
+    private var backupStatus: String {
+        if backup.running { return backup.pending.map { "剩 \($0) 項" } ?? "備份中" }
+        if backup.library.isEmpty { return "未設定" }
+        if let p = backup.pending { return p == 0 ? "已備份" : "剩 \(p) 項" }
+        return backup.enabled ? "已開啟" : "已關閉"
     }
 }
 

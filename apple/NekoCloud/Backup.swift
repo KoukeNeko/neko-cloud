@@ -186,7 +186,6 @@ struct BackupScreen: View {
         }
         .formStyle(.grouped)
         .navigationTitle("備份")
-        .toolbar { ToolbarItem(placement: .primaryAction) { AccountButton() } }
         .task {
             await attempt { libs = try await Api.libraries() }
             if b.library.isEmpty, let l = libs.first(where: \.photos) ?? libs.first { b.library = l.id }

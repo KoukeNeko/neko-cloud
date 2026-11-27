@@ -344,9 +344,6 @@ struct PhotosScreen: View {
         .navigationTitle("相片")
         .subtitle(subtitle)
         .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                NavigationLink(value: Route.search) { Image(systemName: "magnifyingglass") }.accessibilityLabel("搜尋")
-            }
             ToolbarItem(placement: .primaryAction) { filterMenu }
             ToolbarItem(placement: .primaryAction) { AccountButton() }
         }
@@ -354,9 +351,15 @@ struct PhotosScreen: View {
         #endif
     }
 
+    private static let filterIcons = ["square.grid.3x3", "photo", "video", "heart"]
+
     private var filterMenu: some View {
         Menu {
-            Picker("篩選", selection: $home.filter) { ForEach(filters.indices, id: \.self) { Text(filters[$0]).tag($0) } }
+            Picker("篩選", selection: $home.filter) {
+                ForEach(filters.indices, id: \.self) { i in
+                    Label(filters[i], systemImage: Self.filterIcons[i]).tag(i)
+                }
+            }
         } label: {
             Image(systemName: home.filter == 0 ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill")
         }
@@ -374,16 +377,14 @@ struct PhotosScreen: View {
             Spacer()
             HStack(spacing: 10) {
                 if selection == nil {
-                    NavigationLink(value: Route.search) { Image(systemName: "magnifyingglass") }.accessibilityLabel("搜尋")
-                        .font(.title3).frame(width: 46, height: 46).glass(.circle)
                     filterMenu.font(.title3).frame(width: 46, height: 46).glass(.circle)
-                    AccountButton().font(.title3).frame(width: 46, height: 46).glass(.circle)
                 }
                 Button(selection == nil ? "選取" : "完成") { selection = selection == nil ? [] : nil }
                     .font(.body.weight(.semibold)).padding(.horizontal, 18).frame(height: 46).glass(.capsule)
             }
         }
-        .foregroundStyle(.white)
+        .foregroundStyle(.primary)
+        .tint(.primary)
         .padding(.horizontal, 20).padding(.top, 4).padding(.bottom, 12)
     }
     #endif

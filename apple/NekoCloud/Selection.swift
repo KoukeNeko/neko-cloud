@@ -49,6 +49,12 @@ private struct SelectionActions: ViewModifier {
                         if albumId != nil || !ids.contains(where: { Marks.shared.readOnly.contains($0) }) {
                             Button(role: .destructive) { confirm = true } label: { Image(systemName: albumId == nil ? "trash" : "minus.circle") }
                                 .accessibilityLabel(albumId == nil ? "刪除" : "從相簿移除").disabled(ids.isEmpty)
+                                .confirmationDialog(albumId == nil ? "刪除 \(ids.count) 項？" : "從相簿移除 \(ids.count) 項？", isPresented: $confirm, titleVisibility: .visible) {
+                                    Button(albumId == nil ? "刪除" : "從相簿移除", role: .destructive) { Task { await remove(ids) } }
+                                    Button("取消", role: .cancel) {}
+                                } message: {
+                                    Text(albumId == nil ? "會移到「最近刪除」，之後可以還原。" : "相片本身會留在 NAS 上。")
+                                }
                         }
                     }
                 }
@@ -57,12 +63,6 @@ private struct SelectionActions: ViewModifier {
             .toolbar(selection != nil ? .hidden : .automatic, for: .tabBar)
             #endif
             .sheet(isPresented: $picking, onDismiss: { selection = nil }) { AlbumPicker(ids: ids) }
-            .confirmationDialog(albumId == nil ? "刪除 \(ids.count) 項？" : "從相簿移除 \(ids.count) 項？", isPresented: $confirm, titleVisibility: .visible) {
-                Button(albumId == nil ? "刪除" : "從相簿移除", role: .destructive) { Task { await remove(ids) } }
-                Button("取消", role: .cancel) {}
-            } message: {
-                Text(albumId == nil ? "會移到「最近刪除」，之後可以還原。" : "相片本身會留在 NAS 上。")
-            }
     }
 
     private func remove(_ ids: [String]) async {

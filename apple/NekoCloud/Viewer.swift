@@ -9,12 +9,17 @@ struct ViewerScreen: View {
     @State private var position: String?
     @State private var chrome = true
     @State private var zoomed = false
-    @State private var confirm = false
+    @State private var scrubbing = false
     @State private var info = false
     @State private var picking = false
     @State private var sharing = false
     @State private var playingMotion = false
     @State private var editing: Asset?
+
+    init() {
+        let v = Viewer.shared
+        _position = State(initialValue: v.list[safe: v.index]?.id)
+    }
 
     private var current: Asset? { v.list.first { $0.id == position } ?? v.list[safe: v.index] }
 
@@ -24,9 +29,9 @@ struct ViewerScreen: View {
                 LazyHStack(spacing: 0) {
                     ForEach(v.list) { a in
                         Group {
-                            if a.isVideo { VideoPage(asset: a, active: a.id == position) }
+                            if a.isVideo { VideoPage(asset: a, active: a.id == position && !scrubbing) }
                             else if playingMotion && a.id == position, let url = Api.motionURL(a.id) { ClipPlayer(url: url) { playingMotion = false } }
-                            else { ZoomImage(asset: a, zoomed: a.id == position ? $zoomed : .constant(false)) }
+                            else { ZoomImage(asset: a, zoomed: a.id == position ? $zoomed : .constant(false), light: scrubbing) }
                         }
                         .containerRelativeFrame([.horizontal, .vertical])
                         .contentShape(.rect)
@@ -43,7 +48,13 @@ struct ViewerScreen: View {
             // As in Photos: the page colour with the bars, black when they are hidden.
             .background((chrome ? Color.page : .black).ignoresSafeArea())
             .onChange(of: position) { zoomed = false; playingMotion = false; v.current = position }
-            .safeAreaInset(edge: .bottom) { if chrome && v.list.count > 1 { Filmstrip(list: v.list, position: $position) } }
+            .safeAreaInset(edge: .bottom) {
+                if v.list.count > 1 {
+                    Filmstrip(list: v.list, position: $position, scrubbing: $scrubbing, visible: chrome)
+                        .opacity(chrome ? 1 : 0)
+                        .allowsHitTesting(chrome)
+                }
+            }
             .toolbar { if let a = current { toolbar(a) } }
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
@@ -53,7 +64,7 @@ struct ViewerScreen: View {
         }
         // As in Photos, the bar buttons take the label colour rather than the accent.
         .tint(.primary)
-        .onAppear { position = v.list[safe: v.index]?.id }
+        .onAppear { if position == nil { position = v.list[safe: v.index]?.id } }
         .task { await marks.loadRoles() }
         #if os(macOS)
         .onKeyPress(.leftArrow) { step(-1); return .handled }
@@ -62,12 +73,6 @@ struct ViewerScreen: View {
         .sheet(isPresented: $info) { if let a = current { InfoSheet(asset: a) } }
         .sheet(isPresented: $picking) { if let a = current { AlbumPicker(ids: [a.id]) } }
         .editorCover($editing)
-        .confirmationDialog(current?.deletedAt != nil ? "永久刪除這個項目？" : "刪除這個項目？", isPresented: $confirm, titleVisibility: .visible) {
-            Button(current?.deletedAt != nil ? "永久刪除" : "刪除", role: .destructive) { if let a = current { Task { await delete(a) } } }
-            Button("取消", role: .cancel) {}
-        } message: {
-            Text(current?.deletedAt != nil ? "檔案會從 NAS 上移除，無法復原。" : "會移到「最近刪除」，之後可以還原。")
-        }
     }
 
     private func close() { v.open = false }
@@ -114,7 +119,7 @@ struct ViewerScreen: View {
                 if marks.canWrite(a) {
                     Button("還原") { Task { await restore(a) } }
                     Spacer()
-                    Button("永久刪除", role: .destructive) { confirm = true }
+                    ViewerDeleteButton(permanent: true) { Task { await delete(a) } }
                 }
             } else {
                 Button { Task { await share(a) } } label: { Image(systemName: "square.and.arrow.up") }.accessibilityLabel("分享").disabled(sharing)
@@ -127,7 +132,7 @@ struct ViewerScreen: View {
                 }
                 Spacer()
                 if marks.canWrite(a) {
-                    Button { confirm = true } label: { Image(systemName: "trash") }.accessibilityLabel("刪除")
+                    ViewerDeleteButton(permanent: false) { Task { await delete(a) } }
                 }
             }
         }
@@ -166,67 +171,151 @@ struct ViewerScreen: View {
 
 extension Array { subscript(safe i: Int) -> Element? { indices.contains(i) ? self[i] : nil } }
 
+/** Anchors the confirmation dialog directly to the toolbar button so iOS 26 morphs smoothly out of it. */
+private struct ViewerDeleteButton: View {
+    let permanent: Bool
+    let onDelete: () -> Void
+    @State private var confirm = false
+
+    var body: some View {
+        Button(role: permanent ? .destructive : nil) {
+            confirm = true
+        } label: {
+            if permanent {
+                Text("永久刪除")
+            } else {
+                Image(systemName: "trash")
+            }
+        }
+        .accessibilityLabel(permanent ? "永久刪除" : "刪除")
+        .confirmationDialog(
+            permanent ? "永久刪除這個項目？" : "刪除這個項目？",
+            isPresented: $confirm,
+            titleVisibility: .visible
+        ) {
+            Button(permanent ? "永久刪除" : "刪除", role: .destructive, action: onDelete)
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text(permanent ? "檔案會從 NAS 上移除，無法復原。" : "會移到「最近刪除」，之後可以還原。")
+        }
+    }
+}
+
 private let stripH: CGFloat = 52, stripW: CGFloat = 34, stripGap: CGFloat = 6, openGap: CGFloat = 8
 
 /**
- * The thumbnail strip, as on Android: drag it to scrub (the big photo follows the thumb in the middle, with a tick
- * per photo), tap one to go there. While it moves every thumb is a narrow sliver; once it settles the middle one
- * springs open to the photo's own shape, pushing its neighbours aside.
+ * The thumbnail strip, as on Android and Apple Photos: drag it to scrub (the big photo follows the thumb in the middle,
+ * with a tick per photo), tap one to jump there. Stays mounted while hidden so swiping full-screen keeps it synced.
+ * While dragging, every thumb narrows to a sliver; once settled, the centred thumb springs open smoothly in place.
  */
 private struct Filmstrip: View {
     let list: [Asset]
     @Binding var position: String?
-    /** The thumb under the middle of the strip, kept up to date by the scroll view while it moves. */
+    @Binding var scrubbing: Bool
+    let visible: Bool
+
+    /** Single source of truth for scroll position — never mixed with ScrollViewReader.scrollTo. */
     @State private var centered: String?
-    @State private var open: String?
+    @State private var openId: String?
+    @State private var expanded = true
     @State private var dragging = false
     @State private var width: CGFloat = 400
 
-    var body: some View {
-        // Every thumb keeps a sliver's slot so the layout never changes and snapping centres exactly; the open one
-        // is drawn wider than its slot and its neighbours are shifted aside to make room.
-        let openAt = dragging ? nil : list.firstIndex { $0.id == open }
-        let push = openAt.map { (openWidth(list[$0]) - stripW) / 2 + openGap } ?? 0
-        ScrollViewReader { proxy in
-            ScrollView(.horizontal) {
-                LazyHStack(spacing: stripGap) {
-                    ForEach(Array(list.enumerated()), id: \.element.id) { i, a in
-                        RemoteImage(url: Api.thumbURL(a.id), maxPixel: 160)
-                            .frame(width: i == openAt ? openWidth(a) : stripW, height: stripH)
-                            .clipShape(.rect(cornerRadius: 4))
-                            .frame(width: stripW)
-                            .offset(x: openAt.map { i < $0 ? -push : i > $0 ? push : 0 } ?? 0)
-                            .contentShape(.rect)
-                            .onTapGesture { position = a.id }
-                    }
-                }
-                .scrollTargetLayout()
-            }
-            .scrollIndicators(.hidden)
-            .scrollPosition(id: $centered, anchor: .center)
-            .scrollTargetBehavior(.viewAligned)
-            .contentMargins(.horizontal, (width - stripW) / 2, for: .scrollContent)
-            .frame(height: stripH)
-            .padding(.vertical, 8)
-            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
-            .onScrollPhaseChange { _, phase in
-                let moving = phase == .tracking || phase == .interacting || phase == .decelerating
-                if moving && !dragging { withAnimation(.easeOut(duration: 0.2)) { dragging = true } }
-                if phase == .idle && dragging { dragging = false; reveal(proxy) }
-            }
-            .onChange(of: centered) {
-                if dragging, let centered, centered != position { position = centered }
-            }
-            .sensoryFeedback(.selection, trigger: centered) { _, _ in dragging }
-            .onChange(of: position, initial: true) { if !dragging { reveal(proxy) } }
-        }
+    init(list: [Asset], position: Binding<String?>, scrubbing: Binding<Bool>, visible: Bool) {
+        self.list = list
+        self._position = position
+        self._scrubbing = scrubbing
+        self.visible = visible
+        let initial = position.wrappedValue ?? list.first?.id
+        self._centered = State(initialValue: initial)
+        self._openId = State(initialValue: initial)
     }
 
-    /** Springs the current thumb open under the middle of the strip. */
-    private func reveal(_ proxy: ScrollViewProxy) {
-        withAnimation(.spring(response: 0.4, dampingFraction: 0.5)) {
-            open = position
-            if let position { proxy.scrollTo(position, anchor: .center) }
+    var body: some View {
+        // Every thumb keeps a fixed sliver slot so the scroll layout never shifts under the centred item;
+        // the open thumb draws wider and shifts its neighbours aside symmetrically.
+        let openAt = expanded ? list.firstIndex { $0.id == openId } : nil
+        let push = openAt.map { (openWidth(list[$0]) - stripW) / 2 + openGap } ?? 0
+        ScrollView(.horizontal) {
+            LazyHStack(spacing: stripGap) {
+                ForEach(Array(list.enumerated()), id: \.element.id) { i, a in
+                    let isOpen = (i == openAt)
+                    RemoteImage(url: Api.thumbURL(a.id), maxPixel: 160)
+                        .frame(width: isOpen ? openWidth(a) : stripW, height: stripH)
+                        .clipShape(.rect(cornerRadius: 4))
+                        .frame(width: stripW)
+                        .offset(x: openAt.map { i < $0 ? -push : i > $0 ? push : 0 } ?? 0)
+                        .zIndex(isOpen ? 1 : 0)
+                        .contentShape(.rect)
+                        .onTapGesture {
+                            guard position != a.id else { return }
+                            position = a.id
+                        }
+                }
+            }
+            .scrollTargetLayout()
+        }
+        .scrollIndicators(.hidden)
+        .scrollPosition(id: $centered, anchor: .center)
+        .scrollTargetBehavior(.viewAligned)
+        .contentMargins(.horizontal, max(0, (width - stripW) / 2), for: .scrollContent)
+        .frame(height: stripH)
+        .padding(.vertical, 8)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .onScrollPhaseChange { _, phase in
+            // Only direct user touch enters scrubbing mode; programmatic scroll/deceleration must not collapse the strip.
+            if phase == .tracking || phase == .interacting {
+                if !dragging {
+                    dragging = true
+                    scrubbing = true
+                    withAnimation(.easeOut(duration: 0.16)) { expanded = false }
+                }
+            } else if phase == .idle && dragging {
+                let target = centered ?? position
+                dragging = false
+                scrubbing = false
+                openId = target
+                if let target, target != position { position = target }
+                withAnimation(.spring(response: 0.34, dampingFraction: 0.72)) {
+                    expanded = true
+                }
+            }
+        }
+        .onChange(of: centered) {
+            guard dragging, let c = centered else { return }
+            openId = c
+            if c != position { position = c }
+        }
+        .sensoryFeedback(.selection, trigger: centered) { _, _ in dragging }
+        .onChange(of: position) {
+            guard !dragging, let target = position else { return }
+            if !visible {
+                var t = Transaction()
+                t.disablesAnimations = true
+                withTransaction(t) {
+                    centered = target
+                    openId = target
+                    expanded = true
+                }
+                return
+            }
+            withAnimation(.spring(response: 0.34, dampingFraction: 0.78)) {
+                openId = target
+                expanded = true
+                centered = target
+            }
+        }
+        .onChange(of: visible) {
+            // Ensure hidden tracking is fully synced before fading back in.
+            if visible, !dragging, let target = position, centered != target || openId != target || !expanded {
+                var t = Transaction()
+                t.disablesAnimations = true
+                withTransaction(t) {
+                    centered = target
+                    openId = target
+                    expanded = true
+                }
+            }
         }
     }
 
@@ -237,10 +326,11 @@ private struct Filmstrip: View {
     }
 }
 
-/** The thumbnail at once, then the original; pinch, double-tap and drag (kept inside the photo's edges). */
+/** The thumbnail at once, then the original (held back while scrubbing); pinch, double-tap and drag. */
 private struct ZoomImage: View {
     let asset: Asset
     @Binding var zoomed: Bool
+    var light = false
     @State private var thumb: CGImage?
     @State private var full: CGImage?
     @State private var scale = 1.0
@@ -280,6 +370,9 @@ private struct ZoomImage: View {
         .onChange(of: zoomed) { if !zoomed && scale != 1 { withAnimation { reset() } } }
         .task(id: asset.id) {
             if let u = Api.thumbURL(asset.id) { thumb = await ImageStore.shared.image(u) }
+        }
+        .task(id: "\(asset.id)-\(light)") {
+            guard !light, full == nil else { return }
             if let u = Api.originalURL(asset.id) { full = await ImageStore.shared.image(u, maxPixel: 4096, disk: false) }
         }
     }

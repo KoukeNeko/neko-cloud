@@ -51,6 +51,8 @@ struct ViewerScreen: View {
             .statusBarHidden(!chrome)
             #endif
         }
+        // As in Photos, the bar buttons take the label colour rather than the accent.
+        .tint(.primary)
         .onAppear { position = v.list[safe: v.index]?.id }
         .task { await marks.loadRoles() }
         #if os(macOS)
@@ -125,7 +127,7 @@ struct ViewerScreen: View {
                 }
                 Spacer()
                 if marks.canWrite(a) {
-                    Button(role: .destructive) { confirm = true } label: { Image(systemName: "trash") }.accessibilityLabel("刪除")
+                    Button { confirm = true } label: { Image(systemName: "trash") }.accessibilityLabel("刪除")
                 }
             }
         }

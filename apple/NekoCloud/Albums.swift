@@ -565,15 +565,15 @@ private struct PlacePin: View {
         VStack(spacing: 0) {
             RemoteImage(url: Api.thumbURL(cluster.items[0].id), maxPixel: 256)
                 .frame(width: side, height: side)
-                .overlay(alignment: .topTrailing) {
+                .overlay(alignment: .bottomLeading) {
+                    // As in Photos: a plain white count in the bottom-left, a soft shadow keeping it readable on light photos.
                     if cluster.items.count > 1 {
-                        Text("\(cluster.items.count)")
-                            .font(.caption.weight(.bold))
+                        Text(cluster.items.count.formatted())
+                            .font(.caption.weight(.semibold))
                             .foregroundStyle(.white)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Color.accent, in: .capsule)
-                            .padding(4)
+                            .shadow(color: .black.opacity(0.5), radius: 2)
+                            .padding(.leading, 6)
+                            .padding(.bottom, 4)
                     }
                 }
                 .clipShape(.rect(cornerRadius: 11))

@@ -9,7 +9,7 @@ struct DriveScreen: View {
     @State var lib: String
     let dir: String
 
-    @AppStorage("files.viewMode") private var viewModeRaw = FilesViewMode.grid.rawValue
+    @AppStorage("files.viewMode") private var viewModeRaw = FilesViewMode.list.rawValue
     @AppStorage("files.sort") private var sortRaw = FilesSort.name.rawValue
     @AppStorage("files.ascending") private var ascending = true
     @AppStorage("files.grouping") private var groupingRaw = FilesGrouping.none.rawValue
@@ -23,6 +23,10 @@ struct DriveScreen: View {
     @State private var searchScope = 0 // 0 = this folder, 1 = whole library
     @State private var libraryHits: [Entry]?
     @State private var searching = false
+
+    @State private var expandedDirs: Set<String> = []
+    @State private var childrenCache: [String: [Entry]] = [:]
+    @State private var downloadingPaths: Set<String> = []
 
     @State private var selecting = false
     @State private var selected: Set<String> = []
@@ -41,7 +45,7 @@ struct DriveScreen: View {
     @State private var infoEntry: Entry?
     @State private var sharingLibrary = false
 
-    private var viewMode: FilesViewMode { FilesViewMode(rawValue: viewModeRaw) ?? .grid }
+    private var viewMode: FilesViewMode { FilesViewMode(rawValue: viewModeRaw) ?? .list }
     private var sort: FilesSort { FilesSort(rawValue: sortRaw) ?? .name }
     private var grouping: FilesGrouping { FilesGrouping(rawValue: groupingRaw) ?? .none }
     private var currentLib: Library? { libs.first { $0.id == lib } }
@@ -76,6 +80,10 @@ struct DriveScreen: View {
         contentArea(items: items, groups: groups)
             .overlay { emptyOverlay(items: items) }
             .navigationTitle(titleText)
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbarTitleMenu { folderTitleMenu }
             .searchable(text: $searchQuery, prompt: "搜尋")
             .searchScopes($searchScope) {
                 Text("此資料夾").tag(0)
@@ -157,6 +165,27 @@ struct DriveScreen: View {
 
     // MARK: - Content (Grid vs List)
 
+    private struct FlatRow: Identifiable {
+        let entry: Entry
+        let depth: Int
+        var id: String { "\(depth):\(entry.path)" }
+    }
+
+    private func flattenRows(_ list: [Entry], depth: Int = 0) -> [FlatRow] {
+        var out: [FlatRow] = []
+        for e in list {
+            out.append(FlatRow(entry: e, depth: depth))
+            if e.dir && expandedDirs.contains(e.path) && depth < 4 {
+                let kids = sortEntries(
+                    (childrenCache[e.path] ?? []).filter { !$0.name.hasPrefix(".neko") },
+                    by: sort, ascending: ascending, foldersFirst: foldersFirst
+                )
+                out.append(contentsOf: flattenRows(kids, depth: depth + 1))
+            }
+        }
+        return out
+    }
+
     @ViewBuilder private func contentArea(items: [Entry], groups: [EntryGroup]) -> some View {
         if viewMode == .grid {
             ScrollView {
@@ -196,11 +225,12 @@ struct DriveScreen: View {
                     Section { uploadBanner(uploading) }
                 }
                 ForEach(groups) { group in
+                    let rows = flattenRows(group.entries)
                     if group.title.isEmpty {
-                        ForEach(group.entries, id: \.path) { e in listRow(e) }
+                        ForEach(rows) { r in listRow(r.entry, depth: r.depth) }
                     } else {
                         Section(group.title) {
-                            ForEach(group.entries, id: \.path) { e in listRow(e) }
+                            ForEach(rows) { r in listRow(r.entry, depth: r.depth) }
                         }
                     }
                 }
@@ -263,12 +293,25 @@ struct DriveScreen: View {
         .contextMenu { itemContextMenu(e) } preview: { itemContextPreview(e) }
     }
 
-    @ViewBuilder private func listRow(_ e: Entry) -> some View {
+    @ViewBuilder private func listRow(_ e: Entry, depth: Int = 0) -> some View {
         let isSel = selected.contains(e.path)
         let sub = searchScope == 1 && !searchQuery.isEmpty
-            ? breadcrumbLabel(libName: libName, path: e.path) + (e.dir ? "" : "  ·  \(fmtBytes(e.size))")
+            ? breadcrumbLabel(libName: libName, path: e.path) + (e.dir ? "" : " - \(fmtBytes(e.size))")
             : fileSubtitle(e)
-        let row = FileListRow(entry: e, lib: lib, subtitle: sub, selecting: selecting, selected: isSel, showChevron: false)
+        let isExpanded: Bool? = e.dir ? expandedDirs.contains(e.path) : nil
+        let isDownloading = downloadingPaths.contains(e.path)
+        let row = FileListRow(
+            entry: e,
+            lib: lib,
+            subtitle: sub,
+            selecting: selecting,
+            selected: isSel,
+            showChevron: false,
+            expanded: isExpanded,
+            onToggleExpand: e.dir ? { toggleExpand(e) } : nil,
+            downloading: isDownloading,
+            onCloudTap: { Task { await cloudAction(e) } }
+        )
 
         Group {
             if selecting {
@@ -281,6 +324,8 @@ struct DriveScreen: View {
                     .foregroundStyle(.primary)
             }
         }
+        .padding(.leading, CGFloat(depth) * 22)
+        .alignmentGuide(.listRowSeparatorLeading) { _ in CGFloat(depth) * 22 + (e.dir ? 80 : 60) }
         .listRowBackground(isSel ? Optional(Color.accent.opacity(0.12)) : nil)
         .contextMenu { itemContextMenu(e) } preview: { itemContextPreview(e) }
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
@@ -348,6 +393,46 @@ struct DriveScreen: View {
         .frame(minWidth: 240)
     }
 
+    // MARK: - Title Menu (iOS 26 Files "資料夾名稱 ⌄" Popover)
+
+    @ViewBuilder private var folderTitleMenu: some View {
+        if !libName.isEmpty {
+            Section {
+                Label(libName, systemImage: currentLib?.photos == true ? "photo.on.rectangle" : "icloud")
+            }
+        }
+        Section {
+            if !dir.isEmpty {
+                Button("立即下載 ZIP", systemImage: "icloud.and.arrow.down") {
+                    let current = Entry(name: titleText, path: dir, dir: true, lib: lib)
+                    Task { await downloadZip([current]) }
+                }
+            }
+            if canWrite {
+                Button("新增資料夾", systemImage: "folder.badge.plus") { newName = ""; naming = true }
+                Button("上傳檔案", systemImage: "arrow.up.doc") { importing = true }
+            }
+        }
+        if !dir.isEmpty {
+            let current = Entry(name: titleText, path: dir, dir: true, lib: lib)
+            Section {
+                if canWrite {
+                    Button("重新命名", systemImage: "pencil") { newName = titleText; renaming = current }
+                    Button("複製一份", systemImage: "doc.on.doc") { Task { await duplicate([current]) } }
+                    Button("搬移", systemImage: "folder") { movingEntries = [current] }
+                }
+                Button("取得資訊", systemImage: "info.circle") { infoEntry = current }
+            }
+        }
+        #if os(iOS)
+        if role == "owner" {
+            Section {
+                Button("管理共用成員", systemImage: "person.2") { sharingLibrary = true }
+            }
+        }
+        #endif
+    }
+
     // MARK: - Toolbar (Apple iOS Files ••• Menu + Multi-Select Bottom Bar)
 
     @ToolbarContentBuilder private func driveToolbar(items: [Entry]) -> some ToolbarContent {
@@ -364,18 +449,7 @@ struct DriveScreen: View {
             }
             selectBottomBar(items: items)
         } else {
-            ToolbarItemGroup(placement: .primaryAction) {
-                if canWrite {
-                    Menu {
-                        Button("新增資料夾", systemImage: "folder.badge.plus") { newName = ""; naming = true }
-                        Button("上傳檔案", systemImage: "arrow.up.doc") { importing = true }
-                        Button("選擇照片或影片", systemImage: "photo.on.rectangle.angled") { pickingPhotos = true }
-                    } label: {
-                        Image(systemName: "plus")
-                    }
-                    .accessibilityLabel("新增")
-                }
-
+            ToolbarItem(placement: .primaryAction) {
                 moreMenu(items: items)
             }
         }
@@ -390,6 +464,8 @@ struct DriveScreen: View {
             }
             if canWrite {
                 Button("新增資料夾", systemImage: "folder.badge.plus") { newName = ""; naming = true }
+                Button("上傳檔案", systemImage: "arrow.up.doc") { importing = true }
+                Button("選擇照片或影片", systemImage: "photo.on.rectangle") { pickingPhotos = true }
             }
             Divider()
             Picker("顯示方式", selection: $viewModeRaw) {
@@ -424,7 +500,7 @@ struct DriveScreen: View {
                 }
             }
         } label: {
-            Image(systemName: "ellipsis.circle")
+            Image(systemName: "ellipsis")
         }
         .accessibilityLabel("檢視選項與更多")
     }
@@ -439,7 +515,8 @@ struct DriveScreen: View {
                 }
             } label: {
                 if sort == s {
-                    Label(s.label, systemImage: ascending ? "chevron.up" : "chevron.down")
+                    Label(s.label, systemImage: "checkmark")
+                    Text(ascending ? "升冪" : "降冪")
                 } else {
                     Text(s.label)
                 }
@@ -523,6 +600,33 @@ struct DriveScreen: View {
     }
 
     // MARK: - Actions
+
+    private func toggleExpand(_ e: Entry) {
+        withAnimation(.easeInOut(duration: 0.2)) {
+            if expandedDirs.contains(e.path) {
+                expandedDirs.remove(e.path)
+            } else {
+                expandedDirs.insert(e.path)
+            }
+        }
+        if expandedDirs.contains(e.path), childrenCache[e.path] == nil {
+            Task {
+                if let kids = try? await Api.list(lib, e.path) {
+                    childrenCache[e.path] = kids
+                }
+            }
+        }
+    }
+
+    private func cloudAction(_ e: Entry) async {
+        downloadingPaths.insert(e.path)
+        defer { downloadingPaths.remove(e.path) }
+        if e.dir {
+            await downloadZip([e])
+        } else {
+            await shareFile(e)
+        }
+    }
 
     private func toggleSelect(_ e: Entry) {
         if selected.contains(e.path) { selected.remove(e.path) } else { selected.insert(e.path) }
@@ -707,14 +811,14 @@ extension Entry: Identifiable {
 
 struct RecentFilesScreen: View {
     @Binding var path: NavigationPath
-    @AppStorage("files.viewMode") private var viewModeRaw = FilesViewMode.grid.rawValue
+    @AppStorage("files.viewMode") private var viewModeRaw = FilesViewMode.list.rawValue
     @State private var libs: [Library] = []
     @State private var entries: [Entry]?
     @State private var query = ""
     @State private var preview: URL?
     @State private var infoTarget: (lib: String, libName: String, entry: Entry, canWrite: Bool)?
 
-    private var viewMode: FilesViewMode { FilesViewMode(rawValue: viewModeRaw) ?? .grid }
+    private var viewMode: FilesViewMode { FilesViewMode(rawValue: viewModeRaw) ?? .list }
     private var libMap: [String: Library] { Dictionary(uniqueKeysWithValues: libs.map { ($0.id, $0) }) }
 
     private var filtered: [Entry] {
@@ -787,7 +891,7 @@ struct RecentFilesScreen: View {
                         }
                     }
                 } label: {
-                    Image(systemName: "ellipsis.circle")
+                    Image(systemName: "ellipsis")
                 }
             }
         }
@@ -855,11 +959,11 @@ struct RecentFilesScreen: View {
 // MARK: - Shared With Me Screen (Apple iOS Files "共享")
 
 struct SharedFilesScreen: View {
-    @AppStorage("files.viewMode") private var viewModeRaw = FilesViewMode.grid.rawValue
+    @AppStorage("files.viewMode") private var viewModeRaw = FilesViewMode.list.rawValue
     @State private var items: [SharedFileItem]?
     @State private var preview: URL?
 
-    private var viewMode: FilesViewMode { FilesViewMode(rawValue: viewModeRaw) ?? .grid }
+    private var viewMode: FilesViewMode { FilesViewMode(rawValue: viewModeRaw) ?? .list }
 
     var body: some View {
         let list = items ?? []
@@ -894,7 +998,7 @@ struct SharedFilesScreen: View {
                         }
                     }
                 } label: {
-                    Image(systemName: "ellipsis.circle")
+                    Image(systemName: "ellipsis")
                 }
             }
         }
@@ -973,7 +1077,7 @@ struct SharedFilesScreen: View {
 // MARK: - Recently Deleted Screen (Apple iOS Files "最近刪除")
 
 struct FileTrashScreen: View {
-    @AppStorage("files.viewMode") private var viewModeRaw = FilesViewMode.grid.rawValue
+    @AppStorage("files.viewMode") private var viewModeRaw = FilesViewMode.list.rawValue
     @State private var libs: [Library] = []
     @State private var items: [TrashItem]?
     @State private var selecting = false
@@ -981,7 +1085,7 @@ struct FileTrashScreen: View {
     @State private var confirmDestroy: [TrashItem]?
     @State private var confirmEmpty = false
 
-    private var viewMode: FilesViewMode { FilesViewMode(rawValue: viewModeRaw) ?? .grid }
+    private var viewMode: FilesViewMode { FilesViewMode(rawValue: viewModeRaw) ?? .list }
     private var libMap: [String: Library] { Dictionary(uniqueKeysWithValues: libs.map { ($0.id, $0) }) }
 
     var body: some View {
@@ -1136,7 +1240,7 @@ struct FileTrashScreen: View {
                         }
                     }
                 } label: {
-                    Image(systemName: "ellipsis.circle")
+                    Image(systemName: "ellipsis")
                 }
             }
         }

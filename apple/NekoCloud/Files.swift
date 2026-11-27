@@ -140,24 +140,20 @@ func fileSizeGroup(_ e: Entry) -> String {
 
 func fileShortDate(_ iso: String) -> String {
     guard let d = parseDate(iso) else { return "" }
-    let cal = Calendar.current
-    if cal.isDateInToday(d) { return d.formatted(date: .omitted, time: .shortened) }
-    if cal.isDateInYesterday(d) { return "昨天" }
-    let c = cal.dateComponents([.year, .month, .day], from: d)
-    if c.year == cal.component(.year, from: .now) { return "\(c.month!)/\(c.day!)" }
-    return "\(c.year!)/\(c.month!)/\(c.day!)"
+    let c = Calendar.current.dateComponents([.year, .month, .day], from: d)
+    return String(format: "%04d/%02d/%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
 }
 
 func fileSubtitle(_ e: Entry) -> String {
     let date = fileShortDate(e.mtime)
     if e.dir {
         if let n = e.items {
-            return date.isEmpty ? "\(n) 個項目" : "\(date)  ·  \(n) 個項目"
+            return date.isEmpty ? "\(n) 個項目" : "\(date) - \(n) 個項目"
         }
         return date.isEmpty ? "資料夾" : date
     }
     let sz = fmtBytes(e.size)
-    return date.isEmpty ? sz : "\(date)  ·  \(sz)"
+    return date.isEmpty ? sz : "\(date) - \(sz)"
 }
 
 func fileGridSubtitle(_ e: Entry, sort: FilesSort) -> String {
@@ -168,7 +164,7 @@ func fileGridSubtitle(_ e: Entry, sort: FilesSort) -> String {
     switch sort {
     case .size: return fmtBytes(e.size)
     case .date: return fileShortDate(e.mtime)
-    default: return "\(fileShortDate(e.mtime)) · \(fmtBytes(e.size))"
+    default: return "\(fileShortDate(e.mtime)) - \(fmtBytes(e.size))"
     }
 }
 
@@ -230,22 +226,29 @@ func breadcrumbLabel(libName: String, path: String) -> String {
 
 // MARK: - Apple iOS Files Iconic Graphics
 
-/** Apple iOS Files blue folder icon with rounded back tab, layered gradient body and crisp lighting. */
+/** Apple iOS Files folder icon matching iOS 26 slate-blue (dark) / sky-blue (light) styling. */
 struct IOSFolderIcon: View {
     var size: CGFloat = 68
     var shared = false
     var isPhoto = false
 
-    private static let tabColor = Color(red: 0.25, green: 0.66, blue: 0.96)
-    private static let bodyTop = Color(red: 0.42, green: 0.79, blue: 1.0)
-    private static let bodyBottom = Color(red: 0.16, green: 0.56, blue: 0.94)
+    @Environment(\.colorScheme) private var scheme
+
+    private var tabColor: Color {
+        scheme == .dark ? Color(red: 0.52, green: 0.65, blue: 0.72) : Color(red: 0.25, green: 0.66, blue: 0.96)
+    }
+    private var bodyTop: Color {
+        scheme == .dark ? Color(red: 0.68, green: 0.79, blue: 0.85) : Color(red: 0.42, green: 0.79, blue: 1.0)
+    }
+    private var bodyBottom: Color {
+        scheme == .dark ? Color(red: 0.56, green: 0.69, blue: 0.76) : Color(red: 0.16, green: 0.56, blue: 0.94)
+    }
 
     var body: some View {
         let w = size
         let h = size * 0.80
         let r = max(3, size * 0.10)
         ZStack(alignment: .bottom) {
-            // Back tab + folder backplate
             VStack(alignment: .leading, spacing: 0) {
                 UnevenRoundedRectangle(
                     topLeadingRadius: r * 0.9,
@@ -253,22 +256,21 @@ struct IOSFolderIcon: View {
                     bottomTrailingRadius: 0,
                     topTrailingRadius: r * 0.9
                 )
-                .fill(Self.tabColor)
+                .fill(tabColor)
                 .frame(width: w * 0.42, height: h * 0.20)
                 RoundedRectangle(cornerRadius: r)
-                    .fill(Self.tabColor)
+                    .fill(tabColor)
                     .frame(width: w, height: h * 0.86)
                     .offset(y: -h * 0.06)
             }
             .frame(width: w, height: h, alignment: .topLeading)
 
-            // Front flap with iOS sky-blue gradient + subtle top specular line
             RoundedRectangle(cornerRadius: r)
-                .fill(LinearGradient(colors: [Self.bodyTop, Self.bodyBottom], startPoint: .top, endPoint: .bottom))
+                .fill(LinearGradient(colors: [bodyTop, bodyBottom], startPoint: .top, endPoint: .bottom))
                 .overlay(alignment: .top) {
                     RoundedRectangle(cornerRadius: r)
-                        .stroke(.white.opacity(0.32), lineWidth: max(0.5, size * 0.015))
-                        .mask(VStack(spacing: 0) { Color.white.frame(height: 3); Color.clear })
+                        .stroke(.white.opacity(scheme == .dark ? 0.20 : 0.32), lineWidth: max(0.5, size * 0.015))
+                        .mask(VStack(spacing: 0) { Color.white.frame(height: 2); Color.clear })
                 }
                 .overlay {
                     if shared {
@@ -446,7 +448,7 @@ struct FileGridCell: View {
     }
 }
 
-/** iOS Files List row. */
+/** iOS Files List row matching iOS 26 Files app: optional disclosure chevron, icon, name + date-size, trailing cloud download action. */
 struct FileListRow: View {
     let entry: Entry
     let lib: String
@@ -454,6 +456,10 @@ struct FileListRow: View {
     var selecting = false
     var selected = false
     var showChevron = false
+    var expanded: Bool? = nil
+    var onToggleExpand: (() -> Void)? = nil
+    var downloading = false
+    var onCloudTap: (() -> Void)? = nil
 
     var body: some View {
         HStack(spacing: 12) {
@@ -462,10 +468,20 @@ struct FileListRow: View {
                     .font(.title3)
                     .foregroundStyle(selected ? Color.accent : Color.secondary)
                     .frame(width: 24)
+            } else if let expanded, let onToggleExpand {
+                Button(action: onToggleExpand) {
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(Color.accent)
+                        .rotationEffect(.degrees(expanded ? 90 : 0))
+                        .frame(width: 20, height: 32)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
             }
 
-            FileItemGraphic(entry: entry, lib: lib, size: 42)
-                .frame(width: 44, height: 44)
+            FileItemGraphic(entry: entry, lib: lib, size: 46)
+                .frame(width: 48, height: 48)
 
             VStack(alignment: .leading, spacing: 3) {
                 Text(entry.name)
@@ -476,7 +492,7 @@ struct FileListRow: View {
 
                 HStack(spacing: 5) {
                     Text(subtitle ?? fileSubtitle(entry))
-                        .font(.caption)
+                        .font(.footnote)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                     if entry.starred == true {
@@ -494,13 +510,28 @@ struct FileListRow: View {
 
             Spacer(minLength: 4)
 
-            if showChevron && entry.dir && !selecting {
-                Image(systemName: "chevron.right")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.tertiary)
+            if !selecting {
+                if downloading {
+                    ProgressView()
+                        .controlSize(.small)
+                } else if let onCloudTap {
+                    Button(action: onCloudTap) {
+                        Image(systemName: "icloud.and.arrow.down")
+                            .font(.body)
+                            .foregroundStyle(.secondary)
+                            .frame(width: 28, height: 28)
+                            .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("下載")
+                } else if showChevron && entry.dir {
+                    Image(systemName: "chevron.right")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                }
             }
         }
-        .padding(.vertical, 3)
+        .padding(.vertical, 4)
         .contentShape(.rect)
     }
 }
@@ -518,8 +549,9 @@ struct FilesScreen: View {
     @State private var searching = false
     @State private var preview: URL?
     @State private var infoTarget: (lib: String, libName: String, entry: Entry, canWrite: Bool)?
-    @State private var locationsExpanded = true
     @State private var favoritesExpanded = true
+    @State private var locationsExpanded = true
+    @State private var browseMoreExpanded = true
     @State private var loaded = false
 
     private var libMap: [String: Library] {
@@ -531,9 +563,9 @@ struct FilesScreen: View {
             if let hits = searchHits {
                 searchResultsSection(hits)
             } else {
-                quickAccessSection
-                locationsSection
                 favoritesSection
+                locationsSection
+                browseMoreSection
             }
         }
         .listStyle(.sidebar)
@@ -559,7 +591,7 @@ struct FilesScreen: View {
     }
 
     @ToolbarContentBuilder private var browseToolbar: some ToolbarContent {
-        ToolbarItemGroup(placement: .primaryAction) {
+        ToolbarItem(placement: .primaryAction) {
             Menu {
                 Button("分享連結", systemImage: "link") {
                     path.append(Route.shares)
@@ -567,17 +599,19 @@ struct FilesScreen: View {
                 Button("重新整理", systemImage: "arrow.clockwise") {
                     Task { await loadAll() }
                 }
+                Divider()
+                Button("帳號", systemImage: "person.crop.circle") {
+                    path.append(Route.account)
+                }
             } label: {
-                Image(systemName: "ellipsis.circle")
+                Image(systemName: "ellipsis")
             }
             .accessibilityLabel("更多")
-
-            AccountButton()
         }
     }
 
-    @ViewBuilder private var quickAccessSection: some View {
-        Section {
+    @ViewBuilder private var browseMoreSection: some View {
+        Section(isExpanded: $browseMoreExpanded) {
             NavigationLink(value: Route.filesRecent) {
                 Label {
                     Text("最近項目")
@@ -590,49 +624,29 @@ struct FilesScreen: View {
                 Label {
                     Text("共享")
                 } icon: {
-                    Image(systemName: "folder.badge.person.crop")
+                    Image(systemName: "person.2")
                         .foregroundStyle(Color.accent)
                 }
             }
+        } header: {
+            Text("檢視")
+                .font(.title3.bold())
+                .foregroundStyle(.primary)
+                .textCase(nil)
         }
     }
 
     @ViewBuilder private var locationsSection: some View {
-        // Libraries on one disk share its numbers; count each disk once.
-        let disks = Dictionary(grouping: libs.filter { ($0.total ?? 0) > 0 }, by: { "\($0.total!)-\($0.free ?? 0)" }).values.map { $0[0] }
-        let total = disks.reduce(0) { $0 + ($1.total ?? 0) }
-        let used = total - disks.reduce(0) { $0 + ($1.free ?? 0) }
-
         Section(isExpanded: $locationsExpanded) {
             ForEach(libs) { l in
                 NavigationLink(value: Route.drive(lib: l.id, dir: "")) {
-                    HStack(spacing: 12) {
-                        Image(systemName: l.photos ? "photo.on.rectangle.angled" : "externaldrive.fill")
-                            .font(.body)
+                    Label {
+                        Text(l.name)
+                            .lineLimit(1)
+                    } icon: {
+                        Image(systemName: l.photos ? "photo.on.rectangle" : "icloud")
                             .foregroundStyle(Color.accent)
-                            .frame(width: 24)
-                        VStack(alignment: .leading, spacing: 2) {
-                            HStack(spacing: 6) {
-                                Text(l.name)
-                                    .lineLimit(1)
-                                if l.role == "view" {
-                                    Text("唯讀")
-                                        .font(.caption2)
-                                        .foregroundStyle(.secondary)
-                                        .padding(.horizontal, 5)
-                                        .padding(.vertical, 1)
-                                        .background(.quaternary, in: .capsule)
-                                }
-                            }
-                            if let t = l.total, t > 0 {
-                                Text("可用空間 \(fmtBytes(l.free ?? 0)) / 共 \(fmtBytes(t))")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                            }
-                        }
                     }
-                    .padding(.vertical, 2)
                 }
             }
 
@@ -651,18 +665,6 @@ struct FilesScreen: View {
                             .foregroundStyle(.secondary)
                     }
                 }
-            }
-            if total > 0 {
-                HStack(spacing: 8) {
-                    Image(systemName: "internaldrive")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .frame(width: 24)
-                    Text("NAS 已使用 \(fmtBytes(used))，共 \(fmtBytes(total))")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                .listRowBackground(Color.clear)
             }
         } header: {
             Text("位置")

@@ -795,17 +795,17 @@ private struct PhotosTopHeader<FilterMenu: View>: View {
             }
             .animation(.easeInOut(duration: 0.2), value: subtitle.isEmpty)
             Spacer()
-            HStack(spacing: 10) {
+            HStack(spacing: TitleRow.gap) {
                 if selection == nil {
-                    filterMenu.font(.title3).frame(width: 46, height: 46).glass(.circle)
+                    filterMenu.font(.title3).barCircle()
                 }
                 Button(selection == nil ? "選取" : "完成") { selection = selection == nil ? [] : nil }
-                    .font(.body.weight(.semibold)).padding(.horizontal, 18).frame(height: 46).glass(.capsule)
+                    .font(.body.weight(.semibold)).padding(.horizontal, 18).frame(height: TitleRow.button).glass(.capsule)
             }
         }
         .foregroundStyle(.primary)
         .tint(.primary)
-        .padding(.horizontal, 20).padding(.top, 4).padding(.bottom, 12)
+        .titleRowPadding()
     }
 }
 #endif

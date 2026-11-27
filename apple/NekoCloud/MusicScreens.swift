@@ -126,15 +126,15 @@ struct MusicScreen: View {
     @ViewBuilder private var musicHeader: some View {
         #if os(iOS)
         VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 10) {
+            HStack(spacing: TitleRow.gap) {
                 Text(mode.rawValue).font(.largeTitle.bold())
                 Spacer()
                 Group {
-                    if !LibScope.music.offered.isEmpty { sourceMenu.frame(width: 46, height: 46).glass(.circle) }
+                    if !LibScope.music.offered.isEmpty { sourceMenu.barCircle() }
                     Button { newPlaylistName = ""; creatingPlaylist = true } label: { Image(systemName: "text.badge.plus") }
                         .accessibilityLabel("新增播放清單")
-                        .frame(width: 46, height: 46).glass(.circle)
-                    AccountButton().frame(width: 46, height: 46).glass(.circle)
+                        .barCircle()
+                    AccountButton().barCircle()
                 }
                 .font(.title3)
             }
@@ -142,8 +142,7 @@ struct MusicScreen: View {
         }
         .tint(.primary)
         .foregroundStyle(.primary)
-        .padding(.horizontal, 20) // as Photos' and Albums' title rows, so the buttons line up across tabs
-        .padding(.top, 4)
+        .padding(.horizontal, TitleRow.margin) // as the system bar, so the buttons line up across tabs
         .padding(.bottom, 8)
         #endif
     }

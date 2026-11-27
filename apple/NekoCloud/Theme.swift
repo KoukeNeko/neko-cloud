@@ -62,7 +62,21 @@ struct AccountButton: View {
     }
 }
 
+/**
+ * Hand-drawn title rows (where the nav bar is hidden) copy iOS 26's own bar, measured from Photos:
+ * 44pt glass buttons 12pt apart, 16pt from the screen edges, right under the status bar.
+ */
+enum TitleRow {
+    static let button: CGFloat = 44, gap: CGFloat = 12, margin: CGFloat = 16
+}
+
 extension View {
+    /** A bar button in a hand-drawn title row: a 44pt glass circle, as the system bar draws it. */
+    func barCircle() -> some View { frame(width: TitleRow.button, height: TitleRow.button).glass(.circle) }
+
+    /** A hand-drawn title row's margins, matching the system bar. */
+    func titleRowPadding() -> some View { padding(.horizontal, TitleRow.margin).padding(.bottom, 12) }
+
     /** Liquid Glass behind a floating control, or a material before iOS 26 and macOS 26. */
     @ViewBuilder func glass<S: Shape>(_ shape: S) -> some View {
         if #available(iOS 26, macOS 26, *) {

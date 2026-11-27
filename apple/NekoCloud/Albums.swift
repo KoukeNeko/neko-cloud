@@ -101,18 +101,18 @@ struct AlbumsScreen: View {
         // As in Photos' Collections: a large title that never collapses, beside two separate glass circles.
         .toolbar(.hidden, for: .navigationBar)
         .titleBar {
-            HStack(spacing: 10) { // same row metrics as Photos' and Music's title rows
+            HStack(spacing: TitleRow.gap) {
                 Text("相簿").font(.largeTitle.bold())
                 Spacer()
                 Group {
-                    moreMenu.frame(width: 46, height: 46).glass(.circle)
-                    AccountButton().frame(width: 46, height: 46).glass(.circle)
+                    moreMenu.barCircle()
+                    AccountButton().barCircle()
                 }
                 .font(.title3)
             }
             .foregroundStyle(.primary)
             .tint(.primary)
-            .padding(.horizontal, 20).padding(.top, 4).padding(.bottom, 12)
+            .titleRowPadding()
         }
         #else
         .toolbar {

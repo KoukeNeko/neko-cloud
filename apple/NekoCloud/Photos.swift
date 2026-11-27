@@ -229,6 +229,15 @@ enum LibraryView: Int, CaseIterable, Identifiable {
     var monthCovers: [String: String] = [:]
     private var monthsLoaded = false
 
+    /** A [position] that means "the newest photo", sent when the Photos tab is tapped again. */
+    static let newest = "\u{0}newest"
+
+    /** The Photos tab was tapped while showing: back to 全部, at the newest photo. */
+    func showNewest() {
+        if view != .all { switchView(to: .all) }
+        position = Home.newest
+    }
+
     static func makeFeed(_ f: Int) -> Feed {
         let libs = LibScope.photos.libs
         return Feed { try await Api.timeline(cursor: $0, kind: f == 1 ? "image" : f == 2 ? "video" : nil, fav: f == 3, libs: libs) }
@@ -915,7 +924,13 @@ struct PhotoGrid<Header: View>: View {
             .defaultScrollAnchor(oldestFirst ? .bottom : nil, for: .sizeChanges) // older pages arrive above without moving what is on screen
             .onChange(of: position?.wrappedValue) {
                 guard let target = position?.wrappedValue else { return }
-                proxy.scrollTo(target, anchor: .top)
+                if target == Home.newest {
+                    if let id = oldestFirst ? shown.last?.id : shown.first?.id {
+                        withAnimation { proxy.scrollTo(id, anchor: oldestFirst ? .bottom : .top) }
+                    }
+                } else {
+                    proxy.scrollTo(target, anchor: .top)
+                }
                 position?.wrappedValue = nil
             }
         }
@@ -1917,7 +1932,13 @@ final class ZoomablePhotoGridController: UIViewController, UICollectionViewDataS
             }
         }
 
-        if let target = position {
+        if position == Home.newest {
+            // Tab re-tap: glide down to the newest photo, as Photos does, and stay pinned there as new ones load.
+            scrollToBottom(animated: true)
+            userHasScrolled = false
+            hasScrolledToInitialBottom = true
+            DispatchQueue.main.async { [weak self] in self?.onClearPosition?() }
+        } else if let target = position {
             if view.bounds.height > 0 && !shown.isEmpty {
                 performJump(to: target)
             } else {

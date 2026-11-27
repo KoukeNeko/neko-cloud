@@ -90,7 +90,11 @@ struct Root: View {
             if auth.session == nil {
                 LoginScreen()
             } else {
-                TabView(selection: $tab) {
+                // Tapping 相片 again at its root scrolls to the newest photo (the grid is oldest-first, newest at the bottom).
+                TabView(selection: Binding(get: { tab }, set: { t in
+                    if t == 0 && tab == 0 && paths[0].isEmpty && !home.selecting { home.showNewest() }
+                    tab = t
+                })) {
                     Tab("相片", systemImage: "photo.on.rectangle.angled", value: 0) { stack(0) { PhotosScreen() } }
                     Tab("相簿", systemImage: "rectangle.stack", value: 1) { stack(1) { AlbumsScreen(path: $paths[1]) } }
                     Tab("音樂", systemImage: "music.note", value: 2) { stack(2) { MusicScreen() } }

@@ -1518,8 +1518,8 @@ private final class ZoomablePhotoGridController: UIViewController, UICollectionV
         let sys = view.safeAreaInsets
         let wantTop = max(sys.top, swiftUISafeArea.top)
         let wantBottom = max(sys.bottom, swiftUISafeArea.bottom)
-        let wantLeft = max(sys.left, swiftUISafeArea.left)
-        let wantRight = max(sys.right, swiftUISafeArea.right)
+        let wantLeft = max(sys.left, swiftUISafeArea.leading)
+        let wantRight = max(sys.right, swiftUISafeArea.trailing)
 
         let extra = UIEdgeInsets(
             top: max(0, wantTop - sys.top),

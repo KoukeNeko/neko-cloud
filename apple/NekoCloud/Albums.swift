@@ -18,6 +18,12 @@ struct AlbumsScreen: View {
     @State private var creating = false
     @State private var name = ""
 
+    private var moreMenu: some View {
+        Menu {
+            Button("新相簿", systemImage: "plus") { creating = true }
+        } label: { Image(systemName: "ellipsis") }.accessibilityLabel("更多")
+    }
+
     var body: some View {
         let list = albums ?? [] // newest change first
         let shared = list.filter { $0.shared || !$0.mine }
@@ -91,16 +97,29 @@ struct AlbumsScreen: View {
             .padding(.vertical, 8)
         }
         .navigationTitle("相簿")
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Menu {
-                    Button("新相簿", systemImage: "plus") { creating = true }
-                } label: { Image(systemName: "ellipsis") }.accessibilityLabel("更多")
+        #if os(iOS)
+        // As in Photos' Collections: a large title that never collapses, beside two separate glass circles.
+        .toolbar(.hidden, for: .navigationBar)
+        .titleBar {
+            HStack {
+                Text("相簿").font(.largeTitle.bold())
+                Spacer()
+                Group {
+                    moreMenu.frame(width: 46, height: 46).glass(.circle)
+                    AccountButton().frame(width: 46, height: 46).glass(.circle)
+                }
+                .font(.title3)
             }
-            // iOS 26 merges neighbouring bar buttons into one glass pill; the spacer keeps two separate circles.
-            if #available(iOS 26, macOS 26, *) { ToolbarSpacer(.fixed, placement: .primaryAction) }
+            .foregroundStyle(.primary)
+            .tint(.primary)
+            .padding(.horizontal, 20).padding(.top, 4).padding(.bottom, 12)
+        }
+        #else
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) { moreMenu }
             ToolbarItem(placement: .primaryAction) { AccountButton() }
         }
+        #endif
         .task { await load() }
         .refreshable { await load() }
         .alert("新相簿", isPresented: $creating) {

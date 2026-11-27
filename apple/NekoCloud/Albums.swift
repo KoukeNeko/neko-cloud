@@ -455,30 +455,53 @@ struct PlacesScreen: View {
     @State private var width: CGFloat = 400
     @State private var picked: PlaceCluster?
     @State private var camera: MapCameraPosition = .automatic
+    @State private var didFrame = false
+    @State private var satellite = false
 
     var body: some View {
         let pts = (all ?? []).filter { $0.lat != nil && $0.lon != nil && !Marks.shared.deleted.contains($0.id) }
         let clusters = cluster(pts)
-        Map(position: $camera) {
+        Map(position: $camera, interactionModes: .all) {
             ForEach(clusters) { c in
                 Annotation("", coordinate: c.center, anchor: .bottom) {
-                    Button { picked = c } label: { PlacePin(cluster: c, on: picked?.id == c.id) }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("\(c.items.count) 張相片")
+                    Button {
+                        withAnimation(.spring(duration: 0.32)) {
+                            picked = (picked?.id == c.id) ? nil : c
+                        }
+                    } label: {
+                        PlacePin(cluster: c, on: picked?.id == c.id)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("\(c.items.count) 張相片")
                 }
             }
         }
-        .mapStyle(.standard(elevation: .realistic, pointsOfInterest: .excludingAll))
+        .mapStyle(satellite
+            ? .hybrid(elevation: .realistic, pointsOfInterest: .excludingAll)
+            : .standard(elevation: .realistic, pointsOfInterest: .excludingAll))
         .mapControls { MapCompass(); MapScaleView() }
-        .onMapCameraChange(frequency: .onEnd) { region = $0.region }
+        .onMapCameraChange(frequency: .onEnd) { ctx in
+            region = ctx.region
+        }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
-        .ignoresSafeArea(edges: .bottom)
+        .ignoresSafeArea()
         .overlay { if all != nil && pts.isEmpty { EmptyState(icon: "map", title: "沒有含位置的相片", message: "相片的 EXIF 有 GPS 才會出現在地圖上。").background(.regularMaterial, in: .rect(cornerRadius: 20)).padding(32) } }
         .navigationTitle("地點")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(.hidden, for: .navigationBar)
         #endif
-        .toolbar { ToolbarItem(placement: .principal) { EmptyView() } } // only the back button floats over the map, as in Photos
+        .toolbar {
+            ToolbarItem(placement: .principal) { EmptyView() } // only floating buttons over the map, as in Photos
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    satellite.toggle()
+                } label: {
+                    Image(systemName: satellite ? "map" : "globe.asia.australia")
+                }
+                .accessibilityLabel(satellite ? "標準地圖" : "衛星地圖")
+            }
+        }
         // A panel, not a sheet, so a photo can open the viewer over everything.
         .safeAreaInset(edge: .bottom) {
             if let c = picked {
@@ -487,13 +510,39 @@ struct PlacesScreen: View {
             }
         }
         .animation(.spring(duration: 0.35), value: picked?.id)
-        .task { await attempt { all = try await Api.places() } }
+        .task {
+            await attempt {
+                let loaded = try await Api.places()
+                all = loaded
+                if !didFrame {
+                    let valid = loaded.filter { $0.lat != nil && $0.lon != nil && !Marks.shared.deleted.contains($0.id) }
+                    if let initial = Self.initialRegion(for: valid) {
+                        didFrame = true
+                        region = initial
+                        camera = .region(initial)
+                    }
+                }
+            }
+        }
     }
 
-    /** Merges pins closer than about 100 points at the current zoom. */
+    /** Computes a single initial bounding region so Map never stays in .automatic (which snaps back on zoom). */
+    private static func initialRegion(for pts: [Asset]) -> MKCoordinateRegion? {
+        let lats = pts.compactMap(\.lat)
+        let lons = pts.compactMap(\.lon)
+        guard let minLat = lats.min(), let maxLat = lats.max(),
+              let minLon = lons.min(), let maxLon = lons.max() else { return nil }
+        let center = CLLocationCoordinate2D(latitude: (minLat + maxLat) / 2, longitude: (minLon + maxLon) / 2)
+        let latDelta = min(max((maxLat - minLat) * 1.35, 0.02), 140)
+        let lonDelta = min(max((maxLon - minLon) * 1.35, 0.02), 280)
+        return MKCoordinateRegion(center: center, span: MKCoordinateSpan(latitudeDelta: latDelta, longitudeDelta: lonDelta))
+    }
+
+    /** Merges pins closer than about 88 points at the current zoom. */
     private func cluster(_ pts: [Asset]) -> [PlaceCluster] {
-        guard let region else { return pts.map { PlaceCluster(items: [$0]) } }
-        let cellLon = max(region.span.longitudeDelta / Double(max(width, 1)) * 100, 1e-6)
+        guard !pts.isEmpty else { return [] }
+        guard let region else { return [] }
+        let cellLon = max(region.span.longitudeDelta / Double(max(width, 1)) * 88, 1e-6)
         let cellLat = max(cellLon * cos(region.center.latitude * .pi / 180), 1e-6)
         var cells: [String: [Asset]] = [:]
         for a in pts { cells["\(Int(floor(a.lat! / cellLat))):\(Int(floor(a.lon! / cellLon)))", default: []].append(a) }
@@ -515,21 +564,29 @@ private struct PlacePin: View {
     let cluster: PlaceCluster
     let on: Bool
     var body: some View {
-        let side: CGFloat = on ? 104 : 92
+        let side: CGFloat = on ? 78 : 68
         VStack(spacing: 0) {
-            RemoteImage(url: Api.thumbURL(cluster.items[0].id), maxPixel: 300)
+            RemoteImage(url: Api.thumbURL(cluster.items[0].id), maxPixel: 256)
                 .frame(width: side, height: side)
-                .overlay(alignment: .bottomLeading) {
-                    Text("\(cluster.items.count)").font(.headline).foregroundStyle(.white).shadow(radius: 3).padding(8)
+                .overlay(alignment: .topTrailing) {
+                    if cluster.items.count > 1 {
+                        Text("\(cluster.items.count)")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Color.accent, in: .capsule)
+                            .padding(4)
+                    }
                 }
-                .clipShape(.rect(cornerRadius: 14))
-                .padding(4)
-                .background(on ? Color.accent : .white, in: .rect(cornerRadius: 17))
-            Triangle().fill(on ? Color.accent : .white).frame(width: 18, height: 9)
+                .clipShape(.rect(cornerRadius: 11))
+                .padding(3)
+                .background(on ? Color.accent : .white, in: .rect(cornerRadius: 14))
+            Triangle().fill(on ? Color.accent : .white).frame(width: 14, height: 7)
         }
         .compositingGroup()
-        .shadow(color: .black.opacity(0.3), radius: 6, y: 3)
-        .animation(.spring(duration: 0.3), value: on)
+        .shadow(color: .black.opacity(0.32), radius: 5, y: 2)
+        .animation(.spring(duration: 0.28), value: on)
     }
 }
 

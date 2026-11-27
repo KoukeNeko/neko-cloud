@@ -129,7 +129,8 @@ struct NowPlayingScreen: View {
                 }
             }
         }
-        .clipShape(.rect(cornerRadius: drag > 0 ? 38 : 0))
+        // A mask that ignores the safe area: clipShape would cut the backdrop off under the status and home bars.
+        .mask { RoundedRectangle(cornerRadius: drag > 0 ? 38 : 0).ignoresSafeArea() }
         .offset(y: drag)
         .preferredColorScheme(.dark)
         .presentationDragIndicator(.hidden)

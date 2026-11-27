@@ -1739,6 +1739,7 @@ final class ZoomablePhotoGridController: UIViewController, UICollectionViewDataS
     private var pendingJumpId: String?
     private var liftedAssetId: String?
     private var isFastScrolling = false
+    private var fastScrollResumeTask: Task<Void, Never>?
     private var lastScrollOffsetY: CGFloat = 0
     private var lastScrollTimestamp: CFTimeInterval = 0
 
@@ -2545,23 +2546,37 @@ final class ZoomablePhotoGridController: UIViewController, UICollectionViewDataS
         hasScrolledToInitialBottom = true
         lastScrollOffsetY = scrollView.contentOffset.y
         lastScrollTimestamp = CACurrentMediaTime()
+        if isFastScrolling {
+            endFastScrolling()
+        }
     }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         guard scrollView === primaryCV, !isPinching else { return }
-        let now = CACurrentMediaTime()
         let y = scrollView.contentOffset.y
-        let dt = now - lastScrollTimestamp
-        if dt > 0.012 {
-            let velocity = abs(y - lastScrollOffsetY) / CGFloat(dt)
+        let now = CACurrentMediaTime()
+
+        // Only velocity-gate during real user drags/flings; programmatic jumps (scrollToBottom / pagination / restoreAnchor)
+        // must NEVER trigger fast-scroll deferral.
+        if scrollView.isDragging || scrollView.isDecelerating {
+            let dt = now - lastScrollTimestamp
+            if dt > 0.012 {
+                let velocity = abs(y - lastScrollOffsetY) / CGFloat(dt)
+                lastScrollOffsetY = y
+                lastScrollTimestamp = now
+                let fastThreshold: CGFloat = scrollView.isDecelerating ? 1600 : 2600
+                if velocity > fastThreshold {
+                    isFastScrolling = true
+                    scheduleFastScrollResume()
+                } else if isFastScrolling && velocity < 850 {
+                    endFastScrolling()
+                }
+            }
+        } else {
             lastScrollOffsetY = y
             lastScrollTimestamp = now
-            let fastThreshold: CGFloat = scrollView.isDecelerating ? 1600 : 2600
-            if velocity > fastThreshold {
-                isFastScrolling = true
-            } else if isFastScrolling && velocity < 850 {
-                isFastScrolling = false
-                resumeLoadingVisibleCells()
+            if isFastScrolling {
+                endFastScrolling()
             }
         }
         scheduleRangeUpdate()
@@ -2571,25 +2586,45 @@ final class ZoomablePhotoGridController: UIViewController, UICollectionViewDataS
     func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
         guard scrollView === primaryCV else { return }
         if !decelerate && isFastScrolling {
-            isFastScrolling = false
-            resumeLoadingVisibleCells()
+            endFastScrolling()
         }
     }
 
     func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
         guard scrollView === primaryCV else { return }
         if isFastScrolling {
-            isFastScrolling = false
-            resumeLoadingVisibleCells()
+            endFastScrolling()
         }
     }
 
     func scrollViewDidScrollToTop(_ scrollView: UIScrollView) {
         guard scrollView === primaryCV else { return }
         if isFastScrolling {
-            isFastScrolling = false
-            resumeLoadingVisibleCells()
+            endFastScrolling()
         }
+    }
+
+    func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
+        guard scrollView === primaryCV else { return }
+        if isFastScrolling {
+            endFastScrolling()
+        }
+    }
+
+    private func scheduleFastScrollResume() {
+        fastScrollResumeTask?.cancel()
+        fastScrollResumeTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(140))
+            guard let self, !Task.isCancelled, self.isFastScrolling else { return }
+            self.endFastScrolling()
+        }
+    }
+
+    private func endFastScrolling() {
+        fastScrollResumeTask?.cancel()
+        fastScrollResumeTask = nil
+        isFastScrolling = false
+        resumeLoadingVisibleCells()
     }
 
     private func checkNearEnd() {

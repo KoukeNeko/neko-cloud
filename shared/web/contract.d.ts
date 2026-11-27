@@ -32,6 +32,9 @@ export declare const ApiPaths: Readonly<{
   me: string;
   changePassword: string;
   libraries: string;
+  libraryMembers: (id: string) => string;
+  libraryMemberPut: (id: string) => string;
+  libraryMemberDelete: (id: string, user: string) => string;
   files: string;
   fileStat: string;
   fileDownload: string;
@@ -39,6 +42,18 @@ export declare const ApiPaths: Readonly<{
   fileMkdir: string;
   fileMove: string;
   fileDelete: string;
+  fileSearch: string;
+  fileRecent: string;
+  fileStarred: string;
+  fileStar: string;
+  fileUnstar: string;
+  fileTrash: string;
+  fileTrashEmpty: string;
+  fileRestore: string;
+  fileCopy: string;
+  fileVersions: string;
+  fileVersionRestore: string;
+  fileZip: string;
   backupDevices: string;
   backupDevice: (id: string) => string;
   backupDevicePut: (id: string) => string;
@@ -81,6 +96,8 @@ export declare const ApiPaths: Readonly<{
   shareDelete: (token: string) => string;
   publicShare: (token: string) => string;
   publicShareFile: (token: string, asset: string, what: string) => string;
+  publicShareDownload: (token: string) => string;
+  publicShareZip: (token: string) => string;
 }>;
 
 export interface User {
@@ -118,6 +135,18 @@ export interface Library {
   photos: boolean;
   total?: number;
   free?: number;
+  role?: string;
+}
+
+export interface LibraryMember {
+  id: string;
+  username: string;
+  canEdit: boolean;
+}
+
+export interface LibraryMembers {
+  owner?: string | null;
+  members?: LibraryMember[];
 }
 
 export interface Entry {
@@ -126,6 +155,20 @@ export interface Entry {
   dir: boolean;
   size: number;
   mtime: string;
+  lib?: string;
+  asset?: string;
+  starred?: boolean;
+}
+
+export interface TrashItem {
+  name: string;
+  path: string;
+  dir: boolean;
+  size: number;
+  mtime: string;
+  lib: string;
+  from: string;
+  deletedAt: string;
 }
 
 export interface Listing {
@@ -225,6 +268,8 @@ export interface Share {
   createdAt: string;
   expiresAt?: string | null;
   path: string;
+  lib?: string | null;
+  file?: string | null;
 }
 
 export interface PublicAsset {

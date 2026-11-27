@@ -175,7 +175,7 @@ func (s *Server) addAlbumAssets(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	_, err = s.db.Exec(r.Context(), `INSERT INTO album_assets (album_id, asset_id)
-		SELECT $1, a.id FROM assets a WHERE a.id::text = ANY($2) ON CONFLICT DO NOTHING`, al.ID, in.IDs)
+		SELECT $1, a.id FROM assets a WHERE a.id::text = ANY($2) AND `+canSee(r, "a.library_id")+` ON CONFLICT DO NOTHING`, al.ID, in.IDs)
 	w.WriteHeader(204)
 	return err
 }

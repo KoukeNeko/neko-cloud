@@ -4,15 +4,20 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"errors"
+	"io/fs"
 	"net/http"
+	"os"
+	"path"
+	"sort"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 )
 
-// Share links: anyone with the link can view (and download) the shared photos without signing in.
-// A link shares an album (it follows later changes) or a fixed set of photos.
+// Share links: anyone with the link can view (and download) without signing in.
+// A link shares an album (it follows later changes), a fixed set of photos, or a file or
+// folder in a library (it follows moves made through the API).
 
 type share struct {
 	Token     string     `json:"token"`
@@ -22,12 +27,26 @@ type share struct {
 	CreatedAt time.Time  `json:"createdAt"`
 	ExpiresAt *time.Time `json:"expiresAt,omitempty"`
 	Path      string     `json:"path"`
+	Lib       *string    `json:"lib,omitempty"`
+	File      *string    `json:"file,omitempty"` // shared file or folder, relative to the library
+}
+
+// nekoPath reports whether a path is inside Neko's own folders (trash, partial uploads).
+func nekoPath(rel string) bool {
+	for _, seg := range strings.Split(rel, "/") {
+		if strings.HasPrefix(seg, ".neko") {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Server) createShare(w http.ResponseWriter, r *http.Request) error {
 	var in struct {
 		AlbumID string
 		IDs     []string
+		Lib     string
+		Path    string
 		Title   string
 		Days    int
 	}
@@ -35,9 +54,27 @@ func (s *Server) createShare(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	u := userOf(r)
-	var album *string
+	var album, lib, file *string
 	title := strings.TrimSpace(in.Title)
-	if in.AlbumID != "" {
+	if in.Lib != "" {
+		root, l, rel, err := s.open(r, in.Lib, in.Path)
+		if err != nil {
+			return err
+		}
+		info, err := root.Stat(rel)
+		root.Close()
+		if err != nil {
+			return err
+		}
+		if rel == "." || nekoPath(rel) {
+			return errBad("不能分享整個儲存空間或垃圾桶裡的項目")
+		}
+		lib, file = &l.ID, &rel
+		if title == "" {
+			title = info.Name()
+		}
+		in.IDs = nil
+	} else if in.AlbumID != "" {
 		r.SetPathValue("id", in.AlbumID)
 		al, err := s.album(r, false)
 		if err != nil {
@@ -66,21 +103,21 @@ func (s *Server) createShare(w http.ResponseWriter, r *http.Request) error {
 	rand.Read(b)
 	tok := base64.RawURLEncoding.EncodeToString(b)
 	var ids any
-	if album == nil {
+	if album == nil && lib == nil {
 		ids = in.IDs
 	}
-	if _, err := s.db.Exec(r.Context(), `INSERT INTO shares (token, owner_id, album_id, asset_ids, title, expires_at)
-		VALUES ($1,$2,$3,(SELECT array_agg(id) FROM assets WHERE id::text = ANY($4::text[])),$5,$6)`, tok, u.ID, album, ids, title, exp); err != nil {
+	if _, err := s.db.Exec(r.Context(), `INSERT INTO shares (token, owner_id, album_id, asset_ids, title, expires_at, library_id, rel_path)
+		VALUES ($1,$2,$3,(SELECT array_agg(id) FROM assets a WHERE id::text = ANY($4::text[]) AND `+canSee(r, "a.library_id")+`),$5,$6,$7,$8)`, tok, u.ID, album, ids, title, exp, lib, file); err != nil {
 		return err
 	}
-	writeJSON(w, 201, share{Token: tok, Title: title, AlbumID: album, CreatedAt: time.Now(), ExpiresAt: exp, Path: "/s/" + tok})
+	writeJSON(w, 201, share{Token: tok, Title: title, AlbumID: album, CreatedAt: time.Now(), ExpiresAt: exp, Path: "/s/" + tok, Lib: lib, File: file})
 	return nil
 }
 
 func (s *Server) listShares(w http.ResponseWriter, r *http.Request) error {
 	rows, err := s.db.Query(r.Context(), `SELECT token, title, album_id::text,
 		coalesce(cardinality(asset_ids), (SELECT count(*) FROM album_assets aa WHERE aa.album_id = sh.album_id)::int),
-		created_at, expires_at FROM shares sh WHERE owner_id=$1 ORDER BY created_at DESC`, userOf(r).ID)
+		created_at, expires_at, library_id::text, rel_path FROM shares sh WHERE owner_id=$1 ORDER BY created_at DESC`, userOf(r).ID)
 	if err != nil {
 		return err
 	}
@@ -88,7 +125,7 @@ func (s *Server) listShares(w http.ResponseWriter, r *http.Request) error {
 	out := []share{}
 	for rows.Next() {
 		var sh share
-		if err := rows.Scan(&sh.Token, &sh.Title, &sh.AlbumID, &sh.Count, &sh.CreatedAt, &sh.ExpiresAt); err != nil {
+		if err := rows.Scan(&sh.Token, &sh.Title, &sh.AlbumID, &sh.Count, &sh.CreatedAt, &sh.ExpiresAt, &sh.Lib, &sh.File); err != nil {
 			return err
 		}
 		sh.Path = "/s/" + sh.Token
@@ -104,31 +141,147 @@ func (s *Server) deleteShare(w http.ResponseWriter, r *http.Request) error {
 	return err
 }
 
-// sharedAssets returns a live link's title and photos, or 404 for unknown or expired links.
-func (s *Server) sharedAssets(r *http.Request) (string, []Asset, error) {
-	var title string
-	var album *string
-	var ids []string
-	err := s.db.QueryRow(r.Context(), `SELECT title, album_id::text, asset_ids::text[] FROM shares
-		WHERE token=$1 AND (expires_at IS NULL OR expires_at > now())`, r.PathValue("token")).Scan(&title, &album, &ids)
+type shareRow struct {
+	title            string
+	album, lib, file *string
+	ids              []string
+}
+
+// shareByToken finds a live link, or 404 for unknown or expired links. A file link also dies
+// when its creator loses access to the library.
+func (s *Server) shareByToken(r *http.Request) (shareRow, error) {
+	var sh shareRow
+	err := s.db.QueryRow(r.Context(), `SELECT title, album_id::text, asset_ids::text[], library_id::text, rel_path FROM shares
+		WHERE token=$1 AND (expires_at IS NULL OR expires_at > now())
+		AND (library_id IS NULL OR lib_role(library_id, owner_id) IS NOT NULL)`, r.PathValue("token")).Scan(&sh.title, &sh.album, &sh.ids, &sh.lib, &sh.file)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return "", nil, errNotFound("這個分享連結不存在或已過期")
-	} else if err != nil {
-		return "", nil, err
+		return sh, errNotFound("這個分享連結不存在或已過期")
 	}
+	return sh, err
+}
+
+// sharedAssets returns a photo link's photos; a file link has none.
+func (s *Server) sharedAssets(r *http.Request, sh shareRow) ([]Asset, error) {
 	var rows pgx.Rows
-	if album != nil {
+	var err error
+	switch {
+	case sh.lib != nil:
+		return nil, nil
+	case sh.album != nil:
 		rows, err = s.db.Query(r.Context(), `SELECT `+assetCols+` FROM album_assets aa JOIN assets a ON a.id = aa.asset_id
-			WHERE aa.album_id::text = $1 AND NOT a.missing AND a.deleted_at IS NULL ORDER BY coalesce(a.taken_at, a.mtime) DESC`, *album)
-	} else {
+			WHERE aa.album_id::text = $1 AND NOT a.missing AND a.deleted_at IS NULL ORDER BY coalesce(a.taken_at, a.mtime) DESC`, *sh.album)
+	default:
 		rows, err = s.db.Query(r.Context(), `SELECT `+assetCols+` FROM assets a
-			WHERE a.id::text = ANY($1) AND NOT a.missing AND a.deleted_at IS NULL ORDER BY coalesce(a.taken_at, a.mtime) DESC`, ids)
+			WHERE a.id::text = ANY($1) AND NOT a.missing AND a.deleted_at IS NULL ORDER BY coalesce(a.taken_at, a.mtime) DESC`, sh.ids)
 	}
 	if err != nil {
-		return "", nil, err
+		return nil, err
 	}
-	list, err := scanAssets(rows)
-	return title, list, err
+	return scanAssets(rows)
+}
+
+// shareTarget opens a file link and resolves ?path= inside it. The returned root is the shared
+// folder itself (or a shared file's folder), so neither ".." nor a symlink can reach past it.
+// rel is relative to that root; the caller closes it.
+func (s *Server) shareTarget(r *http.Request) (root *os.Root, title, rel string, err error) {
+	sh, err := s.shareByToken(r)
+	if err != nil {
+		return nil, "", "", err
+	}
+	if sh.lib == nil {
+		return nil, "", "", errNotFound("這個分享連結沒有檔案")
+	}
+	l, err := s.library(r.Context(), *sh.lib) // no user here: the link itself is the permission
+	if err != nil {
+		return nil, "", "", errNotFound("這個分享連結不存在或已過期")
+	}
+	lib, err := openRoot(l)
+	if err != nil {
+		return nil, "", "", err
+	}
+	defer lib.Close()
+	base := cleanRel(*sh.file)
+	if nekoPath(base) { // in the trash: the link sleeps until the item is restored
+		return nil, "", "", errNotFound("這個分享連結不存在或已過期")
+	}
+	info, err := lib.Stat(base)
+	if err != nil {
+		return nil, "", "", err
+	}
+	rel = cleanRel(r.URL.Query().Get("path")) // cleanRel clamps ".."
+	dir := base
+	if !info.IsDir() {
+		dir, rel = path.Dir(base), path.Base(base) // a file link has nothing to browse
+	}
+	if nekoPath(rel) {
+		return nil, "", "", errNotFound("找不到")
+	}
+	root, err = lib.OpenRoot(dir)
+	if err != nil {
+		return nil, "", "", err
+	}
+	return root, sh.title, rel, nil
+}
+
+// publicFolder is the public view of a file link: the item, and a listing when it's a folder.
+// Paths are relative to the shared item, never the library.
+func (s *Server) publicFolder(w http.ResponseWriter, r *http.Request) error {
+	root, title, rel, err := s.shareTarget(r)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	info, err := root.Stat(rel)
+	if err != nil {
+		return err
+	}
+	shown := rel // what the public page passes back as ?path=; "" is the shared item itself
+	if rel == "." || !info.IsDir() {
+		shown = ""
+	}
+	out := map[string]any{"title": title, "path": shown,
+		"file": Entry{Name: info.Name(), Path: shown, Dir: info.IsDir(), Size: info.Size(), Mtime: info.ModTime()}}
+	if info.IsDir() {
+		des, err := fs.ReadDir(root.FS(), rel)
+		if err != nil {
+			return err
+		}
+		entries := []Entry{}
+		for _, de := range des {
+			fi, err := de.Info()
+			if err != nil || strings.HasPrefix(de.Name(), ".neko") {
+				continue
+			}
+			entries = append(entries, Entry{Name: de.Name(), Path: path.Join(rel, de.Name()), Dir: de.IsDir(), Size: fi.Size(), Mtime: fi.ModTime()})
+		}
+		sort.Slice(entries, func(i, j int) bool {
+			if entries[i].Dir != entries[j].Dir {
+				return entries[i].Dir
+			}
+			return strings.ToLower(entries[i].Name) < strings.ToLower(entries[j].Name)
+		})
+		out["entries"] = entries
+	}
+	writeJSON(w, 200, out)
+	return nil
+}
+
+func (s *Server) publicShareFile(w http.ResponseWriter, r *http.Request) error {
+	root, _, rel, err := s.shareTarget(r)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	return serveFile(w, r, root, rel, r.URL.Query().Get("inline") == "1")
+}
+
+func (s *Server) publicShareZip(w http.ResponseWriter, r *http.Request) error {
+	root, title, rel, err := s.shareTarget(r)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	return writeZip(w, root.FS(), []string{rel}, title)
 }
 
 // publicAsset is the shared view of a photo: no library ids or paths, only the file name.
@@ -144,10 +297,18 @@ type publicAsset struct {
 }
 
 func (s *Server) publicShare(w http.ResponseWriter, r *http.Request) error {
-	title, list, err := s.sharedAssets(r)
+	sh, err := s.shareByToken(r)
 	if err != nil {
 		return err
 	}
+	if sh.lib != nil {
+		return s.publicFolder(w, r)
+	}
+	list, err := s.sharedAssets(r, sh)
+	if err != nil {
+		return err
+	}
+	title := sh.title
 	out := make([]publicAsset, len(list))
 	for i, a := range list {
 		out[i] = publicAsset{a.ID, a.Path[strings.LastIndex(a.Path, "/")+1:], a.Kind, a.TakenAt, a.Width, a.Height, a.DurationMs, a.Place}
@@ -158,7 +319,11 @@ func (s *Server) publicShare(w http.ResponseWriter, r *http.Request) error {
 
 // publicFile serves a shared photo's thumbnail or original after checking it belongs to the link.
 func (s *Server) publicFile(w http.ResponseWriter, r *http.Request) error {
-	_, list, err := s.sharedAssets(r)
+	sh, err := s.shareByToken(r)
+	if err != nil {
+		return err
+	}
+	list, err := s.sharedAssets(r, sh)
 	if err != nil {
 		return err
 	}
@@ -167,11 +332,10 @@ func (s *Server) publicFile(w http.ResponseWriter, r *http.Request) error {
 		if a.ID != id {
 			continue
 		}
-		r.SetPathValue("id", id)
 		if r.PathValue("what") == "thumb" {
-			return s.thumb(w, r)
+			return s.serveThumb(w, r, a) // the link is the permission; there is no user
 		}
-		return s.original(w, r)
+		return s.serveOriginal(w, r, a)
 	}
 	return errNotFound("這張相片不在分享內容裡")
 }

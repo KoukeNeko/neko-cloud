@@ -74,7 +74,24 @@
         { "name": "path", "type": "string", "default": "", "wireOptional": true },
         { "name": "photos", "type": "bool", "default": false },
         { "name": "total", "type": "int64", "default": 0, "wireOptional": true },
-        { "name": "free", "type": "int64", "default": 0, "wireOptional": true }
+        { "name": "free", "type": "int64", "default": 0, "wireOptional": true },
+        { "name": "role", "type": "string", "default": "", "wireOptional": true }
+      ]
+    },
+    {
+      "name": "LibraryMember",
+      "identifiable": "id",
+      "fields": [
+        { "name": "id", "type": "string" },
+        { "name": "username", "type": "string" },
+        { "name": "canEdit", "type": "bool", "default": false }
+      ]
+    },
+    {
+      "name": "LibraryMembers",
+      "fields": [
+        { "name": "owner", "type": "string", "nullable": true },
+        { "name": "members", "type": "LibraryMember[]", "default": [], "wireOptional": true }
       ]
     },
     {
@@ -84,7 +101,23 @@
         { "name": "path", "type": "string" },
         { "name": "dir", "type": "bool", "default": false },
         { "name": "size", "type": "int64", "default": 0 },
-        { "name": "mtime", "type": "string", "default": "" }
+        { "name": "mtime", "type": "string", "default": "" },
+        { "name": "lib", "type": "string", "default": "", "wireOptional": true },
+        { "name": "asset", "type": "string", "default": "", "wireOptional": true },
+        { "name": "starred", "type": "bool", "default": false, "wireOptional": true }
+      ]
+    },
+    {
+      "name": "TrashItem",
+      "fields": [
+        { "name": "name", "type": "string" },
+        { "name": "path", "type": "string" },
+        { "name": "dir", "type": "bool", "default": false },
+        { "name": "size", "type": "int64", "default": 0 },
+        { "name": "mtime", "type": "string", "default": "" },
+        { "name": "lib", "type": "string" },
+        { "name": "from", "type": "string" },
+        { "name": "deletedAt", "type": "string" }
       ]
     },
     {
@@ -212,7 +245,9 @@
         { "name": "count", "type": "count", "default": 0 },
         { "name": "createdAt", "type": "string", "default": "" },
         { "name": "expiresAt", "type": "string", "nullable": true },
-        { "name": "path", "type": "string" }
+        { "name": "path", "type": "string" },
+        { "name": "lib", "type": "string", "nullable": true },
+        { "name": "file", "type": "string", "nullable": true }
       ]
     },
     {
@@ -311,13 +346,28 @@
     { "id": "changePassword", "method": "POST", "path": "/me/password", "auth": "user" },
 
     { "id": "libraries", "method": "GET", "path": "/libraries", "auth": "user" },
+    { "id": "libraryMembers", "method": "GET", "path": "/libraries/{id}/members", "auth": "user" },
+    { "id": "libraryMemberPut", "method": "PUT", "path": "/libraries/{id}/members", "auth": "user" },
+    { "id": "libraryMemberDelete", "method": "DELETE", "path": "/libraries/{id}/members/{user}", "auth": "user" },
     { "id": "files", "method": "GET", "path": "/files", "auth": "user", "query": ["lib", "path"] },
     { "id": "fileStat", "method": "GET", "path": "/files/stat", "auth": "user", "query": ["lib", "path"] },
     { "id": "fileDownload", "method": "GET", "path": "/files/download", "auth": "user", "query": ["lib", "path"] },
-    { "id": "fileUpload", "method": "PUT", "path": "/files/upload", "auth": "user", "query": ["lib", "path", "overwrite"] },
+    { "id": "fileUpload", "method": "PUT", "path": "/files/upload", "auth": "user", "query": ["lib", "path", "overwrite", "rename"] },
     { "id": "fileMkdir", "method": "POST", "path": "/files/mkdir", "auth": "user" },
     { "id": "fileMove", "method": "POST", "path": "/files/move", "auth": "user" },
     { "id": "fileDelete", "method": "DELETE", "path": "/files", "auth": "user", "query": ["lib", "path", "permanent"] },
+    { "id": "fileSearch", "method": "GET", "path": "/files/search", "auth": "user", "query": ["q", "lib"] },
+    { "id": "fileRecent", "method": "GET", "path": "/files/recent", "auth": "user" },
+    { "id": "fileStarred", "method": "GET", "path": "/files/starred", "auth": "user" },
+    { "id": "fileStar", "method": "PUT", "path": "/files/starred", "auth": "user" },
+    { "id": "fileUnstar", "method": "DELETE", "path": "/files/starred", "auth": "user", "query": ["lib", "path"] },
+    { "id": "fileTrash", "method": "GET", "path": "/files/trash", "auth": "user" },
+    { "id": "fileTrashEmpty", "method": "DELETE", "path": "/files/trash", "auth": "user" },
+    { "id": "fileRestore", "method": "POST", "path": "/files/restore", "auth": "user" },
+    { "id": "fileCopy", "method": "POST", "path": "/files/copy", "auth": "user" },
+    { "id": "fileVersions", "method": "GET", "path": "/files/versions", "auth": "user", "query": ["lib", "path"] },
+    { "id": "fileVersionRestore", "method": "POST", "path": "/files/versions/restore", "auth": "user" },
+    { "id": "fileZip", "method": "GET", "path": "/files/zip", "auth": "user", "query": ["lib", "path"] },
 
     { "id": "backupDevices", "method": "GET", "path": "/backup/devices", "auth": "user" },
     { "id": "backupDevice", "method": "GET", "path": "/backup/devices/{id}", "auth": "user" },
@@ -364,6 +414,8 @@
     { "id": "shareCreate", "method": "POST", "path": "/shares", "auth": "user" },
     { "id": "shareDelete", "method": "DELETE", "path": "/shares/{token}", "auth": "user" },
     { "id": "publicShare", "method": "GET", "path": "/s/{token}", "auth": "public" },
-    { "id": "publicShareFile", "method": "GET", "path": "/s/{token}/{asset}/{what}", "auth": "public" }
+    { "id": "publicShareFile", "method": "GET", "path": "/s/{token}/{asset}/{what}", "auth": "public" },
+    { "id": "publicShareDownload", "method": "GET", "path": "/s/{token}/file", "auth": "public", "query": ["path", "inline"] },
+    { "id": "publicShareZip", "method": "GET", "path": "/s/{token}/zip", "auth": "public", "query": ["path"] }
   ]
 }

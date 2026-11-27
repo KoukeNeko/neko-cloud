@@ -671,6 +671,7 @@ const outputs = [
   { rel: "windows/src/neko_core.rs", content: genRust(contract) },
   { rel: "shared/web/contract.js", content: genWebContractJs(contract) },
   { rel: "shared/web/contract.d.ts", content: genWebContractDts(contract) },
+  { rel: "server/web/contract.js", content: genWebContractJs(contract) }, // the embedded web app imports it
 ];
 
 let drifted = false;

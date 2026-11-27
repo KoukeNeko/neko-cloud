@@ -65,6 +65,10 @@ fn register(s: &Session) -> windows::core::Result<()> {
     info.SetShowSiblingsAsGroup(false)?;
     info.SetVersion(&HSTRING::from(env!("CARGO_PKG_VERSION")))?;
     info.SetProtectionMode(StorageProviderProtectionMode::Personal)?;
+    let def = StorageProviderItemPropertyDefinition::new()?;
+    def.SetId(NOT_UPLOADED)?;
+    def.SetDisplayNameResource(&HSTRING::from("無法上傳"))?;
+    info.StorageProviderItemPropertyDefinitions()?.Append(&def)?;
     StorageProviderSyncRootManager::Register(&info)
 }
 
@@ -97,11 +101,34 @@ fn set_autostart(on: bool) {
 
 // ---- engine ----
 
+const VIEW_ONLY: &str = "你只能檢視這個儲存空間";
+const NOT_UPLOADED: i32 = 1; // custom state id registered with the sync root
+
+/// Shows (on) or clears a red X with the reason in Explorer's Status column. Set on the plain local
+/// item, not a placeholder, so deleting it never reaches on_delete (which would refuse it as view-only).
+fn set_not_uploaded(p: &Path, dir: bool, on: bool) -> windows::core::Result<()> {
+    use windows::Storage::{IStorageItem, StorageFile};
+    use windows::core::Interface;
+    let path = HSTRING::from(p.as_os_str());
+    let item: IStorageItem =
+        if dir { StorageFolder::GetFolderFromPathAsync(&path)?.join()?.cast()? } else { StorageFile::GetFileFromPathAsync(&path)?.join()?.cast()? };
+    if !on {
+        return StorageProviderItemProperties::SetAsync(&item, &windows_collections::IIterable::from(Vec::<Option<StorageProviderItemProperty>>::new()))?.join();
+    }
+    let prop = StorageProviderItemProperty::new()?;
+    prop.SetId(NOT_UPLOADED)?;
+    prop.SetValue(&HSTRING::from(format!("{VIEW_ONLY}，這個檔案不會上傳")))?;
+    let sysroot = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+    prop.SetIconResource(&HSTRING::from(format!(r"{sysroot}\System32\imageres.dll,-1402")))?; // the stock cloud "sync error" X
+    StorageProviderItemProperties::SetAsync(&item, &windows_collections::IIterable::from(vec![Some(prop)]))?.join()
+}
+
 struct Engine {
     s: Session,
     root: PathBuf,
     libs: Mutex<Vec<Library>>,
     opened: Mutex<HashSet<PathBuf>>, // folders listed from the server; kept fresh by refresh()
+    blocked: Mutex<HashSet<PathBuf>>, // local items not uploaded because their library is view-only
 }
 
 static ENGINE: OnceLock<Engine> = OnceLock::new();
@@ -149,7 +176,7 @@ impl Engine {
         if parts.is_empty() {
             let libs: Vec<Library> = self.s.get("/libraries", &[])?;
             *self.libs.lock().unwrap() = libs.clone();
-            return Ok(libs.into_iter().map(|l| Entry { name: l.name, path: ".".into(), dir: true, size: 0, mtime: String::new() }).collect());
+            return Ok(libs.into_iter().map(|l| Entry { name: l.name, path: ".".into(), dir: true, ..Default::default() }).collect());
         }
         let (lib, rel) = self.remote(dir).ok_or("找不到這個儲存空間")?;
         let l: api::Listing = self.s.get("/files", &[("lib", &lib.id), ("path", &rel)])?;
@@ -160,6 +187,9 @@ impl Engine {
         let (lib, rel) = self.remote(p).ok_or("不能刪除儲存空間本身")?;
         if rel == "." {
             return Err("不能刪除儲存空間本身".into());
+        }
+        if lib.role == "view" {
+            return Err(VIEW_ONLY.into());
         }
         match self.s.send("DELETE", "/files", &[("lib", &lib.id), ("path", &rel)], None) {
             Err(e) if e.contains("404") || e.contains("not found") || e.contains("找不到") => Ok(()),
@@ -175,6 +205,9 @@ impl Engine {
         let (lb, b) = self.remote(to).ok_or("只能移到儲存空間裡")?;
         if a == "." || b == "." {
             return Err("不能移動或改名儲存空間本身".into());
+        }
+        if la.role == "view" || lb.role == "view" {
+            return Err(VIEW_ONLY.into());
         }
         if la.id != lb.id {
             // shortcut: cross-library moves are refused; do download+upload+delete if users need it.
@@ -199,6 +232,18 @@ impl Engine {
             Ok(s) => s,
             Err(_) => return false, // locked by its writer
         };
+        if lib.role == "view" {
+            // No Cloud Files hook refuses a local create/write, so flag the item in Explorer instead.
+            log(format!("upload {}: {VIEW_ONLY}", p.display()));
+            if let Err(e) = set_not_uploaded(p, meta.is_dir(), true) {
+                log(format!("mark not uploaded {}: {e}", p.display()));
+            }
+            self.blocked.lock().unwrap().insert(p.to_path_buf()); // refresh() retries it if edit access comes
+            return true; // done for now: retrying would only get 403
+        }
+        if self.blocked.lock().unwrap().remove(p) {
+            let _ = set_not_uploaded(p, meta.is_dir(), false); // about to upload: drop the red X
+        }
         let convert = state.is_none();
         if meta.is_dir() {
             // mkdir fails harmlessly when the folder is already there.
@@ -411,12 +456,32 @@ fn metadata(e: &Entry, t: i64) -> CF_FS_METADATA {
     }
 }
 
+/// Uploads items held back as view-only once their library has become writable; drops ones the
+/// user deleted meanwhile.
+fn retry_blocked(e: &Engine) {
+    let blocked: Vec<PathBuf> = e.blocked.lock().unwrap().iter().cloned().collect();
+    if blocked.is_empty() {
+        return;
+    }
+    if let Ok(libs) = e.s.get::<Vec<Library>>("/libraries", &[]) {
+        *e.libs.lock().unwrap() = libs;
+    }
+    for p in blocked {
+        if !p.exists() {
+            e.blocked.lock().unwrap().remove(&p);
+        } else if e.remote(&p).is_some_and(|(l, _)| l.role != "view") {
+            e.push(&p); // clears the red X; a failure is left to the next edit like any upload
+        }
+    }
+}
+
 /// Brings folders the user has opened up to date with the server: new server items appear,
 /// changed files go back to cloud-only with the new size and date, and files removed on the
 /// server disappear. Only in-sync items are touched, so unsent local edits are never lost.
 // shortcut: polls every opened folder each round; switch to a server change feed for big trees.
 fn refresh() {
     let e = eng();
+    retry_blocked(e);
     let dirs: Vec<PathBuf> = e.opened.lock().unwrap().iter().cloned().collect();
     for dir in dirs {
         if !dir.is_dir() {
@@ -644,7 +709,7 @@ pub fn run() {
     }
     set_autostart(true);
     let root = root_dir();
-    let _ = ENGINE.set(Engine { s: s.clone(), root: root.clone(), libs: Mutex::new(Vec::new()), opened: Mutex::new(HashSet::new()) });
+    let _ = ENGINE.set(Engine { s: s.clone(), root: root.clone(), libs: Mutex::new(Vec::new()), opened: Mutex::new(HashSet::new()), blocked: Mutex::new(HashSet::new()) });
     let key = match unsafe {
         CfConnectSyncRoot(&HSTRING::from(root.as_os_str()), CALLBACKS.0.as_ptr(), None, CF_CONNECT_FLAG_REQUIRE_FULL_FILE_PATH)
     } {
@@ -727,6 +792,7 @@ mod tests {
             root: PathBuf::from(r"C:\Users\a\Neko Cloud"),
             libs: Mutex::new(vec![Library { id: "L1".into(), name: "家庭相片".into(), photos: true, ..Default::default() }]),
             opened: Mutex::new(HashSet::new()),
+            blocked: Mutex::new(HashSet::new()),
         };
         assert_eq!(e.parts(Path::new(r"c:\users\A\neko cloud")), Some(vec![]));
         assert_eq!(e.parts(Path::new(r"C:\Users\a\Neko Cloud\家庭相片\2026\a.jpg")).unwrap().len(), 3);
@@ -735,5 +801,18 @@ mod tests {
         let (l, rel) = e.remote(Path::new(r"C:\Users\a\Neko Cloud\家庭相片\2026\a.jpg")).unwrap();
         assert_eq!((l.id.as_str(), rel.as_str()), ("L1", "2026/a.jpg"));
         assert_eq!(e.remote(Path::new(r"C:\Users\a\Neko Cloud\家庭相片")).unwrap().1, ".");
+    }
+
+    #[test]
+    fn view_only_refuses_writes() {
+        let e = Engine {
+            s: Session::default(),
+            root: PathBuf::from(r"C:\N"),
+            libs: Mutex::new(vec![Library { id: "L1".into(), name: "v".into(), role: "view".into(), ..Default::default() }]),
+            opened: Mutex::new(HashSet::new()),
+            blocked: Mutex::new(HashSet::new()),
+        };
+        assert_eq!(e.delete(Path::new(r"C:\N\v\a.jpg")), Err(VIEW_ONLY.into()));
+        assert_eq!(e.rename(Path::new(r"C:\N\v\a.jpg"), Path::new(r"C:\N\v\b.jpg")), Err(VIEW_ONLY.into()));
     }
 }

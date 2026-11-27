@@ -140,15 +140,17 @@ struct DuplicatesScreen: View {
                     HStack {
                         Text("\(g.count) 份 · \(fmtBytes(g[0].size))")
                         Spacer()
-                        Button("只保留一份") { confirm = [g] }.font(.footnote).textCase(nil)
+                        if g.dropFirst().allSatisfy({ Marks.shared.canWrite($0) }) {
+                            Button("只保留一份") { confirm = [g] }.font(.footnote).textCase(nil)
+                        }
                     }
                 }
             }
         }
         .overlay { if groups != nil && list.isEmpty { EmptyState(icon: "plus.square.on.square", title: "沒有重複的相片", message: "內容完全相同的檔案會出現在這裡。") } }
         .navigationTitle("重複的相片")
-        .toolbar { if extra > 0 { Button("清理全部") { confirm = list } } }
-        .task { await attempt { groups = try await Api.duplicates() } }
+        .toolbar { if extra > 0 { Button("清理全部") { confirm = list.filter { $0.dropFirst().allSatisfy { Marks.shared.canWrite($0) } } } } }
+        .task { await Marks.shared.loadRoles(); await attempt { groups = try await Api.duplicates() } }
         .confirmationDialog("移除 \((confirm ?? []).reduce(0) { $0 + $1.count - 1 }) 份重複項目？", isPresented: Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } }), titleVisibility: .visible) {
             Button("移除", role: .destructive) {
                 let ids = (confirm ?? []).flatMap { $0.dropFirst().map(\.id) }

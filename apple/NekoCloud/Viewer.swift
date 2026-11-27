@@ -51,6 +51,7 @@ struct ViewerScreen: View {
         }
         .preferredColorScheme(.dark)
         .onAppear { position = v.list[safe: v.index]?.id }
+        .task { await marks.loadRoles() }
         #if os(macOS)
         .onKeyPress(.leftArrow) { step(-1); return .handled }
         .onKeyPress(.rightArrow) { step(1); return .handled }
@@ -97,9 +98,11 @@ struct ViewerScreen: View {
         #endif
         ToolbarItemGroup(placement: bottom) {
             if a.deletedAt != nil {
-                Button("還原") { Task { await restore(a) } }
-                Spacer()
-                Button("永久刪除", role: .destructive) { confirm = true }
+                if marks.canWrite(a) {
+                    Button("還原") { Task { await restore(a) } }
+                    Spacer()
+                    Button("永久刪除", role: .destructive) { confirm = true }
+                }
             } else {
                 Button { Task { await share(a) } } label: { Image(systemName: "square.and.arrow.up") }.accessibilityLabel("分享").disabled(sharing)
                 Spacer()
@@ -107,8 +110,10 @@ struct ViewerScreen: View {
                 Button { Task { await marks.toggleFav(a.id) } } label: { Image(systemName: fav ? "heart.fill" : "heart") }.accessibilityLabel(fav ? "取消我的最愛" : "加入我的最愛")
                 Spacer()
                 Button { picking = true } label: { Image(systemName: "rectangle.stack.badge.plus") }.accessibilityLabel("加入相簿")
-                Spacer()
-                Button(role: .destructive) { confirm = true } label: { Image(systemName: "trash") }.accessibilityLabel("刪除")
+                if marks.canWrite(a) {
+                    Spacer()
+                    Button(role: .destructive) { confirm = true } label: { Image(systemName: "trash") }.accessibilityLabel("刪除")
+                }
             }
         }
     }

@@ -124,8 +124,11 @@ struct DriveScreen: View {
     @State private var renaming: Entry?
     @State private var deleting: Entry?
     @State private var uploading: String?
+    @State private var sharing = false
 
     private var libName: String { libs.first { $0.id == lib }?.name ?? "" }
+    private var role: String? { libs.first { $0.id == lib }?.role }
+    private var canWrite: Bool { role != "view" } // nil: an older server without roles
     private var here: String { dir.isEmpty ? "." : dir }
 
     var body: some View {
@@ -149,12 +152,20 @@ struct DriveScreen: View {
                         Picker("切換儲存空間", selection: $lib) { ForEach(libs) { Text($0.name).tag($0.id) } }
                     } label: { Image(systemName: "externaldrive") }.accessibilityLabel("切換儲存空間")
                 }
-                Menu {
-                    Button("上傳檔案", systemImage: "arrow.up.doc") { importing = true }
-                    Button("新資料夾", systemImage: "folder.badge.plus") { newName = ""; naming = true }
-                } label: { Image(systemName: "plus") }.accessibilityLabel("新增")
+                #if os(iOS) // on a Mac the files live in Finder; sharing is managed on the web
+                if role == "owner" {
+                    Button { sharing = true } label: { Image(systemName: "person.2") }.accessibilityLabel("共用")
+                }
+                #endif
+                if canWrite {
+                    Menu {
+                        Button("上傳檔案", systemImage: "arrow.up.doc") { importing = true }
+                        Button("新資料夾", systemImage: "folder.badge.plus") { newName = ""; naming = true }
+                    } label: { Image(systemName: "plus") }.accessibilityLabel("新增")
+                }
             }
         }
+        .sheet(isPresented: $sharing) { LibraryMembersSheet(lib: lib, name: libName) }
         .alert("新資料夾", isPresented: $naming) {
             TextField("資料夾名稱", text: $newName)
             Button("建立") { let n = newName; Task { await attempt { try await Api.mkdir(lib, join(n)); await load() } } }
@@ -182,7 +193,7 @@ struct DriveScreen: View {
         if let error, entries == nil {
             EmptyState(icon: "exclamationmark.triangle", title: "無法開啟這個資料夾", message: error)
         } else if entries != nil && none {
-            EmptyState(icon: "folder", title: "這個資料夾是空的", message: "按「新增」上傳檔案或建立資料夾。")
+            EmptyState(icon: "folder", title: "這個資料夾是空的", message: canWrite ? "按「新增」上傳檔案或建立資料夾。" : "")
         }
     }
 
@@ -198,10 +209,12 @@ struct DriveScreen: View {
         }
         .contextMenu {
             if !e.dir { Button("分享", systemImage: "square.and.arrow.up") { Task { await share(e) } } }
-            Button("重新命名", systemImage: "pencil") { newName = e.name; renaming = e }
-            Button("刪除", systemImage: "trash", role: .destructive) { deleting = e }
+            if canWrite {
+                Button("重新命名", systemImage: "pencil") { newName = e.name; renaming = e }
+                Button("刪除", systemImage: "trash", role: .destructive) { deleting = e }
+            }
         }
-        .swipeActions { Button("刪除", systemImage: "trash", role: .destructive) { deleting = e } }
+        .swipeActions { if canWrite { Button("刪除", systemImage: "trash", role: .destructive) { deleting = e } } }
     }
 
     private func join(_ name: String) -> String { dir.isEmpty ? name : dir + "/" + name }
@@ -230,5 +243,81 @@ struct DriveScreen: View {
         uploading = nil
         if skipped > 0 { Toast.shared.show("\(skipped) 個檔案已經存在，沒有上傳") }
         await load()
+    }
+}
+
+/** Who else can open a library, for its owner: change a member's level, remove them, or add someone. */
+struct LibraryMembersSheet: View {
+    let lib: String
+    let name: String
+    @Environment(\.dismiss) private var dismiss
+    @State private var data: LibraryMembers?
+    @State private var users: [String] = []
+    @State private var adding = ""
+    @State private var addEdit = false
+
+    private var members: [LibraryMember] { data?.members ?? [] }
+    private var candidates: [String] { users.filter { u in u != data?.owner && !members.contains { $0.username == u } } }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if let data {
+                    Section {
+                        HStack(spacing: 12) {
+                            Avatar(name: data.owner ?? "管理員")
+                            Text(data.owner ?? "管理員")
+                            Spacer()
+                            Text("擁有者").foregroundStyle(.secondary)
+                        }
+                        ForEach(members) { m in
+                            HStack(spacing: 12) {
+                                Avatar(name: m.username)
+                                Picker(m.username, selection: Binding(get: { m.canEdit }, set: { v in Task { await put(m.username, v) } })) {
+                                    Text("可以檢視").tag(false)
+                                    Text("可以編輯").tag(true)
+                                }
+                            }
+                            .contextMenu { Button("移除", systemImage: "person.badge.minus", role: .destructive) { Task { await remove(m) } } }
+                            .swipeActions { Button("移除", systemImage: "person.badge.minus", role: .destructive) { Task { await remove(m) } } }
+                        }
+                    }
+                    Section("加入成員") {
+                        Picker("使用者", selection: $adding) {
+                            if candidates.isEmpty { Text("沒有其他使用者").tag("") }
+                            ForEach(candidates, id: \.self) { Text($0).tag($0) }
+                        }
+                        Picker("權限", selection: $addEdit) {
+                            Text("可以檢視").tag(false)
+                            Text("可以編輯").tag(true)
+                        }
+                        Button("加入") { Task { await put(adding, addEdit) } }.disabled(adding.isEmpty)
+                    }
+                    .disabled(candidates.isEmpty)
+                }
+            }
+            .navigationTitle("共用「\(name)」")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
+            .task { await load() }
+        }
+    }
+
+    private func load() async {
+        await attempt {
+            data = try await Api.libraryMembers(lib)
+            users = try await Api.users()
+            if !candidates.contains(adding) { adding = candidates.first ?? "" }
+        }
+    }
+
+    private func put(_ user: String, _ canEdit: Bool) async {
+        await attempt { try await Api.putLibraryMember(lib, user, canEdit: canEdit); await load() }
+    }
+
+    private func remove(_ m: LibraryMember) async {
+        await attempt { try await Api.removeLibraryMember(lib, m.id); await load() }
     }
 }

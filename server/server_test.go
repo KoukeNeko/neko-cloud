@@ -1,10 +1,12 @@
 package main
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"image"
 	"image/color"
@@ -13,10 +15,14 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 func TestCleanRel(t *testing.T) {
@@ -298,7 +304,7 @@ func TestEndToEnd(t *testing.T) {
 	}
 
 	// Delete goes to trash, not oblivion.
-	c.do("DELETE", "/api/files?lib="+lib+"&path=elsewhere/a.jpg", nil, 204)
+	c.do("DELETE", "/api/files?lib="+lib+"&path=elsewhere/a.jpg", nil, 200)
 	if _, err := os.Stat(filepath.Join(dir, "elsewhere", "a.jpg")); !os.IsNotExist(err) {
 		t.Fatal("file still in place after delete")
 	}
@@ -309,6 +315,7 @@ func TestEndToEnd(t *testing.T) {
 	if n := len(c.do("GET", "/api/photos/timeline", nil, 200)["assets"].([]any)); n != 1 {
 		t.Fatalf("deleted photo still in timeline: %d", n)
 	}
+	testDrive(t, s, c, lib, dir)
 
 	// Photos: filters, favorites and the month rail.
 	count := func(q string) int {
@@ -430,14 +437,56 @@ func TestEndToEnd(t *testing.T) {
 		t.Fatalf("album share: %v", got)
 	}
 
-	// Non-admins can browse but not administer.
-	c.do("POST", "/api/admin/users", map[string]any{"username": "kid", "password": "kidpassword"}, 201)
+	// Non-admins can't administer, and albums are private.
+	kidID := c.do("POST", "/api/admin/users", map[string]any{"username": "kid", "password": "kidpassword"}, 201)["id"].(string)
 	kid := &client{t: t, base: ts.URL}
 	kid.token = kid.do("POST", "/api/login", map[string]string{"username": "kid", "password": "kidpassword"}, 200)["token"].(string)
 	kid.do("GET", "/api/admin/system", nil, 403)
-	kid.do("GET", "/api/files?lib="+lib, nil, 200)
-	kid.do("GET", "/api/albums/"+album, nil, 404) // albums are private
+	kid.do("GET", "/api/albums/"+album, nil, 404)
 	kid.do("POST", "/api/shares", map[string]any{"albumId": album}, 404)
+
+	// Libraries are private to their owner (admins, for one made without an owner) until shared.
+	members := "/api/libraries/" + lib + "/members"
+	if l := kid.do("GET", "/api/libraries", nil, 200)["list"].([]any); len(l) != 0 {
+		t.Fatalf("kid sees libraries: %v", l)
+	}
+	kid.do("GET", "/api/files?lib="+lib, nil, 404)
+	kid.do("GET", "/api/photos/"+assetID, nil, 404)
+	if tl := kid.do("GET", "/api/photos/timeline", nil, 200)["assets"].([]any); len(tl) != 0 {
+		t.Fatalf("kid's timeline: %d photos", len(tl))
+	}
+	kid.do("GET", members, nil, 404)
+	// People span libraries: renaming one needs at least one of their photos in view.
+	var person string
+	if err := s.db.QueryRow(ctx, `WITH p AS (INSERT INTO people DEFAULT VALUES RETURNING id)
+		INSERT INTO faces (asset_id, person_id, box, embedding) SELECT $1, id, '{0,0,1,1}', '{0}' FROM p RETURNING person_id::text`, assetID).Scan(&person); err != nil {
+		t.Fatal(err)
+	}
+	kid.do("PUT", "/api/people/"+person, map[string]string{"name": "x"}, 404)
+	// View access: browse, star and favorite, but change nothing and manage nobody.
+	c.do("PUT", members, map[string]any{"username": "kid"}, 204)
+	if l := kid.do("GET", "/api/libraries", nil, 200)["list"].([]any); len(l) != 1 || l[0].(map[string]any)["role"] != "view" {
+		t.Fatalf("kid's libraries: %v", l)
+	}
+	kid.do("GET", "/api/files?lib="+lib, nil, 200)
+	kid.do("GET", "/api/photos/"+assetID, nil, 200)
+	kid.do("PUT", "/api/photos/"+assetID+"/favorite", nil, 204)
+	kid.do("PUT", "/api/people/"+person, map[string]string{"name": "x"}, 204)
+	kid.do("POST", "/api/files/mkdir", map[string]string{"lib": lib, "path": "kid"}, 403)
+	kid.do("DELETE", "/api/photos/"+assetID, nil, 403)
+	kid.do("PUT", members, map[string]any{"username": "kid", "canEdit": true}, 403)
+	// Edit access: changes and links allowed; the owner sees who's in.
+	c.do("PUT", members, map[string]any{"username": "kid", "canEdit": true}, 204)
+	kid.do("POST", "/api/files/mkdir", map[string]string{"lib": lib, "path": "kid"}, 204)
+	kidLink := kid.do("POST", "/api/shares", map[string]any{"lib": lib, "path": "kid"}, 201)["token"].(string)
+	pub.do("GET", "/api/s/"+kidLink, nil, 200)
+	if m := c.do("GET", members, nil, 200)["members"].([]any); len(m) != 1 || m[0].(map[string]any)["canEdit"] != true {
+		t.Fatalf("members: %v", m)
+	}
+	// Taking access away closes everything, including the links they made.
+	c.do("DELETE", members+"/"+kidID, nil, 204)
+	kid.do("GET", "/api/files?lib="+lib, nil, 404)
+	pub.do("GET", "/api/s/"+kidLink, nil, 404)
 
 	// Shared albums: members view and add; only the owner removes or manages; a member can leave.
 	if u := c.do("GET", "/api/users", nil, 200)["list"].([]any); len(u) != 1 || u[0] != "kid" {
@@ -522,4 +571,249 @@ func TestEndToEnd(t *testing.T) {
 	}
 	c.do("POST", "/api/logout", nil, 204)
 	c.do("GET", "/api/me", nil, 401)
+}
+
+// testDrive covers the web drive: keep-both uploads, stars that follow moves, search, recent,
+// copies, trash restore, zip, cookie reads and file share links. Uses text files so the
+// photo counts in TestEndToEnd stay put.
+func testDrive(t *testing.T, s *Server, c *client, lib, dir string) {
+	t.Helper()
+	q := "?lib=" + lib
+	c.do("PUT", "/api/files/upload"+q+"&path=docs/plan.txt", []byte("v1"), 201)
+	if p := c.do("PUT", "/api/files/upload"+q+"&path=docs/plan.txt&rename=1", []byte("v2"), 201)["path"]; p != "docs/plan (2).txt" {
+		t.Fatalf("keep both: %v", p)
+	}
+	entries := func(path string) []map[string]any {
+		t.Helper()
+		var out []map[string]any
+		for _, e := range c.do("GET", path, nil, 200)["entries"].([]any) {
+			out = append(out, e.(map[string]any))
+		}
+		return out
+	}
+
+	// Stars follow a folder move and show up in listings.
+	c.do("PUT", "/api/files/starred", map[string]string{"lib": lib, "path": "docs/plan.txt"}, 204)
+	c.do("PUT", "/api/files/starred", map[string]string{"lib": lib, "path": "nope.txt"}, 404)
+	c.do("POST", "/api/files/move", map[string]string{"lib": lib, "from": "docs", "to": "papers"}, 204)
+	if st := entries("/api/files/starred"); len(st) != 1 || st[0]["path"] != "papers/plan.txt" || st[0]["starred"] != true {
+		t.Fatalf("starred after move: %v", st)
+	}
+	if ls := entries("/api/files" + q + "&path=papers"); len(ls) != 2 || ls[0]["starred"] != nil || ls[1]["starred"] != true {
+		t.Fatalf("listing stars: %v", ls)
+	}
+
+	// Search is case-insensitive and skips the trash; recent lists files only, newest first.
+	if n := len(entries("/api/files/search?q=PLAN")); n != 2 {
+		t.Fatalf("search: %d", n)
+	}
+	c.do("GET", "/api/files/search?q=", nil, 400)
+	// The index follows the move, needs every word, takes % and _ literally, and a rebuild
+	// picks up files written outside Neko.
+	if es := entries("/api/files/search?q=docs"); len(es) != 0 {
+		t.Fatalf("old folder still indexed: %v", es)
+	}
+	if es := entries("/api/files/search?q=(2)+PLAN"); len(es) != 1 || es[0]["path"] != "papers/plan (2).txt" {
+		t.Fatalf("two words: %v", es)
+	}
+	os.WriteFile(filepath.Join(dir, "outside 50%.txt"), []byte("x"), 0o644)
+	if es := entries("/api/files/search?q=50%25"); len(es) != 0 {
+		t.Fatalf("indexed before a rebuild: %v", es)
+	}
+	l, _ := s.library(context.Background(), lib)
+	if err := s.reindex(context.Background(), l); err != nil {
+		t.Fatal(err)
+	}
+	if es := entries("/api/files/search?q=50%25"); len(es) != 1 || es[0]["path"] != "outside 50%.txt" {
+		t.Fatalf("after rebuild: %v", es)
+	}
+	if es := entries("/api/files/search?q=5_"); len(es) != 0 {
+		t.Fatalf("_ as wildcard: %v", es)
+	}
+	os.Remove(filepath.Join(dir, "outside 50%.txt"))
+	s.reindex(context.Background(), l)
+	// A library that reads as empty (an unmounted disk) keeps its index.
+	empty := t.TempDir()
+	if err := s.reindex(context.Background(), Library{ID: lib, Path: empty}); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(entries("/api/files/search?q=PLAN")); n != 2 {
+		t.Fatalf("empty mount wiped the index: %d", n)
+	}
+	if rc := entries("/api/files/recent"); len(rc) == 0 || rc[0]["dir"] != false || strings.HasPrefix(rc[0]["path"].(string), ".neko") {
+		t.Fatalf("recent: %v", rc)
+	}
+
+	// Copies sit next to the original.
+	if p := c.do("POST", "/api/files/copy", map[string]string{"lib": lib, "path": "papers/plan.txt"}, 201)["path"]; p != "papers/plan 的副本.txt" {
+		t.Fatalf("copy: %v", p)
+	}
+	c.do("POST", "/api/files/copy", map[string]string{"lib": lib, "path": "."}, 400)
+
+	// Trash: restore puts it back where it was, keeps the star, refuses to overwrite.
+	// Delete answers with the trash path, which is what the web's undo restores.
+	trashed := c.do("DELETE", "/api/files"+q+"&path=papers/plan.txt", nil, 200)["trash"]
+	var item map[string]any
+	for _, e := range entries("/api/files/trash") {
+		if e["from"] == "papers/plan.txt" {
+			item = e
+		}
+	}
+	if item == nil || item["name"] != "plan.txt" || item["path"] != trashed {
+		t.Fatalf("trash item: %v (delete said %v)", item, trashed)
+	}
+	c.do("POST", "/api/files/restore", map[string]string{"lib": lib, "path": "papers/plan.txt"}, 400)
+	c.do("POST", "/api/files/restore", map[string]string{"lib": lib, "path": item["path"].(string)}, 200)
+	if b, err := os.ReadFile(filepath.Join(dir, "papers", "plan.txt")); err != nil || string(b) != "v1" {
+		t.Fatalf("restored file: %q %v", b, err)
+	}
+	if len(entries("/api/files/starred")) != 1 {
+		t.Fatal("restore lost the star")
+	}
+	c.do("DELETE", "/api/files"+q+"&path=papers/plan.txt", nil, 200)
+	c.do("PUT", "/api/files/upload"+q+"&path=papers/plan.txt", []byte("v3"), 201)
+	for _, e := range entries("/api/files/trash") {
+		if e["from"] == "papers/plan.txt" {
+			c.do("POST", "/api/files/restore", map[string]string{"lib": lib, "path": e["path"].(string)}, 409)
+		}
+	}
+
+	// Raw GETs: zip contents, and the cookie the web app uses for <img> and downloads.
+	get := func(path string, auth func(*http.Request)) *http.Response {
+		t.Helper()
+		req, _ := http.NewRequest("GET", c.base+path, nil)
+		auth(req)
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	bearer := func(req *http.Request) { req.Header.Set("Authorization", "Bearer "+c.token) }
+	res := get("/api/files/zip"+q+"&path=papers", bearer)
+	body, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	zr, err := zip.NewReader(bytes.NewReader(body), int64(len(body)))
+	if err != nil {
+		t.Fatalf("zip: %v (%d %s)", err, res.StatusCode, body)
+	}
+	names := map[string]bool{}
+	for _, f := range zr.File {
+		names[f.Name] = true
+	}
+	if !names["papers/plan.txt"] || !names["papers/plan (2).txt"] || len(names) != 4 {
+		t.Fatalf("zip entries: %v", names)
+	}
+	c.do("GET", "/api/files/zip"+q+"&path=missing", nil, 404)
+
+	res = get("/api/me", bearer)
+	res.Body.Close()
+	var cookie *http.Cookie
+	for _, ck := range res.Cookies() {
+		if ck.Name == sessionCookie {
+			cookie = ck
+		}
+	}
+	if cookie == nil || !cookie.HttpOnly || cookie.SameSite != http.SameSiteStrictMode {
+		t.Fatalf("session cookie: %+v", cookie)
+	}
+	withCookie := func(req *http.Request) { req.AddCookie(cookie) }
+	if res := get("/api/files/download"+q+"&path=papers/plan.txt&inline=1", withCookie); res.StatusCode != 200 || res.Header.Get("Content-Security-Policy") != "sandbox" {
+		t.Fatalf("cookie inline download: %d %v", res.StatusCode, res.Header)
+	}
+	req, _ := http.NewRequest("POST", c.base+"/api/files/mkdir", strings.NewReader(`{"lib":"`+lib+`","path":"x"}`))
+	req.AddCookie(cookie)
+	if res, _ := http.DefaultClient.Do(req); res.StatusCode != 401 {
+		t.Fatalf("cookie must not authorize writes: %d", res.StatusCode)
+	}
+
+	// File share links: a folder, browsable and downloadable, confined to itself.
+	c.do("POST", "/api/shares", map[string]any{"lib": lib, "path": "/"}, 400)
+	tok := c.do("POST", "/api/shares", map[string]any{"lib": lib, "path": "papers"}, 201)["token"].(string)
+	pub := &client{t: t, base: c.base}
+	sh := pub.do("GET", "/api/s/"+tok, nil, 200)
+	if sh["title"] != "papers" || len(sh["entries"].([]any)) != 3 || sh["entries"].([]any)[0].(map[string]any)["path"] != "plan (2).txt" {
+		t.Fatalf("public folder: %v", sh)
+	}
+	pub.do("GET", "/api/s/"+tok+"/file?path=plan.txt", nil, 200)
+	pub.do("GET", "/api/s/"+tok+"/file?path=..%2Fnotes.txt", nil, 404)
+	pub.do("GET", "/api/s/"+tok+"/zip", nil, 200)
+	c.do("POST", "/api/files/move", map[string]string{"lib": lib, "from": "papers", "to": "archive"}, 204)
+	pub.do("GET", "/api/s/"+tok+"/file?path=plan.txt", nil, 200) // the link followed the move
+	if sl := c.do("GET", "/api/shares", nil, 200)["list"].([]any); sl[0].(map[string]any)["file"] != "archive" {
+		t.Fatalf("share list: %v", sl)
+	}
+	// A trashed item's link sleeps, a new file with the old name doesn't inherit it, restore wakes it.
+	inTrash := c.do("DELETE", "/api/files"+q+"&path=archive", nil, 200)["trash"].(string)
+	c.do("POST", "/api/files/mkdir", map[string]string{"lib": lib, "path": "archive"}, 204)
+	pub.do("GET", "/api/s/"+tok, nil, 404)
+	c.do("DELETE", "/api/files"+q+"&path=archive", nil, 200)
+	c.do("POST", "/api/files/restore", map[string]string{"lib": lib, "path": inTrash}, 200)
+	pub.do("GET", "/api/s/"+tok+"/file?path=plan.txt", nil, 200)
+	// The link is confined to its folder even through a symlink that stays inside the library.
+	if err := os.Symlink(filepath.Join(dir, "notes.txt"), filepath.Join(dir, "archive", "out.txt")); err == nil {
+		pub.do("GET", "/api/s/"+tok+"/file?path=out.txt", nil, 404)
+		os.Remove(filepath.Join(dir, "archive", "out.txt"))
+	} else {
+		t.Logf("symlink check skipped: %v", err)
+	}
+	c.do("DELETE", "/api/shares/"+tok, nil, 204)
+	// Neko's own folders can't be moved into or out of.
+	c.do("POST", "/api/files/move", map[string]string{"lib": lib, "from": "archive/plan.txt", "to": ".neko-versions/x"}, 400)
+
+	// Overwriting keeps the old copy; restoring a version swaps it back without losing the newer one,
+	// and the history follows the file through a move and the trash.
+	c.do("PUT", "/api/files/upload"+q+"&path=archive/plan.txt&overwrite=1", []byte("v4"), 201)
+	vers := entries("/api/files/versions" + q + "&path=archive/plan.txt")
+	if len(vers) != 1 || vers[0]["size"] != float64(2) {
+		t.Fatalf("versions: %v", vers)
+	}
+	c.do("POST", "/api/files/versions/restore", map[string]string{"lib": lib, "path": "archive/plan.txt", "version": "papers/plan.txt"}, 400)
+	c.do("POST", "/api/files/versions/restore", map[string]string{"lib": lib, "path": "archive/plan.txt", "version": vers[0]["path"].(string)}, 200)
+	if b, _ := os.ReadFile(filepath.Join(dir, "archive", "plan.txt")); string(b) != "v3" {
+		t.Fatalf("restored version: %q", b)
+	}
+	c.do("POST", "/api/files/move", map[string]string{"lib": lib, "from": "archive/plan.txt", "to": "archive/plan-moved.txt"}, 204)
+	gone := c.do("DELETE", "/api/files"+q+"&path=archive/plan-moved.txt", nil, 200)["trash"].(string)
+	c.do("POST", "/api/files/restore", map[string]string{"lib": lib, "path": gone}, 200)
+	if vers := entries("/api/files/versions" + q + "&path=archive/plan-moved.txt"); len(vers) != 1 {
+		t.Fatalf("versions after move and trash: %v", vers)
+	}
+	c.do("POST", "/api/files/move", map[string]string{"lib": lib, "from": "archive/plan-moved.txt", "to": "archive/plan.txt"}, 204)
+
+	// A move whose database half fails is undone on disk too.
+	root, _ := os.OpenRoot(dir)
+	err = s.relocate(context.Background(), root, lib, "archive/plan.txt", "archive/x.txt", func(pgx.Tx) error { return errors.New("db down") })
+	root.Close()
+	if _, serr := os.Stat(filepath.Join(dir, "archive", "plan.txt")); err == nil || serr != nil {
+		t.Fatalf("relocate rollback: %v, %v", err, serr)
+	}
+
+	// Folders copy whole, with their contents.
+	if p := c.do("POST", "/api/files/copy", map[string]string{"lib": lib, "path": "archive"}, 201)["path"]; p != "archive 的副本" {
+		t.Fatalf("folder copy: %v", p)
+	}
+	if b, err := os.ReadFile(filepath.Join(dir, "archive 的副本", "plan.txt")); err != nil || string(b) != "v3" {
+		t.Fatalf("folder copy contents: %q %v", b, err)
+	}
+
+	// Trash older than trashDays is purged; newer items stay.
+	old := c.do("DELETE", "/api/files"+q+"&path="+url.QueryEscape("archive 的副本"), nil, 200)["trash"].(string)
+	before := len(entries("/api/files/trash"))
+	if es := entries("/api/files/search?q=" + url.QueryEscape("archive 的副本")); len(es) != 0 {
+		t.Fatalf("trash in search: %v", es)
+	}
+	s.db.Exec(context.Background(), `UPDATE trash_files SET deleted_at = now() - interval '31 days' WHERE trash_path = $1`, old)
+	if err := s.purgeTrash(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(old))); !os.IsNotExist(err) || len(entries("/api/files/trash")) != before-1 {
+		t.Fatalf("purge: %v, %d left of %d", err, len(entries("/api/files/trash")), before)
+	}
+
+	// Emptying the trash removes Drive's items for good.
+	c.do("DELETE", "/api/files/trash", nil, 204)
+	if n := len(entries("/api/files/trash")); n != 0 {
+		t.Fatalf("trash after empty: %d", n)
+	}
 }

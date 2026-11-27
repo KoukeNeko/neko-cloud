@@ -40,6 +40,9 @@ object ApiPaths {
     const val ME = "/me"
     const val CHANGE_PASSWORD = "/me/password"
     const val LIBRARIES = "/libraries"
+    fun libraryMembers(id: String): String = "/libraries/$id/members"
+    fun libraryMemberPut(id: String): String = "/libraries/$id/members"
+    fun libraryMemberDelete(id: String, user: String): String = "/libraries/$id/members/$user"
     const val FILES = "/files"
     const val FILE_STAT = "/files/stat"
     const val FILE_DOWNLOAD = "/files/download"
@@ -47,6 +50,18 @@ object ApiPaths {
     const val FILE_MKDIR = "/files/mkdir"
     const val FILE_MOVE = "/files/move"
     const val FILE_DELETE = "/files"
+    const val FILE_SEARCH = "/files/search"
+    const val FILE_RECENT = "/files/recent"
+    const val FILE_STARRED = "/files/starred"
+    const val FILE_STAR = "/files/starred"
+    const val FILE_UNSTAR = "/files/starred"
+    const val FILE_TRASH = "/files/trash"
+    const val FILE_TRASH_EMPTY = "/files/trash"
+    const val FILE_RESTORE = "/files/restore"
+    const val FILE_COPY = "/files/copy"
+    const val FILE_VERSIONS = "/files/versions"
+    const val FILE_VERSION_RESTORE = "/files/versions/restore"
+    const val FILE_ZIP = "/files/zip"
     const val BACKUP_DEVICES = "/backup/devices"
     fun backupDevice(id: String): String = "/backup/devices/$id"
     fun backupDevicePut(id: String): String = "/backup/devices/$id"
@@ -89,6 +104,8 @@ object ApiPaths {
     fun shareDelete(token: String): String = "/shares/$token"
     fun publicShare(token: String): String = "/s/$token"
     fun publicShareFile(token: String, asset: String, what: String): String = "/s/$token/$asset/$what"
+    fun publicShareDownload(token: String): String = "/s/$token/file"
+    fun publicShareZip(token: String): String = "/s/$token/zip"
 }
 
 @Serializable
@@ -132,6 +149,20 @@ data class Library(
     val photos: Boolean = false,
     val total: Long = 0L,
     val free: Long = 0L,
+    val role: String = "",
+)
+
+@Serializable
+data class LibraryMember(
+    val id: String,
+    val username: String,
+    val canEdit: Boolean = false,
+)
+
+@Serializable
+data class LibraryMembers(
+    val owner: String? = null,
+    val members: List<LibraryMember> = emptyList(),
 )
 
 @Serializable
@@ -141,6 +172,21 @@ data class Entry(
     val dir: Boolean = false,
     val size: Long = 0L,
     val mtime: String = "",
+    val lib: String = "",
+    val asset: String = "",
+    val starred: Boolean = false,
+)
+
+@Serializable
+data class TrashItem(
+    val name: String,
+    val path: String,
+    val dir: Boolean = false,
+    val size: Long = 0L,
+    val mtime: String = "",
+    val lib: String,
+    val from: String,
+    val deletedAt: String,
 )
 
 @Serializable
@@ -259,6 +305,8 @@ data class Share(
     val createdAt: String = "",
     val expiresAt: String? = null,
     val path: String,
+    val lib: String? = null,
+    val file: String? = null,
 )
 
 @Serializable

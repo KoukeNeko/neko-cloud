@@ -38,6 +38,7 @@ type Server struct {
 	cfg     Config
 	db      *pgxpool.Pool
 	started time.Time
+	kick    chan struct{} // wakes indexLoop early
 }
 
 func env(k, def string) string {
@@ -86,7 +87,7 @@ func openServer(ctx context.Context, cfg Config) (*Server, error) {
 	if _, err := db.Exec(ctx, schemaSQL); err != nil {
 		return nil, err
 	}
-	return &Server{cfg: cfg, db: db, started: time.Now()}, nil
+	return &Server{cfg: cfg, db: db, started: time.Now(), kick: make(chan struct{}, 1)}, nil
 }
 
 func main() {
@@ -107,6 +108,7 @@ func main() {
 		<-ctx.Done()
 		return
 	}
+	go s.indexLoop(ctx)
 	srv := &http.Server{Addr: cfg.Listen, Handler: s.routes(), ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		<-ctx.Done()

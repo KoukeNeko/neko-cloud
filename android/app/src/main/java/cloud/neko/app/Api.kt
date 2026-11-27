@@ -161,6 +161,9 @@ object Api {
 
     // ---- files ----
     suspend fun libraries() = get<List<Library>>(ApiPaths.LIBRARIES)
+    suspend fun libraryMembers(id: String) = get<LibraryMembers>(ApiPaths.libraryMembers(id))
+    suspend fun putLibraryMember(id: String, user: String, canEdit: Boolean) = send("PUT", ApiPaths.libraryMemberPut(id), buildJsonObject { put("username", user); put("canEdit", canEdit) })
+    suspend fun removeLibraryMember(id: String, userId: String) = send("DELETE", ApiPaths.libraryMemberDelete(id, userId))
     suspend fun list(lib: String, path: String) = get<Listing>(ApiPaths.FILES, "lib" to lib, "path" to path).entries
     suspend fun mkdir(lib: String, path: String) = send("POST", ApiPaths.FILE_MKDIR, buildJsonObject { put("lib", lib); put("path", path) })
     suspend fun move(lib: String, from: String, to: String) = send("POST", ApiPaths.FILE_MOVE, buildJsonObject { put("lib", lib); put("from", from); put("to", to) })

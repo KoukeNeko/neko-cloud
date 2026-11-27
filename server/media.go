@@ -78,6 +78,9 @@ func (s *Server) pairLivePhoto(ctx context.Context, assetID string) error {
 
 // motion streams the clip of a motion photo or Live Photo.
 func (s *Server) motion(w http.ResponseWriter, r *http.Request) error {
+	if _, err := s.assetFor(r, r.PathValue("id"), false); err != nil {
+		return err
+	}
 	var libID, rel string
 	var off *int64
 	var live *string
@@ -176,7 +179,7 @@ func (s *Server) memories(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	out := []memory{}
 	rows, err := s.db.Query(ctx, `SELECT `+assetCols+` FROM assets a
-		WHERE NOT a.missing AND NOT a.hidden AND a.deleted_at IS NULL
+		WHERE NOT a.missing AND NOT a.hidden AND a.deleted_at IS NULL AND `+canSee(r, "a.library_id")+`
 		  AND date_part('year', coalesce(a.taken_at, a.mtime)) < date_part('year', now())
 		  AND coalesce(a.taken_at, a.mtime) + make_interval(years => (date_part('year', now()) - date_part('year', coalesce(a.taken_at, a.mtime)))::int)
 		      BETWEEN now() - interval '3 days' AND now() + interval '3 days'
@@ -204,7 +207,7 @@ func (s *Server) memories(w http.ResponseWriter, r *http.Request) error {
 		as := byYear[y]
 		out = append(out, memory{"onthisday", fmt.Sprintf("%d 年前的今天", now.Year()-y), fmt.Sprintf("%d年%d月%d日", y, as[0].TakenAt.Month(), as[0].TakenAt.Day()), as})
 	}
-	trips, err := s.trips(ctx)
+	trips, err := s.trips(r)
 	if err != nil {
 		return err
 	}
@@ -215,9 +218,10 @@ func (s *Server) memories(w http.ResponseWriter, r *http.Request) error {
 
 // trips finds runs of days whose photos were mostly taken at one place other than the usual one.
 // shortcut: reads every placed photo's (id, day, place) per request; cache it once libraries reach ~100k photos.
-func (s *Server) trips(ctx context.Context) ([]memory, error) {
-	rows, err := s.db.Query(ctx, `SELECT id::text, coalesce(taken_at, mtime)::date, place FROM assets
-		WHERE place IS NOT NULL AND place <> '' AND NOT missing AND NOT hidden AND deleted_at IS NULL ORDER BY 2, 1`)
+func (s *Server) trips(r *http.Request) ([]memory, error) {
+	ctx := r.Context()
+	rows, err := s.db.Query(ctx, `SELECT id::text, coalesce(taken_at, mtime)::date, place FROM assets a
+		WHERE place IS NOT NULL AND place <> '' AND NOT missing AND NOT hidden AND deleted_at IS NULL AND `+canSee(r, "a.library_id")+` ORDER BY 2, 1`)
 	if err != nil {
 		return nil, err
 	}
@@ -327,10 +331,11 @@ func idsPlaceholder(ids []string) []Asset {
 
 // duplicates lists groups of photos with identical bytes (same sha256), largest groups first.
 func (s *Server) duplicates(w http.ResponseWriter, r *http.Request) error {
+	see := canSee(r, "a.library_id") // in both: a pair split across libraries must not show half
 	rows, err := s.db.Query(r.Context(), `SELECT `+assetCols+` FROM assets a WHERE a.sha256 IN (
-			SELECT sha256 FROM assets WHERE sha256 IS NOT NULL AND NOT missing AND NOT hidden AND deleted_at IS NULL
+			SELECT sha256 FROM assets a WHERE sha256 IS NOT NULL AND NOT missing AND NOT hidden AND deleted_at IS NULL AND `+see+`
 			GROUP BY sha256 HAVING count(*) > 1)
-		AND NOT a.missing AND NOT a.hidden AND a.deleted_at IS NULL ORDER BY a.sha256, a.created_at`)
+		AND NOT a.missing AND NOT a.hidden AND a.deleted_at IS NULL AND `+see+` ORDER BY a.sha256, a.created_at`)
 	if err != nil {
 		return err
 	}

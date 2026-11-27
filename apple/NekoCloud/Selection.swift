@@ -42,8 +42,11 @@ private struct SelectionActions: ViewModifier {
                         Text(busy ? "準備中…" : ids.isEmpty ? "選取項目" : "已選取 \(ids.count) 項").font(.subheadline.weight(.semibold))
                         Spacer()
                         Button { picking = true } label: { Image(systemName: "rectangle.stack.badge.plus") }.accessibilityLabel("加入相簿").disabled(ids.isEmpty)
-                        Button(role: .destructive) { confirm = true } label: { Image(systemName: albumId == nil ? "trash" : "minus.circle") }
-                            .accessibilityLabel(albumId == nil ? "刪除" : "從相簿移除").disabled(ids.isEmpty)
+                        // Removing from an album changes the album only; deleting needs edit access to every photo.
+                        if albumId != nil || !ids.contains(where: { Marks.shared.readOnly.contains($0) }) {
+                            Button(role: .destructive) { confirm = true } label: { Image(systemName: albumId == nil ? "trash" : "minus.circle") }
+                                .accessibilityLabel(albumId == nil ? "刪除" : "從相簿移除").disabled(ids.isEmpty)
+                        }
                     }
                 }
             }

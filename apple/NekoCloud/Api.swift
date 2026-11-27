@@ -4,6 +4,7 @@ import Observation
 
 // Models, rules, ApiPaths, parseDate, normalizeServer, fmtBytes, fmtDuration live in NekoCore.swift (generated from shared/contract.json).
 
+/** Who can open a library; owner nil means only admins own it. Not in the contract yet, so hand-written. */
 struct ApiError: LocalizedError { let message: String; var code = 0; var errorDescription: String? { message } }
 
 /** The signed-in session. The token lives in the Keychain; the server and name in UserDefaults. */
@@ -185,6 +186,9 @@ enum Api {
 
     // ---- files ----
     static func libraries() async throws -> [Library] { try await get(ApiPaths.libraries) }
+    static func libraryMembers(_ lib: String) async throws -> LibraryMembers { try await get(ApiPaths.libraryMembers(lib)) }
+    static func putLibraryMember(_ lib: String, _ user: String, canEdit: Bool) async throws { try await send("PUT", ApiPaths.libraryMemberPut(lib), ["username": user, "canEdit": canEdit]) }
+    static func removeLibraryMember(_ lib: String, _ userId: String) async throws { try await send("DELETE", ApiPaths.libraryMemberDelete(lib, userId)) }
     static func list(_ lib: String, _ path: String) async throws -> [Entry] { try await (get(ApiPaths.files, ["lib": lib, "path": path]) as Listing).entries ?? [] }
     static func mkdir(_ lib: String, _ path: String) async throws { try await send("POST", ApiPaths.fileMkdir, ["lib": lib, "path": path]) }
     static func move(_ lib: String, from: String, to: String) async throws { try await send("POST", ApiPaths.fileMove, ["lib": lib, "from": from, "to": to]) }

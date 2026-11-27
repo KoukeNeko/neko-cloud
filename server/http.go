@@ -59,7 +59,9 @@ func (h handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case errors.As(err, &he):
 		writeJSON(w, he.code, map[string]string{"error": he.msg})
-	case errors.Is(err, pgx.ErrNoRows), errors.Is(err, fs.ErrNotExist):
+	// os.Root's "path escapes from parent" (a symlink pointing out) is unexported, so match its text:
+	// from outside, something you may not reach doesn't exist.
+	case errors.Is(err, pgx.ErrNoRows), errors.Is(err, fs.ErrNotExist), strings.Contains(err.Error(), "path escapes from parent"):
 		writeJSON(w, 404, map[string]string{"error": "找不到"})
 	case errors.Is(err, fs.ErrExist):
 		writeJSON(w, 409, map[string]string{"error": "已經存在"})
@@ -91,12 +93,20 @@ func (s *Server) routes() http.Handler {
 	pub("POST /api/login", s.login)
 	auth("POST /api/logout", s.logout)
 	auth("GET /api/me", func(w http.ResponseWriter, r *http.Request) error {
+		if tok, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok {
+			// The web app's <img>, <video> and download links can't send headers: hand it a cookie.
+			http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: tok, Path: "/api/", MaxAge: 30 * 24 * 3600,
+				HttpOnly: true, Secure: r.TLS != nil, SameSite: http.SameSiteStrictMode})
+		}
 		writeJSON(w, 200, userOf(r))
 		return nil
 	})
 	auth("POST /api/me/password", s.changeOwnPassword)
 
 	auth("GET /api/libraries", s.listLibraries)
+	auth("GET /api/libraries/{id}/members", s.listMembers)
+	auth("PUT /api/libraries/{id}/members", s.putMember)
+	auth("DELETE /api/libraries/{id}/members/{user}", s.deleteMember)
 	auth("GET /api/files", s.listDir)
 	auth("GET /api/files/stat", s.statFile)
 	auth("GET /api/files/download", s.download)
@@ -104,6 +114,18 @@ func (s *Server) routes() http.Handler {
 	auth("POST /api/files/mkdir", s.mkdir)
 	auth("POST /api/files/move", s.move)
 	auth("DELETE /api/files", s.deleteFile)
+	auth("GET /api/files/search", s.searchFiles)
+	auth("GET /api/files/recent", s.recentFiles)
+	auth("GET /api/files/starred", s.listStarred)
+	auth("PUT /api/files/starred", s.setStar)
+	auth("DELETE /api/files/starred", s.setStar)
+	auth("GET /api/files/trash", s.listTrash)
+	auth("DELETE /api/files/trash", s.emptyTrash)
+	auth("POST /api/files/restore", s.restoreFile)
+	auth("POST /api/files/copy", s.copyFile)
+	auth("GET /api/files/versions", s.listVersions)
+	auth("POST /api/files/versions/restore", s.restoreVersion)
+	auth("GET /api/files/zip", s.zipFiles)
 
 	auth("GET /api/backup/devices", s.listDevices)
 	auth("GET /api/backup/devices/{id}", s.getDevice)
@@ -148,6 +170,8 @@ func (s *Server) routes() http.Handler {
 	auth("DELETE /api/shares/{token}", s.deleteShare)
 	pub("GET /api/s/{token}", s.publicShare)
 	pub("GET /api/s/{token}/{asset}/{what}", s.publicFile)
+	pub("GET /api/s/{token}/file", s.publicShareFile)
+	pub("GET /api/s/{token}/zip", s.publicShareZip)
 	pub("GET /s/{token}", s.sharePage)
 
 	admin("GET /api/admin/system", s.system)
@@ -179,9 +203,14 @@ func hashToken(t string) string {
 	return hex.EncodeToString(h[:])
 }
 
+const sessionCookie = "neko_session"
+
 func (s *Server) requireUser(h handler, adminOnly bool) http.Handler {
 	return handler(func(w http.ResponseWriter, r *http.Request) error {
 		tok, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if c, err := r.Cookie(sessionCookie); !ok && err == nil && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
+			tok, ok = c.Value, true // reads only: the cookie must never authorize a change
+		}
 		if !ok || tok == "" {
 			return httpError{401, "請先登入"}
 		}
@@ -309,6 +338,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) error {
 func (s *Server) logout(w http.ResponseWriter, r *http.Request) error {
 	tok := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 	_, err := s.db.Exec(r.Context(), `DELETE FROM sessions WHERE token_hash=$1`, hashToken(tok))
+	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Path: "/api/", MaxAge: -1})
 	w.WriteHeader(204)
 	return err
 }

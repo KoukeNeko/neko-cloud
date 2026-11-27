@@ -106,7 +106,7 @@ func (s *Server) timeline(w http.ResponseWriter, r *http.Request) error {
 		}
 		before, beforeID = t, id
 	}
-	where := []string{"NOT a.missing", "NOT a.hidden", "a.deleted_at IS NULL", "(coalesce(a.taken_at, a.mtime), a.id) < ($1, $2::uuid)"}
+	where := []string{"NOT a.missing", "NOT a.hidden", "a.deleted_at IS NULL", "(coalesce(a.taken_at, a.mtime), a.id) < ($1, $2::uuid)", canSee(r, "a.library_id")}
 	args := []any{before, beforeID}
 	add := func(cond string, v any) {
 		args = append(args, v)
@@ -170,8 +170,32 @@ func (s *Server) assetByID(ctx context.Context, id string) (Asset, error) {
 	return list[0], nil
 }
 
+// assetFor finds a photo the signed-in user may see: through its library, or through an album
+// they own or were added to. Changing the photo itself (write) needs edit access to its library.
+func (s *Server) assetFor(r *http.Request, id string, write bool) (Asset, error) {
+	a, err := s.assetByID(r.Context(), id)
+	if err != nil {
+		return a, err
+	}
+	var role *string
+	var inAlbum bool
+	uid := userOf(r).ID
+	if err := s.db.QueryRow(r.Context(), `SELECT lib_role($1::uuid, $2::uuid), EXISTS (SELECT 1 FROM album_assets aa JOIN albums al ON al.id = aa.album_id
+		WHERE aa.asset_id = $3::uuid AND (al.owner_id = $2::uuid OR EXISTS (SELECT 1 FROM album_members m WHERE m.album_id = al.id AND m.user_id = $2::uuid)))`,
+		a.LibraryID, uid, a.ID).Scan(&role, &inAlbum); err != nil {
+		return a, err
+	}
+	switch {
+	case role != nil && (!write || *role != "view"), role == nil && inAlbum && !write:
+		return a, nil
+	case role != nil || inAlbum:
+		return a, httpError{403, "你只能檢視這張相片，不能修改"}
+	}
+	return a, errNotFound("找不到這張相片")
+}
+
 func (s *Server) getAsset(w http.ResponseWriter, r *http.Request) error {
-	a, err := s.assetByID(r.Context(), r.PathValue("id"))
+	a, err := s.assetFor(r, r.PathValue("id"), false)
 	if err != nil {
 		return err
 	}
@@ -184,10 +208,15 @@ func (s *Server) thumbPath(id string) string {
 }
 
 func (s *Server) thumb(w http.ResponseWriter, r *http.Request) error {
-	a, err := s.assetByID(r.Context(), r.PathValue("id"))
+	a, err := s.assetFor(r, r.PathValue("id"), false)
 	if err != nil {
 		return err
 	}
+	return s.serveThumb(w, r, a)
+}
+
+// serveThumb and serveOriginal send a photo the caller has already been allowed to see.
+func (s *Server) serveThumb(w http.ResponseWriter, r *http.Request, a Asset) error {
 	if !a.ThumbReady {
 		return errNotFound("縮圖尚未產生")
 	}
@@ -197,10 +226,14 @@ func (s *Server) thumb(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (s *Server) original(w http.ResponseWriter, r *http.Request) error {
-	a, err := s.assetByID(r.Context(), r.PathValue("id"))
+	a, err := s.assetFor(r, r.PathValue("id"), false)
 	if err != nil {
 		return err
 	}
+	return s.serveOriginal(w, r, a)
+}
+
+func (s *Server) serveOriginal(w http.ResponseWriter, r *http.Request, a Asset) error {
 	l, err := s.library(r.Context(), a.LibraryID)
 	if err != nil {
 		return err
@@ -216,15 +249,15 @@ func (s *Server) original(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 	}
-	return serveFile(w, r, root, p)
+	return serveFile(w, r, root, p, false)
 }
 
 // months lists how many photos each month has, newest first, with the
 // timeline cursor that starts at that month (for the date rail).
 func (s *Server) months(w http.ResponseWriter, r *http.Request) error {
 	rows, err := s.db.Query(r.Context(), `SELECT to_char(m, 'YYYY-MM'), n, m + interval '1 month' FROM (
-		SELECT date_trunc('month', coalesce(taken_at, mtime)) m, count(*) n FROM assets
-		WHERE NOT missing AND NOT hidden AND deleted_at IS NULL GROUP BY 1) t ORDER BY m DESC`)
+		SELECT date_trunc('month', coalesce(taken_at, mtime)) m, count(*) n FROM assets a
+		WHERE NOT missing AND NOT hidden AND deleted_at IS NULL AND `+canSee(r, "a.library_id")+` GROUP BY 1) t ORDER BY m DESC`)
 	if err != nil {
 		return err
 	}
@@ -267,7 +300,7 @@ func (s *Server) listFavorites(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (s *Server) setFavorite(w http.ResponseWriter, r *http.Request) error {
-	a, err := s.assetByID(r.Context(), r.PathValue("id"))
+	a, err := s.assetFor(r, r.PathValue("id"), false) // a favorite is the user's own
 	if err != nil {
 		return err
 	}
@@ -290,7 +323,7 @@ func (s *Server) collections(w http.ResponseWriter, r *http.Request) error {
 		Spots [][3]float64 `json:"spots,omitempty"` // places: [lat, lon, photos] per 0.1° cell, drawn as dots
 	}
 	var fav, vid, places, people collection
-	const live = `NOT a.missing AND NOT a.hidden AND a.deleted_at IS NULL`
+	live := `NOT a.missing AND NOT a.hidden AND a.deleted_at IS NULL AND ` + canSee(r, "a.library_id")
 	const newest = ` ORDER BY coalesce(a.taken_at, a.mtime) DESC LIMIT 1`
 	const isFav = `EXISTS (SELECT 1 FROM favorites f WHERE f.asset_id = a.id AND f.user_id = $1)`
 	err := s.db.QueryRow(r.Context(), `SELECT
@@ -300,8 +333,8 @@ func (s *Server) collections(w http.ResponseWriter, r *http.Request) error {
 		(SELECT a.id::text FROM assets a WHERE `+live+` AND a.thumb_ready AND a.kind = 'video'`+newest+`),
 		(SELECT count(DISTINCT a.place) FROM assets a WHERE `+live+` AND a.place <> ''),
 		array(SELECT a.place FROM assets a WHERE `+live+` AND a.place <> '' GROUP BY a.place ORDER BY count(*) DESC LIMIT 2),
-		(SELECT count(*) FROM (`+peopleSQL+`) p WHERE NOT p.hidden),
-		array(SELECT p.id::text FROM (`+peopleSQL+`) p WHERE NOT p.hidden LIMIT 3)`, userOf(r).ID).
+		(SELECT count(*) FROM (`+peopleSQL(r)+`) p WHERE NOT p.hidden),
+		array(SELECT p.id::text FROM (`+peopleSQL(r)+`) p WHERE NOT p.hidden LIMIT 3)`, userOf(r).ID).
 		Scan(&fav.Count, &fav.Cover, &vid.Count, &vid.Cover, &places.Count, &places.Names, &people.Count, &people.Faces)
 	if err != nil {
 		return err
@@ -340,7 +373,7 @@ func (s *Server) assetRoot(ctx context.Context, a Asset) (*os.Root, error) {
 // shortcut: returns all geotagged assets in one reply; add a bbox/zoom-level clustering query once libraries pass ~50k geotagged items.
 func (s *Server) places(w http.ResponseWriter, r *http.Request) error {
 	rows, err := s.db.Query(r.Context(), `SELECT `+assetCols+` FROM assets a
-		WHERE a.lat IS NOT NULL AND NOT a.missing AND NOT a.hidden AND a.deleted_at IS NULL
+		WHERE a.lat IS NOT NULL AND NOT a.missing AND NOT a.hidden AND a.deleted_at IS NULL AND `+canSee(r, "a.library_id")+`
 		ORDER BY coalesce(a.taken_at, a.mtime) DESC, a.id DESC`)
 	if err != nil {
 		return err
@@ -355,7 +388,7 @@ func (s *Server) places(w http.ResponseWriter, r *http.Request) error {
 
 func (s *Server) listDeleted(w http.ResponseWriter, r *http.Request) error {
 	rows, err := s.db.Query(r.Context(), `SELECT `+assetCols+` FROM assets a
-		WHERE a.deleted_at IS NOT NULL AND NOT a.missing ORDER BY a.deleted_at DESC, a.id`)
+		WHERE a.deleted_at IS NOT NULL AND NOT a.missing AND `+canSee(r, "a.library_id")+` ORDER BY a.deleted_at DESC, a.id`)
 	if err != nil {
 		return err
 	}
@@ -370,7 +403,7 @@ func (s *Server) listDeleted(w http.ResponseWriter, r *http.Request) error {
 // deletePhoto moves the file into .neko-trash and remembers where it came from.
 // Deleting an already-deleted photo with ?permanent=1 erases it for good.
 func (s *Server) deletePhoto(w http.ResponseWriter, r *http.Request) error {
-	a, err := s.assetByID(r.Context(), r.PathValue("id"))
+	a, err := s.assetFor(r, r.PathValue("id"), true)
 	if err != nil {
 		return err
 	}
@@ -408,7 +441,7 @@ func (s *Server) deletePhoto(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (s *Server) restorePhoto(w http.ResponseWriter, r *http.Request) error {
-	a, err := s.assetByID(r.Context(), r.PathValue("id"))
+	a, err := s.assetFor(r, r.PathValue("id"), true)
 	if err != nil {
 		return err
 	}

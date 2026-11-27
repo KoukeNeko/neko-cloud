@@ -185,9 +185,11 @@ func (s *Server) putDevice(w http.ResponseWriter, r *http.Request) error {
 	}
 	var lib *string
 	if in.Library != "" {
-		if _, err := s.library(r.Context(), in.Library); err != nil {
-			return errNotFound("找不到這個儲存空間")
+		root, _, _, err := s.open(r, in.Library, "") // backups write, so this needs edit access
+		if err != nil {
+			return err
 		}
+		root.Close()
 		lib = &in.Library
 	}
 	id, uid := r.PathValue("id"), userOf(r).ID
@@ -361,6 +363,7 @@ func (s *Server) backupUpload(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 		keep = true
+		s.indexPaths(r.Context(), root, lib.ID, rel)
 		if lib.Photos {
 			info, err := root.Stat(rel)
 			if err != nil {

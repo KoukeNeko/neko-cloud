@@ -82,7 +82,8 @@ fun ViewerScreen(nav: NavHostController) {
     var motion by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val a = list[pager.currentPage.coerceIn(0, list.lastIndex)]
-    LaunchedEffect(Unit) { Marks.loadFavs() }
+    LaunchedEffect(Unit) { Marks.loadFavs(); Marks.loadRoles() }
+    val canWrite = a.libraryId !in Marks.viewOnly
     LaunchedEffect(a.id) { motion = false }
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
@@ -121,14 +122,15 @@ fun ViewerScreen(nav: NavHostController) {
                 colors = FloatingToolbarDefaults.standardFloatingToolbarColors(toolbarContainerColor = Color.Transparent, toolbarContentColor = white),
                 shape = androidx.compose.foundation.shape.CircleShape, expandedShadowElevation = 0.dp) {
                 if (Viewer.deleted) {
-                    ChromeButton(Icons.Outlined.Restore, "還原") { scope.launch { attempt { Api.restorePhoto(a.id); Marks.deleted -= a.id; Viewer.list = Viewer.list - a; Toast.show("已還原") } } }
-                    ChromeButton(Icons.Outlined.DeleteForever, "永久刪除") { confirm = true }
+                    if (canWrite) ChromeButton(Icons.Outlined.Restore, "還原") { scope.launch { attempt { Api.restorePhoto(a.id); Marks.deleted -= a.id; Viewer.list = Viewer.list - a; Toast.show("已還原") } } }
+                    if (canWrite) ChromeButton(Icons.Outlined.DeleteForever, "永久刪除") { confirm = true }
+                    if (!canWrite) ChromeButton(Icons.Outlined.Info, "資訊") { info = true }
                 } else {
                     ChromeButton(Icons.Outlined.Share, "分享") { scope.launch { attempt { share(ctx, listOf(a)) } } }
-                    if (!a.isVideo) ChromeButton(Icons.Outlined.Tune, "編輯") { Editor.asset = a; nav.navigate("edit") }
+                    if (!a.isVideo && canWrite) ChromeButton(Icons.Outlined.Tune, "編輯") { Editor.asset = a; nav.navigate("edit") }
                     ChromeButton(Icons.Outlined.LibraryAdd, "加入相簿") { pickAlbum = true }
                     ChromeButton(Icons.Outlined.Info, "資訊") { info = true }
-                    ChromeButton(Icons.Outlined.Delete, "刪除") { confirm = true }
+                    if (canWrite) ChromeButton(Icons.Outlined.Delete, "刪除") { confirm = true }
                 }
             }
             }

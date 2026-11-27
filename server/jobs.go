@@ -50,9 +50,16 @@ func (s *Server) runWorkers(ctx context.Context) {
 			}
 		})
 	}
+	var purged time.Time
 	for ctx.Err() == nil {
 		s.db.Exec(ctx, `INSERT INTO workers (name, last_seen) VALUES ($1, now())
 			ON CONFLICT (name) DO UPDATE SET last_seen = now()`, name)
+		if time.Since(purged) > time.Hour {
+			purged = time.Now()
+			if err := s.purgeTrash(ctx); err != nil {
+				log.Printf("purge trash: %v", err)
+			}
+		}
 		select {
 		case <-ctx.Done():
 		case <-time.After(10 * time.Second):

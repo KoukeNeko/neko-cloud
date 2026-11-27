@@ -117,6 +117,60 @@ CREATE TABLE IF NOT EXISTS shares (
     expires_at timestamptz
 );
 
+-- Library access. A library belongs to its owner; NULL (every library made before owners
+-- existed) means admins only. Members get view or edit access. Admins see everything.
+ALTER TABLE libraries ADD COLUMN IF NOT EXISTS owner_id uuid REFERENCES users(id) ON DELETE SET NULL;
+CREATE TABLE IF NOT EXISTS library_members (
+    library_id uuid NOT NULL REFERENCES libraries(id) ON DELETE CASCADE,
+    user_id    uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    can_edit   boolean NOT NULL DEFAULT false,
+    PRIMARY KEY (library_id, user_id)
+);
+-- lib_role is the one access rule: 'owner', 'edit', 'view', or NULL for no access.
+CREATE OR REPLACE FUNCTION lib_role(lib uuid, uid uuid) RETURNS text LANGUAGE sql STABLE AS $$
+    SELECT CASE
+        WHEN (SELECT is_admin FROM users WHERE id = uid) OR (SELECT owner_id FROM libraries WHERE id = lib) = uid THEN 'owner'
+        ELSE (SELECT CASE WHEN can_edit THEN 'edit' ELSE 'view' END FROM library_members WHERE library_id = lib AND user_id = uid)
+    END
+$$;
+
+-- File share links point at a file or folder inside a library instead of photos.
+ALTER TABLE shares ADD COLUMN IF NOT EXISTS library_id uuid REFERENCES libraries(id) ON DELETE CASCADE;
+ALTER TABLE shares ADD COLUMN IF NOT EXISTS rel_path text;
+
+-- Files trash: where each item in a library's .neko-trash came from, so it can go back there.
+CREATE TABLE IF NOT EXISTS trash_files (
+    library_id uuid NOT NULL REFERENCES libraries(id) ON DELETE CASCADE,
+    trash_path text NOT NULL,
+    orig_path  text NOT NULL,
+    deleted_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (library_id, trash_path)
+);
+
+-- Starred files and folders, per user. Paths follow moves made through the API.
+CREATE TABLE IF NOT EXISTS starred_files (
+    user_id    uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    library_id uuid NOT NULL REFERENCES libraries(id) ON DELETE CASCADE,
+    rel_path   text NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (user_id, library_id, rel_path)
+);
+
+-- Every file and folder of every library (Neko's own .neko* folders excluded), for search and
+-- "recent". Kept current by writes through the API and rebuilt periodically (index.go).
+CREATE EXTENSION IF NOT EXISTS pg_trgm;
+CREATE TABLE IF NOT EXISTS file_index (
+    library_id uuid NOT NULL REFERENCES libraries(id) ON DELETE CASCADE,
+    rel_path   text COLLATE "C" NOT NULL, -- byte order, so a folder's subtree is one key range
+    name       text NOT NULL,
+    dir        boolean NOT NULL,
+    size       bigint NOT NULL,
+    mtime      timestamptz NOT NULL,
+    PRIMARY KEY (library_id, rel_path)
+);
+CREATE INDEX IF NOT EXISTS file_index_name ON file_index USING gin (lower(name) gin_trgm_ops);
+CREATE INDEX IF NOT EXISTS file_index_recent ON file_index (mtime DESC) WHERE NOT dir;
+
 -- Backup: each phone or PC that backs up is a device. Its settings live here so every client
 -- applies the same path rule; backup_items remembers what it already sent, so a reinstall
 -- doesn't upload everything again.

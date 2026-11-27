@@ -79,8 +79,8 @@ func (s *Server) system(w http.ResponseWriter, r *http.Request) error {
 	writeJSON(w, 200, map[string]any{
 		"version": version, "role": s.cfg.Role, "os": runtime.GOOS + "/" + runtime.GOARCH,
 		"startedAt": s.started, "database": "PostgreSQL " + dbVersion,
-		"counts":  map[string]int{"users": users, "libraries": libs, "assets": assets, "missing": missing},
-		"jobs":    jobs, "workers": workers, "storage": stores,
+		"counts": map[string]int{"users": users, "libraries": libs, "assets": assets, "missing": missing},
+		"jobs":   jobs, "workers": workers, "storage": stores,
 	})
 	return nil
 }
@@ -152,6 +152,7 @@ func (s *Server) createLibrary(w http.ResponseWriter, r *http.Request) error {
 	var in struct {
 		Name, Path string
 		Photos     bool
+		Owner      string // user id; empty = admins only, share it with members later
 	}
 	if err := decode(r, &in); err != nil {
 		return err
@@ -168,11 +169,20 @@ func (s *Server) createLibrary(w http.ResponseWriter, r *http.Request) error {
 		return errBad("伺服器上找不到這個資料夾：" + in.Path)
 	}
 	var l Library
-	err := s.db.QueryRow(r.Context(), `INSERT INTO libraries (name, path, photos) VALUES ($1,$2,$3)
-		ON CONFLICT (name) DO NOTHING RETURNING id, name, path, photos`, in.Name, in.Path, in.Photos).Scan(&l.ID, &l.Name, &l.Path, &l.Photos)
+	var owner *string
+	if in.Owner != "" {
+		if err := s.db.QueryRow(r.Context(), `SELECT id::text FROM users WHERE id::text = $1`, in.Owner).Scan(&in.Owner); err != nil {
+			return errBad("找不到這個擁有者")
+		}
+		owner = &in.Owner
+	}
+	err := s.db.QueryRow(r.Context(), `INSERT INTO libraries (name, path, photos, owner_id) VALUES ($1,$2,$3,$4::uuid)
+		ON CONFLICT (name) DO NOTHING RETURNING id, name, path, photos`, in.Name, in.Path, in.Photos, owner).Scan(&l.ID, &l.Name, &l.Path, &l.Photos)
 	if err != nil {
 		return httpError{409, "已經有同名的儲存空間"}
 	}
+	l.Role = "owner"
+	s.requestReindex()
 	if l.Photos {
 		if err := s.enqueue(r.Context(), "scan_library", map[string]string{"library": l.ID}); err != nil {
 			return err
@@ -215,6 +225,7 @@ func (s *Server) scanLibrary(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return errNotFound("找不到這個儲存空間")
 	}
+	s.requestReindex() // "rescan" also picks up files changed outside Neko for search
 	if err := s.enqueue(r.Context(), "scan_library", map[string]string{"library": l.ID}); err != nil {
 		return err
 	}

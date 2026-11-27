@@ -275,7 +275,8 @@ fun FilesScreen(nav: NavHostController) {
             }.toList()
         }
     }
-    val target = libs.firstOrNull { !it.photos } ?: libs.firstOrNull()
+    val writable = libs.filter { it.role != "view" }
+    val target = writable.firstOrNull { !it.photos } ?: writable.firstOrNull()
     val adder = rememberAdder(target?.id.orEmpty(), ".")
     fun open(lib: String, path: String, name: String, size: Long) { scope.launch { attempt { openFile(ctx, lib, path, name, size) } } }
     val fits = { name: String -> kind == null || kindOf(name) == kind }
@@ -458,8 +459,11 @@ fun DriveScreen(nav: NavHostController, startLib: String, startDir: String) {
     var dialog by remember { mutableStateOf<String?>(null) } // "mkdir" | "rename" | "move"
     var keptTick by remember { mutableIntStateOf(0) }
     var picking by remember { mutableStateOf(false) }
+    var sharing by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) { attempt { libs = Api.libraries(); if (lib.isEmpty()) lib = libs!!.firstOrNull()?.id.orEmpty() } }
+    val cur = libs?.firstOrNull { it.id == lib }
+    val canWrite = cur?.role != "view"
     suspend fun load() {
         if (lib.isEmpty()) return
         try { entries = Api.list(lib, path).filter { !(path == "." && it.name.startsWith(".neko")) }; error = null } catch (e: Exception) { error = e.message; entries = emptyList() }
@@ -519,10 +523,11 @@ fun DriveScreen(nav: NavHostController, startLib: String, startDir: String) {
                 )
             }
             if (entries?.isEmpty() == true && Uploads.list.none { it.lib == lib && it.dir == path }) item {
-                EmptyState(if (error != null) Icons.Outlined.ErrorOutline else Icons.Outlined.FolderOpen, if (error != null) "無法開啟這個資料夾" else "這個資料夾是空的", error ?: "按「新增」上傳檔案或建立資料夾。")
+                EmptyState(if (error != null) Icons.Outlined.ErrorOutline else Icons.Outlined.FolderOpen, if (error != null) "無法開啟這個資料夾" else "這個資料夾是空的", error ?: if (canWrite) "按「新增」上傳檔案或建立資料夾。" else "你只能檢視這個儲存空間。")
             }
         }
         GlassTopBar(title = "所有檔案", navIcon = Icons.AutoMirrored.Filled.ArrowBack, onNav = { nav.popBackStack() }, actions = {
+            if (cur?.role == "owner") BarButton(Icons.Outlined.Group, "共用") { sharing = true }
             if (libs.orEmpty().size > 1) BarButton(Icons.Outlined.Storage, "切換儲存空間") { picking = true }
         }, below = {
             Row(Modifier.height(crumbsH).horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -535,9 +540,11 @@ fun DriveScreen(nav: NavHostController, startLib: String, startDir: String) {
                 }
             }
         })
-        ExtendedFloatingActionButton(onClick = { adding = true }, containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary, icon = { Icon(Icons.Filled.Add, null) }, text = { Text("新增") },
+        if (canWrite) ExtendedFloatingActionButton(onClick = { adding = true }, containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary, icon = { Icon(Icons.Filled.Add, null) }, text = { Text("新增") },
             modifier = Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = contentBottom()))
     }
+
+    if (sharing && cur != null) LibraryMembersSheet(cur, onDismiss = { sharing = false })
 
     if (picking) GlassSheet(onDismissRequest = { picking = false }) {
         Text("儲存空間", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline, modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp))
@@ -585,9 +592,9 @@ fun DriveScreen(nav: NavHostController, startLib: String, startDir: String) {
                     } }
                 }
             }
-            SheetAction(Icons.Outlined.DriveFileRenameOutline, "重新命名") { dialog = "rename" }
-            SheetAction(Icons.Outlined.DriveFileMove, "移動") { dialog = "move" }
-            if (!e.path.startsWith(".neko-trash") ) SheetAction(Icons.Outlined.Delete, "刪除", bad = true) {
+            if (canWrite) SheetAction(Icons.Outlined.DriveFileRenameOutline, "重新命名") { dialog = "rename" }
+            if (canWrite) SheetAction(Icons.Outlined.DriveFileMove, "移動") { dialog = "move" }
+            if (canWrite && !e.path.startsWith(".neko-trash") ) SheetAction(Icons.Outlined.Delete, "刪除", bad = true) {
                 sheetFor = null
                 scope.launch { attempt { Api.deleteFile(lib, e.path); keptFile(ctx, lib, e.path).deleteRecursively(); FileShelf.forget(lib, e.path); Toast.show("已移到垃圾桶"); load() } }
             }

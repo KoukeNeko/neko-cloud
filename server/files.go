@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -12,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 type Library struct {
@@ -21,9 +24,23 @@ type Library struct {
 	Photos bool   `json:"photos"`
 	Total  uint64 `json:"total,omitempty"` // size of the disk the library lives on
 	Free   uint64 `json:"free,omitempty"`
+	Role   string `json:"role,omitempty"` // the signed-in user's access: owner, edit or view
 }
 
-const trashDir = ".neko-trash"
+// canSee is a SQL condition: the signed-in user may see rows whose library is col.
+// The user id is spliced in rather than bound so callers keep their own $n numbering;
+// it is our own users.id from the session, never client input.
+func canSee(r *http.Request, col string) string {
+	if u := userOf(r); !u.IsAdmin {
+		return "lib_role(" + col + ", '" + u.ID + "'::uuid) IS NOT NULL"
+	}
+	return "TRUE"
+}
+
+const (
+	trashDir   = ".neko-trash"
+	trashStamp = "20060102-150405" // trash names are <stamp>-<original name>
+)
 
 func (s *Server) library(ctx context.Context, id string) (Library, error) {
 	var l Library
@@ -42,37 +59,64 @@ func cleanRel(p string) string {
 	return p[1:]
 }
 
-// open resolves ?lib= and ?path= into an os.Root plus a root-relative path.
+// open resolves ?lib= and ?path= into an os.Root plus a root-relative path, for a user
+// allowed in: reads (GET, HEAD) need view access, anything else needs edit.
 func (s *Server) open(r *http.Request, lib, rel string) (*os.Root, Library, string, error) {
-	l, err := s.library(r.Context(), lib)
-	if err != nil {
+	return s.openFor(r, lib, rel, r.Method != "GET" && r.Method != "HEAD")
+}
+
+// openFor is open with the access level spelled out, for writes that only touch the user's
+// own data (a star) and so need just view access.
+func (s *Server) openFor(r *http.Request, lib, rel string, write bool) (*os.Root, Library, string, error) {
+	var l Library
+	var role *string
+	err := s.db.QueryRow(r.Context(), `SELECT id, name, path, photos, lib_role(id, $2::uuid) FROM libraries WHERE id::text=$1`,
+		lib, userOf(r).ID).Scan(&l.ID, &l.Name, &l.Path, &l.Photos, &role)
+	if err != nil || role == nil { // no access looks the same as no library
 		return nil, l, "", errNotFound("找不到這個儲存空間")
 	}
+	if l.Role = *role; l.Role == "view" && write {
+		return nil, l, "", httpError{403, "你只能檢視「" + l.Name + "」，不能修改"}
+	}
+	root, err := openRoot(l)
+	return root, l, cleanRel(rel), err
+}
+
+func openRoot(l Library) (*os.Root, error) {
 	root, err := os.OpenRoot(l.Path)
 	if err != nil {
-		return nil, l, "", httpError{503, "儲存空間的資料夾無法存取：" + l.Name}
+		return nil, httpError{503, "儲存空間的資料夾無法存取：" + l.Name}
 	}
-	return root, l, cleanRel(rel), nil
+	return root, nil
+}
+
+// libraries lists what the signed-in user can see, with their role in each.
+func (s *Server) libraries(r *http.Request) ([]Library, error) {
+	rows, err := s.db.Query(r.Context(), `SELECT id, name, path, photos, role FROM
+		(SELECT *, lib_role(id, $1::uuid) role FROM libraries) l WHERE role IS NOT NULL ORDER BY name`, userOf(r).ID)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Library, error) {
+		var l Library
+		err := row.Scan(&l.ID, &l.Name, &l.Path, &l.Photos, &l.Role)
+		return l, err
+	})
 }
 
 func (s *Server) listLibraries(w http.ResponseWriter, r *http.Request) error {
-	rows, err := s.db.Query(r.Context(), `SELECT id, name, path, photos FROM libraries ORDER BY name`)
+	out, err := s.libraries(r)
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
-	out := []Library{}
-	for rows.Next() {
-		var l Library
-		rows.Scan(&l.ID, &l.Name, &l.Path, &l.Photos)
-		l.Total, l.Free, _ = diskUsage(l.Path)
+	for i := range out {
+		out[i].Total, out[i].Free, _ = diskUsage(out[i].Path)
 		if !userOf(r).IsAdmin {
-			l.Path = "" // host paths are admin-only detail
+			out[i].Path = "" // host paths are admin-only detail
 		}
-		out = append(out, l)
 	}
 	writeJSON(w, 200, out)
-	return rows.Err()
+	return nil
 }
 
 type Entry struct {
@@ -81,11 +125,49 @@ type Entry struct {
 	Dir   bool      `json:"dir"`
 	Size  int64     `json:"size"`
 	Mtime time.Time `json:"mtime"`
+	Lib   string    `json:"lib,omitempty"`
+	Asset string    `json:"asset,omitempty"` // photo id when a thumbnail exists
+	Star  bool      `json:"starred,omitempty"`
+}
+
+// annotate fills in thumbnails and the caller's stars for entries that already carry Lib.
+func (s *Server) annotate(r *http.Request, es []Entry) error {
+	if len(es) == 0 {
+		return nil
+	}
+	libs, paths := make([]string, len(es)), make([]string, len(es))
+	at := map[string]int{}
+	for i, e := range es {
+		libs[i], paths[i] = e.Lib, e.Path
+		at[e.Lib+"\x00"+e.Path] = i
+	}
+	rows, err := s.db.Query(r.Context(), `
+		SELECT k.lib, k.p, a.id::text, sf.user_id IS NOT NULL FROM unnest($1::text[], $2::text[]) AS k(lib, p)
+		LEFT JOIN assets a ON a.library_id::text = k.lib AND a.rel_path = k.p AND a.thumb_ready AND a.deleted_at IS NULL
+		LEFT JOIN starred_files sf ON sf.user_id = $3 AND sf.library_id::text = k.lib AND sf.rel_path = k.p`, libs, paths, userOf(r).ID)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var lib, p string
+		var asset *string
+		var star bool
+		if err := rows.Scan(&lib, &p, &asset, &star); err != nil {
+			return err
+		}
+		e := &es[at[lib+"\x00"+p]]
+		e.Star = star
+		if asset != nil {
+			e.Asset = *asset
+		}
+	}
+	return rows.Err()
 }
 
 func (s *Server) listDir(w http.ResponseWriter, r *http.Request) error {
 	q := r.URL.Query()
-	root, _, rel, err := s.open(r, q.Get("lib"), q.Get("path"))
+	root, lib, rel, err := s.open(r, q.Get("lib"), q.Get("path"))
 	if err != nil {
 		return err
 	}
@@ -108,7 +190,10 @@ func (s *Server) listDir(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			continue
 		}
-		out = append(out, Entry{Name: de.Name(), Path: path.Join(rel, de.Name()), Dir: de.IsDir(), Size: info.Size(), Mtime: info.ModTime()})
+		out = append(out, Entry{Name: de.Name(), Path: path.Join(rel, de.Name()), Dir: de.IsDir(), Size: info.Size(), Mtime: info.ModTime(), Lib: lib.ID})
+	}
+	if err := s.annotate(r, out); err != nil {
+		return err
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Dir != out[j].Dir {
@@ -142,10 +227,13 @@ func (s *Server) download(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	defer root.Close()
-	return serveFile(w, r, root, rel)
+	return serveFile(w, r, root, rel, q.Get("inline") == "1")
 }
 
-func serveFile(w http.ResponseWriter, r *http.Request, root *os.Root, rel string) error {
+// serveFile sends a file as a download, or inline for the web preview. Inline files are
+// sandboxed (except PDF, which the browser's viewer needs) so an uploaded HTML or SVG can't
+// run script on this origin.
+func serveFile(w http.ResponseWriter, r *http.Request, root *os.Root, rel string, inline bool) error {
 	f, err := root.Open(rel)
 	if err != nil {
 		return err
@@ -158,7 +246,15 @@ func serveFile(w http.ResponseWriter, r *http.Request, root *os.Root, rel string
 	if info.IsDir() {
 		return errBad("無法下載資料夾")
 	}
-	w.Header().Set("Content-Disposition", `attachment; filename*=UTF-8''`+strings.ReplaceAll(urlEscape(info.Name()), "+", "%20"))
+	disp := "attachment"
+	if inline {
+		disp = "inline"
+		if !strings.EqualFold(path.Ext(info.Name()), ".pdf") {
+			w.Header().Set("Content-Security-Policy", "sandbox")
+		}
+	}
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Disposition", disp+"; filename*=UTF-8''"+urlEscape(info.Name()))
 	http.ServeContent(w, r, info.Name(), info.ModTime(), f) // handles Range for video seeking
 	return nil
 }
@@ -176,7 +272,10 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) error {
 		return errBad("路徑必須是檔案")
 	}
 	if _, err := root.Stat(rel); err == nil && q.Get("overwrite") != "1" {
-		return httpError{409, "檔案已經存在"}
+		if q.Get("rename") != "1" {
+			return httpError{409, "檔案已經存在"}
+		}
+		rel = freeName(root, path.Dir(rel), path.Base(rel)) // keep both, like a second copy from the browser
 	}
 	if err := root.MkdirAll(path.Dir(rel), 0o755); err != nil {
 		return err
@@ -203,10 +302,21 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) error {
 		t := time.UnixMilli(ms)
 		root.Chtimes(tmp, t, t) // keep the original capture time for backups
 	}
+	var saved string
+	if old, err := root.Lstat(rel); err == nil && old.Mode().IsRegular() {
+		if saved, err = saveVersion(root, rel); err != nil { // overwriting keeps the old copy in the history
+			root.Remove(tmp)
+			return err
+		}
+	}
 	if err := root.Rename(tmp, rel); err != nil {
 		root.Remove(tmp)
+		if saved != "" {
+			root.Rename(saved, rel) // put the old copy back rather than leave nothing
+		}
 		return err
 	}
+	s.indexPaths(r.Context(), root, lib.ID, rel)
 	info, err := root.Stat(rel)
 	if err != nil {
 		return err
@@ -225,7 +335,7 @@ func (s *Server) mkdir(w http.ResponseWriter, r *http.Request) error {
 	if err := decode(r, &in); err != nil {
 		return err
 	}
-	root, _, rel, err := s.open(r, in.Lib, in.Path)
+	root, lib, rel, err := s.open(r, in.Lib, in.Path)
 	if err != nil {
 		return err
 	}
@@ -233,6 +343,7 @@ func (s *Server) mkdir(w http.ResponseWriter, r *http.Request) error {
 	if err := root.Mkdir(rel, 0o755); err != nil {
 		return err
 	}
+	s.indexPaths(r.Context(), root, lib.ID, rel)
 	w.WriteHeader(204)
 	return nil
 }
@@ -251,21 +362,73 @@ func (s *Server) move(w http.ResponseWriter, r *http.Request) error {
 	if from == "." || to == "." {
 		return errBad("不能移動儲存空間的根目錄")
 	}
+	if nekoPath(from) || nekoPath(to) { // trash and version history have their own endpoints
+		return errBad("不能移進或移出 Neko 的系統資料夾")
+	}
 	if _, err := root.Stat(to); err == nil {
 		return httpError{409, "目的地已經有同名項目"}
 	}
-	if err := root.Rename(from, to); err != nil {
-		return err
-	}
-	// Keep asset identity (albums etc.) across the move.
-	_, err = s.db.Exec(r.Context(), `
-		UPDATE assets SET rel_path = $3 || substr(rel_path, length($2) + 1)
-		WHERE library_id = $1 AND (rel_path = $2 OR left(rel_path, length($2) + 1) = $2 || '/')`, lib.ID, from, to)
+	err = s.relocate(r.Context(), root, lib.ID, from, to, func(tx pgx.Tx) error {
+		// Photos (albums etc.), stars and share links follow the move. A star left on the
+		// destination by a file deleted outside Neko would collide, so drop it first.
+		if _, err := tx.Exec(r.Context(), `DELETE FROM starred_files WHERE library_id = $1 AND `+under("rel_path"), lib.ID, to); err != nil {
+			return err
+		}
+		return repoint(r.Context(), tx, lib.ID, from, to, "assets", "starred_files", "shares")
+	})
 	if err != nil {
 		return err
 	}
 	w.WriteHeader(204)
 	return nil
+}
+
+// relocate renames from to to on disk, history included, then runs fix in one database
+// transaction. If the database part fails the disk is put back, so the two never disagree.
+func (s *Server) relocate(ctx context.Context, root *os.Root, libID, from, to string, fix func(pgx.Tx) error) error {
+	if err := root.Rename(from, to); err != nil {
+		return err
+	}
+	if err := moveVersions(root, from, to); err != nil {
+		root.Rename(to, from)
+		return err
+	}
+	if err := pgx.BeginFunc(ctx, s.db, fix); err != nil {
+		moveVersions(root, to, from)
+		root.Rename(to, from)
+		return err
+	}
+	s.indexPaths(ctx, root, libID, from, to)
+	return nil
+}
+
+// repoint makes rows in tables that point at from (or inside it) point at to.
+func repoint(ctx context.Context, tx pgx.Tx, libID, from, to string, tables ...string) error {
+	for _, t := range tables {
+		if _, err := tx.Exec(ctx, `UPDATE `+t+` SET rel_path = $3 || substr(rel_path, length($2) + 1)
+			WHERE library_id = $1 AND `+under("rel_path"), libID, from, to); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// under matches a path column equal to $2 or anything inside that folder.
+func under(col string) string {
+	return "(" + col + " = $2 OR left(" + col + ", length($2) + 1) = $2 || '/')"
+}
+
+// freeName returns dir/name, or dir/"stem (2).ext", "stem (3).ext"… whichever is free.
+func freeName(root *os.Root, dir, name string) string {
+	ext := path.Ext(name)
+	stem := strings.TrimSuffix(name, ext)
+	for i := 2; ; i++ {
+		p := path.Join(dir, name)
+		if _, err := root.Lstat(p); err != nil {
+			return p
+		}
+		name = fmt.Sprintf("%s (%d)%s", stem, i, ext)
+	}
 }
 
 // deleteFile moves into the library's .neko-trash instead of destroying data.
@@ -287,23 +450,34 @@ func (s *Server) deleteFile(w http.ResponseWriter, r *http.Request) error {
 		if q.Get("permanent") != "1" {
 			return errBad("項目已在垃圾桶；要永久刪除請加上 permanent=1")
 		}
-		err = root.RemoveAll(rel)
-	} else {
-		if err := root.MkdirAll(trashDir, 0o755); err != nil {
+		if err := s.destroy(r.Context(), root, lib.ID, rel); err != nil {
 			return err
 		}
-		err = root.Rename(rel, path.Join(trashDir, time.Now().Format("20060102-150405")+"-"+path.Base(rel)))
+		w.WriteHeader(204)
+		return nil
 	}
+	if err := root.MkdirAll(trashDir, 0o755); err != nil {
+		return err
+	}
+	// freeName: two deletes of the same name in one second must not overwrite each other.
+	to := freeName(root, trashDir, time.Now().Format(trashStamp)+"-"+path.Base(rel))
+	err = s.relocate(r.Context(), root, lib.ID, rel, to, func(tx pgx.Tx) error {
+		// Links go into the trash with the item: dead while it's there, alive again on restore,
+		// and never handed to a new file that later takes the old name.
+		if err := repoint(r.Context(), tx, lib.ID, rel, to, "shares"); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(r.Context(), `INSERT INTO trash_files (library_id, trash_path, orig_path) VALUES ($1, $2, $3)
+			ON CONFLICT (library_id, trash_path) DO UPDATE SET orig_path = excluded.orig_path, deleted_at = now()`, lib.ID, to, rel); err != nil {
+			return err
+		}
+		_, err := tx.Exec(r.Context(), `UPDATE assets SET missing = true WHERE library_id = $1 AND `+under("rel_path"), lib.ID, rel)
+		return err
+	})
 	if err != nil {
 		return err
 	}
-	_, err = s.db.Exec(r.Context(), `
-		UPDATE assets SET missing = true
-		WHERE library_id = $1 AND (rel_path = $2 OR left(rel_path, length($2) + 1) = $2 || '/')`, lib.ID, rel)
-	if err != nil {
-		return err
-	}
-	w.WriteHeader(204)
+	writeJSON(w, 200, map[string]string{"trash": to}) // where it went, so the client can undo
 	return nil
 }
 

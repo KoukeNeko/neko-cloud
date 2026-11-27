@@ -33,6 +33,9 @@ enum ApiPaths {
     nonisolated static let me = "/me"
     nonisolated static let changePassword = "/me/password"
     nonisolated static let libraries = "/libraries"
+    nonisolated static func libraryMembers(_ id: String) -> String { "/libraries/\(id)/members" }
+    nonisolated static func libraryMemberPut(_ id: String) -> String { "/libraries/\(id)/members" }
+    nonisolated static func libraryMemberDelete(_ id: String, _ user: String) -> String { "/libraries/\(id)/members/\(user)" }
     nonisolated static let files = "/files"
     nonisolated static let fileStat = "/files/stat"
     nonisolated static let fileDownload = "/files/download"
@@ -40,6 +43,18 @@ enum ApiPaths {
     nonisolated static let fileMkdir = "/files/mkdir"
     nonisolated static let fileMove = "/files/move"
     nonisolated static let fileDelete = "/files"
+    nonisolated static let fileSearch = "/files/search"
+    nonisolated static let fileRecent = "/files/recent"
+    nonisolated static let fileStarred = "/files/starred"
+    nonisolated static let fileStar = "/files/starred"
+    nonisolated static let fileUnstar = "/files/starred"
+    nonisolated static let fileTrash = "/files/trash"
+    nonisolated static let fileTrashEmpty = "/files/trash"
+    nonisolated static let fileRestore = "/files/restore"
+    nonisolated static let fileCopy = "/files/copy"
+    nonisolated static let fileVersions = "/files/versions"
+    nonisolated static let fileVersionRestore = "/files/versions/restore"
+    nonisolated static let fileZip = "/files/zip"
     nonisolated static let backupDevices = "/backup/devices"
     nonisolated static func backupDevice(_ id: String) -> String { "/backup/devices/\(id)" }
     nonisolated static func backupDevicePut(_ id: String) -> String { "/backup/devices/\(id)" }
@@ -82,6 +97,8 @@ enum ApiPaths {
     nonisolated static func shareDelete(_ token: String) -> String { "/shares/\(token)" }
     nonisolated static func publicShare(_ token: String) -> String { "/s/\(token)" }
     nonisolated static func publicShareFile(_ token: String, _ asset: String, _ what: String) -> String { "/s/\(token)/\(asset)/\(what)" }
+    nonisolated static func publicShareDownload(_ token: String) -> String { "/s/\(token)/file" }
+    nonisolated static func publicShareZip(_ token: String) -> String { "/s/\(token)/zip" }
 }
 
 struct User: Codable, Sendable, Hashable, Identifiable {
@@ -119,6 +136,18 @@ struct Library: Codable, Sendable, Hashable, Identifiable {
     var photos: Bool = false
     var total: Int64? = nil
     var free: Int64? = nil
+    var role: String? = nil
+}
+
+struct LibraryMember: Codable, Sendable, Hashable, Identifiable {
+    let id: String
+    let username: String
+    var canEdit: Bool = false
+}
+
+struct LibraryMembers: Codable, Sendable, Hashable {
+    var owner: String? = nil
+    var members: [LibraryMember]? = nil
 }
 
 struct Entry: Codable, Sendable, Hashable {
@@ -127,6 +156,20 @@ struct Entry: Codable, Sendable, Hashable {
     var dir: Bool = false
     var size: Int64 = 0
     var mtime: String = ""
+    var lib: String? = nil
+    var asset: String? = nil
+    var starred: Bool? = nil
+}
+
+struct TrashItem: Codable, Sendable, Hashable {
+    let name: String
+    let path: String
+    var dir: Bool = false
+    var size: Int64 = 0
+    var mtime: String = ""
+    let lib: String
+    let from: String
+    let deletedAt: String
 }
 
 struct Listing: Codable, Sendable, Hashable {
@@ -233,6 +276,8 @@ struct Share: Codable, Sendable, Hashable, Identifiable {
     var createdAt: String = ""
     var expiresAt: String? = nil
     let path: String
+    var lib: String? = nil
+    var file: String? = nil
     var id: String { token }
 }
 

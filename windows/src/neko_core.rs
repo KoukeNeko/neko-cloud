@@ -45,6 +45,9 @@ pub mod paths {
     pub const ME: &str = "/me";
     pub const CHANGE_PASSWORD: &str = "/me/password";
     pub const LIBRARIES: &str = "/libraries";
+    pub fn library_members(id: &str) -> String { format!("/libraries/{id}/members") }
+    pub fn library_member_put(id: &str) -> String { format!("/libraries/{id}/members") }
+    pub fn library_member_delete(id: &str, user: &str) -> String { format!("/libraries/{id}/members/{user}") }
     pub const FILES: &str = "/files";
     pub const FILE_STAT: &str = "/files/stat";
     pub const FILE_DOWNLOAD: &str = "/files/download";
@@ -52,6 +55,18 @@ pub mod paths {
     pub const FILE_MKDIR: &str = "/files/mkdir";
     pub const FILE_MOVE: &str = "/files/move";
     pub const FILE_DELETE: &str = "/files";
+    pub const FILE_SEARCH: &str = "/files/search";
+    pub const FILE_RECENT: &str = "/files/recent";
+    pub const FILE_STARRED: &str = "/files/starred";
+    pub const FILE_STAR: &str = "/files/starred";
+    pub const FILE_UNSTAR: &str = "/files/starred";
+    pub const FILE_TRASH: &str = "/files/trash";
+    pub const FILE_TRASH_EMPTY: &str = "/files/trash";
+    pub const FILE_RESTORE: &str = "/files/restore";
+    pub const FILE_COPY: &str = "/files/copy";
+    pub const FILE_VERSIONS: &str = "/files/versions";
+    pub const FILE_VERSION_RESTORE: &str = "/files/versions/restore";
+    pub const FILE_ZIP: &str = "/files/zip";
     pub const BACKUP_DEVICES: &str = "/backup/devices";
     pub fn backup_device(id: &str) -> String { format!("/backup/devices/{id}") }
     pub fn backup_device_put(id: &str) -> String { format!("/backup/devices/{id}") }
@@ -94,6 +109,8 @@ pub mod paths {
     pub fn share_delete(token: &str) -> String { format!("/shares/{token}") }
     pub fn public_share(token: &str) -> String { format!("/s/{token}") }
     pub fn public_share_file(token: &str, asset: &str, what: &str) -> String { format!("/s/{token}/{asset}/{what}") }
+    pub fn public_share_download(token: &str) -> String { format!("/s/{token}/file") }
+    pub fn public_share_zip(token: &str) -> String { format!("/s/{token}/zip") }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -152,6 +169,26 @@ pub struct Library {
     pub total: u64,
     #[serde(default, deserialize_with = "null_as_default")]
     pub free: u64,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub role: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LibraryMember {
+    pub id: String,
+    pub username: String,
+    #[serde(default)]
+    pub can_edit: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LibraryMembers {
+    #[serde(default)]
+    pub owner: Option<String>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub members: Vec<LibraryMember>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -165,6 +202,28 @@ pub struct Entry {
     pub size: u64,
     #[serde(default)]
     pub mtime: String,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub lib: String,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub asset: String,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub starred: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrashItem {
+    pub name: String,
+    pub path: String,
+    #[serde(default)]
+    pub dir: bool,
+    #[serde(default)]
+    pub size: u64,
+    #[serde(default)]
+    pub mtime: String,
+    pub lib: String,
+    pub from: String,
+    pub deleted_at: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -338,6 +397,10 @@ pub struct Share {
     #[serde(default)]
     pub expires_at: Option<String>,
     pub path: String,
+    #[serde(default)]
+    pub lib: Option<String>,
+    #[serde(default)]
+    pub file: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

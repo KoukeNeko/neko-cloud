@@ -43,6 +43,10 @@ object Marks {
     val favs = mutableStateSetOf<String>()
     var favsLoaded = false
     suspend fun loadFavs() { if (!favsLoaded) runCatching { favs.addAll(Api.favoriteIds()); favsLoaded = true } }
+    /** Libraries the user may only look at: their photos hide edit, delete and restore. */
+    val viewOnly = mutableStateSetOf<String>()
+    var rolesLoaded = false
+    suspend fun loadRoles() { if (!rolesLoaded) runCatching { viewOnly.addAll(Api.libraries().filter { it.role == "view" }.map { it.id }); rolesLoaded = true } }
 }
 
 /** A paged query against /api/photos/timeline. */
@@ -262,12 +266,13 @@ fun SelectionBar(selected: Set<String>, list: List<Asset>, onClear: () -> Unit, 
     // While the bar leaves, the selection is already empty: keep showing the last count.
     var count by remember { mutableIntStateOf(selected.size) }
     if (selected.isNotEmpty()) count = selected.size
+    LaunchedEffect(Unit) { Marks.loadRoles() }
     GlassTopBar(title = "已選取 $count 項", navIcon = Icons.Filled.Close, onNav = onClear, actions = {
         BarButton(Icons.Outlined.Share, "分享") { scope.launch { attempt { share(ctx, items) } } }
         BarButton(Icons.Outlined.Link, "建立分享連結") { link = true }
         BarButton(Icons.Outlined.LibraryAdd, "加入相簿") { pickAlbum = true }
         extra()
-        BarButton(Icons.Outlined.Delete, "刪除") { confirm = true }
+        if (items.none { it.libraryId in Marks.viewOnly }) BarButton(Icons.Outlined.Delete, "刪除") { confirm = true }
     })
     if (link) {
         val ids = selected.toList()

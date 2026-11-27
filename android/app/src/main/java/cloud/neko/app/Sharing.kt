@@ -6,6 +6,8 @@ import android.content.Context
 import android.content.Intent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -109,6 +111,54 @@ fun MembersSheet(album: AlbumDetail, onDismiss: () -> Unit, onChanged: () -> Uni
             }
         } else if (users != null && album.members.isEmpty()) {
             Text("NAS 上沒有其他使用者。管理員可以在網頁管理介面新增帳號。", color = MaterialTheme.colorScheme.outline, modifier = Modifier.padding(24.dp))
+        }
+    }
+}
+
+private val levels = listOf(false to "可以檢視", true to "可以編輯")
+
+/** Owner's view of who else can open a library: set each member's level, remove them, add people from the NAS user list. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun LibraryMembersSheet(lib: Library, onDismiss: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    var data by remember { mutableStateOf<LibraryMembers?>(null) }
+    var users by remember { mutableStateOf<List<String>?>(null) }
+    var pick by remember { mutableStateOf<String?>(null) }
+    var pickEdit by remember { mutableStateOf(false) }
+    suspend fun load() { attempt { data = Api.libraryMembers(lib.id) } }
+    LaunchedEffect(Unit) { load(); attempt { users = Api.users() } }
+    fun change(block: suspend () -> Unit) { scope.launch { attempt { block() }; load() } }
+    GlassSheet(onDismissRequest = onDismiss) {
+        Text("共用「${lib.name}」", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 24.dp))
+        val clear = ListItemDefaults.colors(containerColor = Color.Transparent)
+        data?.let { d ->
+        ListItem(headlineContent = { Text(d.owner ?: "管理員") }, supportingContent = { Text("擁有者") }, leadingContent = { Avatar(d.owner ?: "管") }, colors = clear)
+        d.members.forEach { m ->
+            ListItem(headlineContent = { Text(m.username) }, leadingContent = { Avatar(m.username) }, colors = clear,
+                supportingContent = {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        levels.forEach { (edit, label) -> FilterChip(m.canEdit == edit, { if (m.canEdit != edit) change { Api.putLibraryMember(lib.id, m.username, edit) } }, label = { Text(label) }) }
+                    }
+                },
+                trailingContent = { IconButton(onClick = { change { Api.removeLibraryMember(lib.id, m.id) } }) { Icon(Icons.Filled.Close, "移除 ${m.username}") } })
+        }
+        val others = users.orEmpty().filter { u -> u != d.owner && d.members.none { it.username == u } }
+        val chosen = pick?.takeIf { it in others }
+        SectionTitle("加入成員")
+        if (users != null && others.isEmpty()) Text("沒有其他可以加入的使用者。", color = MaterialTheme.colorScheme.outline, modifier = Modifier.padding(horizontal = 24.dp))
+        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 24.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            others.forEach { u -> FilterChip(chosen == u, { pick = if (chosen == u) null else u }, label = { Text(u) }) }
+        }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            levels.forEach { (edit, label) -> FilterChip(pickEdit == edit, { pickEdit = edit }, label = { Text(label) }) }
+            Spacer(Modifier.weight(1f))
+            Button(enabled = chosen != null, onClick = {
+                val u = chosen ?: return@Button
+                pick = null
+                change { Api.putLibraryMember(lib.id, u, pickEdit); Toast.show("已和 $u 共用") }
+            }) { Text("加入") }
+        }
         }
     }
 }

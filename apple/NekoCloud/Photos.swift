@@ -16,6 +16,17 @@ extension EnvironmentValues {
         favs.formUnion(ids); favsLoaded = true
     }
 
+    /** Libraries the user may only look at; their photos hide delete and restore. */
+    var viewOnly: Set<String> = []
+    private var rolesLoaded = false
+    func loadRoles() async {
+        guard !rolesLoaded, let libs = try? await Api.libraries() else { return }
+        viewOnly = Set(libs.filter { $0.role == "view" }.map(\.id)); rolesLoaded = true
+    }
+    func canWrite(_ a: Asset) -> Bool { !viewOnly.contains(a.libraryId) }
+    /** Ids of selected photos that canWrite refused. */
+    var readOnly: Set<String> = []
+
     /** Flips a favourite at once and puts it back if the NAS refuses. */
     func toggleFav(_ id: String) async {
         let on = !favs.contains(id)
@@ -199,6 +210,7 @@ struct PhotoGrid<Header: View>: View {
             .onTapGesture {
                 if var sel = selection.wrappedValue {
                     if sel.contains(a.id) { sel.remove(a.id) } else { sel.insert(a.id) }
+                    if !Marks.shared.canWrite(a) { Marks.shared.readOnly.insert(a.id) } // the selection bar only sees ids
                     selection.wrappedValue = sel
                 } else { openViewer(shown, i, onRemove: onRemove) }
             }
@@ -209,8 +221,10 @@ struct PhotoGrid<Header: View>: View {
                 let fav = Marks.shared.favs.contains(a.id)
                 Button(fav ? "取消我的最愛" : "加入我的最愛", systemImage: fav ? "heart.slash" : "heart") { Task { await Marks.shared.toggleFav(a.id) } }
                 Button("加入相簿", systemImage: "rectangle.stack.badge.plus") { adding = a }
-                Divider()
-                Button("刪除", systemImage: "trash", role: .destructive) { deleting = a }
+                if Marks.shared.canWrite(a) {
+                    Divider()
+                    Button("刪除", systemImage: "trash", role: .destructive) { deleting = a }
+                }
             } preview: {
                 RemoteImage(url: Api.thumbURL(a.id), fit: true)
                     .aspectRatio(CGFloat(a.width ?? 1) / CGFloat(max(a.height ?? 1, 1)), contentMode: .fit)
@@ -304,7 +318,7 @@ struct PhotosScreen: View {
             }
         }
         .animation(.easeInOut(duration: 0.25), value: home.view)
-        .task { await Marks.shared.loadFavs() }
+        .task { await Marks.shared.loadFavs(); await Marks.shared.loadRoles() }
         .navigationTitle(title)
         .subtitle(subtitle)
         #if os(iOS)

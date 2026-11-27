@@ -190,7 +190,8 @@ func (s *Server) smartSearch(w http.ResponseWriter, r *http.Request) error {
 		return nil
 	}
 	like := "%" + likeEscape.Replace(text) + "%"
-	rows, err := s.db.Query(ctx, `SELECT `+assetCols+` FROM assets a WHERE NOT a.missing AND NOT a.hidden AND a.deleted_at IS NULL AND (
+	see := canSee(r, "a.library_id")
+	rows, err := s.db.Query(ctx, `SELECT `+assetCols+` FROM assets a WHERE NOT a.missing AND NOT a.hidden AND a.deleted_at IS NULL AND `+see+` AND (
 			a.rel_path ILIKE $1 ESCAPE '\' OR a.place ILIKE $1 ESCAPE '\' OR EXISTS (SELECT 1 FROM faces f JOIN people p ON p.id = f.person_id
 			WHERE f.asset_id = a.id AND p.name <> '' AND p.name ILIKE $1 ESCAPE '\'))
 		ORDER BY coalesce(a.taken_at, a.mtime) DESC LIMIT 500`, like)
@@ -218,7 +219,7 @@ func (s *Server) smartSearch(w http.ResponseWriter, r *http.Request) error {
 					want = append(want, id)
 				}
 			}
-			rows, err := s.db.Query(ctx, `SELECT `+assetCols+` FROM assets a WHERE a.id::text = ANY($1) AND NOT a.missing AND NOT a.hidden AND a.deleted_at IS NULL`, want)
+			rows, err := s.db.Query(ctx, `SELECT `+assetCols+` FROM assets a WHERE a.id::text = ANY($1) AND NOT a.missing AND NOT a.hidden AND a.deleted_at IS NULL AND `+see, want)
 			if err != nil {
 				return err
 			}
@@ -300,14 +301,26 @@ type person struct {
 	Hidden bool   `json:"hidden"`
 }
 
-// peopleSQL selects people seen in at least two photos (or named), named first, then most photos.
-const peopleSQL = `SELECT p.id, p.name, count(DISTINCT f.asset_id) AS n, p.hidden FROM people p
-	JOIN faces f ON f.person_id = p.id JOIN assets a ON a.id = f.asset_id AND NOT a.missing AND a.deleted_at IS NULL
+// peopleSQL selects people seen in at least two of the user's photos (or named), named first,
+// then most photos. Only photos the user can see count, so nobody learns of faces elsewhere.
+func peopleSQL(r *http.Request) string {
+	return `SELECT p.id, p.name, count(DISTINCT f.asset_id) AS n, p.hidden FROM people p
+	JOIN faces f ON f.person_id = p.id JOIN assets a ON a.id = f.asset_id AND NOT a.missing AND a.deleted_at IS NULL AND ` + canSee(r, "a.library_id") + `
 	GROUP BY p.id HAVING count(DISTINCT f.asset_id) >= 2 OR p.name <> ''
 	ORDER BY p.name = '', count(DISTINCT f.asset_id) DESC, p.created_at`
+}
+
+// seesPerson limits a people row to someone with at least one of the person's photos in view;
+// people are shared across libraries, so renaming or merging needs that much access.
+func seesPerson(r *http.Request, col string) string {
+	if userOf(r).IsAdmin {
+		return "TRUE"
+	}
+	return `EXISTS (SELECT 1 FROM faces f JOIN assets a ON a.id = f.asset_id WHERE f.person_id = ` + col + ` AND ` + canSee(r, "a.library_id") + `)`
+}
 
 func (s *Server) listPeople(w http.ResponseWriter, r *http.Request) error {
-	rows, err := s.db.Query(r.Context(), peopleSQL)
+	rows, err := s.db.Query(r.Context(), peopleSQL(r))
 	if err != nil {
 		return err
 	}
@@ -337,7 +350,7 @@ func (s *Server) updatePerson(w http.ResponseWriter, r *http.Request) error {
 		}
 		in.Name = &n
 	}
-	tag, err := s.db.Exec(r.Context(), `UPDATE people SET name=coalesce($2, name), hidden=coalesce($3, hidden) WHERE id::text=$1`, r.PathValue("id"), in.Name, in.Hidden)
+	tag, err := s.db.Exec(r.Context(), `UPDATE people p SET name=coalesce($2, name), hidden=coalesce($3, hidden) WHERE id::text=$1 AND `+seesPerson(r, "p.id"), r.PathValue("id"), in.Name, in.Hidden)
 	if err != nil {
 		return err
 	}
@@ -364,7 +377,9 @@ func (s *Server) mergePerson(w http.ResponseWriter, r *http.Request) error {
 	}
 	defer tx.Rollback(r.Context())
 	var into string
-	if err := tx.QueryRow(r.Context(), `SELECT id FROM people WHERE id::text=$1`, in.Into).Scan(&into); err != nil {
+	var ok bool
+	if err := tx.QueryRow(r.Context(), `SELECT p.id, EXISTS (SELECT 1 FROM people q WHERE q.id::text=$2 AND `+seesPerson(r, "q.id")+`)
+		FROM people p WHERE p.id::text=$1 AND `+seesPerson(r, "p.id"), in.Into, id).Scan(&into, &ok); err != nil || !ok {
 		return errNotFound("找不到要合併到的人")
 	}
 	if _, err := tx.Exec(r.Context(), `UPDATE faces SET person_id=$2 WHERE person_id::text=$1`, id, into); err != nil {
@@ -390,7 +405,7 @@ func (s *Server) personFace(w http.ResponseWriter, r *http.Request) error {
 	var assetID string
 	var box []float32
 	err := s.db.QueryRow(r.Context(), `SELECT f.asset_id::text, f.box FROM faces f JOIN assets a ON a.id = f.asset_id
-		WHERE f.person_id::text=$1 AND NOT a.missing AND a.deleted_at IS NULL ORDER BY f.box[3]*f.box[4] DESC LIMIT 1`, r.PathValue("id")).Scan(&assetID, &box)
+		WHERE f.person_id::text=$1 AND NOT a.missing AND a.deleted_at IS NULL AND `+canSee(r, "a.library_id")+` ORDER BY f.box[3]*f.box[4] DESC LIMIT 1`, r.PathValue("id")).Scan(&assetID, &box)
 	if err != nil {
 		return err
 	}

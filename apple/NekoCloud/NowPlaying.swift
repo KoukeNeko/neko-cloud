@@ -6,23 +6,30 @@ import MediaPlayer
 // MARK: - Mini Player (matches Apple Music floating bar)
 
 struct MiniPlayer: View {
+    /** Shrunk beside the minimized tab bar: only play/pause, as in Apple Music. */
+    var compact = false
     @State private var music = Music.shared
+    @State private var swipe: CGFloat = 0
 
     var body: some View {
         if let t = music.current {
             HStack(spacing: 12) {
-                CoverArt(id: t.coverId, radius: 6, maxPixel: 128)
-                    .frame(width: 34, height: 34)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(t.title)
-                        .font(.subheadline.weight(.semibold))
-                        .lineLimit(1)
-                    Text(t.artist)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                HStack(spacing: 12) {
+                    CoverArt(id: t.coverId, radius: 6, maxPixel: 128)
+                        .frame(width: 34, height: 34)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(t.title)
+                            .font(.subheadline.weight(.semibold))
+                            .lineLimit(1)
+                        Text(t.artist)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 8)
                 }
-                Spacer(minLength: 8)
+                .offset(x: swipe)
+                .opacity(1 - min(abs(swipe) / 160, 0.6))
                 Button { music.toggle() } label: {
                     Image(systemName: music.playing ? "pause.fill" : "play.fill")
                         .font(.title3)
@@ -30,21 +37,51 @@ struct MiniPlayer: View {
                 }
                 .accessibilityLabel(music.playing ? "暫停" : "播放")
 
-                Button { music.next() } label: {
-                    Image(systemName: "forward.fill")
-                        .font(.title3)
-                        .frame(width: 30, height: 30)
+                if !compact {
+                    Button { music.next() } label: {
+                        Image(systemName: "forward.fill")
+                            .font(.title3)
+                            .frame(width: 30, height: 30)
+                    }
+                    .accessibilityLabel("下一首")
                 }
-                .accessibilityLabel("下一首")
             }
             .buttonStyle(.plain)
             .padding(.horizontal, 14)
             .contentShape(.rect)
+            .clipped()
             .onTapGesture { music.showNowPlaying = true }
+            .gesture(changeSong)
             .accessibilityAction(named: "正在播放") { music.showNowPlaying = true }
+            .accessibilityAction(named: "下一首") { music.next() }
+            .accessibilityAction(named: "上一首") { music.previous(restart: false) }
         }
     }
+
+    /** Swipe left for the next song, right for the one before, as on Apple Music's mini player. */
+    private var changeSong: some Gesture {
+        DragGesture(minimumDistance: 12)
+            .onChanged { v in
+                if abs(v.translation.width) > abs(v.translation.height) { swipe = v.translation.width }
+            }
+            .onEnded { v in
+                let dx = v.predictedEndTranslation.width
+                if abs(v.translation.width) > abs(v.translation.height), abs(dx) > 80 {
+                    if dx < 0 { music.next() } else { music.previous(restart: false) }
+                }
+                withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { swipe = 0 }
+            }
+    }
 }
+
+#if os(iOS)
+/** The mini player in the tab bar's accessory, dropping to play/pause once the tab bar minimizes. */
+@available(iOS 26.1, *)
+struct MiniPlayerAccessory: View {
+    @Environment(\.tabViewBottomAccessoryPlacement) private var placement
+    var body: some View { MiniPlayer(compact: placement == .inline) }
+}
+#endif
 
 // MARK: - Now Playing Sheet (matches Apple Music iOS 26 IMG_2884 / IMG_2885 / IMG_2886)
 

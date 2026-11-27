@@ -306,9 +306,12 @@ nonisolated func parseLRC(_ s: String) -> [Lyrics.Line] {
 
     func next() { advance(auto: false) }
 
-    /** Back to the start of the song, or to the one before when it has only just begun. */
-    func previous() {
-        if elapsed > 3 || (index == 0 && repeatMode != .all) { seek(to: 0); return }
+    /**
+     * Back to the start of the song, or to the one before when it has only just begun.
+     * [restart] false always goes to the one before, as swiping the mini player does.
+     */
+    func previous(restart: Bool = true) {
+        if (restart && elapsed > 3) || (index == 0 && repeatMode != .all) { seek(to: 0); return }
         index = index == 0 ? queue.count - 1 : index - 1
         load()
     }

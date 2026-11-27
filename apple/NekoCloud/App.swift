@@ -243,7 +243,7 @@ private extension View {
                 if showPhotosPill {
                     LibraryModePill(inAccessory: true)
                 } else if showMiniPlayer {
-                    MiniPlayer()
+                    MiniPlayerAccessory()
                 }
             }
         } else {

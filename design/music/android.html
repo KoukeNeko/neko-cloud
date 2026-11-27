@@ -1,0 +1,1342 @@
+<!doctype html>
+<html lang="zh-Hant" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Neko Cloud Android — 音樂介面（對齊實機 UI）</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&family=Roboto:wght@400;500;700&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+/* Exact Neko Cloud Android Theme.kt tokens (Dark / Light) */
+:root {
+  --bg: #0f1113;
+  --s1: #181b1e;
+  --s2: #22262a;
+  --s3: #2c3136;
+  --ink: #e8eaed;
+  --ink2: #bac1c8;
+  --ink3: #8e969f;
+  --accent: #60cdff;
+  --on-accent: #00283a;
+  --accent-soft: rgba(96, 205, 255, 0.16);
+  --gold: #ffb74d;
+  --violet: #c58af9;
+  --mint: #7ce3a0;
+  --ok: #7ad7a0;
+  --ok-soft: rgba(122, 215, 160, 0.16);
+  --warn: #e8a33a;
+  --warn-soft: rgba(232, 163, 58, 0.18);
+  --avatar-bg: #324a5e;
+  --glass: rgba(26, 29, 33, 0.78);
+  --glass-hi: rgba(255, 255, 255, 0.12);
+  --glass-edge: rgba(255, 255, 255, 0.07);
+  --glow: rgba(64, 126, 178, 0.36);
+  --frame-ring: #23272c;
+  --sans: "Roboto", "Noto Sans TC", system-ui, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, monospace;
+  --ease: cubic-bezier(.2, .8, .2, 1);
+  color-scheme: dark;
+}
+:root[data-theme="light"] {
+  --bg: #f5f7f9;
+  --s1: #ffffff;
+  --s2: #eaeef1;
+  --s3: #dfe4e8;
+  --ink: #14181c;
+  --ink2: #3f4a54;
+  --ink3: #5c6772;
+  --accent: #00658f;
+  --on-accent: #ffffff;
+  --accent-soft: rgba(0, 101, 143, 0.12);
+  --ok: #1e7a4a;
+  --ok-soft: rgba(30, 122, 74, 0.12);
+  --warn: #b36f12;
+  --warn-soft: rgba(179, 111, 18, 0.14);
+  --avatar-bg: #cfe3ef;
+  --glass: rgba(255, 255, 255, 0.84);
+  --glass-hi: rgba(255, 255, 255, 0.92);
+  --glass-edge: rgba(0, 0, 0, 0.06);
+  --glow: rgba(0, 101, 143, 0.16);
+  --frame-ring: #cfd5dc;
+  color-scheme: light;
+}
+* { box-sizing: border-box; margin: 0; }
+body {
+  font: 13px/1.45 var(--sans);
+  color: var(--ink);
+  -webkit-font-smoothing: antialiased;
+}
+button {
+  font: inherit;
+  color: inherit;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  padding: 0;
+  transition: background .15s var(--ease), color .15s var(--ease), transform .12s var(--ease);
+}
+button:active { transform: scale(.96); }
+svg { display: block; flex: none; }
+.mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+
+/* Board top bar */
+.controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+.pill-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.pill {
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink2);
+  background: var(--s1);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.pill:hover { background: var(--s2); color: var(--ink); }
+.pill.on { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+
+/* Dual Phone Stage */
+.phones {
+  display: grid;
+  grid-template-columns: repeat(2, 344px);
+  justify-content: center;
+  gap: 20px;
+}
+.col-wrap { display: flex; flex-direction: column; gap: 8px; align-items: center; }
+.col-cap { font-size: 12px; color: var(--ink2); font-weight: 500; }
+
+.phone {
+  width: 344px;
+  height: 744px;
+  border-radius: 34px;
+  background: var(--bg);
+  color: var(--ink);
+  position: relative;
+  overflow: hidden;
+  box-shadow: 0 24px 48px -20px rgba(0, 0, 0, .55), 0 0 0 5px var(--frame-ring);
+  display: flex;
+  flex-direction: column;
+}
+.phone.ambient {
+  background: radial-gradient(110% 58% at 50% 6%, var(--glow), transparent 64%), var(--bg);
+}
+.phone.lockbg {
+  background: radial-gradient(95% 65% at 50% 18%, var(--glow), transparent 68%), linear-gradient(180deg, #10151c 0%, #0b0d10 100%);
+  color: #edf1f5;
+}
+
+/* Android Status Bar */
+.sb {
+  height: 32px;
+  padding: 0 20px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  font-weight: 500;
+  flex: none;
+  z-index: 5;
+}
+.sb-icons { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--ink2); }
+
+/* Real Neko Cloud Android Top App Bar (matches 相片/相簿/檔案/備份) */
+.topbar {
+  height: 54px;
+  padding: 0 16px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+.topbar-title { font-size: 25px; font-weight: 700; letter-spacing: -.01em; flex: 1; }
+.top-circle {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: var(--s2);
+  color: var(--ink);
+  display: grid;
+  place-items: center;
+}
+.top-circle:hover { background: var(--s3); }
+.top-circle.dac { width: auto; padding: 0 10px; gap: 5px; display: inline-flex; font-size: 11px; font-weight: 600; color: var(--ok); background: var(--ok-soft); }
+.top-circle.dac.enhanced { color: var(--warn); background: var(--warn-soft); }
+.avatar {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: var(--avatar-bg);
+  color: var(--ink);
+  font-weight: 600;
+  font-size: 13px;
+  display: grid;
+  place-items: center;
+}
+
+.p1-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 4px 16px 146px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.p1-body::-webkit-scrollbar { display: none; }
+
+/* Authentic Neko Cloud Android Bento Grid (matches 相簿 tab) */
+.bento {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.bento-tall {
+  background: var(--s1);
+  border-radius: 24px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  min-height: 164px;
+  text-align: left;
+}
+.bento-tall:hover, .bento-sm:hover, .tool-chip:hover { background: var(--s2); }
+.bento-stack { display: flex; flex-direction: column; gap: 10px; }
+.bento-sm {
+  background: var(--s1);
+  border-radius: 24px;
+  padding: 13px 14px;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  text-align: left;
+}
+.b-title { font-size: 15px; font-weight: 700; color: var(--ink); }
+.b-sub { font-size: 11px; color: var(--ink3); margin-top: 2px; }
+
+/* M3 Expressive Tinted Shapes (Cookie & Clover) */
+.shape-badge {
+  width: 42px;
+  height: 42px;
+  position: relative;
+  display: grid;
+  place-items: center;
+}
+.shape-badge .shape-bg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.shape-badge .shape-ic { position: relative; z-index: 1; color: #14181c; }
+
+/* 3 Tool Chips Row (matches 分享連結 / 重複項目 / 最近刪除) */
+.tools-row {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+.tool-chip {
+  height: 44px;
+  border-radius: 16px;
+  background: var(--s1);
+  padding: 0 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink);
+  white-space: nowrap;
+}
+.tool-chip svg { color: var(--accent); }
+
+.sec-row { display: flex; align-items: baseline; justify-content: space-between; margin-top: 2px; }
+.sec-h { font-size: 13px; font-weight: 500; color: var(--ink2); }
+.sec-act { font-size: 12px; color: var(--accent); font-weight: 500; }
+
+/* Album Shelf */
+.shelf {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px;
+}
+.al-card {
+  background: var(--s1);
+  border-radius: 22px;
+  padding: 10px;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.al-card:hover { background: var(--s2); }
+.al-card.on { box-shadow: inset 0 0 0 1.5px var(--accent); }
+.al-art { width: 100%; aspect-ratio: 1; border-radius: 14px; overflow: hidden; position: relative; }
+.al-art svg { width: 100%; height: 100%; }
+.al-tag {
+  position: absolute; left: 7px; bottom: 7px; font-size: 11px; font-weight: 600;
+  padding: 2px 7px; border-radius: 8px; background: rgba(15, 17, 19, .82); color: #eef2f6;
+}
+.al-name { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.al-artist { font-size: 11px; color: var(--ink3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* Subpage: Album Detail inside Phone 1 */
+.sub-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 2px;
+}
+.back-btn {
+  height: 32px;
+  padding: 0 10px 0 6px;
+  border-radius: 999px;
+  background: var(--s1);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.m-hero {
+  background: var(--s1);
+  border-radius: 24px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+.m-hero-top { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 12px; align-items: center; }
+.m-cover { width: 76px; height: 76px; border-radius: 16px; overflow: hidden; }
+.m-cover svg { width: 100%; height: 100%; }
+.m-title { font-size: 17px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.m-artist { font-size: 12px; color: var(--ink2); margin-top: 2px; }
+.m-spec { font-size: 11px; color: var(--ok); margin-top: 4px; font-weight: 500; }
+
+.ver-row { display: flex; gap: 6px; flex-wrap: wrap; }
+.ver-btn {
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 10px;
+  font-size: 11px;
+  background: var(--s2);
+  color: var(--ink2);
+}
+.ver-btn.on { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+
+.m-actions { display: flex; gap: 8px; }
+.m-play {
+  flex: 1;
+  height: 38px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 700;
+  font-size: 13px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+.m-subbtn {
+  height: 38px;
+  padding: 0 12px;
+  border-radius: 999px;
+  background: var(--s2);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.m-subbtn.on { background: var(--accent-soft); color: var(--accent); }
+
+.m-tracks { display: flex; flex-direction: column; gap: 4px; }
+.m-track {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr) auto 38px;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 10px;
+  border-radius: 16px;
+  background: var(--s1);
+  text-align: left;
+  width: 100%;
+}
+.m-track:hover { background: var(--s2); }
+.m-track.on { background: var(--accent-soft); }
+.m-track.on .mt-title, .m-track.on .mt-num { color: var(--accent); }
+.mt-num { font-size: 12px; color: var(--ink3); display: grid; place-items: center; }
+.mt-title { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mt-sub { font-size: 11px; color: var(--ink3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mt-dr { font-size: 11px; color: var(--ok); background: var(--bg); padding: 2px 6px; border-radius: 7px; }
+.mt-dur { font-size: 11px; color: var(--ink3); text-align: right; }
+
+/* In-phone Booklet PDF Sheet */
+.sheet-scrim {
+  position: absolute;
+  inset: 0;
+  background: rgba(0, 0, 0, .58);
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  padding: 12px;
+}
+.booklet-sheet {
+  background: var(--s1);
+  border-radius: 28px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-height: 82%;
+  box-shadow: 0 20px 44px rgba(0, 0, 0, .65);
+}
+.booklet-page {
+  background: var(--bg);
+  border-radius: 18px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.bk-k { font-size: 11px; color: var(--ink3); letter-spacing: .04em; text-transform: uppercase; }
+.bk-h { font-size: 16px; font-weight: 700; }
+.bk-p { font-size: 12px; color: var(--ink2); line-height: 1.55; }
+.bk-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding-top: 8px; }
+
+/* Authentic Liquid Glass Mini Player (matches 相片's floating 年/月/日/全部 pill) */
+.glass {
+  background: var(--glass);
+  backdrop-filter: blur(22px) saturate(1.7);
+  -webkit-backdrop-filter: blur(22px) saturate(1.7);
+  box-shadow: inset 0 1px 0 var(--glass-hi), 0 8px 24px -8px rgba(0, 0, 0, .55);
+}
+.mini {
+  position: absolute;
+  left: 14px;
+  right: 14px;
+  bottom: 76px;
+  border-radius: 26px;
+  padding: 7px 9px 7px 8px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  z-index: 12;
+}
+.mini-art { width: 38px; height: 38px; border-radius: 14px; overflow: hidden; flex: none; }
+.mini-art svg { width: 100%; height: 100%; }
+.mini-info { flex: 1; min-width: 0; }
+.mini-t { font-size: 12px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mini-s { font-size: 11px; color: var(--ink2); display: flex; align-items: center; gap: 5px; }
+.mini-btn { width: 34px; height: 34px; border-radius: 50%; background: var(--accent); color: var(--on-accent); display: grid; place-items: center; flex: none; }
+
+/* Authentic Bare Bottom Nav Bar (exact match to MainActivity.kt NavBar) */
+.bnav {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 70px;
+  padding: 4px 6px 14px;
+  background: linear-gradient(180deg, transparent 0%, var(--bg) 38%);
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  z-index: 10;
+}
+.bnav-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  font-size: 11px;
+  color: var(--ink2);
+}
+.bnav-item.on { color: var(--ink); font-weight: 500; }
+.bnav-item.on svg { color: var(--accent); }
+.bnav-dot { width: 4px; height: 4px; border-radius: 50%; background: var(--accent); }
+
+/* Phone 2: Full-Screen Player & Lock Screen */
+.np-top {
+  padding: 6px 16px 6px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.np-from { text-align: center; min-width: 0; }
+.np-from-k { font-size: 11px; color: var(--ink3); }
+.np-from-v { font-size: 12px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.np-icon { width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; color: var(--ink2); }
+.np-icon:hover { background: var(--s2); color: var(--ink); }
+.np-icon.on { color: var(--accent); background: var(--accent-soft); }
+
+.np-stage {
+  flex: 1;
+  padding: 6px 20px 6px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-height: 0;
+}
+.np-art {
+  width: 100%;
+  aspect-ratio: 1;
+  max-height: 290px;
+  margin: 0 auto;
+  border-radius: 26px;
+  overflow: hidden;
+  box-shadow: 0 22px 44px -16px rgba(0, 0, 0, .65);
+}
+.np-art svg { width: 100%; height: 100%; }
+
+.np-panel {
+  background: var(--s1);
+  border-radius: 24px;
+  padding: 14px;
+  height: 290px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.np-panel::-webkit-scrollbar { display: none; }
+.np-lyric { text-align: left; font-size: 14px; line-height: 1.45; color: var(--ink3); font-weight: 500; }
+.np-lyric.on { color: var(--ink); font-size: 15px; font-weight: 700; }
+
+.q-row {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 14px;
+  background: var(--bg);
+}
+.q-row.now { background: var(--accent-soft); }
+.q-acts { display: flex; align-items: center; gap: 2px; }
+.q-btn { width: 24px; height: 24px; border-radius: 8px; display: grid; place-items: center; color: var(--ink2); }
+.q-btn:hover { background: var(--s2); color: var(--ink); }
+
+.sp-node { display: grid; grid-template-columns: 14px 1fr; gap: 8px; align-items: start; }
+.sp-dot { width: 8px; height: 8px; border-radius: 50%; margin-top: 5px; background: var(--ok); box-shadow: 0 0 0 3px var(--ok-soft); }
+.sp-dot.warn { background: var(--warn); box-shadow: 0 0 0 3px var(--warn-soft); }
+.sp-t { font-size: 12px; font-weight: 600; }
+.sp-d { font-size: 11px; color: var(--ink2); }
+
+.eq-row { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
+.eq-col { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.eq-col input[type="range"] { writing-mode: vertical-lr; direction: rtl; height: 94px; width: 20px; accent-color: var(--accent); }
+.eq-v { font-size: 11px; color: var(--accent); }
+.eq-hz { font-size: 11px; color: var(--ink2); }
+
+.np-meta {
+  padding: 8px 20px 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.np-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.np-title { font-size: 20px; font-weight: 700; letter-spacing: -.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.np-artist { font-size: 13px; color: var(--ink2); }
+
+.sig-pill {
+  align-self: flex-start;
+  height: 28px;
+  padding: 0 11px;
+  border-radius: 999px;
+  background: var(--ok-soft);
+  color: var(--ok);
+  font-size: 11px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.sig-pill.enhanced { background: var(--warn-soft); color: var(--warn); }
+
+.led { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); flex: none; display: inline-block; }
+.led.enhanced { background: var(--warn); }
+
+.np-wave {
+  height: 30px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  cursor: pointer;
+}
+.np-wave i { flex: 1; border-radius: 2px; background: rgba(186, 193, 200, 0.26); display: block; }
+.np-wave i.on { background: var(--accent); }
+.np-times { display: flex; justify-content: space-between; font-size: 11px; color: var(--ink3); margin-top: 2px; }
+
+.np-transport {
+  padding: 6px 20px 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.np-bigplay {
+  width: 56px;
+  height: 56px;
+  border-radius: 20px;
+  background: var(--accent);
+  color: var(--on-accent);
+  display: grid;
+  place-items: center;
+  box-shadow: 0 10px 24px -8px rgba(96, 205, 255, .48);
+}
+
+.np-tabs {
+  margin: 0 16px 12px;
+  border-radius: 999px;
+  padding: 4px;
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 2px;
+}
+.np-tab {
+  height: 32px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--ink2);
+}
+.np-tab.on { background: rgba(255, 255, 255, .14); color: var(--ink); font-weight: 700; }
+:root[data-theme="light"] .np-tab.on { background: var(--accent-soft); color: var(--accent); }
+
+/* Lock Screen */
+.lock-wrap {
+  flex: 1;
+  padding: 28px 18px 18px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+.lock-clock { text-align: center; }
+.lock-time { font-size: 64px; font-weight: 700; line-height: 1; letter-spacing: -.03em; color: #f4f7fb; }
+.lock-date { font-size: 14px; color: #b7c2cf; margin-top: 8px; }
+.lock-card {
+  background: rgba(24, 27, 30, 0.88);
+  border-radius: 26px;
+  padding: 15px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .12);
+}
+.lock-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.lock-app { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: #c8d2de; font-weight: 600; }
+.lock-out {
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 999px;
+  background: rgba(96, 205, 255, .18);
+  color: #8ad8ff;
+  font-size: 11px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.lock-mid { display: flex; align-items: center; gap: 12px; }
+.lock-art { width: 52px; height: 52px; border-radius: 14px; overflow: hidden; flex: none; }
+.lock-art svg { width: 100%; height: 100%; }
+.lock-ctrls { display: flex; align-items: center; justify-content: space-between; padding-top: 2px; }
+.lock-foot { display: flex; justify-content: space-between; padding: 0 10px; color: #aeb8c4; }
+
+.gesture {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 4px;
+  height: 8px;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  z-index: 20;
+}
+.gesture::before { content: ""; width: 104px; height: 4px; border-radius: 2px; background: currentColor; opacity: .5; }
+
+.hidden { display: none !important; }
+
+@media (max-width: 716px) {
+  .phones { grid-template-columns: 344px; }
+}
+</style>
+</head>
+<body>
+<div class="controls">
+  <div class="pill-row">
+    <button class="pill on" id="p1HomeBtn">音樂首頁（對齊相簿 Bento）</button>
+    <button class="pill" id="p1DetailBtn">專輯詳情</button>
+    <button class="pill" id="lockToggle">鎖屏控制預覽</button>
+  </div>
+  <div class="pill-row">
+    <button class="pill" id="themeBtn">淺色模式</button>
+  </div>
+</div>
+
+<div class="phones">
+  <!-- Phone 1: Matches real Neko Cloud Android Bento Home + Album Subpage -->
+  <div class="col-wrap">
+    <div class="col-cap" id="p1Cap">1. 音樂分頁（對齊實機「相簿」Bento 與無邊框卡片）</div>
+    <div class="phone">
+      <div class="sb">
+        <span class="mono">11:14</span>
+        <span class="sb-icons mono">5G · 96%</span>
+      </div>
+      <div class="topbar">
+        <div class="topbar-title">音樂</div>
+        <button class="top-circle dac mono" id="p1Dac" data-nptab="signal"><span class="led" id="p1Led"></span><span id="p1Rate">192k</span></button>
+        <button class="top-circle" id="p1SearchBtn" aria-label="搜尋">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        </button>
+        <div class="avatar">A</div>
+      </div>
+
+      <div class="p1-body">
+        <!-- Home Bento (mirrors real Albums tab) -->
+        <div id="p1HomeView" style="display:flex;flex-direction:column;gap:12px">
+          <div class="bento">
+            <button class="bento-tall" data-openalbum="0">
+              <div class="shape-badge">
+                <svg class="shape-bg" viewBox="0 0 48 48" fill="var(--gold)"><path d="M24 2c3.2 0 5.4 2.8 8.4 3.8 3 1 6.4-.3 8.9 1.6 2.5 1.9 2.3 5.6 4.1 8.2 1.8 2.6 4.6 4.7 4.6 8.4s-2.8 5.8-4.6 8.4c-1.8 2.6-1.6 6.3-4.1 8.2-2.5 1.9-5.9.6-8.9 1.6C29.4 43.2 27.2 46 24 46s-5.4-2.8-8.4-3.8c-3-1-6.4.3-8.9-1.6-2.5-1.9-2.3-5.6-4.1-8.2C.8 29.8-2 27.7-2 24s2.8-5.8 4.6-8.4c1.8-2.6 1.6-6.3 4.1-8.2 2.5-1.9 5.9-.6 8.9-1.6C18.6 4.8 20.8 2 24 2z" transform="translate(0)"/></svg>
+                <svg class="shape-ic" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M2 12h4l3-7 4 14 3-7h6"/></svg>
+              </div>
+              <div>
+                <div class="b-title">Hi-Res 母帶</div>
+                <div class="b-sub mono">128 張 · 24-bit / DSD</div>
+              </div>
+            </button>
+            <div class="bento-stack">
+              <button class="bento-sm" data-openalbum="1">
+                <div class="shape-badge" style="width:38px;height:38px">
+                  <svg class="shape-bg" viewBox="0 0 48 48" fill="var(--violet)"><path d="M15 6c6 0 9 4 9 9 0-5 3-9 9-9 5 0 9 4 9 9 0 6-4 9-9 9 5 0 9 3 9 9 0 5-4 9-9 9-6 0-9-4-9-9 0 5-3 9-9 9-5 0-9-4-9-9 0-6 4-9 9-9-5 0-9-3-9-9 0-5 4-9 9-9z"/></svg>
+                  <svg class="shape-ic" width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
+                </div>
+                <div style="margin-top:6px">
+                  <div class="b-title">最近播放</div>
+                  <div class="b-sub">24 首無損</div>
+                </div>
+              </button>
+              <button class="bento-sm" data-openalbum="2">
+                <div>
+                  <div class="b-title">我的最愛</div>
+                  <div class="b-sub">42 首歌曲</div>
+                </div>
+              </button>
+            </div>
+          </div>
+
+          <div class="tools-row">
+            <button class="tool-chip" data-nptab="signal">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 12h4l3-7 4 14 3-7h6"/></svg>
+              訊號路徑
+            </button>
+            <button class="tool-chip" data-nptab="eq">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg>
+              參數 EQ
+            </button>
+            <button class="tool-chip" id="folderOpenBtn">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+              資料夾
+            </button>
+          </div>
+
+          <div class="sec-row">
+            <span class="sec-h">我的專輯</span>
+            <button class="sec-act" data-openalbum="0">開啟詳情</button>
+          </div>
+          <div class="shelf" id="p1Shelf"></div>
+        </div>
+
+        <!-- Album Detail Subpage -->
+        <div id="p1DetailView" class="hidden" style="display:flex;flex-direction:column;gap:10px">
+          <div class="sub-bar">
+            <button class="back-btn" id="p1BackBtn">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m15 18-6-6 6-6"/></svg>
+              返回音樂庫
+            </button>
+          </div>
+          <div class="m-hero">
+            <div class="m-hero-top">
+              <div class="m-cover" id="p1Cover"></div>
+              <div style="min-width:0">
+                <div class="m-title" id="p1Title">Kind of Blue</div>
+                <div class="m-artist" id="p1Artist">Miles Davis · 1959</div>
+                <div class="m-spec mono" id="p1Spec">FLAC 24/192 · DR14</div>
+              </div>
+            </div>
+            <div class="ver-row" id="p1Versions"></div>
+            <div class="m-actions">
+              <button class="m-play" id="p1PlayAll">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
+                無縫播放
+              </button>
+              <button class="m-subbtn" id="p1Booklet">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v17H6.5A2.5 2.5 0 0 0 4 22z"/><path d="M8 7h8M8 11h6"/></svg>
+                手冊
+              </button>
+              <button class="m-subbtn" id="p1Offline">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v12m0 0-4-4m4 4 4-4M4 19h16"/></svg>
+                <span id="p1OfflineTxt">離線</span>
+              </button>
+            </div>
+          </div>
+          <div class="m-tracks" id="p1Tracks"></div>
+        </div>
+
+        <!-- NAS Original Folders Subpage -->
+        <div id="p1FolderView" class="hidden" style="display:flex;flex-direction:column;gap:10px">
+          <div class="sub-bar">
+            <button class="back-btn" id="p1FolderBack">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m15 18-6-6 6-6"/></svg>
+              返回音樂庫
+            </button>
+            <span class="mono" style="font-size:11px;color:var(--ink3);margin-left:auto">/media/music</span>
+          </div>
+          <div class="m-tracks" id="p1Folders"></div>
+        </div>
+      </div>
+
+      <!-- Floating Liquid-Glass Mini Player -->
+      <div class="mini glass">
+        <div class="mini-art" id="miniArt"></div>
+        <div class="mini-info">
+          <div class="mini-t" id="miniTitle">So What · Miles Davis</div>
+          <div class="mini-s"><span class="led" id="miniLed"></span><span class="mono" id="miniSpec">FLAC 24/192 · DR14</span></div>
+        </div>
+        <button class="mini-btn" id="miniPlay" aria-label="播放或暫停"></button>
+      </div>
+
+      <!-- Authentic Bare Bottom Nav Bar (matches real app screenshots) -->
+      <nav class="bnav" aria-label="主導覽">
+        <div class="bnav-item"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="1.5"/><path d="m21 16-5-5-6 6"/></svg><span>相片</span></div>
+        <div class="bnav-item"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 5a2 2 0 0 1 2-2h11v16H6a2 2 0 0 1-2-2z"/><path d="M8 7h6"/></svg><span>相簿</span></div>
+        <div class="bnav-item on"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M12 3v10.55A4 4 0 1 0 14 17V7h4V3z"/></svg><span>音樂</span><span class="bnav-dot"></span></div>
+        <div class="bnav-item"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span>檔案</span></div>
+        <div class="bnav-item"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6.5 19a4.5 4.5 0 0 1-.4-8.98A6 6 0 0 1 17.7 8 4 4 0 0 1 18 16h-1.5"/><path d="M12 12v8m-3-5 3-3 3 3"/></svg><span>備份</span></div>
+      </nav>
+      <div class="gesture"></div>
+
+      <!-- Digital Booklet PDF Sheet -->
+      <div class="sheet-scrim hidden" id="bookletScrim">
+        <div class="booklet-sheet">
+          <div style="display:flex;align-items:center;justify-content:space-between">
+            <div>
+              <div style="font-size:14px;font-weight:700">數位手冊 PDF</div>
+              <div class="mono" style="font-size:11px;color:var(--ink3)" id="bkFile">Booklet.pdf · 第 1 / 2 頁</div>
+            </div>
+            <button class="np-icon" id="bkClose" aria-label="關閉手冊">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18M6 6l12 12"/></svg>
+            </button>
+          </div>
+          <div class="booklet-page" id="bkContent"></div>
+          <div style="display:flex;justify-content:space-between;align-items:center">
+            <button class="ver-btn" id="bkPrev">上一頁</button>
+            <span class="mono" style="font-size:11px;color:var(--ink3)">NAS 同專輯資料夾原檔</span>
+            <button class="ver-btn on" id="bkNext">下一頁</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Phone 2: Full-Screen Player OR Lock Screen -->
+  <div class="col-wrap">
+    <div class="col-cap" id="p2Cap">2. 全螢幕播放器（封面 / 歌詞 / 佇列 / 訊號 / EQ）</div>
+    <div class="phone ambient" id="phone2">
+      <div class="sb">
+        <span class="mono">11:14</span>
+        <span class="sb-icons mono">USB DAC · 96%</span>
+      </div>
+
+      <div id="p2PlayerMode" style="display:flex;flex-direction:column;flex:1;min-height:0;padding-bottom:10px">
+        <div class="np-top">
+          <button class="np-icon" aria-label="收合"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg></button>
+          <div class="np-from">
+            <div class="np-from-k">Direct Play · 無損直出</div>
+            <div class="np-from-v" id="npAlbum">Kind of Blue</div>
+          </div>
+          <button class="np-icon" data-nptab="signal" aria-label="訊號路徑"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 12h4l3-7 4 14 3-7h6"/></svg></button>
+        </div>
+
+        <div class="np-stage">
+          <div class="np-art" id="npCoverView"></div>
+
+          <div class="np-panel hidden" id="npLyricsView">
+            <div style="font-size:12px;font-weight:700;color:var(--accent)">同步歌詞 (.lrc) · 點擊跳轉</div>
+            <div id="npLyricsList" style="display:flex;flex-direction:column;gap:10px"></div>
+          </div>
+
+          <div class="np-panel hidden" id="npQueueView">
+            <div style="display:flex;justify-content:space-between;align-items:center">
+              <span style="font-size:12px;font-weight:700">待播佇列（上下調整順序）</span>
+              <span class="mono" style="font-size:11px;color:var(--ok)">下一首已預載</span>
+            </div>
+            <div id="npQueueList" style="display:flex;flex-direction:column;gap:6px"></div>
+          </div>
+
+          <div class="np-panel hidden" id="npSignalView">
+            <div style="display:flex;justify-content:space-between;align-items:center">
+              <span style="font-size:12px;font-weight:700">Signal Path 訊號路徑</span>
+              <span class="mono" style="font-size:11px;color:var(--ok)" id="npSigTag">BIT-PERFECT</span>
+            </div>
+            <div id="npChain" style="display:flex;flex-direction:column;gap:10px"></div>
+          </div>
+
+          <div class="np-panel hidden" id="npEqView">
+            <div style="display:flex;justify-content:space-between;align-items:center">
+              <span style="font-size:12px;font-weight:700">參數 EQ &amp; ReplayGain</span>
+              <button class="ver-btn" id="npBypass">完全旁路</button>
+            </div>
+            <div style="display:flex;gap:5px;flex-wrap:wrap" id="npRgRow">
+              <button class="ver-btn on" data-rg="off">RG 關閉</button>
+              <button class="ver-btn" data-rg="album">專輯模式</button>
+              <button class="ver-btn" data-rg="track">單曲模式</button>
+              <button class="ver-btn" id="npCfBtn">Crossfeed</button>
+            </div>
+            <div class="eq-row" id="npEqBars"></div>
+          </div>
+        </div>
+
+        <div class="np-meta">
+          <div class="np-row">
+            <div style="min-width:0">
+              <div class="np-title" id="npTitle">So What</div>
+              <div class="np-artist" id="npArtist">Miles Davis</div>
+            </div>
+            <button class="np-icon" id="favBtn" aria-label="加入最愛"></button>
+          </div>
+          <button class="sig-pill mono" id="npSigPill" data-nptab="signal">
+            <span class="led" id="npLed"></span>
+            <span id="npSigText">Bit-Perfect · FLAC 24/192 · USB DAC</span>
+          </button>
+          <div>
+            <div class="np-wave" id="npWave"></div>
+            <div class="np-times mono"><span id="npCur">03:18</span><span id="npTot">09:22</span></div>
+          </div>
+        </div>
+
+        <div class="np-transport">
+          <button class="np-icon" id="shufBtn" aria-label="隨機播放">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></svg>
+          </button>
+          <button class="np-icon" id="npPrev" aria-label="上一首">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M6 6h2v12H6zm3.5 6 8.5 6V6z"/></svg>
+          </button>
+          <button class="np-bigplay" id="npPlay" aria-label="播放或暫停"></button>
+          <button class="np-icon" id="npNext" aria-label="下一首">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M16 6h2v12h-2zM6 18l8.5-6L6 6z"/></svg>
+          </button>
+          <button class="np-icon" id="repBtn" aria-label="循環播放">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg>
+          </button>
+        </div>
+
+        <div class="np-tabs glass" id="npTabs">
+          <button class="np-tab on" data-nptab="cover">封面</button>
+          <button class="np-tab" data-nptab="lyrics">歌詞</button>
+          <button class="np-tab" data-nptab="queue">佇列</button>
+          <button class="np-tab" data-nptab="signal">訊號</button>
+          <button class="np-tab" data-nptab="eq">EQ</button>
+        </div>
+      </div>
+
+      <!-- Lock Screen Media Control -->
+      <div class="lock-wrap hidden" id="p2LockMode">
+        <div class="lock-clock">
+          <div class="lock-time mono">11:14</div>
+          <div class="lock-date">11月27日 星期五</div>
+        </div>
+
+        <div class="lock-card">
+          <div class="lock-head">
+            <span class="lock-app">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="#60cdff"><path d="M12 3v10.55A4 4 0 1 0 14 17V7h4V3z"/></svg>
+              Neko Cloud
+            </span>
+            <span class="lock-out mono">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4"/></svg>
+              FiiO K11 R2R
+            </span>
+          </div>
+          <div class="lock-mid">
+            <div class="lock-art" id="lockArt"></div>
+            <div style="min-width:0;flex:1">
+              <div style="font-size:15px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" id="lockTitle">So What</div>
+              <div style="font-size:12px;color:#b8c2ce" id="lockArtist">Miles Davis</div>
+              <div class="mono" style="font-size:11px;color:#7ad7a0;margin-top:2px" id="lockSpec">Bit-Perfect · FLAC 24/192</div>
+            </div>
+          </div>
+          <div>
+            <div class="np-wave" id="lockWave" style="height:22px"></div>
+            <div class="np-times mono"><span id="lockCur">03:18</span><span id="lockTot">09:22</span></div>
+          </div>
+          <div class="lock-ctrls">
+            <button class="np-icon" id="lockPrev" aria-label="上一首"><svg width="20" height="20" viewBox="0 0 24 24" fill="#edf1f5"><path d="M6 6h2v12H6zm3.5 6 8.5 6V6z"/></svg></button>
+            <button class="np-bigplay" id="lockPlay" style="width:46px;height:46px;border-radius:16px" aria-label="播放或暫停"></button>
+            <button class="np-icon" id="lockNext" aria-label="下一首"><svg width="20" height="20" viewBox="0 0 24 24" fill="#edf1f5"><path d="M16 6h2v12h-2zM6 18l8.5-6L6 6z"/></svg></button>
+            <button class="np-icon" id="lockFav" aria-label="最愛"></button>
+          </div>
+        </div>
+
+        <div class="lock-foot" style="padding-bottom:10px">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 2v4m0 12v4M4.93 4.93l2.83 2.83m8.48 8.48 2.83 2.83M2 12h4m12 0h4"/></svg>
+          <span style="font-size:11px">向上滑動解鎖</span>
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="6" width="18" height="13" rx="2"/><circle cx="12" cy="12.5" r="3"/></svg>
+        </div>
+      </div>
+
+      <div class="gesture"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+const ico = {
+  play: `<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>`,
+  pause: `<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M6 5h4v14H6zm8 0h4v14h-4z"/></svg>`,
+  playSm: `<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>`,
+  heartOn: `<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M12 21s-7.5-4.7-9.6-9C.6 8.3 2.7 4.5 6.4 4.5c2 0 3.6 1 4.6 2.5 1-1.5 2.6-2.5 4.6-2.5 3.7 0 5.8 3.8 4 7.5-2.1 4.3-9.6 9-9.6 9z"/></svg>`,
+  heartOff: `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20.5s-7.2-4.5-9.2-8.6C1.2 8.5 3.2 5 6.6 5c1.9 0 3.4 1 4.4 2.4C12 6 13.5 5 15.4 5c3.4 0 5.4 3.5 3.8 6.9-2 4.1-9.2 8.6-9.2 8.6z"/></svg>`,
+  folder: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="1.9"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>`,
+  chevR: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m9 6 6 6-6 6"/></svg>`,
+  up: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m18 15-6-6-6 6"/></svg>`,
+  down: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg>`,
+  grip: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 7h8M8 12h8M8 17h8"/></svg>`,
+};
+
+const covers = {
+  blue: `<svg viewBox="0 0 200 200"><defs><linearGradient id="ag1" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#17324d"/><stop offset="100%" stop-color="#09131e"/></linearGradient></defs><rect width="200" height="200" fill="url(#ag1)"/><circle cx="118" cy="92" r="56" fill="#60cdff" opacity=".24"/><circle cx="118" cy="92" r="34" fill="#60cdff" opacity=".35"/><path d="M0 155 Q65 120 130 148 T200 132 L200 200 L0 200Z" fill="#0d2236"/><text x="16" y="34" fill="#d9eefc" font-family="Roboto" font-weight="700" font-size="13" letter-spacing="1.5">MILES DAVIS</text><text x="16" y="182" fill="#89c9f0" font-family="IBM Plex Mono" font-size="10">MASTER 24/192</text></svg>`,
+  sakamoto: `<svg viewBox="0 0 200 200"><defs><linearGradient id="ag2" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#2b2623"/><stop offset="100%" stop-color="#12100f"/></linearGradient></defs><rect width="200" height="200" fill="url(#ag2)"/><rect x="34" y="34" width="132" height="132" fill="none" stroke="#e4c8a4" stroke-opacity=".4" stroke-width="1.5"/><circle cx="100" cy="100" r="38" fill="#e8a33a" opacity=".26"/><text x="44" y="106" fill="#f3e7d6" font-family="Roboto" font-weight="700" font-size="16">async</text><text x="44" y="152" fill="#cbb79b" font-family="IBM Plex Mono" font-size="10">DSD64 · 2.8 MHz</text></svg>`,
+  utada: `<svg viewBox="0 0 200 200"><defs><linearGradient id="ag3" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#3a1d3e"/><stop offset="100%" stop-color="#140c18"/></linearGradient></defs><rect width="200" height="200" fill="url(#ag3)"/><circle cx="80" cy="84" r="54" fill="#d48cff" opacity=".28"/><circle cx="132" cy="126" r="42" fill="#60cdff" opacity=".2"/><text x="18" y="36" fill="#f2dcff" font-family="Roboto" font-weight="700" font-size="14">BAD MODE</text><text x="18" y="182" fill="#d7b8eb" font-family="IBM Plex Mono" font-size="10">FLAC 24/96</text></svg>`,
+  bach: `<svg viewBox="0 0 200 200"><defs><linearGradient id="ag4" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#1d2c26"/><stop offset="100%" stop-color="#0d1411"/></linearGradient></defs><rect width="200" height="200" fill="url(#ag4)"/><path d="M24 140 C60 40, 140 40, 176 140" fill="none" stroke="#7ad7a0" stroke-width="2" opacity=".55"/><text x="18" y="38" fill="#e0f2e7" font-family="Roboto" font-weight="700" font-size="12">GOLDBERG VARIATIONS</text><text x="18" y="182" fill="#8fd6ad" font-family="IBM Plex Mono" font-size="10">FLAC + CUE · 16/44.1</text></svg>`,
+};
+
+const albums = [
+  {
+    id: "blue", title: "Kind of Blue", artist: "Miles Davis", year: "1959", tag: "24/192", glow: "rgba(64,126,178,.36)", cover: covers.blue,
+    booklet: [
+      { k: "LINER NOTES · 錄音室紀錄", h: "Columbia 30th Street Studio", p: "1959 年於紐約 30 街錄音室以三軌類比母帶錄製。本版本直接由原始母帶以 24-bit / 192 kHz 數位化，保留完整動態。", meta: [["錄音工程", "Fred Plaut"], ["母帶規格", "24-bit / 192 kHz"], ["動態範圍", "DR14"], ["編制", "六重奏 Sextet"]] },
+      { k: "PERSONNEL · 演奏陣容", h: "演奏樂手與樂器", p: "Miles Davis (Trumpet), John Coltrane (Tenor Sax), Cannonball Adderley (Alto Sax), Bill Evans & Wynton Kelly (Piano), Paul Chambers (Bass), Jimmy Cobb (Drums).", meta: [["唱片編號", "CS 8163"], ["發行", "Columbia"], ["檔案", "5 FLAC + PDF"], ["總片長", "45:44"]] },
+    ],
+    versions: [
+      { label: "24/192 母帶", fmt: "FLAC 24/192", shortRate: "192k", rate: "192 kHz / 24-bit", dr: "DR14" },
+      { label: "CD 原版", fmt: "FLAC 16/44.1", shortRate: "44.1k", rate: "44.1 kHz / 16-bit", dr: "DR12" },
+      { label: "DSD64", fmt: "DSF DSD64", shortRate: "DSD64", rate: "2.8 MHz (DoP)", dr: "DR14" },
+    ],
+    tracks: [
+      { n: 1, title: "So What", sub: "Miles Davis · John Coltrane", dur: "09:22", sec: 562, dr: "DR14" },
+      { n: 2, title: "Freddie Freeloader", sub: "Wynton Kelly", dur: "09:46", sec: 586, dr: "DR13" },
+      { n: 3, title: "Blue in Green", sub: "Bill Evans · Miles Davis", dur: "05:37", sec: 337, dr: "DR15" },
+      { n: 4, title: "All Blues", sub: "Cannonball Adderley", dur: "11:33", sec: 693, dr: "DR14" },
+    ],
+  },
+  {
+    id: "sakamoto", title: "async", artist: "坂本龍一", year: "2017", tag: "DSD64", glow: "rgba(210,146,62,.30)", cover: covers.sakamoto,
+    booklet: [
+      { k: "LINER NOTES", h: "時間與空間的非同步聲景", p: "結合管風琴、準備鋼琴與紐約空間田野錄音。建議關閉 ReplayGain 或採專輯模式保留微弱殘響。", meta: [["格式", "SACD DSD64"], ["動態範圍", "DR13"], ["製作", "Ryuichi Sakamoto"], ["發行", "commmons"]] },
+      { k: "PRODUCTION", h: "母帶規格", p: "高解析收錄環境音與樂器細節，曲目間採無縫銜接設計。", meta: [["採樣率", "2.8224 MHz"], ["聲道", "Stereo 2.0"], ["無縫", "Gapless"], ["來源", "NAS 原檔直出"]] },
+    ],
+    versions: [
+      { label: "SACD DSD64", fmt: "DSF DSD64", shortRate: "DSD64", rate: "2.8 MHz (DoP)", dr: "DR13" },
+      { label: "Hi-Res 24/96", fmt: "FLAC 24/96", shortRate: "96k", rate: "96 kHz / 24-bit", dr: "DR13" },
+    ],
+    tracks: [
+      { n: 1, title: "andata", sub: "Gapless 無縫銜接", dur: "04:31", sec: 271, dr: "DR13" },
+      { n: 2, title: "disintegration", sub: "Prepared Piano", dur: "03:22", sec: 202, dr: "DR14" },
+      { n: 3, title: "solari", sub: "合成器與弦樂", dur: "04:09", sec: 249, dr: "DR12" },
+    ],
+  },
+  {
+    id: "utada", title: "BADモード", artist: "宇多田光", year: "2022", tag: "24/96", glow: "rgba(168,102,224,.32)", cover: covers.utada,
+    booklet: [
+      { k: "DIGITAL BOOKLET", h: "BADモード (Hi-Res)", p: "24-bit / 96 kHz 高解析母帶完整保留低頻層次與人聲氣息。", meta: [["格式", "FLAC 24/96"], ["動態範圍", "DR9"], ["發行年", "2022"], ["廠牌", "Epic"]] },
+      { k: "CREDITS", h: "製作人員", p: "Vocals & Keyboards: Hikaru Utada. Co-production: Floating Points.", meta: [["採樣率", "96 kHz"], ["位元深度", "24-bit"], ["來源", "NAS 索引"], ["手冊", "Booklet.pdf"]] },
+    ],
+    versions: [{ label: "Hi-Res 24/96", fmt: "FLAC 24/96", shortRate: "96k", rate: "96 kHz / 24-bit", dr: "DR9" }],
+    tracks: [
+      { n: 1, title: "BADモード", sub: "Floating Points", dur: "05:03", sec: 303, dr: "DR9" },
+      { n: 2, title: "君に夢中", sub: "無損母帶", dur: "04:18", sec: 258, dr: "DR8" },
+      { n: 3, title: "One Last Kiss", sub: "Hi-Res", dur: "04:10", sec: 250, dr: "DR9" },
+    ],
+  },
+  {
+    id: "bach", title: "Goldberg Variations", artist: "Glenn Gould", year: "1981", tag: "CUE", glow: "rgba(54,178,118,.28)", cover: covers.bach,
+    booklet: [
+      { k: "CLASSICAL NOTES", h: "BWV 988 · 1981 重錄版", p: "整軌無損 FLAC 搭配 .cue 自動切分為 32 段變奏曲目，全程 Sample-Accurate Gapless。", meta: [["作曲家", "J.S. Bach"], ["演奏", "Glenn Gould"], ["分軌", ".cue 自動解析"], ["動態範圍", "DR15"]] },
+      { k: "MOVEMENTS", h: "作品與樂章", p: "Work: Goldberg Variations, BWV 988. Aria 與 30 段變奏完整歸組。", meta: [["格式", "FLAC 16/44.1"], ["錄音年", "1981"], ["無縫", "Gapless"], ["原檔", "原位索引"]] },
+    ],
+    versions: [{ label: "整軌 FLAC + .cue", fmt: "FLAC 16/44.1", shortRate: "44.1k", rate: "44.1 kHz / 16-bit", dr: "DR15" }],
+    tracks: [
+      { n: 1, title: "Aria (BWV 988)", sub: "CUE Track 01 · 古典樂章", dur: "03:05", sec: 185, dr: "DR15" },
+      { n: 2, title: "Variatio 1 a 1 Clav.", sub: "Gapless 零間隙切換", dur: "01:10", sec: 70, dr: "DR15" },
+      { n: 3, title: "Variatio 2 a 1 Clav.", sub: "Glenn Gould (Piano)", dur: "00:50", sec: 50, dr: "DR14" },
+    ],
+  },
+];
+
+const lyrics = [
+  "00:00  前奏 · 貝斯與鋼琴輕聲對話",
+  "00:34  低音主題進入 — 錄音室殘響完整保留",
+  "01:18  Miles Davis 弱音小號主旋律",
+  "03:18  John Coltrane 次中音薩克斯風獨奏",
+  "05:42  Cannonball Adderley 中音薩克斯風",
+  "07:50  Bill Evans 和聲收尾 · 無縫銜接下一首",
+];
+
+const peaks = Array.from({ length: 48 }, (_, i) => Math.max(18, Math.min(100, Math.round(Math.abs(Math.sin(i * 0.42) * 0.58 + Math.cos(i * 0.21) * 0.32 + Math.sin(i * 0.87) * 0.1) * 100))));
+
+const st = {
+  p1page: "home", // home | detail | folders
+  albumIdx: 0, verIdx: 0, trackIdx: 0, playing: true, fav: true,
+  shuffle: false, repeat: false, lockMode: false, bookletOpen: false, bkPage: 0,
+  progress: 0.35, nptab: "cover", lyricIdx: 3,
+  rg: "off", crossfeed: false, peq: [0, 0, 0, 0, 0], offline: false,
+  queueOrder: [0, 1, 2, 3],
+};
+
+const $ = (s) => document.querySelector(s);
+const $$ = (s) => [...document.querySelectorAll(s)];
+const bp = () => st.rg === "off" && !st.crossfeed && st.peq.every((v) => Math.abs(v) < 0.05);
+const fmt = (sec) => `${String(Math.floor(sec / 60)).padStart(2, "0")}:${String(Math.floor(sec % 60)).padStart(2, "0")}`;
+
+function render() {
+  const al = albums[st.albumIdx];
+  const ver = al.versions[st.verIdx] || al.versions[0];
+  const tr = al.tracks[st.trackIdx] || al.tracks[0];
+  const bitPerfect = bp();
+
+  document.documentElement.style.setProperty("--glow", al.glow);
+
+  $("#p1HomeBtn").classList.toggle("on", st.p1page === "home");
+  $("#p1DetailBtn").classList.toggle("on", st.p1page === "detail");
+  $("#lockToggle").classList.toggle("on", st.lockMode);
+
+  $("#p1HomeView").classList.toggle("hidden", st.p1page !== "home");
+  $("#p1DetailView").classList.toggle("hidden", st.p1page !== "detail");
+  $("#p1FolderView").classList.toggle("hidden", st.p1page !== "folders");
+
+  $("#p2Cap").textContent = st.lockMode
+    ? "2. Android 鎖屏媒體控制（含 USB DAC 輸出切換）"
+    : "2. 全螢幕播放器（封面 / 歌詞 / 佇列 / 訊號 / EQ）";
+  $("#phone2").className = "phone " + (st.lockMode ? "lockbg" : "ambient");
+  $("#p2PlayerMode").classList.toggle("hidden", st.lockMode);
+  $("#p2LockMode").classList.toggle("hidden", !st.lockMode);
+
+  $("#p1Dac").className = "top-circle dac mono" + (bitPerfect ? "" : " enhanced");
+  $("#p1Led").className = "led" + (bitPerfect ? "" : " enhanced");
+  $("#p1Rate").textContent = ver.shortRate;
+
+  $("#p1Shelf").innerHTML = albums
+    .map((a, i) => `<button class="al-card ${i === st.albumIdx ? "on" : ""}" data-openalbum="${i}">
+      <div class="al-art">${a.cover}<span class="al-tag mono">${a.tag}</span></div>
+      <div class="al-name">${a.title}</div>
+      <div class="al-artist">${a.artist}</div>
+    </button>`)
+    .join("");
+
+  $("#p1Cover").innerHTML = al.cover;
+  $("#p1Title").textContent = al.title;
+  $("#p1Artist").textContent = `${al.artist} · ${al.year}`;
+  $("#p1Spec").textContent = `${ver.fmt} · ${ver.dr}`;
+  $("#p1Offline").classList.toggle("on", st.offline);
+  $("#p1OfflineTxt").textContent = st.offline ? "已快取" : "離線";
+
+  $("#p1Versions").innerHTML = al.versions
+    .map((v, i) => `<button class="ver-btn ${i === st.verIdx ? "on" : ""}" data-ver="${i}">${v.label}</button>`)
+    .join("");
+
+  $("#p1Tracks").innerHTML = al.tracks
+    .map((t, i) => `<button class="m-track ${i === st.trackIdx ? "on" : ""}" data-track="${i}">
+      <span class="mt-num mono">${i === st.trackIdx ? ico.playSm : t.n}</span>
+      <span style="min-width:0"><div class="mt-title">${t.title}</div><div class="mt-sub">${t.sub}</div></span>
+      <span class="mt-dr mono">${t.dr}</span>
+      <span class="mt-dur mono">${t.dur}</span>
+    </button>`)
+    .join("");
+
+  $("#p1Folders").innerHTML = albums
+    .map((a, i) => `<button class="m-track" data-openalbum="${i}">
+      <span class="mt-num">${ico.folder}</span>
+      <span style="min-width:0"><div class="mt-title">${a.artist} - ${a.title}</div><div class="mt-sub mono">/music/${a.id} · ${a.tag}</div></span>
+      <span class="mt-dr mono">${a.tag}</span>
+      <span class="mt-dur" style="display:grid;place-items:center">${ico.chevR}</span>
+    </button>`)
+    .join("");
+
+  $("#bookletScrim").classList.toggle("hidden", !st.bookletOpen);
+  const bk = al.booklet[st.bkPage] || al.booklet[0];
+  $("#bkFile").textContent = `Booklet.pdf · 第 ${st.bkPage + 1} / ${al.booklet.length} 頁`;
+  $("#bkContent").innerHTML = `
+    <div class="bk-k mono">${bk.k}</div>
+    <div class="bk-h">${bk.h}</div>
+    <div class="bk-p">${bk.p}</div>
+    <div class="bk-grid">${bk.meta.map(([k, v]) => `<div><div class="bk-k">${k}</div><div style="font-size:12px;font-weight:600">${v}</div></div>`).join("")}</div>`;
+
+  // Mini player
+  $("#miniArt").innerHTML = al.cover;
+  $("#miniTitle").textContent = `${tr.title} · ${al.artist}`;
+  $("#miniLed").className = "led" + (bitPerfect ? "" : " enhanced");
+  $("#miniSpec").textContent = `${ver.fmt} · ${tr.dr}`;
+  $("#miniPlay").innerHTML = st.playing ? ico.pause : ico.play;
+
+  // Phone 2
+  $("#npAlbum").textContent = al.title;
+  $("#npCoverView").innerHTML = al.cover;
+  $("#npTitle").textContent = tr.title;
+  $("#npArtist").textContent = al.artist;
+  $("#favBtn").innerHTML = st.fav ? ico.heartOn : ico.heartOff;
+  $("#favBtn").style.color = st.fav ? "var(--accent)" : "var(--ink2)";
+  $("#shufBtn").classList.toggle("on", st.shuffle);
+  $("#repBtn").classList.toggle("on", st.repeat);
+
+  $("#npSigPill").className = "sig-pill mono" + (bitPerfect ? "" : " enhanced");
+  $("#npLed").className = "led" + (bitPerfect ? "" : " enhanced");
+  $("#npSigText").textContent = `${bitPerfect ? "Bit-Perfect" : "Enhanced"} · ${ver.fmt} · USB DAC`;
+  $("#npSigTag").textContent = bitPerfect ? "BIT-PERFECT" : "ENHANCED DSP";
+  $("#npSigTag").style.color = bitPerfect ? "var(--ok)" : "var(--warn)";
+
+  for (const t of ["cover", "lyrics", "queue", "signal", "eq"]) {
+    $(`#np${t[0].toUpperCase() + t.slice(1)}View`).classList.toggle("hidden", st.nptab !== t);
+  }
+  $$("#npTabs .np-tab").forEach((b) => b.classList.toggle("on", b.dataset.nptab === st.nptab));
+
+  $("#npLyricsList").innerHTML = lyrics
+    .map((line, i) => `<button class="np-lyric ${i === st.lyricIdx ? "on" : ""}" data-lyric="${i}">${line}</button>`)
+    .join("");
+
+  const validQueue = st.queueOrder.filter((idx) => idx < al.tracks.length);
+  $("#npQueueList").innerHTML = validQueue
+    .map((tIdx, pos) => {
+      const qt = al.tracks[tIdx];
+      const isNow = tIdx === st.trackIdx;
+      return `<div class="q-row ${isNow ? "now" : ""}">
+        <span style="color:var(--ink3)">${ico.grip}</span>
+        <button style="text-align:left;min-width:0" data-track="${tIdx}">
+          <div class="mt-title">${qt.title}</div>
+          <div class="mt-sub mono">${isNow ? "現正播放" : pos === 1 ? "已預載下一首" : `第 ${pos + 1} 順位`} · ${qt.dur}</div>
+        </button>
+        <div class="q-acts">
+          <button class="q-btn" data-qmove="${pos}:-1" aria-label="上移">${ico.up}</button>
+          <button class="q-btn" data-qmove="${pos}:1" aria-label="下移">${ico.down}</button>
+        </div>
+      </div>`;
+    })
+    .join("");
+
+  const chain = [
+    { t: `來源 · ${ver.fmt}`, d: `${al.artist} — ${tr.title} (${tr.dr})`, w: false },
+    { t: "NAS 無損直出 (Direct Play)", d: "區網原檔串流 · 下一首已預載", w: false },
+    ...(st.rg !== "off" ? [{ t: `ReplayGain (${st.rg === "album" ? "專輯 -4.2 dB" : "單曲 -5.1 dB"})`, d: "EBU R128 響度標準化 · 防削波", w: true }] : []),
+    ...(st.peq.some((v) => Math.abs(v) >= 0.05) ? [{ t: "參數 EQ (PEQ)", d: st.peq.map((v) => `${v > 0 ? "+" : ""}${v.toFixed(1)}dB`).join(" / "), w: true }] : []),
+    ...(st.crossfeed ? [{ t: "耳機 Crossfeed", d: "自然化雙聲道空間定位", w: true }] : []),
+    { t: "USB-C DAC 高解析輸出", d: `Android USB Audio Direct · ${ver.rate}`, w: false },
+  ];
+  $("#npChain").innerHTML = chain
+    .map((n) => `<div class="sp-node"><span class="sp-dot ${n.w ? "warn" : ""}"></span><div><div class="sp-t">${n.t}</div><div class="sp-d">${n.d}</div></div></div>`)
+    .join("");
+
+  const hz = ["60Hz", "250Hz", "1kHz", "4kHz", "12kHz"];
+  $("#npEqBars").innerHTML = st.peq
+    .map((v, i) => `<div class="eq-col"><span class="eq-v mono">${v > 0 ? "+" : ""}${v.toFixed(1)}</span><input type="range" min="-6" max="6" step="0.5" value="${v}" data-band="${i}" aria-label="${hz[i]}"><span class="eq-hz mono">${hz[i]}</span></div>`)
+    .join("");
+  $$("#npRgRow [data-rg]").forEach((b) => b.classList.toggle("on", b.dataset.rg === st.rg));
+  $("#npCfBtn").classList.toggle("on", st.crossfeed);
+  $("#npBypass").classList.toggle("on", bitPerfect);
+
+  const cut = Math.floor(peaks.length * st.progress);
+  const waveHtml = peaks.map((h, i) => `<i style="height:${h}%" class="${i <= cut ? "on" : ""}" data-w="${i}"></i>`).join("");
+  $("#npWave").innerHTML = waveHtml;
+  $("#npCur").textContent = fmt(tr.sec * st.progress);
+  $("#npTot").textContent = tr.dur;
+  $("#npPlay").innerHTML = st.playing ? ico.pause : ico.play;
+
+  $("#lockArt").innerHTML = al.cover;
+  $("#lockTitle").textContent = tr.title;
+  $("#lockArtist").textContent = al.artist;
+  $("#lockSpec").textContent = `${bitPerfect ? "Bit-Perfect" : "Enhanced DSP"} · ${ver.fmt}`;
+  $("#lockSpec").style.color = bitPerfect ? "#7ad7a0" : "#e8a33a";
+  $("#lockWave").innerHTML = waveHtml;
+  $("#lockCur").textContent = fmt(tr.sec * st.progress);
+  $("#lockTot").textContent = tr.dur;
+  $("#lockPlay").innerHTML = st.playing ? ico.pause : ico.play;
+  $("#lockFav").innerHTML = st.fav ? ico.heartOn : ico.heartOff;
+  $("#lockFav").style.color = st.fav ? "#60cdff" : "#b8c2ce";
+}
+
+document.addEventListener("click", (e) => {
+  const oa = e.target.closest("[data-openalbum]");
+  if (oa) {
+    st.albumIdx = Number(oa.dataset.openalbum);
+    st.verIdx = 0; st.trackIdx = 0; st.p1page = "detail"; st.bkPage = 0;
+    st.queueOrder = albums[st.albumIdx].tracks.map((_, i) => i);
+    render(); return;
+  }
+  const ver = e.target.closest("[data-ver]");
+  if (ver) { st.verIdx = Number(ver.dataset.ver); render(); return; }
+  const tr = e.target.closest("[data-track]");
+  if (tr) { st.trackIdx = Number(tr.dataset.track); st.playing = true; st.progress = 0.08; render(); return; }
+  const tab = e.target.closest("[data-nptab]");
+  if (tab) { st.lockMode = false; st.nptab = tab.dataset.nptab; render(); return; }
+  const lyr = e.target.closest("[data-lyric]");
+  if (lyr) { st.lyricIdx = Number(lyr.dataset.lyric); st.progress = (st.lyricIdx + 1) / (lyrics.length + 1); render(); return; }
+  const rg = e.target.closest("[data-rg]");
+  if (rg) { st.rg = rg.dataset.rg; render(); return; }
+  const w = e.target.closest("[data-w]");
+  if (w) { st.progress = (Number(w.dataset.w) + 0.5) / peaks.length; render(); return; }
+  const qm = e.target.closest("[data-qmove]");
+  if (qm) {
+    const [pos, dir] = qm.dataset.qmove.split(":").map(Number);
+    const next = pos + dir;
+    if (next >= 0 && next < st.queueOrder.length) {
+      [st.queueOrder[pos], st.queueOrder[next]] = [st.queueOrder[next], st.queueOrder[pos]];
+      render();
+    }
+    return;
+  }
+});
+
+document.addEventListener("input", (e) => {
+  if (e.target.dataset.band !== undefined) { st.peq[Number(e.target.dataset.band)] = Number(e.target.value); render(); }
+});
+
+$("#p1HomeBtn").onclick = $("#p1BackBtn").onclick = $("#p1FolderBack").onclick = () => { st.p1page = "home"; render(); };
+$("#p1DetailBtn").onclick = () => { st.p1page = "detail"; render(); };
+$("#folderOpenBtn").onclick = () => { st.p1page = "folders"; render(); };
+$("#p1PlayAll").onclick = () => { st.playing = true; st.progress = 0.02; render(); };
+$("#p1Offline").onclick = () => { st.offline = !st.offline; render(); };
+$("#p1Booklet").onclick = () => { st.bookletOpen = true; render(); };
+$("#bkClose").onclick = () => { st.bookletOpen = false; render(); };
+$("#bkPrev").onclick = () => { const n = albums[st.albumIdx].booklet.length; st.bkPage = (st.bkPage - 1 + n) % n; render(); };
+$("#bkNext").onclick = () => { const n = albums[st.albumIdx].booklet.length; st.bkPage = (st.bkPage + 1) % n; render(); };
+$("#miniPlay").onclick = $("#npPlay").onclick = $("#lockPlay").onclick = () => { st.playing = !st.playing; render(); };
+$("#npPrev").onclick = $("#lockPrev").onclick = () => { const n = albums[st.albumIdx].tracks.length; st.trackIdx = (st.trackIdx - 1 + n) % n; st.progress = 0; render(); };
+$("#npNext").onclick = $("#lockNext").onclick = () => { const n = albums[st.albumIdx].tracks.length; st.trackIdx = (st.trackIdx + 1) % n; st.progress = 0; render(); };
+$("#favBtn").onclick = $("#lockFav").onclick = () => { st.fav = !st.fav; render(); };
+$("#shufBtn").onclick = () => { st.shuffle = !st.shuffle; render(); };
+$("#repBtn").onclick = () => { st.repeat = !st.repeat; render(); };
+$("#npCfBtn").onclick = () => { st.crossfeed = !st.crossfeed; render(); };
+$("#npBypass").onclick = () => { st.rg = "off"; st.crossfeed = false; st.peq = [0,0,0,0,0]; render(); };
+$("#lockToggle").onclick = () => { st.lockMode = !st.lockMode; render(); };
+$("#themeBtn").onclick = () => {
+  const light = document.documentElement.getAttribute("data-theme") === "light";
+  document.documentElement.setAttribute("data-theme", light ? "dark" : "light");
+  $("#themeBtn").textContent = light ? "淺色模式" : "深色模式";
+};
+
+render();
+</script>
+</body>
+</html>

@@ -1,0 +1,1059 @@
+<!doctype html>
+<html lang="zh-Hant" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Neko Music — 發燒級無損音樂原型</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&family=Noto+Sans+TC:wght@400;500;700&display=swap">
+<style>
+:root {
+  --chassis: #0f1114;
+  --panel: #16191e;
+  --card: #1d2128;
+  --card-hover: #252a33;
+  --ink: #eceff3;
+  --muted: #a2acb9;
+  --faint: #8c96a5;
+  --line: rgba(255, 255, 255, 0.08);
+  --accent: #60cdff;
+  --accent-soft: rgba(96, 205, 255, 0.14);
+  --on-accent: #00283a;
+  --ok: #36c97a;
+  --ok-soft: rgba(54, 201, 122, 0.15);
+  --warn: #e8a33a;
+  --warn-soft: rgba(232, 163, 58, 0.15);
+  --glow: rgba(74, 128, 178, 0.28);
+  --glass: rgba(22, 25, 30, 0.86);
+  --sans: "Plus Jakarta Sans", "Noto Sans TC", system-ui, -apple-system, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+  --radius: 16px;
+  --ease: cubic-bezier(.2, .8, .2, 1);
+  color-scheme: dark;
+}
+:root[data-theme="light"] {
+  --chassis: #eef1f4;
+  --panel: #f9fafb;
+  --card: #ffffff;
+  --card-hover: #f2f5f8;
+  --ink: #171b20;
+  --muted: #57606a;
+  --faint: #76808b;
+  --line: rgba(23, 27, 32, 0.09);
+  --accent: #00658f;
+  --accent-soft: rgba(0, 101, 143, 0.11);
+  --on-accent: #ffffff;
+  --ok: #1d8a50;
+  --ok-soft: rgba(29, 138, 80, 0.12);
+  --warn: #b87314;
+  --warn-soft: rgba(184, 115, 20, 0.13);
+  --glow: rgba(0, 101, 143, 0.14);
+  --glass: rgba(249, 250, 251, 0.9);
+  color-scheme: light;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  font: 14px/1.5 var(--sans);
+  color: var(--ink);
+  -webkit-font-smoothing: antialiased;
+}
+button {
+  font: inherit;
+  color: inherit;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  padding: 0;
+  transition: background .16s var(--ease), color .16s var(--ease), transform .12s var(--ease), border-color .16s var(--ease);
+}
+button:active { transform: scale(.97); }
+.mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+
+/* App Shell */
+.shell {
+  background: var(--chassis);
+  border-radius: 18px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+}
+.workspace {
+  display: grid;
+  grid-template-columns: 196px minmax(0, 1fr);
+  min-height: 580px;
+}
+
+/* Sidebar */
+.rail {
+  background: var(--panel);
+  border-right: 1px solid var(--line);
+  padding: 16px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 2px 8px;
+}
+.brand-mark {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: linear-gradient(145deg, #252b34, #14171c);
+  border: 1px solid rgba(255,255,255,.12);
+  display: grid;
+  place-items: center;
+  position: relative;
+  flex: none;
+}
+.brand-mark svg { width: 15px; height: 15px; color: var(--accent); }
+.brand-name { font-weight: 700; font-size: 14px; letter-spacing: -.01em; }
+.brand-sub { font-size: 11px; color: var(--muted); }
+
+.nav-group { display: flex; flex-direction: column; gap: 2px; }
+.nav-label {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: .06em;
+  color: var(--faint);
+  padding: 0 10px 6px;
+  text-transform: uppercase;
+}
+.nav-btn {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: 36px;
+  padding: 0 10px;
+  border-radius: 10px;
+  color: var(--muted);
+  font-weight: 500;
+  text-align: left;
+  font-size: 13px;
+}
+.nav-btn:hover { background: var(--card); color: var(--ink); }
+.nav-btn.on { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.nav-btn svg { width: 16px; height: 16px; flex: none; opacity: .88; }
+
+.dac-box {
+  margin-top: auto;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 10px 11px;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.dac-box:hover { background: var(--card-hover); }
+.dac-top { display: flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 600; }
+.dac-name { font-size: 12px; font-weight: 600; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dac-spec { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.led {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ok);
+  box-shadow: 0 0 0 3px var(--ok-soft);
+  flex: none;
+  display: inline-block;
+}
+.led.enhanced { background: var(--warn); box-shadow: 0 0 0 3px var(--warn-soft); }
+
+/* Main Stage */
+.stage {
+  position: relative;
+  background: radial-gradient(90% 60% at 24% 0%, var(--glow), transparent 62%), var(--chassis);
+  padding: 16px 20px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-width: 0;
+}
+.topbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.search {
+  flex: 1 1 200px;
+  height: 36px;
+  border-radius: 999px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  padding: 0 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+}
+.search input {
+  border: 0;
+  background: none;
+  outline: none;
+  color: var(--ink);
+  font: 13px var(--sans);
+  width: 100%;
+}
+.search input::placeholder { color: var(--muted); opacity: 1; }
+.chip {
+  height: 32px;
+  padding: 0 11px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+  background: var(--card);
+  border: 1px solid var(--line);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.chip:hover { background: var(--card-hover); color: var(--ink); }
+.chip.on { background: var(--accent-soft); color: var(--accent); border-color: transparent; font-weight: 600; }
+
+/* Album Hero */
+.hero {
+  display: grid;
+  grid-template-columns: 148px minmax(0, 1fr);
+  gap: 18px;
+  align-items: end;
+}
+.cover {
+  width: 148px;
+  height: 148px;
+  border-radius: 14px;
+  overflow: hidden;
+  box-shadow: 0 16px 36px -12px rgba(0,0,0,.65), 0 0 0 1px rgba(255,255,255,.1);
+  flex: none;
+}
+.cover svg { width: 100%; height: 100%; display: block; }
+.hero-meta { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.eyebrow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+.badge.enhanced { background: var(--warn-soft); color: var(--warn); }
+.badge.neutral { background: var(--card); color: var(--muted); border: 1px solid var(--line); }
+
+.hero-title {
+  margin: 0;
+  font-size: 24px;
+  line-height: 1.18;
+  font-weight: 700;
+  letter-spacing: -.02em;
+}
+.hero-sub { font-size: 13px; color: var(--muted); }
+.hero-sub strong { color: var(--ink); font-weight: 600; }
+
+/* Edition switcher (audiophile versions) */
+.versions { display: flex; gap: 6px; flex-wrap: wrap; }
+.ver {
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 8px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--muted);
+  background: var(--card);
+  border: 1px solid var(--line);
+}
+.ver.on { background: var(--accent-soft); color: var(--accent); border-color: transparent; font-weight: 600; }
+
+.actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 2px; }
+.btn-primary {
+  height: 36px;
+  padding: 0 18px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 700;
+  font-size: 13px;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.btn-primary:hover { filter: brightness(1.07); }
+.btn-ghost {
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 999px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.btn-ghost:hover { background: var(--card-hover); }
+
+/* Tracklist */
+.tracks { display: flex; flex-direction: column; gap: 2px; }
+.track {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) auto auto 44px;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  text-align: left;
+  width: 100%;
+}
+.track:hover { background: var(--card); }
+.track.active { background: var(--accent-soft); }
+.t-num { font-size: 12px; color: var(--faint); text-align: center; }
+.track.active .t-num { color: var(--accent); font-weight: 700; }
+.t-main { min-width: 0; }
+.t-title { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.track.active .t-title { color: var(--accent); }
+.t-meta { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.t-dr {
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: var(--card);
+  color: var(--ok);
+  border: 1px solid var(--line);
+}
+.t-fmt { font-size: 11px; color: var(--muted); }
+.t-dur { font-size: 12px; color: var(--muted); text-align: right; }
+
+/* Album shelf */
+.sec-head { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 8px; }
+.sec-title { font-size: 13px; font-weight: 700; letter-spacing: -.01em; }
+.sec-sub { font-size: 12px; color: var(--muted); }
+.shelf {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+.album-card {
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border-radius: 12px;
+  background: transparent;
+}
+.album-card:hover, .album-card.on { background: var(--card); }
+.album-art {
+  width: 100%;
+  aspect-ratio: 1;
+  border-radius: 9px;
+  overflow: hidden;
+  position: relative;
+}
+.album-art svg { width: 100%; height: 100%; display: block; }
+.album-tag {
+  position: absolute;
+  left: 6px;
+  bottom: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: rgba(15, 17, 20, 0.82);
+  color: #eef2f6;
+  backdrop-filter: blur(8px);
+}
+.album-name { font-size: 12px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.album-artist { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* Signal Path & PEQ Drawer Panel */
+.panel-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+}
+.card-box {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.chain { display: flex; flex-direction: column; gap: 10px; position: relative; }
+.node { display: grid; grid-template-columns: 16px 1fr; gap: 10px; align-items: start; }
+.node-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  margin-top: 4px;
+  background: var(--ok);
+  box-shadow: 0 0 0 3px var(--ok-soft);
+}
+.node-dot.warn { background: var(--warn); box-shadow: 0 0 0 3px var(--warn-soft); }
+.node-title { font-size: 12px; font-weight: 600; }
+.node-desc { font-size: 11px; color: var(--muted); }
+
+/* PEQ controls */
+.peq-bars {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 8px;
+  align-items: end;
+}
+.band { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.band input[type="range"] {
+  writing-mode: vertical-lr;
+  direction: rtl;
+  height: 82px;
+  width: 20px;
+  accent-color: var(--accent);
+}
+.band-val { font-size: 11px; color: var(--accent); }
+.band-hz { font-size: 11px; color: var(--muted); }
+.row-between { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; }
+.seg { display: inline-flex; background: var(--panel); padding: 2px; border-radius: 8px; border: 1px solid var(--line); }
+.seg button { padding: 3px 8px; border-radius: 6px; font-size: 11px; color: var(--muted); }
+.seg button.on { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+
+/* Lyrics view */
+.lyrics-wrap {
+  display: grid;
+  grid-template-columns: 168px 1fr;
+  gap: 20px;
+  align-items: start;
+}
+.lyrics-list { display: flex; flex-direction: column; gap: 10px; padding: 4px 0; }
+.lyric {
+  text-align: left;
+  font-size: 15px;
+  line-height: 1.45;
+  color: var(--faint);
+  font-weight: 500;
+}
+.lyric.on { color: var(--ink); font-size: 17px; font-weight: 700; }
+.lyric:hover { color: var(--muted); }
+
+/* Folder view */
+.folder-row {
+  display: grid;
+  grid-template-columns: 24px 1fr auto;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 10px;
+  border-radius: 10px;
+  text-align: left;
+  width: 100%;
+}
+.folder-row:hover { background: var(--card); }
+
+/* Persistent Bottom Player Bar */
+.player {
+  background: var(--glass);
+  border-top: 1px solid var(--line);
+  padding: 10px 16px;
+  display: grid;
+  grid-template-columns: 200px minmax(0, 1fr) 156px;
+  align-items: center;
+  gap: 14px;
+}
+.p-now { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.p-thumb { width: 42px; height: 42px; border-radius: 8px; overflow: hidden; flex: none; }
+.p-thumb svg { width: 100%; height: 100%; display: block; }
+.p-info { min-width: 0; }
+.p-title { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.p-sub { font-size: 11px; color: var(--muted); display: flex; align-items: center; gap: 5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.p-center { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.p-controls { display: flex; align-items: center; justify-content: center; gap: 14px; }
+.icon-btn {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+}
+.icon-btn:hover { background: var(--card); color: var(--ink); }
+.icon-btn.on { color: var(--accent); background: var(--accent-soft); }
+.play-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: var(--ink);
+  color: var(--chassis);
+  display: grid;
+  place-items: center;
+}
+
+/* Waveform Seekbar */
+.wave-row { display: grid; grid-template-columns: 40px 1fr 40px; align-items: center; gap: 8px; }
+.wave {
+  height: 24px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  cursor: pointer;
+}
+.wave i {
+  flex: 1;
+  border-radius: 2px;
+  background: rgba(154, 163, 175, 0.28);
+  display: block;
+  transition: background .12s;
+}
+.wave i.played { background: var(--accent); }
+.tcode { font-size: 11px; color: var(--muted); }
+.tcode.r { text-align: right; }
+
+.p-right { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
+
+.hidden { display: none !important; }
+
+@media (max-width: 680px) {
+  .workspace { grid-template-columns: 1fr; }
+  .rail { flex-direction: row; align-items: center; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--line); padding: 10px 12px; gap: 8px; }
+  .nav-label, .brand-sub, .dac-box { display: none; }
+  .nav-group { flex-direction: row; }
+  .search input { font-size: 16px; }
+  .hero { grid-template-columns: 104px 1fr; gap: 12px; }
+  .cover { width: 104px; height: 104px; }
+  .hero-title { font-size: 19px; }
+  .shelf { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .panel-grid, .lyrics-wrap { grid-template-columns: 1fr; }
+  .player { grid-template-columns: 1fr auto; }
+  .p-center { grid-column: 1 / -1; order: 2; }
+  .t-fmt { display: none; }
+}
+</style>
+</head>
+<body>
+<div class="shell">
+  <div class="workspace">
+    <aside class="rail">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+        </div>
+        <div>
+          <div class="brand-name">Neko Music</div>
+          <div class="brand-sub mono">NAS · 2,840 軌無損</div>
+        </div>
+      </div>
+
+      <div class="nav-group">
+        <div class="nav-label">瀏覽</div>
+        <button class="nav-btn on" data-view="album">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/></svg>
+          專輯與母帶
+        </button>
+        <button class="nav-btn" data-view="lyrics">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 12h11M4 18h14"/></svg>
+          歌詞與佇列
+        </button>
+        <button class="nav-btn" data-view="signal">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 12h4l3-7 4 14 3-7h6"/></svg>
+          訊號路徑與 EQ
+        </button>
+        <button class="nav-btn" data-view="folders">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+          NAS 原始資料夾
+        </button>
+      </div>
+
+      <button class="dac-box" data-view="signal" title="檢視完整音訊訊號路徑">
+        <div class="dac-top"><span class="led" id="dacLed"></span><span id="dacMode">Bit-Perfect 獨佔</span></div>
+        <div class="dac-name">FiiO K11 R2R (USB DAC)</div>
+        <div class="dac-spec mono" id="dacSpec">WASAPI · 192 kHz / 24-bit</div>
+      </button>
+    </aside>
+
+    <main class="stage">
+      <div class="topbar">
+        <div class="search">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+          <input id="searchInput" type="search" placeholder="搜尋專輯、演出者、作曲家或檔名…" aria-label="搜尋音樂">
+        </div>
+        <button class="chip on" id="hiresFilter">Hi-Res 無損</button>
+        <button class="chip" id="themeBtn" aria-label="切換深淺主題">淺色模式</button>
+      </div>
+
+      <!-- View 1: Album & Hi-Res Master -->
+      <section id="view-album">
+        <div class="hero">
+          <div class="cover" id="heroCover"></div>
+          <div class="hero-meta">
+            <div class="eyebrow">
+              <span class="badge" id="heroSignalBadge"><span class="led"></span> Bit-Perfect</span>
+              <span class="mono" id="heroSpec">FLAC · 24-bit / 192 kHz · DR14</span>
+            </div>
+            <h1 class="hero-title" id="heroTitle">Kind of Blue</h1>
+            <div class="hero-sub"><strong id="heroArtist">Miles Davis</strong> · <span id="heroYear">1959 · 爵士 · 5 首 · 45:44</span></div>
+            <div class="versions" id="versionList" role="tablist" aria-label="專輯版本"></div>
+            <div class="actions">
+              <button class="btn-primary" id="heroPlay">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
+                無縫播放
+              </button>
+              <button class="btn-ghost" data-view="signal">訊號路徑</button>
+              <button class="btn-ghost" id="bookletBtn">數位手冊 PDF</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="tracks" id="trackList" style="margin-top:16px"></div>
+
+        <div style="margin-top:18px">
+          <div class="sec-head">
+            <div class="sec-title">最近加入的母帶收藏</div>
+            <div class="sec-sub">點選切換專輯與版本</div>
+          </div>
+          <div class="shelf" id="albumShelf"></div>
+        </div>
+      </section>
+
+      <!-- View 2: Lyrics & Queue -->
+      <section id="view-lyrics" class="hidden">
+        <div class="lyrics-wrap">
+          <div style="display:flex;flex-direction:column;gap:10px">
+            <div class="cover" id="lyricsCover" style="width:168px;height:168px"></div>
+            <div>
+              <div style="font-weight:700;font-size:15px" id="lyricsTitle">So What</div>
+              <div style="font-size:12px;color:var(--muted)" id="lyricsArtist">Miles Davis</div>
+              <div class="mono" style="font-size:11px;color:var(--ok);margin-top:4px" id="lyricsFmt">FLAC 24/192 · Gapless 已就緒</div>
+            </div>
+          </div>
+          <div>
+            <div class="sec-head">
+              <div class="sec-title">同步歌詞 (.lrc) · 點擊跳轉</div>
+              <div class="sec-sub mono">已預載下一首完整無損檔</div>
+            </div>
+            <div class="lyrics-list" id="lyricsList"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- View 3: Audiophile Signal Path & Parametric EQ -->
+      <section id="view-signal" class="hidden">
+        <div class="sec-head">
+          <div class="sec-title">音訊訊號路徑與發燒友 DSP</div>
+          <span class="badge" id="signalStatusBadge"><span class="led"></span> Bit-Perfect 位元完美</span>
+        </div>
+        <div class="panel-grid">
+          <div class="card-box">
+            <div style="font-weight:700;font-size:13px">Signal Path 訊號鏈</div>
+            <div class="chain" id="signalChain"></div>
+          </div>
+
+          <div class="card-box">
+            <div class="row-between">
+              <span style="font-weight:700;font-size:13px">參數等化器 (PEQ) &amp; ReplayGain</span>
+              <button class="chip" id="bypassBtn">完全旁路 Bypass</button>
+            </div>
+            <div class="row-between">
+              <span style="color:var(--muted)">ReplayGain</span>
+              <div class="seg" id="rgSeg">
+                <button class="on" data-rg="off">關閉</button>
+                <button data-rg="album">專輯模式</button>
+                <button data-rg="track">單曲模式</button>
+              </div>
+            </div>
+            <div class="row-between">
+              <span style="color:var(--muted)">耳機 AutoEQ</span>
+              <div class="seg" id="presetSeg">
+                <button class="on" data-preset="flat">平直</button>
+                <button data-preset="hd650">HD 650</button>
+                <button data-preset="warm">溫暖</button>
+              </div>
+            </div>
+            <div class="peq-bars" id="peqBars"></div>
+            <div class="row-between" style="padding-top:4px;border-top:1px solid var(--line)">
+              <span style="color:var(--muted)">耳機 Crossfeed（消除頭中效應）</span>
+              <button class="chip" id="crossfeedBtn">關閉</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- View 4: NAS Original Folders -->
+      <section id="view-folders" class="hidden">
+        <div class="sec-head">
+          <div class="sec-title">NAS 原始資料夾（原位索引，不搬移檔案）</div>
+          <div class="sec-sub mono">/media/music</div>
+        </div>
+        <div id="folderList"></div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Persistent Player Bar -->
+  <footer class="player">
+    <div class="p-now">
+      <div class="p-thumb" id="pThumb"></div>
+      <div class="p-info">
+        <div class="p-title" id="pTitle">So What</div>
+        <div class="p-sub">
+          <span class="led" id="pLed"></span>
+          <span class="mono" id="pSpec">24/192 · DR14</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="p-center">
+      <div class="p-controls">
+        <button class="icon-btn" id="prevBtn" aria-label="上一首">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M6 6h2v12H6zm3.5 6 8.5 6V6z"/></svg>
+        </button>
+        <button class="play-btn" id="playBtn" aria-label="播放或暫停">
+          <svg id="playIcon" width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M6 5h4v14H6zm8 0h4v14h-4z"/></svg>
+        </button>
+        <button class="icon-btn" id="nextBtn" aria-label="下一首">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M16 6h2v12h-2zM6 18l8.5-6L6 6z"/></svg>
+        </button>
+      </div>
+      <div class="wave-row">
+        <span class="tcode mono" id="curTime">03:18</span>
+        <div class="wave" id="waveform" role="slider" aria-label="波形播放進度" tabindex="0"></div>
+        <span class="tcode r mono" id="totTime">09:22</span>
+      </div>
+    </div>
+
+    <div class="p-right">
+      <button class="icon-btn" data-view="lyrics" title="同步歌詞" aria-label="歌詞">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 12h11M4 18h14"/></svg>
+      </button>
+      <button class="icon-btn" data-view="signal" title="訊號路徑與 EQ" aria-label="訊號路徑">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 12h4l3-7 4 14 3-7h6"/></svg>
+      </button>
+    </div>
+  </footer>
+</div>
+
+<script>
+const covers = {
+  blue: `<svg viewBox="0 0 200 200"><defs><linearGradient id="g1" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#17324d"/><stop offset="100%" stop-color="#09131e"/></linearGradient></defs><rect width="200" height="200" fill="url(#g1)"/><circle cx="118" cy="92" r="56" fill="#60cdff" opacity=".22"/><circle cx="118" cy="92" r="34" fill="#60cdff" opacity=".32"/><path d="M0 155 Q65 120 130 148 T200 132 L200 200 L0 200Z" fill="#0d2236"/><text x="16" y="34" fill="#d9eefc" font-family="Plus Jakarta Sans" font-weight="700" font-size="13" letter-spacing="1.5">MILES DAVIS</text><text x="16" y="182" fill="#89c9f0" font-family="IBM Plex Mono" font-size="10">MASTER 24/192</text></svg>`,
+  sakamoto: `<svg viewBox="0 0 200 200"><defs><linearGradient id="g2" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#2b2623"/><stop offset="100%" stop-color="#12100f"/></linearGradient></defs><rect width="200" height="200" fill="url(#g2)"/><rect x="34" y="34" width="132" height="132" fill="none" stroke="#e4c8a4" stroke-opacity=".38" stroke-width="1.5"/><circle cx="100" cy="100" r="38" fill="#e8a33a" opacity=".24"/><text x="44" y="106" fill="#f3e7d6" font-family="Plus Jakarta Sans" font-weight="600" font-size="15">async</text><text x="44" y="152" fill="#cbb79b" font-family="IBM Plex Mono" font-size="9">DSD64 · 2.8 MHz</text></svg>`,
+  utada: `<svg viewBox="0 0 200 200"><defs><linearGradient id="g3" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#3a1d3e"/><stop offset="100%" stop-color="#140c18"/></linearGradient></defs><rect width="200" height="200" fill="url(#g3)"/><circle cx="80" cy="84" r="54" fill="#d48cff" opacity=".24"/><circle cx="132" cy="126" r="42" fill="#60cdff" opacity=".18"/><text x="18" y="36" fill="#f2dcff" font-family="Plus Jakarta Sans" font-weight="700" font-size="14">BAD MODE</text><text x="18" y="182" fill="#d7b8eb" font-family="IBM Plex Mono" font-size="10">FLAC 24/96</text></svg>`,
+  bach: `<svg viewBox="0 0 200 200"><defs><linearGradient id="g4" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#1d2c26"/><stop offset="100%" stop-color="#0d1411"/></linearGradient></defs><rect width="200" height="200" fill="url(#g4)"/><path d="M24 140 C60 40, 140 40, 176 140" fill="none" stroke="#7ad7a0" stroke-width="2" opacity=".5"/><text x="20" y="38" fill="#e0f2e7" font-family="Plus Jakarta Sans" font-weight="700" font-size="12">GOLDBERG VARIATIONS</text><text x="20" y="182" fill="#8fd6ad" font-family="IBM Plex Mono" font-size="10">FLAC + CUE · 16/44.1</text></svg>`,
+};
+
+const albums = [
+  {
+    id: "blue",
+    title: "Kind of Blue",
+    artist: "Miles Davis",
+    year: "1959 · 爵士 · 5 首 · 45:44",
+    cover: covers.blue,
+    tag: "24/192",
+    glow: "rgba(74, 128, 178, 0.28)",
+    versions: [
+      { label: "24/192 母帶", fmt: "FLAC 24/192", rate: "24/192 kHz", kbps: "5,412 kbps", dr: "DR14" },
+      { label: "1997 CD 原版", fmt: "FLAC 16/44.1", rate: "16/44.1 kHz", kbps: "782 kbps", dr: "DR12" },
+      { label: "SACD DSD64", fmt: "DSF 1-bit/2.8M", rate: "DSD64 (DoP)", kbps: "5,644 kbps", dr: "DR14" },
+    ],
+    tracks: [
+      { n: 1, title: "So What", sub: "Miles Davis, John Coltrane, Bill Evans", dur: "09:22", sec: 562, dr: "DR14" },
+      { n: 2, title: "Freddie Freeloader", sub: "Wynton Kelly (Piano)", dur: "09:46", sec: 586, dr: "DR13" },
+      { n: 3, title: "Blue in Green", sub: "Bill Evans, Miles Davis", dur: "05:37", sec: 337, dr: "DR15" },
+      { n: 4, title: "All Blues", sub: "Cannonball Adderley, Paul Chambers", dur: "11:33", sec: 693, dr: "DR14" },
+      { n: 5, title: "Flamenco Sketches", sub: "收錄原始母帶空間殘響", dur: "09:26", sec: 566, dr: "DR14" },
+    ],
+  },
+  {
+    id: "sakamoto",
+    title: "async",
+    artist: "坂本龍一 Ryuichi Sakamoto",
+    year: "2017 · 環境／現代古典 · 4 首精選",
+    cover: covers.sakamoto,
+    tag: "DSD64",
+    glow: "rgba(210, 146, 62, 0.22)",
+    versions: [
+      { label: "SACD DSD64", fmt: "DSF 2.8 MHz", rate: "DSD64 (DoP)", kbps: "5,644 kbps", dr: "DR13" },
+      { label: "Hi-Res 24/96", fmt: "FLAC 24/96", rate: "96 kHz / 24-bit", kbps: "2,640 kbps", dr: "DR13" },
+    ],
+    tracks: [
+      { n: 1, title: "andata", sub: "管風琴與空間錄音 · Gapless 銜接", dur: "04:31", sec: 271, dr: "DR13" },
+      { n: 2, title: "disintegration", sub: "準備鋼琴 (Prepared Piano)", dur: "03:22", sec: 202, dr: "DR14" },
+      { n: 3, title: "solari", sub: "合成器與弦樂層次", dur: "04:09", sec: 249, dr: "DR12" },
+      { n: 4, title: "fullmoon", sub: "多語朗誦 · The Sheltering Sky", dur: "04:41", sec: 281, dr: "DR13" },
+    ],
+  },
+  {
+    id: "utada",
+    title: "BADモード",
+    artist: "宇多田光 Hikaru Utada",
+    year: "2022 · J-Pop · 3 首精選",
+    cover: covers.utada,
+    tag: "24/96",
+    glow: "rgba(168, 102, 224, 0.24)",
+    versions: [
+      { label: "Hi-Res 24/96", fmt: "FLAC 24/96", rate: "96 kHz / 24-bit", kbps: "3,120 kbps", dr: "DR9" },
+    ],
+    tracks: [
+      { n: 1, title: "BADモード", sub: "Floating Points 共同製作", dur: "05:03", sec: 303, dr: "DR9" },
+      { n: 2, title: "君に夢中", sub: "日劇《最愛》主題曲", dur: "04:18", sec: 258, dr: "DR8" },
+      { n: 3, title: "One Last Kiss", sub: "福音戰士新劇場版：終", dur: "04:10", sec: 250, dr: "DR9" },
+    ],
+  },
+  {
+    id: "bach",
+    title: "Goldberg Variations (1981)",
+    artist: "Glenn Gould · J.S. Bach",
+    year: "1981 · 古典 · CUE 整軌分軌",
+    cover: covers.bach,
+    tag: "CUE",
+    glow: "rgba(54, 178, 118, 0.22)",
+    versions: [
+      { label: "整軌 FLAC + .cue", fmt: "FLAC 16/44.1", rate: "44.1 kHz / 16-bit", kbps: "618 kbps", dr: "DR15" },
+    ],
+    tracks: [
+      { n: 1, title: "Aria (BWV 988)", sub: "Work: Goldberg Variations · Track 01 (CUE)", dur: "03:05", sec: 185, dr: "DR15" },
+      { n: 2, title: "Variatio 1 a 1 Clav.", sub: "Gapless 零間隙樂章切換", dur: "01:10", sec: 70, dr: "DR15" },
+      { n: 3, title: "Variatio 2 a 1 Clav.", sub: "Glenn Gould (Piano)", dur: "00:50", sec: 50, dr: "DR14" },
+    ],
+  },
+];
+
+const lyricsSample = [
+  { t: "00:00", text: "（前奏 · 貝斯與鋼琴輕聲對話，錄音室空間感完整保留）" },
+  { t: "00:34", text: "經典低音主題進入 — Paul Chambers 撥弦質感" },
+  { t: "01:18", text: "Miles Davis 弱音小號主旋律，零壓縮動態展開" },
+  { t: "03:18", text: "John Coltrane 次中音薩克斯風獨奏段（目前播放）" },
+  { t: "05:42", text: "Cannonball Adderley 中音薩克斯風接續" },
+  { t: "07:50", text: "Bill Evans 鋼琴和聲收尾，無縫銜接下一軌" },
+];
+
+const state = {
+  view: "album",
+  albumIdx: 0,
+  verIdx: 0,
+  trackIdx: 0,
+  playing: true,
+  progress: 0.35,
+  rg: "off",
+  crossfeed: false,
+  peq: [0, 0, 0, 0, 0],
+  lyricIdx: 3,
+};
+
+const presets = {
+  flat: [0, 0, 0, 0, 0],
+  hd650: [3.2, -1.0, 0.4, 1.8, -0.8],
+  warm: [2.5, 1.4, 0.0, -1.2, -1.6],
+};
+
+const peaks = Array.from({ length: 64 }, (_, i) => {
+  const v = Math.abs(Math.sin(i * 0.37) * 0.55 + Math.cos(i * 0.19) * 0.3 + Math.sin(i * 0.91) * 0.15);
+  return Math.max(18, Math.min(100, Math.round(v * 100)));
+});
+
+const $ = (s) => document.querySelector(s);
+const $$ = (s) => [...document.querySelectorAll(s)];
+
+function isBitPerfect() {
+  return state.rg === "off" && !state.crossfeed && state.peq.every((v) => Math.abs(v) < 0.05);
+}
+
+function fmtSec(sec) {
+  const s = Math.max(0, Math.floor(sec));
+  return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
+}
+
+function render() {
+  const al = albums[state.albumIdx];
+  const ver = al.versions[state.verIdx] || al.versions[0];
+  const tr = al.tracks[state.trackIdx] || al.tracks[0];
+  const bp = isBitPerfect();
+
+  document.documentElement.style.setProperty("--glow", al.glow);
+
+  // Views
+  for (const v of ["album", "lyrics", "signal", "folders"]) {
+    $(`#view-${v}`).classList.toggle("hidden", state.view !== v);
+  }
+  $$(".nav-btn").forEach((b) => b.classList.toggle("on", b.dataset.view === state.view));
+
+  // DAC / Signal indicators
+  $("#dacLed").className = "led" + (bp ? "" : " enhanced");
+  $("#pLed").className = "led" + (bp ? "" : " enhanced");
+  $("#dacMode").textContent = bp ? "Bit-Perfect 獨佔" : "Enhanced · DSP 啟用";
+  $("#dacSpec").textContent = `WASAPI · ${ver.rate}`;
+
+  const badgeHtml = `<span class="led ${bp ? "" : "enhanced"}"></span> ${bp ? "Bit-Perfect" : "Enhanced (DSP)"}`;
+  $("#heroSignalBadge").className = "badge" + (bp ? "" : " enhanced");
+  $("#heroSignalBadge").innerHTML = badgeHtml;
+  $("#signalStatusBadge").className = "badge" + (bp ? "" : " enhanced");
+  $("#signalStatusBadge").innerHTML = `<span class="led ${bp ? "" : "enhanced"}"></span> ${bp ? "Bit-Perfect 位元完美" : "Enhanced · 經 DSP 處理"}`;
+
+  // Hero
+  $("#heroCover").innerHTML = al.cover;
+  $("#heroTitle").textContent = al.title;
+  $("#heroArtist").textContent = al.artist;
+  $("#heroYear").textContent = al.year;
+  $("#heroSpec").textContent = `${ver.fmt} · ${ver.kbps} · ${ver.dr}`;
+
+  $("#versionList").innerHTML = al.versions
+    .map((v, i) => `<button class="ver ${i === state.verIdx ? "on" : ""}" data-ver="${i}">${v.label}</button>`)
+    .join("");
+
+  // Tracklist
+  const q = $("#searchInput").value.trim().toLowerCase();
+  const filtered = al.tracks.filter((t) => !q || t.title.toLowerCase().includes(q) || t.sub.toLowerCase().includes(q) || al.artist.toLowerCase().includes(q));
+  $("#trackList").innerHTML = filtered
+    .map((t, idx) => {
+      const realIdx = al.tracks.indexOf(t);
+      const on = realIdx === state.trackIdx;
+      return `<button class="track ${on ? "active" : ""}" data-track="${realIdx}">
+        <span class="t-num mono">${on ? "▶" : t.n}</span>
+        <span class="t-main"><div class="t-title">${t.title}</div><div class="t-meta">${t.sub}</div></span>
+        <span class="t-dr mono">${t.dr}</span>
+        <span class="t-fmt mono">${ver.fmt}</span>
+        <span class="t-dur mono">${t.dur}</span>
+      </button>`;
+    })
+    .join("");
+
+  // Shelf
+  $("#albumShelf").innerHTML = albums
+    .map((a, i) => `<button class="album-card ${i === state.albumIdx ? "on" : ""}" data-album="${i}">
+      <div class="album-art">${a.cover}<span class="album-tag mono">${a.tag}</span></div>
+      <div class="album-name">${a.title}</div>
+      <div class="album-artist">${a.artist}</div>
+    </button>`)
+    .join("");
+
+  // Lyrics view
+  $("#lyricsCover").innerHTML = al.cover;
+  $("#lyricsTitle").textContent = tr.title;
+  $("#lyricsArtist").textContent = `${al.artist} · ${al.title}`;
+  $("#lyricsFmt").textContent = `${ver.fmt} · ${ver.dr} · Gapless 已就緒`;
+  $("#lyricsList").innerHTML = lyricsSample
+    .map((l, i) => `<button class="lyric ${i === state.lyricIdx ? "on" : ""}" data-lyric="${i}"><span class="mono" style="font-size:11px;margin-right:8px;opacity:.6">${l.t}</span>${l.text}</button>`)
+    .join("");
+
+  // Signal Path Chain
+  const dspSteps = [];
+  if (state.rg !== "off") dspSteps.push({ title: `ReplayGain (${state.rg === "album" ? "專輯模式 -4.2 dB" : "單曲模式 -5.1 dB"})`, desc: "EBU R128 響度標準化 · True Peak 防削波保護", warn: true });
+  if (state.peq.some((v) => Math.abs(v) >= 0.05)) dspSteps.push({ title: "64-bit 參數等化器 (PEQ)", desc: `增益：${state.peq.map((v) => (v > 0 ? "+" : "") + v.toFixed(1) + "dB").join(" / ")}`, warn: true });
+  if (state.crossfeed) dspSteps.push({ title: "耳機 Crossfeed", desc: "Bauer 立體聲自然化（700 Hz / 4.5 dB）", warn: true });
+
+  const chain = [
+    { title: `來源檔案 · ${ver.fmt}`, desc: `${al.artist} — ${tr.title} (${ver.kbps}, ${tr.dr})`, warn: false },
+    { title: "NAS 區網無損直出 (Direct Play)", desc: "nekod 原檔串流 · 無轉碼 · 下一首已完整預載至記憶體", warn: false },
+    ...dspSteps,
+    { title: "硬體獨佔輸出 · FiiO K11 R2R", desc: `WASAPI Exclusive · 自動採樣率切換 (${ver.rate})`, warn: false },
+  ];
+  $("#signalChain").innerHTML = chain
+    .map((n) => `<div class="node"><span class="node-dot ${n.warn ? "warn" : ""}"></span><div><div class="node-title">${n.title}</div><div class="node-desc">${n.desc}</div></div></div>`)
+    .join("");
+
+  // PEQ controls
+  const hz = ["60Hz", "250Hz", "1kHz", "4kHz", "12kHz"];
+  $("#peqBars").innerHTML = state.peq
+    .map((v, i) => `<div class="band"><span class="band-val mono">${v > 0 ? "+" : ""}${v.toFixed(1)}</span><input type="range" min="-6" max="6" step="0.2" value="${v}" data-band="${i}" aria-label="${hz[i]}"><span class="band-hz mono">${hz[i]}</span></div>`)
+    .join("");
+  $$("#rgSeg button").forEach((b) => b.classList.toggle("on", b.dataset.rg === state.rg));
+  $("#crossfeedBtn").textContent = state.crossfeed ? "已開啟" : "關閉";
+  $("#crossfeedBtn").classList.toggle("on", state.crossfeed);
+  $("#bypassBtn").classList.toggle("on", bp);
+
+  // Folders view
+  const folders = [
+    { name: "Jazz / Miles Davis - Kind of Blue (24-192 Master)", meta: "5 FLAC · 1 PDF 手冊 · 1.84 GB" },
+    { name: "Modern Classical / Ryuichi Sakamoto - async (DSD64)", meta: "14 DSF · 2.41 GB" },
+    { name: "J-Pop / Hikaru Utada - BAD MODE (24-96)", meta: "14 FLAC · 1.42 GB" },
+    { name: "Classical / Glenn Gould - Goldberg Variations (1981)", meta: "1 整軌 FLAC + .cue · 312 MB" },
+  ];
+  $("#folderList").innerHTML = folders
+    .map((f, i) => `<button class="folder-row" data-album="${i}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><div><div style="font-size:13px;font-weight:600">${f.name}</div><div class="mono" style="font-size:11px;color:var(--muted)">${f.meta}</div></div><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--muted)" stroke-width="2"><path d="m9 6 6 6-6 6"/></svg></button>`)
+    .join("");
+
+  // Player bar
+  $("#pThumb").innerHTML = al.cover;
+  $("#pTitle").textContent = `${tr.title} — ${al.artist}`;
+  $("#pSpec").textContent = `${ver.fmt} · ${tr.dr}`;
+  $("#curTime").textContent = fmtSec(tr.sec * state.progress);
+  $("#totTime").textContent = tr.dur;
+  $("#playIcon").innerHTML = state.playing
+    ? `<path d="M6 5h4v14H6zm8 0h4v14h-4z"/>`
+    : `<path d="M8 5v14l11-7z"/>`;
+
+  const cutoff = Math.floor(peaks.length * state.progress);
+  $("#waveform").innerHTML = peaks
+    .map((h, i) => `<i style="height:${h}%" class="${i <= cutoff ? "played" : ""}" data-w="${i}"></i>`)
+    .join("");
+}
+
+document.addEventListener("click", (e) => {
+  const viewBtn = e.target.closest("[data-view]");
+  if (viewBtn) { state.view = viewBtn.dataset.view; render(); return; }
+  const verBtn = e.target.closest("[data-ver]");
+  if (verBtn) { state.verIdx = Number(verBtn.dataset.ver); render(); return; }
+  const trBtn = e.target.closest("[data-track]");
+  if (trBtn) { state.trackIdx = Number(trBtn.dataset.track); state.playing = true; state.progress = 0.08; render(); return; }
+  const alBtn = e.target.closest("[data-album]");
+  if (alBtn) { state.albumIdx = Number(alBtn.dataset.album); state.verIdx = 0; state.trackIdx = 0; state.view = "album"; render(); return; }
+  const lyrBtn = e.target.closest("[data-lyric]");
+  if (lyrBtn) { state.lyricIdx = Number(lyrBtn.dataset.lyric); state.progress = (state.lyricIdx + 1) / (lyricsSample.length + 1); render(); return; }
+  const rgBtn = e.target.closest("[data-rg]");
+  if (rgBtn) { state.rg = rgBtn.dataset.rg; render(); return; }
+  const preBtn = e.target.closest("[data-preset]");
+  if (preBtn) {
+    state.peq = [...presets[preBtn.dataset.preset]];
+    $$("#presetSeg button").forEach((b) => b.classList.toggle("on", b === preBtn));
+    render();
+    return;
+  }
+  const wBar = e.target.closest("[data-w]");
+  if (wBar) { state.progress = (Number(wBar.dataset.w) + 0.5) / peaks.length; render(); return; }
+});
+
+document.addEventListener("input", (e) => {
+  if (e.target.id === "searchInput") { render(); return; }
+  if (e.target.dataset.band !== undefined) {
+    state.peq[Number(e.target.dataset.band)] = Number(e.target.value);
+    render();
+  }
+});
+
+$("#playBtn").onclick = () => { state.playing = !state.playing; render(); };
+$("#heroPlay").onclick = () => { state.playing = true; state.progress = 0.02; render(); };
+$("#prevBtn").onclick = () => { const n = albums[state.albumIdx].tracks.length; state.trackIdx = (state.trackIdx - 1 + n) % n; state.progress = 0; render(); };
+$("#nextBtn").onclick = () => { const n = albums[state.albumIdx].tracks.length; state.trackIdx = (state.trackIdx + 1) % n; state.progress = 0; render(); };
+$("#crossfeedBtn").onclick = () => { state.crossfeed = !state.crossfeed; render(); };
+$("#bypassBtn").onclick = () => { state.rg = "off"; state.crossfeed = false; state.peq = [0,0,0,0,0]; $$("#presetSeg button").forEach((b) => b.classList.toggle("on", b.dataset.preset === "flat")); render(); };
+$("#themeBtn").onclick = () => {
+  const root = document.documentElement;
+  const light = root.getAttribute("data-theme") === "light";
+  root.setAttribute("data-theme", light ? "dark" : "light");
+  $("#themeBtn").textContent = light ? "淺色模式" : "深色模式";
+};
+$("#hiresFilter").onclick = () => $("#hiresFilter").classList.toggle("on");
+$("#bookletBtn").onclick = () => { state.view = "lyrics"; render(); };
+
+render();
+</script>
+</body>
+</html>

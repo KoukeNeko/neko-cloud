@@ -1,0 +1,2217 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Neko Cloud Android 音樂 — 完整 UI 總覽</title>
+<style>
+:root {
+  --bg: #0f1113;
+  --surface: #181b1e;
+  --surface-hi: #22262a;
+  --surface-soft: #14171a;
+  --text: #e8eaed;
+  --text-2: #9aa0a6;
+  --text-3: #6c727a;
+  --primary: #60cdff;
+  --primary-dim: rgba(96, 205, 255, 0.14);
+  --on-primary: #062130;
+  --gold: #ffb74d;
+  --violet: #c58af9;
+  --mint: #7ce3a0;
+  --mint-dim: rgba(124, 227, 160, 0.14);
+  --rose: #ff7a90;
+  --avatar-bg: #324a5e;
+  --glass: rgba(26, 29, 33, 0.84);
+  --glass-rim: rgba(255, 255, 255, 0.08);
+  --frame-border: rgba(255, 255, 255, 0.10);
+  --shadow: 0 18px 42px rgba(0, 0, 0, 0.45);
+  --font: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, -apple-system, sans-serif;
+  --mono: ui-monospace, "Cascadia Mono", "SF Mono", Consolas, monospace;
+}
+
+body.light {
+  --bg: #f4f6f8;
+  --surface: #ffffff;
+  --surface-hi: #e9edf1;
+  --surface-soft: #eef1f4;
+  --text: #14171a;
+  --text-2: #5a626a;
+  --text-3: #838b94;
+  --primary: #0077b6;
+  --primary-dim: rgba(0, 119, 182, 0.12);
+  --on-primary: #ffffff;
+  --gold: #f59e0b;
+  --violet: #9333ea;
+  --mint: #16a34a;
+  --mint-dim: rgba(22, 163, 74, 0.12);
+  --avatar-bg: #cbd8e6;
+  --glass: rgba(255, 255, 255, 0.88);
+  --glass-rim: rgba(0, 0, 0, 0.07);
+  --frame-border: rgba(0, 0, 0, 0.12);
+  --shadow: 0 14px 34px rgba(15, 23, 42, 0.12);
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; -webkit-font-smoothing: antialiased; }
+
+html, body {
+  background: transparent;
+  color: var(--text);
+  font-family: var(--font);
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.board {
+  width: 100%;
+  max-width: 712px;
+  margin: 0 auto;
+  padding: 2px 0 8px;
+}
+
+/* Board toolbar */
+.board-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 14px;
+  flex-wrap: wrap;
+}
+.board-pills {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.b-pill {
+  background: #1a1e22;
+  color: #b6bcc4;
+  border: 1px solid rgba(255,255,255,0.08);
+  border-radius: 999px;
+  padding: 5px 11px;
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background .15s, color .15s, border-color .15s;
+}
+.b-pill:hover { color: #e8eaed; border-color: rgba(255,255,255,0.18); }
+.b-pill.active {
+  background: rgba(96,205,255,0.16);
+  color: #60cdff;
+  border-color: rgba(96,205,255,0.38);
+}
+
+/* Section headers */
+.sec-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 18px 0 10px;
+}
+.sec-row:first-of-type { margin-top: 4px; }
+.sec-num {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: #60cdff;
+  background: rgba(96,205,255,0.12);
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-weight: 600;
+}
+.sec-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #d8dde3;
+  letter-spacing: 0.01em;
+}
+.sec-line {
+  flex: 1;
+  height: 1px;
+  background: rgba(255,255,255,0.08);
+}
+
+/* 2-column phone grid */
+.grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.phone-col {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+}
+.phone-cap {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 4px;
+  font-size: 11.5px;
+  color: #a9b1ba;
+}
+.phone-cap strong { color: #e8eaed; font-weight: 600; }
+.phone-cap span { font-family: var(--mono); font-size: 10.5px; color: #7c8590; }
+
+/* Phone shell */
+.phone {
+  position: relative;
+  width: 100%;
+  height: 676px;
+  background: var(--bg);
+  color: var(--text);
+  border-radius: 34px;
+  border: 2px solid var(--frame-border);
+  box-shadow: var(--shadow);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Status bar */
+.sbar {
+  height: 30px;
+  padding: 8px 18px 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text);
+  flex-shrink: 0;
+  z-index: 5;
+}
+.sbar-r {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10.5px;
+  color: var(--text-2);
+  font-weight: 500;
+}
+.sbar-r .dac-tag {
+  color: var(--mint);
+  font-family: var(--mono);
+  font-size: 9.5px;
+  font-weight: 600;
+}
+
+/* Screen body */
+.scr {
+  flex: 1;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  padding: 6px 14px 12px;
+  overflow: hidden;
+  min-height: 0;
+}
+.scr.pad-nav { padding-bottom: 62px; }
+
+/* Home indicator */
+.home-ind {
+  position: absolute;
+  bottom: 6px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 96px;
+  height: 3.5px;
+  border-radius: 99px;
+  background: rgba(255,255,255,0.28);
+  z-index: 20;
+}
+body.light .home-ind { background: rgba(0,0,0,0.22); }
+
+/* Top bar matching real Android app */
+.topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 4px 0 12px;
+  gap: 8px;
+}
+.topbar-title {
+  font-size: 23px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--text);
+}
+.topbar-sub-title {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.topbar-acts {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-shrink: 0;
+}
+.c-btn {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: var(--surface-hi);
+  color: var(--text);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  flex-shrink: 0;
+}
+.c-btn.ghost { background: transparent; }
+.avatar {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: var(--avatar-bg);
+  color: #e8eaed;
+  font-size: 12.5px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+body.light .avatar { color: #14171a; }
+
+.rate-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: var(--mint-dim);
+  color: var(--mint);
+  padding: 4px 9px;
+  border-radius: 999px;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+.dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--mint);
+  flex-shrink: 0;
+}
+
+/* Borderless 24px card (Theme.kt surfaceContainer) */
+.card {
+  background: var(--surface);
+  border-radius: 22px;
+  padding: 13px;
+}
+.card-sm {
+  background: var(--surface);
+  border-radius: 16px;
+  padding: 10px 12px;
+}
+
+/* SVG icon helper */
+.ico {
+  width: 16px;
+  height: 16px;
+  display: block;
+  flex-shrink: 0;
+}
+.ico-sm { width: 14px; height: 14px; display: block; flex-shrink: 0; }
+.ico-lg { width: 20px; height: 20px; display: block; flex-shrink: 0; }
+
+/* Screen 1: Bento Home */
+.bento {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.bento-tall {
+  background: var(--surface);
+  border-radius: 22px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  min-height: 158px;
+}
+.bento-right {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.bento-box {
+  background: var(--surface);
+  border-radius: 22px;
+  padding: 12px 13px;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+.b-title { font-size: 13.5px; font-weight: 700; color: var(--text); }
+.b-sub { font-size: 11px; color: var(--text-2); margin-top: 2px; }
+
+.chips-3 {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.chip {
+  background: var(--surface);
+  border-radius: 15px;
+  padding: 9px 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text);
+}
+.chip svg { color: var(--primary); }
+
+.shelf-hdr {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+.shelf-hdr h4 { font-size: 12.5px; font-weight: 700; color: var(--text); }
+.shelf-hdr span { font-size: 11px; color: var(--primary); font-weight: 600; }
+
+.alb-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.alb-card {
+  background: var(--surface);
+  border-radius: 20px;
+  padding: 9px;
+}
+.alb-card.active {
+  box-shadow: inset 0 0 0 1.5px var(--primary);
+}
+.art {
+  width: 100%;
+  aspect-ratio: 1;
+  border-radius: 14px;
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 9px;
+}
+.art-miles {
+  background: radial-gradient(circle at 62% 52%, #2c688a 0%, #15344b 44%, #0b1b29 100%);
+}
+.art-sakamoto {
+  background: radial-gradient(circle at 55% 48%, #5b4528 0%, #241c13 56%, #13110e 100%);
+}
+.art-utada {
+  background: radial-gradient(circle at 48% 44%, #4f2a66 0%, #221330 56%, #120c18 100%);
+}
+.art-evans {
+  background: radial-gradient(circle at 50% 42%, #214e3d 0%, #112921 56%, #0b1713 100%);
+}
+.art-circle {
+  position: absolute;
+  width: 58%;
+  height: 58%;
+  border-radius: 50%;
+  right: 12%;
+  top: 22%;
+  background: rgba(96,205,255,0.22);
+  box-shadow: 0 0 0 12px rgba(96,205,255,0.08);
+}
+.art-label {
+  position: relative;
+  z-index: 2;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: rgba(255,255,255,0.88);
+  text-transform: uppercase;
+}
+.art-badge {
+  position: relative;
+  z-index: 2;
+  align-self: flex-start;
+  background: rgba(15,17,19,0.78);
+  color: #e8eaed;
+  font-family: var(--mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 6px;
+}
+.alb-name { font-size: 12px; font-weight: 700; margin-top: 7px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.alb-artist { font-size: 10.5px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* Floating liquid-glass mini player */
+.mini-player {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 62px;
+  background: var(--glass);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid var(--glass-rim);
+  border-radius: 999px;
+  padding: 6px 8px 6px 7px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  z-index: 12;
+}
+.mini-thumb {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 60% 50%, #3a8bb5, #0e2536);
+  flex-shrink: 0;
+}
+.mini-meta { flex: 1; min-width: 0; }
+.mini-t { font-size: 11.5px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mini-s {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-family: var(--mono);
+  font-size: 9.5px;
+  color: var(--text-2);
+}
+.mini-play {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: var(--primary);
+  color: var(--on-primary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+/* Bare Bottom Nav Bar (matches MainActivity.kt NavBar) */
+.bnav {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 58px;
+  padding: 6px 10px 12px;
+  background: linear-gradient(to top, var(--bg) 72%, transparent);
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  align-items: center;
+  z-index: 10;
+}
+.bnav-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  color: var(--text-2);
+  font-size: 9.5px;
+  font-weight: 500;
+  position: relative;
+}
+.bnav-item.active {
+  color: var(--text);
+  font-weight: 700;
+}
+.bnav-item.active svg { color: var(--primary); }
+.bnav-dot {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--primary);
+  margin-top: 1px;
+}
+
+/* Screen 2: Album Detail */
+.alb-hero {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  margin-bottom: 12px;
+}
+.alb-hero-art {
+  width: 96px;
+  height: 96px;
+  border-radius: 18px;
+  flex-shrink: 0;
+}
+.alb-hero-info { flex: 1; min-width: 0; }
+.alb-hero-title { font-size: 17px; font-weight: 700; line-height: 1.2; }
+.alb-hero-artist { font-size: 12px; color: var(--primary); font-weight: 600; margin-top: 2px; }
+.alb-hero-meta { font-size: 10.5px; color: var(--text-2); margin-top: 4px; }
+.tag-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 7px;
+}
+.mtag {
+  font-family: var(--mono);
+  font-size: 9.5px;
+  font-weight: 600;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: var(--surface-hi);
+  color: var(--text);
+}
+.mtag.mint { background: var(--mint-dim); color: var(--mint); }
+.mtag.pri { background: var(--primary-dim); color: var(--primary); }
+
+.act-row {
+  display: grid;
+  grid-template-columns: 1.2fr 1fr auto auto;
+  gap: 7px;
+  margin-bottom: 12px;
+}
+.btn-pri {
+  background: var(--primary);
+  color: var(--on-primary);
+  border-radius: 14px;
+  padding: 9px 10px;
+  font-size: 11.5px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+}
+.btn-tonal {
+  background: var(--surface);
+  color: var(--text);
+  border-radius: 14px;
+  padding: 9px 10px;
+  font-size: 11.5px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+}
+.btn-sq {
+  width: 36px;
+  height: 36px;
+  background: var(--surface);
+  color: var(--text);
+  border-radius: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.track-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.trow {
+  background: var(--surface);
+  border-radius: 15px;
+  padding: 9px 11px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.trow.playing {
+  background: rgba(96,205,255,0.11);
+}
+.tnum {
+  width: 18px;
+  text-align: center;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--text-3);
+  font-weight: 600;
+}
+.trow.playing .tnum { color: var(--primary); }
+.tmeta { flex: 1; min-width: 0; }
+.ttitle { font-size: 12px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.trow.playing .ttitle { color: var(--primary); }
+.tsub { font-family: var(--mono); font-size: 9.5px; color: var(--text-2); margin-top: 1px; }
+.tdur { font-family: var(--mono); font-size: 10.5px; color: var(--text-2); flex-shrink: 0; }
+
+/* Screen 3: Digital Booklet Sheet */
+.dim-bg {
+  position: absolute;
+  inset: 0;
+  background: rgba(7, 9, 11, 0.72);
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+}
+.sheet {
+  background: var(--surface);
+  border-radius: 26px 26px 0 0;
+  padding: 10px 14px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  height: 558px;
+}
+.sheet-handle {
+  width: 36px;
+  height: 4px;
+  border-radius: 99px;
+  background: var(--text-3);
+  margin: 0 auto 2px;
+  opacity: 0.6;
+}
+.sheet-hdr {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.pdf-page {
+  flex: 1;
+  background: #ece7dc;
+  color: #1c1a17;
+  border-radius: 16px;
+  padding: 16px 15px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  position: relative;
+  overflow: hidden;
+}
+.pdf-kicker {
+  font-family: var(--mono);
+  font-size: 9px;
+  letter-spacing: 0.14em;
+  color: #6b5e4c;
+  text-transform: uppercase;
+}
+.pdf-h {
+  font-size: 17px;
+  font-weight: 700;
+  margin-top: 4px;
+  color: #161412;
+  letter-spacing: -0.01em;
+}
+.pdf-body {
+  font-size: 10.5px;
+  line-height: 1.55;
+  color: #3a342c;
+  margin-top: 8px;
+}
+.pdf-credits {
+  margin-top: 10px;
+  border-top: 1px solid rgba(28,26,23,0.16);
+  padding-top: 9px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px 10px;
+  font-size: 9.5px;
+}
+.pdf-credits div span {
+  display: block;
+  font-size: 8.5px;
+  color: #6b5e4c;
+  text-transform: uppercase;
+  font-family: var(--mono);
+}
+.pdf-credits div strong { color: #161412; font-weight: 600; }
+.pdf-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-family: var(--mono);
+  font-size: 9px;
+  color: #6b5e4c;
+  border-top: 1px solid rgba(28,26,23,0.14);
+  padding-top: 7px;
+}
+.pdf-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.page-dots {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.pdot { width: 5px; height: 5px; border-radius: 50%; background: var(--surface-hi); }
+.pdot.active { width: 16px; border-radius: 99px; background: var(--primary); }
+
+/* Screen 4: NAS Folders (aligned to Files.kt) */
+.crumb {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--text-2);
+  margin-bottom: 10px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.crumb strong { color: var(--primary); font-weight: 600; }
+.stat-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.stat-box {
+  background: var(--surface);
+  border-radius: 18px;
+  padding: 10px 12px;
+}
+.stat-k { font-size: 10px; color: var(--text-2); }
+.stat-v { font-size: 14px; font-weight: 700; margin-top: 2px; font-family: var(--mono); }
+.stat-bar {
+  height: 4px;
+  border-radius: 99px;
+  background: var(--surface-hi);
+  margin-top: 6px;
+  overflow: hidden;
+}
+.stat-fill { height: 100%; background: var(--primary); border-radius: 99px; }
+
+.frow {
+  background: var(--surface);
+  border-radius: 16px;
+  padding: 9px 11px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.fico {
+  width: 34px;
+  height: 34px;
+  border-radius: 11px;
+  background: var(--surface-hi);
+  color: var(--primary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.fico.gold { color: var(--gold); }
+.fico.mint { color: var(--mint); }
+.fico.violet { color: var(--violet); }
+.fmeta { flex: 1; min-width: 0; }
+.fname { font-size: 12px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fsub { font-family: var(--mono); font-size: 9.5px; color: var(--text-2); margin-top: 1px; }
+
+/* Now Playing shared chrome (Screens 5-9) */
+.np-bg {
+  background: radial-gradient(circle at 50% 24%, rgba(44, 104, 138, 0.34) 0%, var(--bg) 64%);
+}
+body.light .np-bg {
+  background: radial-gradient(circle at 50% 24%, rgba(0, 119, 182, 0.14) 0%, var(--bg) 64%);
+}
+.np-hdr {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+.np-hdr-mid { text-align: center; min-width: 0; }
+.np-hdr-k { font-size: 10px; color: var(--text-2); }
+.np-hdr-v { font-size: 12px; font-weight: 700; }
+
+.np-art-wrap {
+  width: 244px;
+  height: 244px;
+  margin: 6px auto 14px;
+  border-radius: 22px;
+  box-shadow: 0 16px 36px rgba(0,0,0,0.45);
+}
+
+.np-track-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.np-title { font-size: 19px; font-weight: 700; letter-spacing: -0.02em; }
+.np-artist { font-size: 12.5px; color: var(--text-2); }
+
+.bp-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--mint-dim);
+  color: var(--mint);
+  padding: 5px 11px;
+  border-radius: 999px;
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 600;
+  margin-bottom: 12px;
+}
+
+/* Waveform seekbar */
+.wf {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2.5px;
+  height: 30px;
+  margin-bottom: 4px;
+}
+.wf span {
+  flex: 1;
+  border-radius: 99px;
+  background: var(--surface-hi);
+}
+.wf span.on { background: var(--primary); }
+.wf-times {
+  display: flex;
+  justify-content: space-between;
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--text-2);
+  margin-bottom: 12px;
+}
+
+.transport {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 8px;
+  margin-bottom: 14px;
+}
+.play-sq {
+  width: 52px;
+  height: 52px;
+  border-radius: 18px;
+  background: var(--primary);
+  color: var(--on-primary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 8px 22px rgba(96,205,255,0.28);
+}
+
+/* 5-tab pill at bottom of Now Playing */
+.np-tabs {
+  margin-top: auto;
+  background: var(--surface);
+  border-radius: 999px;
+  padding: 4px;
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 2px;
+  margin-bottom: 8px;
+}
+.np-tab {
+  text-align: center;
+  padding: 6px 2px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+.np-tab.active {
+  background: var(--surface-hi);
+  color: var(--text);
+}
+
+/* Compact mini-header inside Lyrics/Queue/Signal/EQ */
+.np-mini-bar {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  background: var(--surface);
+  border-radius: 16px;
+  padding: 8px 10px;
+  margin-bottom: 10px;
+}
+.np-mini-art {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  flex-shrink: 0;
+}
+
+/* Screen 6: Synced Lyrics */
+.lrc-box {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 13px;
+  padding: 6px 4px;
+}
+.lrc-line {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-3);
+  line-height: 1.35;
+}
+.lrc-line.near { color: var(--text-2); }
+.lrc-line.active {
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--text);
+}
+.lrc-tr {
+  display: block;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--primary);
+  margin-top: 3px;
+}
+.lrc-ts {
+  display: inline-block;
+  font-family: var(--mono);
+  font-size: 9.5px;
+  color: var(--primary);
+  background: var(--primary-dim);
+  padding: 2px 7px;
+  border-radius: 999px;
+  margin-bottom: 4px;
+}
+
+/* Screen 7: Queue */
+.q-hdr {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+.q-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: 1;
+}
+.qrow {
+  background: var(--surface);
+  border-radius: 15px;
+  padding: 8px 10px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.qrow.cur {
+  background: rgba(96,205,255,0.12);
+}
+.qart {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  flex-shrink: 0;
+}
+.qdrag { color: var(--text-3); flex-shrink: 0; }
+
+/* Screen 8: Bit-Perfect Signal Path */
+.sp-banner {
+  background: var(--mint-dim);
+  border-radius: 18px;
+  padding: 11px 13px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.sp-badge {
+  width: 34px;
+  height: 34px;
+  border-radius: 12px;
+  background: rgba(124,227,160,0.22);
+  color: var(--mint);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.sp-chain {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  flex: 1;
+}
+.sp-node {
+  background: var(--surface);
+  border-radius: 16px;
+  padding: 9px 11px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.sp-ico {
+  width: 30px;
+  height: 30px;
+  border-radius: 10px;
+  background: var(--surface-hi);
+  color: var(--primary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.sp-ico.mint { color: var(--mint); background: var(--mint-dim); }
+.sp-ico.dim { color: var(--text-2); }
+.sp-link {
+  width: 2px;
+  height: 10px;
+  background: rgba(124,227,160,0.45);
+  margin-left: 25px;
+}
+.sp-k { font-size: 10px; color: var(--text-2); }
+.sp-v { font-size: 12px; font-weight: 700; }
+.sp-spec { font-family: var(--mono); font-size: 9.5px; color: var(--text-2); }
+
+/* Screen 9: 5-Band PEQ & DSP */
+.eq-chart {
+  background: var(--surface);
+  border-radius: 18px;
+  padding: 10px 12px 8px;
+  margin-bottom: 9px;
+}
+.eq-sliders {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 6px;
+  background: var(--surface);
+  border-radius: 18px;
+  padding: 11px 8px 9px;
+  margin-bottom: 9px;
+}
+.eq-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+}
+.eq-db { font-family: var(--mono); font-size: 9.5px; color: var(--primary); font-weight: 600; }
+.eq-track {
+  width: 6px;
+  height: 82px;
+  border-radius: 99px;
+  background: var(--surface-hi);
+  position: relative;
+}
+.eq-fill {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: var(--primary);
+  border-radius: 99px;
+}
+.eq-thumb {
+  position: absolute;
+  left: 50%;
+  transform: translate(-50%, 50%);
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--text);
+  border: 2.5px solid var(--primary);
+}
+.eq-hz { font-family: var(--mono); font-size: 9.5px; color: var(--text-2); }
+
+.dsp-row {
+  background: var(--surface);
+  border-radius: 15px;
+  padding: 9px 11px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.sw {
+  width: 34px;
+  height: 19px;
+  border-radius: 99px;
+  background: var(--surface-hi);
+  position: relative;
+  flex-shrink: 0;
+}
+.sw.on { background: var(--primary); }
+.sw::after {
+  content: "";
+  position: absolute;
+  top: 2.5px;
+  left: 2.5px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--text);
+}
+.sw.on::after { left: 17.5px; background: var(--on-primary); }
+
+/* Screen 10: Lock Screen Media Control */
+.lock-bg {
+  background:
+    radial-gradient(circle at 24% 18%, rgba(96,205,255,0.22), transparent 46%),
+    radial-gradient(circle at 80% 72%, rgba(197,138,249,0.16), transparent 48%),
+    linear-gradient(180deg, #0b1117 0%, #0f1318 60%, #090b0d 100%);
+}
+body.light .lock-bg {
+  background:
+    radial-gradient(circle at 24% 18%, rgba(0,119,182,0.18), transparent 46%),
+    radial-gradient(circle at 80% 72%, rgba(147,51,234,0.12), transparent 48%),
+    linear-gradient(180deg, #dde7f0 0%, #edf2f7 60%, #e4ebf2 100%);
+}
+.lock-clock {
+  text-align: center;
+  margin: 26px 0 22px;
+}
+.lock-date { font-size: 12px; color: var(--text-2); font-weight: 500; }
+.lock-time {
+  font-size: 62px;
+  font-weight: 300;
+  letter-spacing: -0.04em;
+  line-height: 1.02;
+  margin-top: 2px;
+}
+.lock-card {
+  background: var(--glass);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border: 1px solid var(--glass-rim);
+  border-radius: 26px;
+  padding: 14px;
+  margin-bottom: 10px;
+}
+.lock-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+.lock-app {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--text-2);
+  font-weight: 600;
+}
+.out-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: var(--primary-dim);
+  color: var(--primary);
+  padding: 4px 9px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+}
+.lock-mid {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  margin-bottom: 12px;
+}
+.lock-art { width: 48px; height: 48px; border-radius: 13px; flex-shrink: 0; }
+.lock-notif {
+  background: var(--surface);
+  border-radius: 20px;
+  padding: 11px 13px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.lock-foot {
+  margin-top: auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 12px 14px;
+}
+.lock-fp {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(255,255,255,0.22);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-2);
+}
+body.light .lock-fp { border-color: rgba(0,0,0,0.18); }
+
+@media (max-width: 620px) {
+  .grid { grid-template-columns: 1fr; }
+}
+</style>
+</head>
+<body>
+<div class="board">
+  <!-- Toolbar -->
+  <div class="board-bar">
+    <div class="board-pills">
+      <button class="b-pill active" onclick="filterSec('all', this)">全部 10 個畫面</button>
+      <button class="b-pill" onclick="filterSec('lib', this)">音樂庫 (01-04)</button>
+      <button class="b-pill" onclick="filterSec('np', this)">播放器 (05-08)</button>
+      <button class="b-pill" onclick="filterSec('hifi', this)">EQ 與鎖屏 (09-10)</button>
+    </div>
+    <button class="b-pill" id="themeBtn" onclick="toggleTheme()">切換淺色模式</button>
+  </div>
+
+  <!-- SECTION 1: LIBRARY & BROWSE -->
+  <div class="sec-group" data-group="lib">
+    <div class="sec-row">
+      <span class="sec-num">01 — 04</span>
+      <span class="sec-title">音樂庫、專輯詳情、數位冊頁與 NAS 資料夾</span>
+      <span class="sec-line"></span>
+    </div>
+
+    <div class="grid">
+      <!-- 01: Music Home Bento -->
+      <div class="phone-col">
+        <div class="phone-cap"><strong>01 音樂首頁</strong><span>對齊實機「相簿」Bento</span></div>
+        <div class="phone">
+          <div class="sbar">
+            <span>11:14</span>
+            <span class="sbar-r"><span>5G</span><span>96%</span></span>
+          </div>
+          <div class="scr pad-nav">
+            <div class="topbar">
+              <div class="topbar-title">音樂</div>
+              <div class="topbar-acts">
+                <span class="rate-pill"><span class="dot"></span>192k</span>
+                <div class="c-btn">
+                  <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+                </div>
+                <div class="avatar">A</div>
+              </div>
+            </div>
+
+            <div class="bento">
+              <div class="bento-tall">
+                <!-- 9-sided Cookie badge (#ffb74d) -->
+                <svg width="42" height="42" viewBox="0 0 48 48">
+                  <path fill="#ffb74d" d="M24 3c2.5 0 4.2 2.4 6.5 3.1 2.4.8 5.2-.3 7.1 1.3 1.9 1.6 1.7 4.6 3.1 6.7 1.4 2.1 4.3 2.9 4.8 5.4.5 2.4-1.5 4.7-1.5 7.2s2 4.8 1.5 7.2c-.5 2.5-3.4 3.3-4.8 5.4-1.4 2.1-1.2 5.1-3.1 6.7-1.9 1.6-4.7.5-7.1 1.3-2.3.7-4 3.1-6.5 3.1s-4.2-2.4-6.5-3.1c-2.4-.8-5.2.3-7.1-1.3-1.9-1.6-1.7-4.6-3.1-6.7-1.4-2.1-4.3-2.9-4.8-5.4-.5-2.4 1.5-4.7 1.5-7.2s-2-4.8-1.5-7.2c.5-2.5 3.4-3.3 4.8-5.4 1.4-2.1 1.2-5.1 3.1-6.7 1.9-1.6 4.7-.5 7.1-1.3C19.8 5.4 21.5 3 24 3z"/>
+                  <path d="M16 24h3l2-6 3.5 12 2.5-8 2 2h3" fill="none" stroke="#181b1e" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+                <div>
+                  <div class="b-title">Hi-Res 母帶</div>
+                  <div class="b-sub">128 張 · 24-bit / DSD</div>
+                </div>
+              </div>
+              <div class="bento-right">
+                <div class="bento-box">
+                  <!-- 4-leaf Clover badge (#c58af9) -->
+                  <svg width="32" height="32" viewBox="0 0 40 40">
+                    <circle cx="14" cy="14" r="9" fill="#c58af9"/>
+                    <circle cx="26" cy="14" r="9" fill="#c58af9"/>
+                    <circle cx="14" cy="26" r="9" fill="#c58af9"/>
+                    <circle cx="26" cy="26" r="9" fill="#c58af9"/>
+                    <path d="M20 14v6l4 2" fill="none" stroke="#181b1e" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+                  </svg>
+                  <div>
+                    <div class="b-title">最近播放</div>
+                    <div class="b-sub">24 首無損</div>
+                  </div>
+                </div>
+                <div class="bento-box">
+                  <div>
+                    <div class="b-title">我的最愛</div>
+                    <div class="b-sub">42 首歌曲</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="chips-3">
+              <div class="chip">
+                <svg class="ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg>
+                訊號路徑
+              </div>
+              <div class="chip">
+                <svg class="ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M2 14h4M10 8h4M18 16h4"/></svg>
+                參數 EQ
+              </div>
+              <div class="chip">
+                <svg class="ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+                資料夾
+              </div>
+            </div>
+
+            <div class="shelf-hdr">
+              <h4>我的專輯</h4>
+              <span>全部 312 張</span>
+            </div>
+
+            <div class="alb-grid">
+              <div class="alb-card active">
+                <div class="art art-miles">
+                  <div class="art-circle"></div>
+                  <div class="art-label">Miles Davis</div>
+                  <div class="art-badge">24/192</div>
+                </div>
+                <div class="alb-name">Kind of Blue</div>
+                <div class="alb-artist">Miles Davis</div>
+              </div>
+              <div class="alb-card">
+                <div class="art art-sakamoto">
+                  <div class="art-label">Ryuichi Sakamoto</div>
+                  <div class="art-badge">DSD64</div>
+                </div>
+                <div class="alb-name">async</div>
+                <div class="alb-artist">坂本龍一</div>
+              </div>
+            </div>
+
+            <!-- Floating glass mini player -->
+            <div class="mini-player">
+              <div class="mini-thumb"></div>
+              <div class="mini-meta">
+                <div class="mini-t">So What · Miles Davis</div>
+                <div class="mini-s"><span class="dot"></span>FLAC 24/192 · DR14</div>
+              </div>
+              <div class="mini-play">
+                <svg class="ico-sm" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>
+              </div>
+            </div>
+          </div>
+
+          <!-- Bare Bottom Nav Bar -->
+          <div class="bnav">
+            <div class="bnav-item">
+              <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m21 16-5-5-6 6-2.5-2.5L3 19"/></svg>
+              <span>相片</span>
+            </div>
+            <div class="bnav-item">
+              <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="3" width="16" height="18" rx="3"/><path d="M9 8h6M9 12h6"/></svg>
+              <span>相簿</span>
+            </div>
+            <div class="bnav-item active">
+              <svg class="ico" viewBox="0 0 24 24" fill="currentColor"><path d="M12 3v10.55A4 4 0 1 0 14 17V7h4V3h-6z"/></svg>
+              <span>音樂</span>
+              <span class="bnav-dot"></span>
+            </div>
+            <div class="bnav-item">
+              <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+              <span>檔案</span>
+            </div>
+            <div class="bnav-item">
+              <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/></svg>
+              <span>備份</span>
+            </div>
+          </div>
+          <div class="home-ind"></div>
+        </div>
+      </div>
+
+      <!-- 02: Album Detail & CUE Split -->
+      <div class="phone-col">
+        <div class="phone-cap"><strong>02 專輯詳情與 CUE 分軌</strong><span>Hi-Res / DR14 / 離線快取</span></div>
+        <div class="phone">
+          <div class="sbar">
+            <span>11:14</span>
+            <span class="sbar-r"><span>5G</span><span>96%</span></span>
+          </div>
+          <div class="scr">
+            <div class="topbar">
+              <div class="c-btn">
+                <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m15 18-6-6 6-6"/></svg>
+              </div>
+              <div class="topbar-sub-title">專輯詳情</div>
+              <div class="c-btn">
+                <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="5" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="12" cy="19" r="1.5"/></svg>
+              </div>
+            </div>
+
+            <div class="alb-hero">
+              <div class="art art-miles alb-hero-art">
+                <div class="art-circle"></div>
+                <div class="art-label">Miles Davis</div>
+                <div class="art-badge">24/192</div>
+              </div>
+              <div class="alb-hero-info">
+                <div class="alb-hero-title">Kind of Blue</div>
+                <div class="alb-hero-artist">Miles Davis</div>
+                <div class="alb-hero-meta">1959 · Jazz · 5 首 · 45:44</div>
+                <div class="tag-row">
+                  <span class="mtag mint">FLAC 24/192</span>
+                  <span class="mtag pri">DR14</span>
+                  <span class="mtag">CUE</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="act-row">
+              <div class="btn-pri">
+                <svg class="ico-sm" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
+                播放全部
+              </div>
+              <div class="btn-tonal">
+                <svg class="ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></svg>
+                隨機
+              </div>
+              <div class="btn-sq" title="數位冊頁 PDF">
+                <svg class="ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+              </div>
+              <div class="btn-sq" title="已離線快取">
+                <svg class="ico-sm" style="color:var(--mint)" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v12m0 0-4-4m4 4 4-4M5 20h14"/></svg>
+              </div>
+            </div>
+
+            <div class="track-list">
+              <div class="trow playing">
+                <div class="tnum">01</div>
+                <div class="tmeta">
+                  <div class="ttitle">So What</div>
+                  <div class="tsub">FLAC 24/192 · 5,412 kbps · DR14</div>
+                </div>
+                <div class="tdur">09:22</div>
+              </div>
+              <div class="trow">
+                <div class="tnum">02</div>
+                <div class="tmeta">
+                  <div class="ttitle">Freddie Freeloader</div>
+                  <div class="tsub">FLAC 24/192 · 5,280 kbps · DR13</div>
+                </div>
+                <div class="tdur">09:46</div>
+              </div>
+              <div class="trow">
+                <div class="tnum">03</div>
+                <div class="tmeta">
+                  <div class="ttitle">Blue in Green</div>
+                  <div class="tsub">FLAC 24/192 · 4,910 kbps · DR15</div>
+                </div>
+                <div class="tdur">05:37</div>
+              </div>
+              <div class="trow">
+                <div class="tnum">04</div>
+                <div class="tmeta">
+                  <div class="ttitle">All Blues</div>
+                  <div class="tsub">CUE 分軌 · 24/192 · DR14</div>
+                </div>
+                <div class="tdur">11:33</div>
+              </div>
+              <div class="trow">
+                <div class="tnum">05</div>
+                <div class="tmeta">
+                  <div class="ttitle">Flamenco Sketches</div>
+                  <div class="tsub">CUE 分軌 · 24/192 · DR14</div>
+                </div>
+                <div class="tdur">09:26</div>
+              </div>
+            </div>
+          </div>
+          <div class="home-ind"></div>
+        </div>
+      </div>
+
+      <!-- 03: Digital Booklet PDF Bottom Sheet -->
+      <div class="phone-col">
+        <div class="phone-cap"><strong>03 數位冊頁 (Digital Booklet)</strong><span>PDF 內頁與錄音母帶資訊</span></div>
+        <div class="phone">
+          <div class="sbar">
+            <span>11:14</span>
+            <span class="sbar-r"><span>5G</span><span>96%</span></span>
+          </div>
+          <div class="scr">
+            <!-- Dimmed background hint -->
+            <div class="topbar" style="opacity:.35">
+              <div class="c-btn"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m15 18-6-6 6-6"/></svg></div>
+              <div class="topbar-sub-title">Kind of Blue</div>
+              <div class="c-btn"></div>
+            </div>
+
+            <div class="dim-bg">
+              <div class="sheet">
+                <div class="sheet-handle"></div>
+                <div class="sheet-hdr">
+                  <div>
+                    <div style="font-size:14px;font-weight:700">數位冊頁 · Booklet.pdf</div>
+                    <div style="font-size:10.5px;color:var(--text-2)">Kind of Blue (1959 Master) · 18.4 MB</div>
+                  </div>
+                  <div class="c-btn">
+                    <svg class="ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18M6 6l12 12"/></svg>
+                  </div>
+                </div>
+
+                <div class="pdf-page">
+                  <div>
+                    <div class="pdf-kicker">Columbia 30th Street Studio · New York</div>
+                    <div class="pdf-h">KIND OF BLUE — LINER NOTES</div>
+                    <div class="pdf-body">
+                      Recorded March 2 &amp; April 22, 1959 on three-track analog tape. Transferred directly from the original prime master at 24-bit / 192 kHz PCM with zero dynamic range compression.
+                    </div>
+                    <div class="pdf-credits">
+                      <div><span>Trumpet</span><strong>Miles Davis</strong></div>
+                      <div><span>Tenor Sax</span><strong>John Coltrane</strong></div>
+                      <div><span>Alto Sax</span><strong>Cannonball Adderley</strong></div>
+                      <div><span>Piano</span><strong>Bill Evans / W. Kelly</strong></div>
+                      <div><span>Bass</span><strong>Paul Chambers</strong></div>
+                      <div><span>Mastering</span><strong>Mark Wilder (2013)</strong></div>
+                    </div>
+                  </div>
+                  <div class="pdf-foot">
+                    <span>ARCHIVE EDITION · DR14</span>
+                    <span>PAGE 03 / 16</span>
+                  </div>
+                </div>
+
+                <div class="pdf-bar">
+                  <div class="c-btn">
+                    <svg class="ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m15 18-6-6 6-6"/></svg>
+                  </div>
+                  <div class="page-dots">
+                    <span class="pdot"></span>
+                    <span class="pdot"></span>
+                    <span class="pdot active"></span>
+                    <span class="pdot"></span>
+                    <span class="pdot"></span>
+                  </div>
+                  <div class="c-btn">
+                    <svg class="ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m9 18 6-6-6-6"/></svg>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="home-ind"></div>
+        </div>
+      </div>
+
+      <!-- 04: NAS Folders & Lossless Files -->
+      <div class="phone-col">
+        <div class="phone-cap"><strong>04 NAS 資料夾瀏覽</strong><span>對齊實機「檔案」頁面</span></div>
+        <div class="phone">
+          <div class="sbar">
+            <span>11:14</span>
+            <span class="sbar-r"><span>5G</span><span>96%</span></span>
+          </div>
+          <div class="scr pad-nav">
+            <div class="topbar">
+              <div class="topbar-title">資料夾</div>
+              <div class="topbar-acts">
+                <div class="c-btn">
+                  <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M7 12h10M10 18h4"/></svg>
+                </div>
+                <div class="avatar">A</div>
+              </div>
+            </div>
+
+            <div class="crumb">
+              <span>NAS</span><span>/</span><span>Music</span><span>/</span><span>Hi-Res</span><span>/</span><strong>Jazz</strong>
+            </div>
+
+            <div class="stat-pair">
+              <div class="stat-box">
+                <div class="stat-k">NAS 音樂庫</div>
+                <div class="stat-v">1.42 TB</div>
+                <div class="stat-bar"><div class="stat-fill" style="width:68%"></div></div>
+              </div>
+              <div class="stat-box">
+                <div class="stat-k">本機離線快取</div>
+                <div class="stat-v">18.6 GB</div>
+                <div class="stat-bar"><div class="stat-fill" style="width:37%;background:var(--mint)"></div></div>
+              </div>
+            </div>
+
+            <div class="track-list">
+              <div class="frow">
+                <div class="fico">
+                  <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+                </div>
+                <div class="fmeta">
+                  <div class="fname">Miles Davis - Kind of Blue [24-192]</div>
+                  <div class="fsub">5 FLAC · 1 CUE · 1 PDF · 已快取</div>
+                </div>
+              </div>
+              <div class="frow">
+                <div class="fico violet">
+                  <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+                </div>
+                <div class="fmeta">
+                  <div class="fname">Ryuichi Sakamoto - async [DSD64]</div>
+                  <div class="fsub">14 DSF · 2.8 MHz · 3.12 GB</div>
+                </div>
+              </div>
+              <div class="frow">
+                <div class="fico mint">
+                  <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+                </div>
+                <div class="fmeta">
+                  <div class="fname">01. So What.flac</div>
+                  <div class="fsub">FLAC 24/192 · 362 MB · DR14</div>
+                </div>
+              </div>
+              <div class="frow">
+                <div class="fico gold">
+                  <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h5"/></svg>
+                </div>
+                <div class="fmeta">
+                  <div class="fname">Kind_of_Blue_Master.cue</div>
+                  <div class="fsub">CUE 分軌表 · 5 首索引 · UTF-8</div>
+                </div>
+              </div>
+              <div class="frow">
+                <div class="fico">
+                  <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+                </div>
+                <div class="fmeta">
+                  <div class="fname">Digital_Booklet_1959.pdf</div>
+                  <div class="fsub">數位冊頁 · 16 頁 · 18.4 MB</div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="bnav">
+            <div class="bnav-item">
+              <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m21 16-5-5-6 6-2.5-2.5L3 19"/></svg>
+              <span>相片</span>
+            </div>
+            <div class="bnav-item">
+              <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="3" width="16" height="18" rx="3"/><path d="M9 8h6M9 12h6"/></svg>
+              <span>相簿</span>
+            </div>
+            <div class="bnav-item active">
+              <svg class="ico" viewBox="0 0 24 24" fill="currentColor"><path d="M12 3v10.55A4 4 0 1 0 14 17V7h4V3h-6z"/></svg>
+              <span>音樂</span>
+              <span class="bnav-dot"></span>
+            </div>
+            <div class="bnav-item">
+              <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+              <span>檔案</span>
+            </div>
+            <div class="bnav-item">
+              <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/></svg>
+              <span>備份</span>
+            </div>
+          </div>
+          <div class="home-ind"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- SECTION 2: NOW PLAYING, LYRICS, QUEUE -->
+  <div class="sec-group" data-group="np">
+    <div class="sec-row">
+      <span class="sec-num">05 — 08</span>
+      <span class="sec-title">全螢幕播放器：封面波形、同步歌詞、佇列與訊號路徑</span>
+      <span class="sec-line"></span>
+    </div>
+
+    <div class="grid">
+      <!-- 05: Now Playing Cover -->
+      <div class="phone-col">
+        <div class="phone-cap"><strong>05 全螢幕播放 · 封面</strong><span>波形進度條 + M3 方形播放鍵</span></div>
+        <div class="phone np-bg">
+          <div class="sbar">
+            <span>11:14</span>
+            <span class="sbar-r"><span class="dac-tag">USB DAC</span><span>96%</span></span>
+          </div>
+          <div class="scr">
+            <div class="np-hdr">
+              <div class="c-btn ghost"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg></div>
+              <div class="np-hdr-mid">
+                <div class="np-hdr-k">Direct Play · 無損直出</div>
+                <div class="np-hdr-v">Kind of Blue</div>
+              </div>
+              <div class="c-btn ghost"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg></div>
+            </div>
+
+            <div class="art art-miles np-art-wrap">
+              <div class="art-circle"></div>
+              <div class="art-label" style="font-size:13px;padding:4px">Miles Davis</div>
+              <div class="art-badge" style="font-size:11px;padding:4px 8px">MASTER 24/192</div>
+            </div>
+
+            <div class="np-track-row">
+              <div>
+                <div class="np-title">So What</div>
+                <div class="np-artist">Miles Davis</div>
+              </div>
+              <svg class="ico-lg" style="color:var(--primary)" viewBox="0 0 24 24" fill="currentColor"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>
+            </div>
+
+            <div class="bp-pill"><span class="dot"></span>Bit-Perfect · FLAC 24/192 · USB DAC</div>
+
+            <div class="wf" id="wfMain"></div>
+            <div class="wf-times"><span>03:16</span><span>09:22</span></div>
+
+            <div class="transport">
+              <svg class="ico" style="color:var(--text-2)" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></svg>
+              <svg class="ico-lg" viewBox="0 0 24 24" fill="currentColor"><path d="M6 6h2v12H6zm3.5 6 8.5 6V6z"/></svg>
+              <div class="play-sq">
+                <svg class="ico-lg" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="5" width="4" height="14" rx="1.2"/><rect x="14" y="5" width="4" height="14" rx="1.2"/></svg>
+              </div>
+              <svg class="ico-lg" viewBox="0 0 24 24" fill="currentColor"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg>
+              <svg class="ico" style="color:var(--text-2)" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg>
+            </div>
+
+            <div class="np-tabs">
+              <div class="np-tab active">封面</div>
+              <div class="np-tab">歌詞</div>
+              <div class="np-tab">佇列</div>
+              <div class="np-tab">訊號</div>
+              <div class="np-tab">EQ</div>
+            </div>
+          </div>
+          <div class="home-ind"></div>
+        </div>
+      </div>
+
+      <!-- 06: Synced Lyrics (.lrc) -->
+      <div class="phone-col">
+        <div class="phone-cap"><strong>06 全螢幕播放 · 同步歌詞</strong><span>.lrc 時間軸與雙語對照</span></div>
+        <div class="phone np-bg">
+          <div class="sbar">
+            <span>11:14</span>
+            <span class="sbar-r"><span class="dac-tag">USB DAC</span><span>96%</span></span>
+          </div>
+          <div class="scr">
+            <div class="np-hdr">
+              <div class="c-btn ghost"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg></div>
+              <div class="np-hdr-mid">
+                <div class="np-hdr-k">同步歌詞 · LRC 雙語</div>
+                <div class="np-hdr-v">One Last Kiss</div>
+              </div>
+              <div class="c-btn ghost"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7V4h16v3M9 20h6M12 4v16"/></svg></div>
+            </div>
+
+            <div class="np-mini-bar">
+              <div class="art art-utada np-mini-art" style="padding:0"></div>
+              <div class="mini-meta">
+                <div class="mini-t">One Last Kiss</div>
+                <div class="mini-s"><span class="dot"></span>宇多田光 · FLAC 24/96</div>
+              </div>
+              <div class="mini-play" style="width:28px;height:28px">
+                <svg class="ico-sm" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>
+              </div>
+            </div>
+
+            <div class="lrc-box">
+              <div class="lrc-line">初めてのルーブルは</div>
+              <div class="lrc-line near">なんてことはなかったわ</div>
+              <div>
+                <span class="lrc-ts">01:42 · 點擊跳轉</span>
+                <div class="lrc-line active">
+                  Oh, oh, oh, oh, oh — 忘れられない人
+                  <span class="lrc-tr">令人無法忘懷的那個人</span>
+                </div>
+              </div>
+              <div class="lrc-line near">
+                もう分かっているよ この世の終わりでも
+                <span class="lrc-tr" style="color:var(--text-3)">我早已明白 即使世界迎來終結</span>
+              </div>
+              <div class="lrc-line">年をとっても忘れられない人</div>
+              <div class="lrc-line">吹き抜ける風のように</div>
+            </div>
+
+            <div class="np-tabs">
+              <div class="np-tab">封面</div>
+              <div class="np-tab active">歌詞</div>
+              <div class="np-tab">佇列</div>
+              <div class="np-tab">訊號</div>
+              <div class="np-tab">EQ</div>
+            </div>
+          </div>
+          <div class="home-ind"></div>
+        </div>
+      </div>
+
+      <!-- 07: Queue Management -->
+      <div class="phone-col">
+        <div class="phone-cap"><strong>07 全螢幕播放 · 播放佇列</strong><span>拖曳排序 / 混合格式預覽</span></div>
+        <div class="phone np-bg">
+          <div class="sbar">
+            <span>11:14</span>
+            <span class="sbar-r"><span class="dac-tag">USB DAC</span><span>96%</span></span>
+          </div>
+          <div class="scr">
+            <div class="np-hdr">
+              <div class="c-btn ghost"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg></div>
+              <div class="np-hdr-mid">
+                <div class="np-hdr-k">播放佇列</div>
+                <div class="np-hdr-v">6 首 · 48 分鐘</div>
+              </div>
+              <div class="c-btn ghost"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><path d="M17 21v-8H7v8M7 3v5h8"/></svg></div>
+            </div>
+
+            <div class="q-hdr">
+              <span style="font-size:11px;font-weight:700;color:var(--primary)">正在播放</span>
+              <span style="font-size:10.5px;color:var(--text-2)">Gapless 無縫銜接</span>
+            </div>
+
+            <div class="q-list">
+              <div class="qrow cur">
+                <div class="art art-miles qart" style="padding:0"></div>
+                <div class="tmeta">
+                  <div class="ttitle" style="color:var(--primary)">So What</div>
+                  <div class="tsub">Miles Davis · FLAC 24/192</div>
+                </div>
+                <span class="mtag mint">PLAY</span>
+              </div>
+
+              <div class="q-hdr" style="margin:6px 0 2px">
+                <span style="font-size:11px;font-weight:700;color:var(--text-2)">接下來播放</span>
+                <span style="font-size:10.5px;color:var(--primary)">清空</span>
+              </div>
+
+              <div class="qrow">
+                <div class="art art-miles qart" style="padding:0"></div>
+                <div class="tmeta">
+                  <div class="ttitle">Freddie Freeloader</div>
+                  <div class="tsub">Miles Davis · FLAC 24/192</div>
+                </div>
+                <svg class="ico qdrag" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 9h16M4 15h16"/></svg>
+              </div>
+              <div class="qrow">
+                <div class="art art-sakamoto qart" style="padding:0"></div>
+                <div class="tmeta">
+                  <div class="ttitle">andata</div>
+                  <div class="tsub">坂本龍一 · DSD64 2.8MHz</div>
+                </div>
+                <svg class="ico qdrag" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 9h16M4 15h16"/></svg>
+              </div>
+              <div class="qrow">
+                <div class="art art-utada qart" style="padding:0"></div>
+                <div class="tmeta">
+                  <div class="ttitle">One Last Kiss</div>
+                  <div class="tsub">宇多田光 · FLAC 24/96</div>
+                </div>
+                <svg class="ico qdrag" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 9h16M4 15h16"/></svg>
+              </div>
+              <div class="qrow">
+                <div class="art art-evans qart" style="padding:0"></div>
+                <div class="tmeta">
+                  <div class="ttitle">Waltz for Debby (Live)</div>
+                  <div class="tsub">Bill Evans · CUE 24/192</div>
+                </div>
+                <svg class="ico qdrag" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 9h16M4 15h16"/></svg>
+              </div>
+              <div class="qrow">
+                <div class="art art-miles qart" style="padding:0"></div>
+                <div class="tmeta">
+                  <div class="ttitle">Blue in Green</div>
+                  <div class="tsub">Miles Davis · FLAC 24/192</div>
+                </div>
+                <svg class="ico qdrag" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 9h16M4 15h16"/></svg>
+              </div>
+            </div>
+
+            <div class="np-tabs">
+              <div class="np-tab">封面</div>
+              <div class="np-tab">歌詞</div>
+              <div class="np-tab active">佇列</div>
+              <div class="np-tab">訊號</div>
+              <div class="np-tab">EQ</div>
+            </div>
+          </div>
+          <div class="home-ind"></div>
+        </div>
+      </div>
+
+      <!-- 08: Bit-Perfect Signal Path -->
+      <div class="phone-col" data-hifi="1">
+        <div class="phone-cap"><strong>08 訊號路徑 (Signal Path)</strong><span>Bit-Perfect USB DAC 檢測</span></div>
+        <div class="phone np-bg">
+          <div class="sbar">
+            <span>11:14</span>
+            <span class="sbar-r"><span class="dac-tag">USB DAC</span><span>96%</span></span>
+          </div>
+          <div class="scr">
+            <div class="np-hdr">
+              <div class="c-btn ghost"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg></div>
+              <div class="np-hdr-mid">
+                <div class="np-hdr-k">音訊鏈路診斷</div>
+                <div class="np-hdr-v">Signal Path</div>
+              </div>
+              <div class="c-btn ghost"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 8v4M12 16h.01"/></svg></div>
+            </div>
+
+            <div class="sp-banner">
+              <div class="sp-badge">
+                <svg class="ico-lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M20 6 9 17l-5-5"/></svg>
+              </div>
+              <div>
+                <div style="font-size:13px;font-weight:700;color:var(--mint)">Bit-Perfect · 原始取樣率直出</div>
+                <div style="font-size:10.5px;color:var(--text-2)">零重取樣 · 繞過 Android SRC 混音器</div>
+              </div>
+            </div>
+
+            <div class="sp-chain">
+              <div class="sp-node">
+                <div class="sp-ico"><svg class="ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/></svg></div>
+                <div>
+                  <div class="sp-k">來源 · Neko NAS Direct Play</div>
+                  <div class="sp-v">FLAC 24-bit / 192 kHz</div>
+                  <div class="sp-spec">5,412 kbps · 2ch · DR14 · 區域網路直連</div>
+                </div>
+              </div>
+              <div class="sp-link"></div>
+              <div class="sp-node">
+                <div class="sp-ico"><svg class="ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M9 9h6v6H9z"/></svg></div>
+                <div>
+                  <div class="sp-k">解碼引擎</div>
+                  <div class="sp-v">Neko Core 無損 PCM 解碼</div>
+                  <div class="sp-spec">32-bit Float 內部管線 · 0 失真</div>
+                </div>
+              </div>
+              <div class="sp-link"></div>
+              <div class="sp-node">
+                <div class="sp-ico dim"><svg class="ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3"/></svg></div>
+                <div>
+                  <div class="sp-k">發燒 DSP 處理</div>
+                  <div class="sp-v">Bypass（旁路直通）</div>
+                  <div class="sp-spec">PEQ 關閉 · ReplayGain 關閉 · Crossfeed 關閉</div>
+                </div>
+              </div>
+              <div class="sp-link"></div>
+              <div class="sp-node">
+                <div class="sp-ico mint"><svg class="ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2v14m0 0-4-4m4 4 4-4M5 21h14"/></svg></div>
+                <div>
+                  <div class="sp-k">USB Audio Exclusive</div>
+                  <div class="sp-v">FiiO KA17 · USB DAC</div>
+                  <div class="sp-spec">PCM 192 kHz · 硬體音量控制 · 獨佔模式</div>
+                </div>
+              </div>
+            </div>
+
+            <div class="np-tabs">
+              <div class="np-tab">封面</div>
+              <div class="np-tab">歌詞</div>
+              <div class="np-tab">佇列</div>
+              <div class="np-tab active">訊號</div>
+              <div class="np-tab">EQ</div>
+            </div>
+          </div>
+          <div class="home-ind"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- SECTION 3: PEQ & LOCK SCREEN -->
+  <div class="sec-group" data-group="hifi">
+    <div class="sec-row">
+      <span class="sec-num">09 — 10</span>
+      <span class="sec-title">5 段參數 EQ 發燒 DSP 與系統鎖屏媒體控制</span>
+      <span class="sec-line"></span>
+    </div>
+
+    <div class="grid">
+      <!-- 09: 5-Band PEQ & Audiophile DSP -->
+      <div class="phone-col">
+        <div class="phone-cap"><strong>09 參數 EQ 與發燒 DSP</strong><span>AutoEQ / ReplayGain / Crossfeed</span></div>
+        <div class="phone np-bg">
+          <div class="sbar">
+            <span>11:14</span>
+            <span class="sbar-r"><span class="dac-tag">USB DAC</span><span>96%</span></span>
+          </div>
+          <div class="scr">
+            <div class="np-hdr">
+              <div class="c-btn ghost"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg></div>
+              <div class="np-hdr-mid">
+                <div class="np-hdr-k">發燒音訊調整</div>
+                <div class="np-hdr-v">5 段參數 EQ · PEQ</div>
+              </div>
+              <div class="sw on"></div>
+            </div>
+
+            <!-- Frequency Response SVG -->
+            <div class="eq-chart">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
+                <span style="font-size:10.5px;font-weight:700">AutoEQ · Sennheiser HD 650</span>
+                <span style="font-family:var(--mono);font-size:9.5px;color:var(--primary)">Preamp -1.5 dB</span>
+              </div>
+              <svg width="100%" height="68" viewBox="0 0 280 68">
+                <line x1="0" y1="34" x2="280" y2="34" stroke="rgba(255,255,255,0.12)" stroke-dasharray="3 3"/>
+                <line x1="0" y1="14" x2="280" y2="14" stroke="rgba(255,255,255,0.05)"/>
+                <line x1="0" y1="54" x2="280" y2="54" stroke="rgba(255,255,255,0.05)"/>
+                <path d="M0 24 C36 20, 62 28, 95 36 C135 42, 168 28, 205 22 C238 18, 260 28, 280 26 L280 68 L0 68 Z" fill="rgba(96,205,255,0.14)"/>
+                <path d="M0 24 C36 20, 62 28, 95 36 C135 42, 168 28, 205 22 C238 18, 260 28, 280 26" fill="none" stroke="#60cdff" stroke-width="2.2" stroke-linecap="round"/>
+                <circle cx="28" cy="22" r="3.5" fill="#60cdff"/>
+                <circle cx="84" cy="34" r="3.5" fill="#60cdff"/>
+                <circle cx="140" cy="36" r="3.5" fill="#60cdff"/>
+                <circle cx="196" cy="23" r="3.5" fill="#60cdff"/>
+                <circle cx="252" cy="26" r="3.5" fill="#60cdff"/>
+              </svg>
+            </div>
+
+            <!-- 5 Sliders -->
+            <div class="eq-sliders">
+              <div class="eq-col">
+                <span class="eq-db">+2.5</span>
+                <div class="eq-track"><div class="eq-fill" style="height:68%"></div><div class="eq-thumb" style="bottom:68%"></div></div>
+                <span class="eq-hz">32Hz</span>
+              </div>
+              <div class="eq-col">
+                <span class="eq-db">+0.5</span>
+                <div class="eq-track"><div class="eq-fill" style="height:54%"></div><div class="eq-thumb" style="bottom:54%"></div></div>
+                <span class="eq-hz">125Hz</span>
+              </div>
+              <div class="eq-col">
+                <span class="eq-db">-0.8</span>
+                <div class="eq-track"><div class="eq-fill" style="height:44%"></div><div class="eq-thumb" style="bottom:44%"></div></div>
+                <span class="eq-hz">1kHz</span>
+              </div>
+              <div class="eq-col">
+                <span class="eq-db">+2.2</span>
+                <div class="eq-track"><div class="eq-fill" style="height:65%"></div><div class="eq-thumb" style="bottom:65%"></div></div>
+                <span class="eq-hz">4kHz</span>
+              </div>
+              <div class="eq-col">
+                <span class="eq-db">+1.4</span>
+                <div class="eq-track"><div class="eq-fill" style="height:59%"></div><div class="eq-thumb" style="bottom:59%"></div></div>
+                <span class="eq-hz">16kHz</span>
+              </div>
+            </div>
+
+            <!-- Audiophile DSP toggles -->
+            <div class="dsp-row">
+              <div>
+                <div style="font-size:12px;font-weight:700">ReplayGain 響度平衡</div>
+                <div style="font-size:10px;color:var(--text-2)">專輯模式 · 保留完整動態範圍</div>
+              </div>
+              <div class="sw on"></div>
+            </div>
+            <div class="dsp-row">
+              <div>
+                <div style="font-size:12px;font-weight:700">Crossfeed 交叉饋電</div>
+                <div style="font-size:10px;color:var(--text-2)">自然耳機音場 · 700Hz / 4.5dB</div>
+              </div>
+              <div class="sw on"></div>
+            </div>
+            <div class="dsp-row">
+              <div>
+                <div style="font-size:12px;font-weight:700">Gapless 無縫播放</div>
+                <div style="font-size:10px;color:var(--text-2)">古典 / 現場 / CUE 零停頓</div>
+              </div>
+              <div class="sw on"></div>
+            </div>
+
+            <div class="np-tabs">
+              <div class="np-tab">封面</div>
+              <div class="np-tab">歌詞</div>
+              <div class="np-tab">佇列</div>
+              <div class="np-tab">訊號</div>
+              <div class="np-tab active">EQ</div>
+            </div>
+          </div>
+          <div class="home-ind"></div>
+        </div>
+      </div>
+
+      <!-- 10: Lock Screen & Media Control -->
+      <div class="phone-col">
+        <div class="phone-cap"><strong>10 鎖屏與音訊輸出控制</strong><span>Android 系統媒體通知卡片</span></div>
+        <div class="phone lock-bg">
+          <div class="sbar">
+            <span>Neko Cloud</span>
+            <span class="sbar-r"><span class="dac-tag">USB DAC</span><span>96%</span></span>
+          </div>
+          <div class="scr">
+            <div class="lock-clock">
+              <div class="lock-date">11 月 27 日 週五</div>
+              <div class="lock-time">11:14</div>
+            </div>
+
+            <!-- Android Media Control Card -->
+            <div class="lock-card">
+              <div class="lock-top">
+                <div class="lock-app">
+                  <svg class="ico-sm" style="color:var(--primary)" viewBox="0 0 24 24" fill="currentColor"><path d="M12 3v10.55A4 4 0 1 0 14 17V7h4V3h-6z"/></svg>
+                  Neko Cloud 音樂
+                </div>
+                <div class="out-pill">
+                  <svg class="ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 18v-6a9 9 0 0 1 18 0v6"/><path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"/></svg>
+                  FiiO KA17
+                </div>
+              </div>
+
+              <div class="lock-mid">
+                <div class="art art-miles lock-art" style="padding:0"></div>
+                <div class="mini-meta">
+                  <div style="font-size:14px;font-weight:700">So What</div>
+                  <div style="font-size:11px;color:var(--text-2)">Miles Davis · Kind of Blue</div>
+                  <div style="display:flex;align-items:center;gap:5px;margin-top:3px;font-family:var(--mono);font-size:9.5px;color:var(--mint)">
+                    <span class="dot"></span>Bit-Perfect · 24/192
+                  </div>
+                </div>
+                <div class="play-sq" style="width:40px;height:40px;border-radius:14px">
+                  <svg class="ico" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>
+                </div>
+              </div>
+
+              <div class="wf" id="wfLock" style="height:20px;margin-bottom:10px"></div>
+
+              <div style="display:flex;align-items:center;justify-content:space-between;padding:0 6px;color:var(--text)">
+                <svg class="ico" style="color:var(--primary)" viewBox="0 0 24 24" fill="currentColor"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>
+                <svg class="ico-lg" viewBox="0 0 24 24" fill="currentColor"><path d="M6 6h2v12H6zm3.5 6 8.5 6V6z"/></svg>
+                <span style="font-family:var(--mono);font-size:10px;color:var(--text-2)">03:16 / 09:22</span>
+                <svg class="ico-lg" viewBox="0 0 24 24" fill="currentColor"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg>
+                <svg class="ico" style="color:var(--text-2)" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg>
+              </div>
+            </div>
+
+            <!-- Secondary Offline Cache Notification -->
+            <div class="lock-notif">
+              <div class="fico mint" style="width:30px;height:30px;border-radius:9px">
+                <svg class="ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v12m0 0-4-4m4 4 4-4M5 20h14"/></svg>
+              </div>
+              <div class="fmeta">
+                <div class="fname">離線無損快取完成</div>
+                <div class="fsub">Kind of Blue · 5 首 FLAC (1.64 GB)</div>
+              </div>
+              <span style="font-size:10px;color:var(--text-3)">剛剛</span>
+            </div>
+
+            <div class="lock-foot">
+              <div class="c-btn" style="background:rgba(255,255,255,0.09)">
+                <svg class="ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/></svg>
+              </div>
+              <div class="lock-fp">
+                <svg class="ico-lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 10a2 2 0 0 0-2 2c0 1.02-.1 2.51-.26 4"/><path d="M14 13.12c0 2.38 0 6.38-1 8.88"/><path d="M17.29 21.02c.12-.6.43-2.3.5-3.02"/><path d="M2 12a10 10 0 0 1 18-6"/><path d="M2 16h.01"/><path d="M21.8 16c.2-2 .131-5.354 0-6"/><path d="M5 19.5C5.5 18 6 15 6 12a6 6 0 0 1 .34-2"/><path d="M8.65 22c.21-.66.45-1.32.57-2"/><path d="M9 6.8a6 6 0 0 1 9 5.2v2"/></svg>
+              </div>
+              <div class="c-btn" style="background:rgba(255,255,255,0.09)">
+                <svg class="ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+              </div>
+            </div>
+          </div>
+          <div class="home-ind"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+const bars = [26,48,72,90,62,40,56,82,96,74,48,34,64,88,78,52,38,66,94,80,58,44,70,86,62,40,52,76,68,46,32,58,84,72,44,30];
+function buildWf(id, activeCount) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.innerHTML = bars.map((h, i) => `<span class="${i < activeCount ? 'on' : ''}" style="height:${h}%"></span>`).join('');
+}
+buildWf('wfMain', 13);
+buildWf('wfLock', 13);
+
+function toggleTheme() {
+  const isLight = document.body.classList.toggle('light');
+  document.getElementById('themeBtn').textContent = isLight ? '切換深色模式' : '切換淺色模式';
+}
+
+function filterSec(group, btn) {
+  document.querySelectorAll('.board-pills .b-pill').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active');
+  document.querySelectorAll('.sec-group').forEach(el => {
+    el.style.display = (group === 'all' || el.dataset.group === group) ? '' : 'none';
+  });
+}
+</script>
+</body>
+</html>

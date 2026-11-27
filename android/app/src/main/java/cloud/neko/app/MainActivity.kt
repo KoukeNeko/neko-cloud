@@ -6,6 +6,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.selection.selectable
@@ -15,10 +17,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.CollectionsBookmark
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.CollectionsBookmark
 import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -47,6 +51,7 @@ private data class Tab(val route: String, val label: String, val on: ImageVector
 private val tabs = listOf(
     Tab("photos", "相片", Icons.Filled.PhotoLibrary, Icons.Outlined.PhotoLibrary),
     Tab("albums", "相簿", Icons.Filled.CollectionsBookmark, Icons.Outlined.CollectionsBookmark),
+    Tab("music", "音樂", Icons.Filled.MusicNote, Icons.Outlined.MusicNote),
     Tab("files", "檔案", Icons.Filled.Folder, Icons.Outlined.Folder),
     Tab("backup", "備份", Icons.Filled.CloudUpload, Icons.Outlined.CloudUpload),
 )
@@ -87,6 +92,9 @@ fun Root() {
                     page("onboard") { BackupOnboarding(onDone = { nav.navigate("photos") { popUpTo("onboard") { inclusive = true } } }) }
                     page("photos") { PhotosScreen(nav) }
                     page("albums") { AlbumsScreen(nav) }
+                    page("music") { MusicScreen(nav) }
+                    page("music-album/{id}") { MusicAlbumScreen(nav, it.arguments?.getString("id").orEmpty()) }
+                    page("music-folders") { MusicFoldersScreen(nav) }
                     page("files") { FilesScreen(nav) }
                     page("drive?lib={lib}&dir={dir}") { DriveScreen(nav, it.arguments?.getString("lib").orEmpty(), it.arguments?.getString("dir").orEmpty()) }
                     page("backup") { BackupScreen(nav) }
@@ -106,12 +114,28 @@ fun Root() {
                     page("duplicates") { DuplicatesScreen(nav) }
                     page("edit") { EditorScreen(nav) }
                 }
+                val onMusicRoute = route == "music" || route == "music-album/{id}" || route == "music-folders"
+                androidx.compose.animation.AnimatedVisibility(
+                    onMusicRoute && !MusicStore.nowPlayingOpen && !Viewer.open,
+                    enter = fadeIn(Motion.enter()),
+                    exit = fadeOut(Motion.exit()),
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = if (onTab) navBarBottom() + NavBarHeight + 8.dp else navBarBottom() + 12.dp),
+                ) {
+                    FloatingMiniPlayer()
+                }
                 TabBar(onTab, Modifier.align(Alignment.BottomCenter)) { NavBar(nav) }
                 // The photo viewer lies over the page it was opened from, which stays as it was underneath.
                 // It steps aside while the editor (a page) is open and comes back after.
                 androidx.compose.animation.AnimatedVisibility(Viewer.open && route != "edit", enter = fadeIn(Motion.enter(Motion.LONG)), exit = fadeOut(Motion.enter(Motion.LONG))) {
                     val own = rememberLayerBackdrop { drawRect(androidx.compose.ui.graphics.Color.Black); drawContent() }
                     CompositionLocalProvider(LocalPage provides this, LocalBackdrop provides own) { ViewerScreen(nav) }
+                }
+                androidx.compose.animation.AnimatedVisibility(
+                    MusicStore.nowPlayingOpen,
+                    enter = slideInVertically(Motion.enter(Motion.LONG)) { it } + fadeIn(Motion.enter(Motion.LONG)),
+                    exit = slideOutVertically(Motion.exit()) { it } + fadeOut(Motion.exit()),
+                ) {
+                    NowPlayingOverlay()
                 }
                 } } }
             }

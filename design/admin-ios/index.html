@@ -1,0 +1,330 @@
+﻿<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Neko Cloud iOS · 管理</title>
+<link rel="stylesheet" href="../../server/web/fonts/fonts.css">
+<style>
+/*
+  Neko Cloud iOS 管理：原生 SwiftUI 語彙（inset grouped List、Form、Picker、confirmationDialog、iOS 26 Liquid Glass）。
+  色票取自 apple/NekoCloud/Theme.swift（accent：淺 #00658F／深 #60CDFF）與系統色。
+  圖示以 Material Symbols 代替 SF Symbols 示意，實作時換成對應的 SF Symbol。
+*/
+.light {
+  --bg: #F2F2F7; --card: #FFFFFF; --label: #000000; --sec: #6C6C70; --ter: #8E8E93; --sep: #3C3C4336; --fill: #7878801F; --fill2: #78788029;
+  --accent: #00658F; --on-accent: #FFFFFF; --accent-soft: #00658F1A;
+  --green: #34C759; --green-t: #1F7A38; --red: #FF3B30; --red-t: #D70015; --orange: #FF9500; --orange-t: #B25000;
+  --red-soft: #FF3B3018; --orange-soft: #FF950020; --green-soft: #34C75922;
+  --glass: rgba(255,255,255,.72); --glass-edge: rgba(0,0,0,.06); --lift: 0 8px 28px rgba(0,0,0,.14), 0 1px 3px rgba(0,0,0,.08);
+  --dim: rgba(0,0,0,.28); --slot: #DADADF; --sheet: #F2F2F7;
+}
+.dark {
+  --bg: #000000; --card: #1C1C1E; --label: #FFFFFF; --sec: #AEAEB2; --ter: #8E8E93; --sep: #54545899; --fill: #7878805C; --fill2: #78788066;
+  --accent: #60CDFF; --on-accent: #00283A; --accent-soft: #60CDFF26;
+  --green: #30D158; --green-t: #30D158; --red: #FF453A; --red-t: #FF6961; --orange: #FF9F0A; --orange-t: #FFB340;
+  --red-soft: #FF453A26; --orange-soft: #FF9F0A26; --green-soft: #30D15826;
+  --glass: rgba(44,44,46,.72); --glass-edge: rgba(255,255,255,.1); --lift: 0 8px 28px rgba(0,0,0,.6);
+  --dim: rgba(0,0,0,.55); --slot: #3A3A3C; --sheet: #1C1C1E;
+}
+* { box-sizing: border-box; margin: 0; }
+body { background: #D8DADF; color: #14181C; font: 15px/1.4 -apple-system, "SF Pro Text", "PingFang TC", "Figtree", "Microsoft JhengHei", system-ui, sans-serif; padding: 48px 40px 80px; }
+.i { font-family: "Material Symbols Rounded"; font-weight: normal; font-style: normal; font-size: 22px; line-height: 1; display: inline-block; vertical-align: middle; font-feature-settings: "liga"; font-variation-settings: "wght" 400; white-space: nowrap; flex: none; }
+.i.f { font-variation-settings: "wght" 400, "FILL" 1; }
+.mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+
+/* board */
+.head { max-width: 1840px; margin: 0 auto 40px; display: flex; gap: 16px; align-items: baseline; flex-wrap: wrap; }
+.head h1 { font-weight: 700; font-size: 28px; line-height: 36px; }
+.head p { opacity: .66; max-width: 760px; }
+.group { max-width: 1840px; margin: 0 auto 56px; }
+.group > h2 { font-weight: 600; font-size: 13px; line-height: 20px; letter-spacing: .1em; opacity: .72; margin-bottom: 20px; }
+.row { display: flex; flex-wrap: wrap; gap: 44px 40px; }
+.shot { width: 393px; }
+.shot h3 { font-weight: 600; font-size: 15px; line-height: 22px; margin-bottom: 4px; }
+.shot h3 b { opacity: .5; margin-right: 8px; font-weight: 600; }
+.shot .cap { opacity: .72; font-size: 13px; line-height: 20px; min-height: 40px; margin-bottom: 12px; }
+
+/* phone */
+.ph { width: 393px; height: 852px; border-radius: 56px; background: var(--bg); color: var(--label); position: relative; overflow: hidden; box-shadow: 0 0 0 9px #17181A, 0 0 0 10px #44484D, 0 30px 60px -20px rgba(0,0,0,.55); }
+.island { position: absolute; top: 11px; left: 50%; width: 120px; height: 35px; margin-left: -60px; background: #000; border-radius: 20px; z-index: 40; }
+.status { position: absolute; top: 0; left: 0; right: 0; height: 54px; z-index: 39; display: flex; justify-content: space-between; align-items: center; padding: 6px 34px 0 46px; font: 600 16px -apple-system, "Figtree", sans-serif; }
+.status .r { display: flex; gap: 6px; } .status .i { font-size: 18px; }
+.home { position: absolute; bottom: 8px; left: 50%; margin-left: -70px; width: 140px; height: 5px; border-radius: 3px; background: var(--label); opacity: .85; z-index: 41; }
+.scroll { position: absolute; inset: 0; overflow: hidden; padding: 112px 0 130px; }
+.title { padding: 0 20px 4px; font-weight: 700; font-size: 34px; line-height: 1.2; letter-spacing: .01em; }
+.subt { padding: 0 20px 14px; font-size: 13px; color: var(--sec); }
+
+/* nav: glass circles + pills, as iOS 26 draws them */
+.nav { position: absolute; top: 58px; left: 16px; right: 16px; height: 44px; display: flex; justify-content: space-between; align-items: center; z-index: 30; }
+.nav .mid { position: absolute; left: 0; right: 0; text-align: center; font-weight: 600; font-size: 17px; pointer-events: none; }
+.glassb { height: 44px; min-width: 44px; padding: 0 16px; border-radius: 22px; display: inline-flex; align-items: center; justify-content: center; gap: 4px; background: var(--glass); backdrop-filter: blur(20px) saturate(1.8); box-shadow: inset 0 0 0 1px var(--glass-edge), 0 4px 14px rgba(0,0,0,.08); font-size: 17px; font-weight: 500; }
+.glassb.c { padding: 0; width: 44px; }
+.glassb.tint { background: var(--accent); color: var(--on-accent); font-weight: 600; box-shadow: 0 4px 14px rgba(0,0,0,.14); }
+.glassb.off { opacity: .4; }
+.gap { flex: 1; }
+
+/* grouped list */
+.sec { margin: 0 16px 22px; }
+.sec > .h { padding: 0 16px 7px; font-size: 13px; color: var(--sec); display: flex; justify-content: space-between; text-transform: none; }
+.sec > .f { padding: 7px 16px 0; font-size: 13px; color: var(--sec); line-height: 1.4; }
+.grp { background: var(--card); border-radius: 26px; overflow: hidden; }
+.li { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 8px 16px; position: relative; }
+.li + .li::before { content: ""; position: absolute; top: 0; left: 16px; right: 0; height: .5px; background: var(--sep); }
+.li.ico + .li.ico::before { left: 64px; }
+.li .t { flex: 1; min-width: 0; }
+.li .t b { font-weight: 400; font-size: 17px; display: block; overflow-wrap: anywhere; }
+.li .t small { display: block; font-size: 13px; color: var(--sec); line-height: 1.35; overflow-wrap: anywhere; }
+.li .v { color: var(--sec); font-size: 17px; text-align: right; max-width: 60%; overflow-wrap: anywhere; }
+.li .v.m { font-size: 14px; }
+.chev { color: var(--ter); font-size: 20px; margin-right: -4px; }
+.tile { width: 32px; height: 32px; border-radius: 8px; display: grid; place-items: center; color: #fff; flex: none; }
+.tile .i { font-size: 20px; }
+.tile.blue { background: var(--accent); color: var(--on-accent); } .tile.gray { background: #8E8E93; } .tile.red { background: var(--red); } .tile.orange { background: var(--orange); } .tile.green { background: var(--green); }
+.tile.big { width: 40px; height: 40px; border-radius: 11px; }
+.btnrow { color: var(--accent); font-size: 17px; font-weight: 400; }
+.btnrow.red { color: var(--red-t); }
+.avatar { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; background: var(--accent); color: var(--on-accent); font-weight: 600; font-size: 18px; flex: none; }
+.avatar.n { background: #8E8E93; color: #fff; }
+.badge { min-width: 22px; height: 22px; padding: 0 7px; border-radius: 11px; background: var(--red); color: #fff; font-size: 14px; font-weight: 600; display: inline-grid; place-items: center; }
+.dot { width: 9px; height: 9px; border-radius: 50%; background: var(--ter); flex: none; }
+.dot.ok { background: var(--green); } .dot.bad { background: var(--red); } .dot.warn { background: var(--orange); }
+.pill { display: inline-flex; align-items: center; height: 24px; padding: 0 10px; border-radius: 12px; font-size: 13px; font-weight: 600; white-space: nowrap; }
+.pill.ok { background: var(--green-soft); color: var(--green-t); } .pill.bad { background: var(--red-soft); color: var(--red-t); } .pill.warn { background: var(--orange-soft); color: var(--orange-t); } .pill.acc { background: var(--accent-soft); color: var(--accent); }
+
+/* hero (總覽) */
+.hero { padding: 18px 16px 16px; display: grid; gap: 16px; }
+.hero .r { display: flex; gap: 14px; align-items: center; }
+.hero .bd { width: 56px; height: 56px; border-radius: 18px; display: grid; place-items: center; flex: none; }
+.hero .bd .i { font-size: 30px; }
+.hero.ok .bd { background: var(--green-soft); color: var(--green-t); } .hero.warn .bd { background: var(--orange-soft); color: var(--orange-t); }
+.hero h2 { font-weight: 700; font-size: 22px; line-height: 1.25; } .hero p { font-size: 15px; color: var(--sec); margin-top: 2px; }
+.big-btn { height: 52px; border-radius: 26px; background: var(--accent); color: var(--on-accent); font-weight: 600; font-size: 17px; display: flex; align-items: center; justify-content: center; gap: 8px; }
+.big-btn.tonal { background: var(--accent-soft); color: var(--accent); }
+.big-btn.gray { background: var(--fill); color: var(--label); }
+
+/* meter */
+.meter { display: grid; grid-template-columns: repeat(24, 1fr); gap: 2px; height: 9px; }
+.meter i { background: var(--slot); border-radius: 2px; } .meter i.on { background: var(--accent); }
+.meter.hot i.on { background: var(--orange); } .meter.full i.on { background: var(--red); }
+.bay { display: grid; gap: 10px; padding: 12px 16px; flex: 1; min-width: 0; }
+.bay .n { display: flex; align-items: center; gap: 10px; }
+.bay .n b { font-size: 17px; font-weight: 600; }
+.bay .n small { display: block; font-size: 13px; color: var(--sec); }
+.bay .cap { display: flex; justify-content: space-between; font-size: 13px; color: var(--sec); }
+.bay .cap b { color: var(--label); font-weight: 600; }
+.bay.off { background: repeating-linear-gradient(-45deg, transparent 0 8px, var(--fill) 8px 16px); }
+.li.bayli { padding: 0; }
+.err { display: block; margin-top: 6px; padding: 8px 10px; border-radius: 10px; background: var(--red-soft); color: var(--red-t); font: 12.5px/1.45 ui-monospace, Menlo, Consolas, monospace; overflow-wrap: anywhere; }
+.readouts { display: grid; grid-template-columns: 1fr 1fr; }
+.readouts > div { padding: 12px 16px; }
+.readouts > div:nth-child(odd) { box-shadow: inset -.5px 0 var(--sep); } .readouts > div:nth-child(n+3) { box-shadow: inset 0 .5px var(--sep); } .readouts > div:nth-child(4) { box-shadow: inset 0 .5px var(--sep); }
+.readouts small { font-size: 13px; color: var(--sec); display: block; } .readouts b { font-weight: 600; font-size: 28px; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.readouts b.bad { color: var(--red-t); }
+
+/* segmented picker */
+.seg { margin: 0 16px 16px; padding: 3px; border-radius: 22px; background: var(--fill); display: flex; gap: 2px; height: 44px; }
+.seg span { flex: 1; display: grid; place-items: center; font-size: 14px; font-weight: 500; border-radius: 19px; white-space: nowrap; gap: 0; }
+.seg span.on { background: var(--card); font-weight: 600; box-shadow: 0 2px 8px rgba(0,0,0,.12); }
+.dark .seg span.on { background: #636366; }
+.seg.two span { display: block; padding: 5px 4px 0; text-align: center; line-height: 1.2; }
+.seg.two span small { display: block; font-weight: 400; font-size: 11px; color: var(--sec); }
+.sw { width: 51px; height: 31px; border-radius: 16px; background: var(--fill2); position: relative; flex: none; }
+.sw::after { content: ""; position: absolute; top: 2px; left: 2px; width: 27px; height: 27px; border-radius: 50%; background: #fff; box-shadow: 0 2px 5px rgba(0,0,0,.28); }
+.sw.on { background: var(--green); } .sw.on::after { left: 22px; }
+.url { font: 600 15px/1.4 ui-monospace, Menlo, Consolas, monospace; overflow-wrap: anywhere; }
+
+/* swipe actions */
+.swipe { display: flex; margin-right: -168px; transform: translateX(-168px); width: calc(100% + 168px); }
+.swipe .main { width: calc(100% - 168px); }
+.li.sw-wrap { padding: 0; overflow: hidden; }
+.swipe .acts { width: 168px; display: flex; flex: none; }
+.swipe .acts div { flex: 1; display: grid; place-items: center; color: #fff; font-weight: 600; font-size: 15px; gap: 2px; align-content: center; }
+.swipe .acts .i { font-size: 22px; }
+
+/* tab bar: iOS 26 floating glass capsule */
+.tabs { position: absolute; left: 12px; right: 12px; bottom: 26px; height: 64px; border-radius: 32px; padding: 5px; display: grid; grid-template-columns: repeat(5, 1fr); gap: 2px; background: var(--glass); backdrop-filter: blur(24px) saturate(1.8); box-shadow: inset 0 0 0 1px var(--glass-edge), var(--lift); z-index: 30; }
+.tabs div { position: relative; display: grid; justify-items: center; align-content: center; gap: 1px; border-radius: 27px; font-size: 11px; font-weight: 500; color: var(--ter); }
+.dark .tabs div { color: #A1A1A6; }
+.tabs div .i { font-size: 25px; }
+.tabs div.on { background: var(--fill); color: var(--accent); }
+.tabs div.on .i { font-variation-settings: "wght" 400, "FILL" 1; }
+.tabs .badge { position: absolute; top: 2px; right: 10px; min-width: 18px; height: 18px; font-size: 12px; padding: 0 5px; border-radius: 9px; box-shadow: 0 0 0 2px var(--card); }
+.tabs .badge.w { background: var(--orange); }
+
+/* sheet / dialog */
+.dim { position: absolute; inset: 0; background: var(--dim); z-index: 50; }
+.sheet { position: absolute; left: 0; right: 0; bottom: 0; top: 64px; border-radius: 40px 40px 0 0; background: var(--sheet); z-index: 51; overflow: hidden; box-shadow: 0 -10px 40px rgba(0,0,0,.25); }
+.sheet.short { top: 170px; }
+.sheet .nav { top: 14px; }
+.sheet .body { position: absolute; inset: 0; padding: 74px 0 40px; overflow: hidden; }
+.field { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 8px 16px; position: relative; }
+.field + .field::before { content: ""; position: absolute; top: 0; left: 16px; right: 0; height: .5px; background: var(--sep); }
+.field label { width: 96px; flex: none; font-size: 17px; }
+.field .in { flex: 1; font-size: 17px; color: var(--label); }
+.field .in.ph2 { color: var(--ter); }
+.field.bad .in { color: var(--red-t); }
+.qr { width: 232px; height: 232px; padding: 16px; border-radius: 28px; background: #fff; margin: 4px auto 0; box-shadow: 0 0 0 1px var(--glass-edge); }
+.qr svg { width: 100%; height: 100%; display: block; }
+.dialog { position: absolute; left: 10px; right: 10px; bottom: 26px; z-index: 52; display: grid; gap: 8px; }
+.dialog .blk { background: var(--glass); backdrop-filter: blur(30px) saturate(1.8); border-radius: 30px; box-shadow: inset 0 0 0 1px var(--glass-edge), var(--lift); overflow: hidden; text-align: center; }
+.dark .dialog .blk { background: rgba(44,44,46,.92); }
+.light .dialog .blk { background: rgba(250,250,252,.92); }
+.dialog .msg { padding: 18px 24px 14px; border-bottom: .5px solid var(--sep); }
+.dialog .msg b { display: block; font-size: 13px; font-weight: 600; color: var(--sec); } .dialog .msg span { display: block; font-size: 13px; color: var(--sec); margin-top: 2px; line-height: 1.5; }
+.dialog .act { height: 58px; display: grid; place-items: center; font-size: 20px; color: var(--accent); }
+.dialog .act.red { color: var(--red-t); } .dialog .act.bold { font-weight: 600; }
+.toast { position: absolute; left: 50%; bottom: 112px; transform: translateX(-50%); padding: 12px 18px; border-radius: 22px; background: var(--glass); backdrop-filter: blur(20px) saturate(1.8); box-shadow: inset 0 0 0 1px var(--glass-edge), var(--lift); font-size: 15px; z-index: 35; white-space: nowrap; }
+</style>
+</head>
+<body>
+<div class="head"><h1>Neko Cloud iOS · 管理</h1><p>手機 App 的伺服器管理，只有管理員看得到。入口在「帳號」頁，打開後是自己的全螢幕外殼，底部 5 個分頁。用原生 SwiftUI 元件（List、Form、Picker、confirmationDialog）和 iOS 26 Liquid Glass 畫成。資料為示意。</p></div>
+<div id="board"></div>
+
+<script>
+const ic = (n, f) => `<span class="i${f ? " f" : ""}" aria-hidden="true">${n}</span>`;
+const nf = (n) => n.toLocaleString("zh-TW");
+
+/* ---------- 零件 ---------- */
+function phone(theme, inner, o = {}) {
+  if (RAW) return inner;
+  return `<div class="ph ${theme}">
+    <div class="island"></div>
+    <div class="status"><span>9:41</span><span class="r"><svg width="19" height="12" viewBox="0 0 19 12"><rect x="0" y="8" width="3" height="4" rx="1" fill="currentColor"/><rect x="5" y="5" width="3" height="7" rx="1" fill="currentColor"/><rect x="10" y="2.5" width="3" height="9.5" rx="1" fill="currentColor"/><rect x="15" y="0" width="3" height="12" rx="1" fill="currentColor"/></svg><svg width="17" height="12" viewBox="0 0 17 12"><path d="M8.5 2.2c2.3 0 4.4.9 6 2.4l1-1.1A10.4 10.4 0 0 0 8.5.6C5.8.6 3.3 1.6 1.5 3.5l1 1.1a8.6 8.6 0 0 1 6-2.4zM8.5 6c1.3 0 2.5.5 3.4 1.3l1-1.1A7 7 0 0 0 8.5 4.4c-1.8 0-3.5.7-4.8 1.8l1 1.1C5.6 6.5 7 6 8.5 6zM8.5 9.6l1.7-1.7a2.4 2.4 0 0 0-3.4 0z" fill="currentColor"/></svg><svg width="27" height="13" viewBox="0 0 27 13"><rect x=".5" y=".5" width="23" height="12" rx="3.8" fill="none" stroke="currentColor" opacity=".4"/><rect x="2" y="2" width="20" height="9" rx="2.6" fill="currentColor"/><path d="M25 4.5v4c.8-.3 1.5-1.1 1.5-2s-.7-1.7-1.5-2z" fill="currentColor" opacity=".45"/></svg></span></div>
+    ${inner}
+    <div class="home"></div></div>`;
+}
+const circle = (icon, extra = "") => `<span class="glassb c ${extra}">${ic(icon)}</span>`;
+const nav = (l, r, mid) => `<div class="nav">${l || "<span></span>"}${mid ? `<div class="mid">${mid}</div>` : ""}${r || "<span></span>"}</div>`;
+const tabs = (active, bd = {}) => {
+  const d = [["overview", "monitoring", "總覽"], ["storage", "hard_drive", "儲存"], ["connect", "lan", "連線"], ["users", "group", "使用者"], ["jobs", "pending_actions", "工作"]];
+  return `<div class="tabs">${d.map(([k, icon, l]) => `<div class="${active === k ? "on" : ""}">${ic(icon)}${l}${bd[k] ? `<span class="badge ${k === "connect" ? "w" : ""}">${bd[k]}</span>` : ""}</div>`).join("")}</div>`;
+};
+const page = (title, sub, body) => `<div class="scroll"><div class="title">${title}</div>${sub ? `<div class="subt">${sub}</div>` : `<div style="height:10px"></div>`}${body}</div>`;
+const sec = (h, body, f, hr) => `<div class="sec">${h ? `<div class="h"><span>${h}</span>${hr ? `<span>${hr}</span>` : ""}</div>` : ""}<div class="grp">${body}</div>${f ? `<div class="f">${f}</div>` : ""}</div>`;
+const meter = (pct) => { const on = Math.round(pct * 24), c = pct > .95 ? "full" : pct > .85 ? "hot" : ""; return `<div class="meter ${c}">${"<i class=on></i>".repeat(on)}${"<i></i>".repeat(24 - on)}</div>`; };
+const bay = (name, path, pct, used, total, assets, off) => `<div class="li bayli"><div class="bay ${off ? "off" : ""}"><div class="n"><span class="dot ${off ? "bad" : "ok"}"></span><div class="grow" style="flex:1;min-width:0"><b>${name}</b><small class="mono">${path}</small></div>${ic("chevron_right").replace('class="i', 'class="i chev')}</div>
+  ${off ? `<small style="font-size:14px;color:var(--sec)">資料夾無法存取，請確認磁碟已掛載。</small>` : `${meter(pct)}<div class="cap"><span><b>${used}</b> / ${total}</span><span>${assets} 張相片與影片</span></div>`}</div></div>`;
+const seg = (items, on) => `<div class="seg">${items.map((t, i) => `<span class="${i === on ? "on" : ""}">${t}</span>`).join("")}</div>`;
+const toggle = (title, sub, on) => `<div class="li"><div class="t"><b>${title}</b><small>${sub}</small></div><span class="sw ${on ? "on" : ""}"></span></div>`;
+const row = (tile, color, t, s, right) => `<div class="li ico"><span class="tile ${color}">${ic(tile)}</span><div class="t"><b>${t}</b>${s ? `<small>${s}</small>` : ""}</div>${right || ""}</div>`;
+const dev = (icon, name, sub) => `<div class="li ico"><span class="tile big gray">${ic(icon)}</span><div class="t"><b>${name}</b><small>${sub}</small></div></div>`;
+const user = (n, name, role, admin, me, last) => `<div class="li ico"><span class="avatar ${admin ? "" : "n"}">${n}</span><div class="t"><b>${name}${me ? ' <span style="color:var(--sec)">（你）</span>' : ""}</b><small>${role} · ${last}</small></div></div>`;
+const job = (name, id, status, att, at, err) => { const [c, l] = { run: ["warn", "執行中"], q: ["warn", "排隊中"], f: ["bad", "失敗"], d: ["ok", "完成"] }[status]; return `<div class="li" style="align-items:flex-start;flex-direction:column;gap:2px;padding:12px 16px"><div style="display:flex;align-items:center;gap:10px;width:100%"><div class="t"><b>${name} <span class="mono" style="color:var(--sec);font-size:14px">#${id}</span></b></div><span class="pill ${c}">${l}</span></div><small style="font-size:13px;color:var(--sec)">嘗試 ${att} 次 · ${at}</small>${err ? `<span class="err" style="width:100%">${err}</span>` : ""}</div>`; };
+function qr() {
+  const n = 25, g = Array.from({ length: n }, () => Array(n).fill(0)); let s = 20260508; const r = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) g[y][x] = r() > .52 ? 1 : 0;
+  const f = (ox, oy) => { for (let y = -1; y <= 7; y++) for (let x = -1; x <= 7; x++) { const X = ox + x, Y = oy + y; if (X < 0 || Y < 0 || X >= n || Y >= n) continue; const e = x === 0 || x === 6 || y === 0 || y === 6, c = x >= 2 && x <= 4 && y >= 2 && y <= 4; g[Y][X] = x >= 0 && x <= 6 && y >= 0 && y <= 6 && (e || c) ? 1 : 0; } };
+  f(0, 0); f(n - 7, 0); f(0, n - 7); let d = ""; for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (g[y][x]) d += `M${x} ${y}h1v1h-1z`;
+  return `<svg viewBox="0 0 ${n} ${n}"><path d="${d}" fill="#14181C"/></svg>`;
+}
+
+/* ---------- 畫面 ---------- */
+const S = {}; let RAW = false; let $board;
+S.account = (t) => phone(t, nav(circle("chevron_left"), "", "帳號") + `<div class="scroll" style="padding-top:112px">
+  ${sec("", `<div class="li" style="padding:14px 16px"><span class="avatar" style="width:52px;height:52px;font-size:22px">D</span><div class="t"><b style="font-weight:600">doeshing</b><small>https://my-neko.duckdns.org</small></div></div>`)}
+  ${sec("", `<div class="li ico"><span class="tile blue">${ic("cloud_upload")}</span><div class="t"><b>相片備份</b></div><span class="v" style="font-size:15px">已備份</span>${ic("chevron_right").replace('class="i', 'class="i chev')}</div>`)}
+  ${sec("", `<div class="li ico"><span class="tile gray">${ic("dns")}</span><div class="t"><b>伺服器管理</b><small>儲存空間、連線與裝置、使用者</small></div><span class="badge">3</span>${ic("chevron_right").replace('class="i', 'class="i chev')}</div>`, "只有管理員看得到這一列。")}
+  ${sec("", `<div class="li"><span class="btnrow">清除縮圖快取</span></div><div class="li"><span class="btnrow red">登出</span></div>`, "版本 0.1.0")}
+  </div>`);
+
+S.overviewAlert = (t) => phone(t, nav(circle("close"), "") + page("總覽", "PostgreSQL 16.3 · linux/amd64 · 已運作 12 天", `
+  ${sec("", `<div class="hero warn"><div class="r"><div class="bd">${ic("warning", 1)}</div><div style="flex:1"><h2>有 2 件事需要處理</h2><p>「備份硬碟」無法存取 · 3 個工作失敗</p></div></div><div class="big-btn">${ic("refresh")}重試 3 個失敗的工作</div></div>`)}
+  ${sec("需要處理", `
+    <div class="li ico"><span class="tile red">${ic("folder_off")}</span><div class="t"><b>備份硬碟 無法存取</b><small class="mono">/mnt/backup-2024</small></div>${ic("chevron_right").replace('class="i', 'class="i chev')}</div>
+    <div class="li ico"><span class="tile orange">${ic("error")}</span><div class="t"><b>掃描儲存空間 <span class="mono" style="color:var(--sec);font-size:14px">#8812</span></b><small class="mono" style="font-size:12.5px">stat /mnt/backup-2024: no such file or directory</small></div></div>
+    <div class="li"><span class="btnrow">查看全部 3 個失敗的工作</span><span class="gap"></span>${ic("chevron_right").replace('class="i', 'class="i chev')}</div>`)}
+  ${sec("儲存空間", bay("家庭相片", "/volume1/photo", .67, "2.4 TB", "3.6 TB", "48,201"), "", "3 個")}
+  `) + tabs("overview", { jobs: 3, connect: 1 }));
+
+S.overviewOk = (t) => phone(t, nav(circle("close"), "") + page("總覽", "PostgreSQL 16.3 · linux/amd64 · 已運作 12 天", `
+  ${sec("", `<div class="hero ok"><div class="r"><div class="bd">${ic("check_circle", 1)}</div><div style="flex:1"><h2>運作正常</h2><p>儲存空間、背景程式與工作佇列都沒有問題。</p></div></div></div>`)}
+  ${sec("儲存空間", bay("家庭相片", "/volume1/photo", .67, "2.4 TB", "3.6 TB", "48,201") + bay("影片庫", "/volume2/video", .96, "7.7 TB", "8.0 TB", "3,120") + bay("備份硬碟", "/mnt/backup-2024", .28, "1.1 TB", "4.0 TB", "9,604"), "", "3 個")}
+  ${sec("狀態", `<div class="readouts"><div><small>相片與影片</small><b>60,925</b></div><div><small>排隊中</small><b>3</b></div><div><small>失敗的工作</small><b>0</b></div><div><small>使用者</small><b>4</b></div></div>`)}
+  `) + tabs("overview", {}));
+
+S.storage = (t) => phone(t, nav(circle("close"), circle("add")) + page("儲存空間", "每個儲存空間對應伺服器上的一個資料夾，Neko Cloud 不會搬動或改寫裡面的檔案。", `
+  ${sec("", bay("家庭相片", "/volume1/photo", .67, "2.4 TB", "3.6 TB", "48,201") + bay("影片庫", "/volume2/video", .96, "7.7 TB", "8.0 TB", "3,120") + bay("備份硬碟", "/mnt/backup-2024", 0, "", "", "", true), "點一下儲存空間可重新掃描或移除。")}
+  `) + tabs("storage", { jobs: 3, connect: 1 }));
+
+S.connect = (t) => phone(t, nav(circle("close"), circle("qr_code_2")) + page("連線與裝置", "一般標準連線（my-neko.duckdns.org）", `
+  ${sec("", `<div class="li" style="flex-direction:column;align-items:stretch;gap:12px;padding:16px;background:var(--orange-soft)"><div style="display:flex;gap:12px;align-items:center"><span class="tile big orange">${ic("smartphone")}</span><div class="t"><b style="font-weight:600">Galaxy Tab S9 想要登入</b><small>以 mei 的帳號 · 驗證碼 <span class="mono" style="color:var(--label)">482 917</span></small></div></div><div style="display:grid;grid-template-columns:1fr 1fr;gap:8px"><div class="big-btn gray" style="height:46px;font-size:16px">拒絕</div><div class="big-btn" style="height:46px;font-size:16px">${ic("check")}核准並登入</div></div></div>`)}
+  <div style="height:0"></div>
+  ${sec("連線方式", ``, "").replace('<div class="grp"></div>', "")}
+  <div class="seg two" style="height:52px;margin-top:-14px"><span>Tailscale Funnel<small>免買網域、免開 Port</small></span><span class="on">一般標準連線<small>DuckDNS／網域／純區網</small></span></div>
+  ${sec("", `<div class="li" style="flex-direction:column;align-items:flex-start;gap:8px"><div style="display:flex;gap:10px;align-items:center"><span class="dot ok"></span><span class="url">https://my-neko.duckdns.org</span></div><span class="pill ok">${ic("lock", 1).replace("22px", "14px")}&nbsp;不經第三方中繼</span></div>
+    <div class="li"><div class="t"><b>區網直連位址</b></div><span class="v m mono">192.168.1.24:8080</span></div>
+    <div class="li"><span class="btnrow">複製網址</span></div><div class="li"><span class="btnrow">檢測連線</span></div>`)}
+  ${sec("安全防護", toggle("新裝置掃碼需由網頁核准", "掃碼後還要按「核准」才會登入", true) + toggle("管理介面僅限區網存取", "外網只開放一般 App 與公開分享連結", false))}
+  ${sec("已登入裝置（4）", dev("smartphone", "Pixel 8", "doeshing · 5 分鐘前") + dev("desktop_windows", "Neko 相片 · Windows", "doeshing · 1 小時前") + dev("smartphone", "iPhone 15", "mei · 昨天") + dev("laptop_mac", "MacBook Air", "ah-bo · 6 天前"), "向左滑動可登出裝置。閒置 30 天自動過期。")}
+  `) + tabs("connect", { jobs: 3, connect: 1 }));
+
+S.users = (t) => phone(t, nav(circle("close"), circle("person_add")) + page("使用者", "4 個帳號", `
+  ${sec("", user("D", "doeshing", "管理員", true, true, "目前在線") + user("M", "mei", "一般使用者", false, false, "最近登入 2 小時前")
+    + `<div class="li sw-wrap"><div class="swipe"><div class="main" style="display:flex;align-items:center;gap:12px;padding:8px 16px;min-height:52px"><span class="avatar n">A</span><div class="t" style="flex:1"><b style="font-size:17px;font-weight:400;display:block">ah-bo</b><small style="font-size:13px;color:var(--sec)">一般使用者 · 最近登入 3 天前</small></div></div><div class="acts"><div style="background:#8E8E93">${ic("password")}重設密碼</div><div style="background:var(--red)">${ic("delete")}刪除</div></div></div></div>`
+    + user("G", "guest-tablet", "一般使用者", false, false, "從未登入"), "向左滑動可重設密碼或刪除帳號。")}
+  `) + tabs("users", { jobs: 3, connect: 1 }));
+
+S.jobs = (t) => phone(t, nav(circle("close"), "") + page("工作佇列", "掃描與縮圖在背景執行", `
+  ${seg(["全部 9", "失敗 3", "進行中 3", "完成 3"], 0)}
+  <div class="sec" style="margin-top:-2px"><div class="big-btn">${ic("refresh")}重試 3 個失敗的工作</div></div>
+  ${sec("", job("掃描儲存空間", 8841, "run", 1, "剛剛") + job("建立縮圖與索引", 8840, "q", 0, "剛剛") + job("掃描儲存空間", 8812, "f", 3, "14 分鐘前", "stat /mnt/backup-2024: no such file or directory") + job("建立縮圖與索引", 8797, "f", 3, "32 分鐘前", "ffprobe: moov atom not found (IMG_4419.MOV)"), "失敗的工作會自動重試 3 次。")}
+  `) + tabs("jobs", { jobs: 3, connect: 1 }));
+
+/* 面板：底下是原頁，上面疊 dim 與 sheet／dialog */
+const over = (t, base, extra) => { RAW = true; const b = S[base](t); RAW = false; return phone(t, b + extra); };
+const sheetNav = (l, r, mid) => `<div class="nav">${l}<div class="mid">${mid}</div>${r}</div>`;
+
+S.addStore = (t) => over(t, "storage", `<div class="dim"></div><div class="sheet">${sheetNav(`<span class="glassb">取消</span>`, `<span class="glassb tint off" style="opacity:1">新增</span>`, "新增儲存空間")}<div class="body">
+  ${sec("", `<div class="field"><label>名稱</label><span class="in">旅行備份</span></div>
+    <div class="field bad"><label>資料夾</label><span class="in mono" style="font-size:16px">/volume3/trip</span>${ic("error", 1).replace('class="i', 'style="color:var(--red)" class="i')}</div>`, `<span style="color:var(--red-t)">找不到 /volume3/trip，請確認路徑和磁碟已掛載。</span>`)}
+  ${sec("", `<div class="field"><label>擁有者</label><span class="in" style="text-align:right;color:var(--accent)">只有管理員 ${ic("expand_more").replace("22px", "18px")}</span></div>
+    <div class="field"><label style="flex:1;width:auto">索引相片與影片</label><span class="sw on"></span></div>`, "伺服器上的資料夾路徑，例如 /media/photos。Neko Cloud 只會索引，不會搬動檔案。")}
+  </div></div>`);
+
+S.pair = (t) => over(t, "connect", `<div class="dim"></div><div class="sheet short">${sheetNav(`<span></span>`, `<span class="glassb tint">完成</span>`, "掃碼配對新裝置")}<div class="body" style="text-align:center">
+  <p style="padding:0 40px 18px;color:var(--sec);font-size:15px">在手機的 Neko Cloud 選「掃描配對」，對準下面的 QR Code。</p>
+  <div class="qr">${qr()}</div>
+  <div class="mono" style="font-size:26px;font-weight:600;letter-spacing:.14em;margin-top:18px">482 917</div>
+  <p style="color:var(--sec);font-size:13px;margin-top:6px">4 分 30 秒後失效 · 只能使用一次</p>
+  </div></div>`);
+
+S.confirmDel = (t) => over(t, "users", `<div class="dim"></div><div class="dialog"><div class="blk"><div class="msg"><b>刪除 ah-bo？</b><span>這個帳號的相簿也會一起刪除，無法復原。儲存空間裡的檔案不受影響。</span></div><div class="act red">刪除帳號</div></div><div class="blk"><div class="act bold">取消</div></div></div>`);
+
+S.storeMenu = (t) => over(t, "storage", `<div class="dim"></div><div class="dialog"><div class="blk"><div class="msg"><b>影片庫</b><span class="mono">/volume2/video</span></div><div class="act">重新掃描</div><div class="act red" style="border-top:.5px solid var(--sep)">移除儲存空間…</div></div><div class="blk"><div class="act bold">取消</div></div></div>`);
+
+S.retried = (t) => over(t, "overviewOk", `<div class="toast">${ic("check_circle", 1).replace('class="i', 'style="color:var(--green);margin-right:6px" class="i')}已重新排入 3 個工作</div>`);
+
+/* ---------- 看板 ---------- */
+const groups = [
+  ["進入管理員介面", [
+    ["01", "帳號：多出「伺服器管理」", "只有管理員看到這一列，右側紅色數字是失敗工作數。點下去以全螢幕打開管理，左上角 ✕ 回到 App。", "account", "light"],
+    ["02", "總覽：需要處理", "第一眼是結論和一個主按鈕。主按鈕依狀況變：有失敗工作時是重試。", "overviewAlert", "light"],
+    ["03", "總覽：運作正常", "沒有問題時不放按鈕，直接看儲存空間和數字。", "overviewOk", "light"],
+  ]],
+  ["各頁", [
+    ["04", "儲存空間", "容量條沿用網頁版的 24 格。點一列開動作選單。", "storage", "light"],
+    ["05", "連線與裝置", "要核准的新裝置排最前面，比掃碼配對更急。", "connect", "light"],
+    ["06", "使用者", "原生滑動：向左滑出重設密碼與刪除。", "users", "light"],
+    ["07", "工作佇列", "上方分段選擇，失敗時置頂重試。", "jobs", "light"],
+  ]],
+  ["面板與確認", [
+    ["08", "新增儲存空間（路徑錯誤）", "原生 sheet 與 Form，錯誤直接寫在欄位下面。", "addStore", "light"],
+    ["09", "掃碼配對新裝置", "QR 與 6 位數驗證碼，電腦端核准後登入。", "pair", "light"],
+    ["10", "刪除確認", "沿用 App 現有的 confirmationDialog。", "confirmDel", "light"],
+    ["11", "儲存空間動作", "重新掃描與移除；移除會再問一次。", "storeMenu", "light"],
+    ["12", "操作完成提示", "用 App 現有的 Toast 膠囊。", "retried", "light"],
+  ]],
+  ["深色", [
+    ["13", "總覽（深色）", "跟隨系統深色，色票用 Theme.swift 的深色 accent。", "overviewAlert", "dark"],
+    ["14", "連線與裝置（深色）", "", "connect", "dark"],
+    ["15", "工作佇列（深色）", "", "jobs", "dark"],
+  ]],
+];
+$board = document.getElementById("board");
+$board.innerHTML = groups.map(([g, items]) => `<section class="group"><h2>${g}</h2><div class="row">${items.map(([n, t, c, k, th]) => `<div class="shot" id="s${n}"><h3><b>${n}</b>${t}</h3><div class="cap">${c}</div><div id="p${n}">${S[k](th)}</div></div>`).join("")}</div></section>`).join("");
+const only = new URLSearchParams(location.search).get("only");
+if (only) document.querySelectorAll(".shot").forEach((e) => { if (e.id !== "s" + only) e.remove(); else { e.querySelector("h3").remove(); e.querySelector(".cap").remove(); document.body.style.padding = "24px"; document.querySelector(".head").remove(); } });
+</script>
+</body>
+</html>

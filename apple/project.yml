@@ -29,11 +29,13 @@ targets:
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
         INFOPLIST_KEY_NSLocalNetworkUsageDescription: 連線到家裡網路上的 NAS。
+        INFOPLIST_KEY_NSLocationUsageDescription: 在「地點」地圖上顯示你目前的位置。
         INFOPLIST_KEY_NSLocationWhenInUseUsageDescription: 在「地點」地圖上顯示你目前的位置。
         INFOPLIST_KEY_NSPhotoLibraryUsageDescription: 把相片和影片備份到 NAS。
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.photography
         ENABLE_APP_SANDBOX: YES
         ENABLE_OUTGOING_NETWORK_CONNECTIONS: YES
+        ENABLE_RESOURCE_ACCESS_LOCATION: YES
         ENABLE_USER_SELECTED_FILES: readwrite
         ENABLE_HARDENED_RUNTIME: YES
     info:

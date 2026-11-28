@@ -640,6 +640,7 @@ struct PlacesScreen: View {
     @AppStorage("placesSatellite") private var satellite = false
     @AppStorage("placesSource") private var source = 0 // 0 all, 1 NAS only, 2 this device only
     @AppStorage("placesList") private var showList = true
+    @AppStorage("placesHeat") private var heat = false
     @State private var year = "" // "" every year
     @State private var kind = "" // "", "image" or "video"
     @State private var favOnly = false
@@ -669,6 +670,8 @@ struct PlacesScreen: View {
                 ForEach(years, id: \.self) { Text($0).tag($0) }
             }
             .pickerStyle(.menu)
+            Divider()
+            Toggle("熱度圖", systemImage: "flame", isOn: $heat)
         } label: {
             Image(systemName: filtered ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease")
         }
@@ -685,13 +688,11 @@ struct PlacesScreen: View {
             .accessibilityLabel(showList ? "隱藏畫面中的地點" : "顯示畫面中的地點")
     }
 
-    #if os(iOS)
     private var locateButton: some View {
         Button { Task { await locate() } } label: { Image(systemName: showMe ? "location.fill" : "location") }
             .accessibilityLabel("我的位置")
             .disabled(locating)
     }
-    #endif
 
     /** Photos with a position from the chosen source, before the year, type and favourite filters. */
     private var located: [Asset] {
@@ -715,7 +716,12 @@ struct PlacesScreen: View {
         let pts = points
         let clusters = cluster(pts)
         let inView = showList ? placesInView(pts) : []
+        let spots = heat ? heatSpots(pts) : []
         Map(position: $camera, interactionModes: .all) {
+            // Drawn first, so overlays stay under the pins.
+            ForEach(spots) { s in
+                MapCircle(center: s.center, radius: s.radius).foregroundStyle(heatColor.opacity(s.alpha))
+            }
             if showMe { UserAnnotation() }
             ForEach(clusters) { c in
                 Annotation("", coordinate: c.center, anchor: .bottom) {
@@ -768,6 +774,7 @@ struct PlacesScreen: View {
         #else
         .navigationTitle("地點")
         .toolbar {
+            ToolbarItem(placement: .primaryAction) { locateButton }
             ToolbarItem(placement: .primaryAction) { listButton }
             ToolbarItem(placement: .primaryAction) { filterMenu }
             ToolbarItem(placement: .primaryAction) { satelliteButton }
@@ -853,7 +860,33 @@ struct PlacesScreen: View {
         withAnimation { camera = .region(MKCoordinateRegion(center: c.center, span: span)) }
     }
 
-    #if os(iOS)
+    /**
+     * A heat-like layer: photos bucketed into ~28-point cells at the current zoom, one soft warm circle per busy
+     * cell, more opaque where more photos were taken. Only cells near the view are drawn, at most 400.
+     */
+    private func heatSpots(_ pts: [Asset]) -> [HeatSpot] {
+        guard let region, !pts.isEmpty else { return [] }
+        let cellLon = max(region.span.longitudeDelta / Double(max(width, 1)) * 28, 1e-6)
+        let cellLat = max(cellLon * cos(region.center.latitude * .pi / 180), 1e-6)
+        let halfLat = region.span.latitudeDelta, halfLon = region.span.longitudeDelta // a screen's margin each way
+        var cells: [String: (lat: Double, lon: Double, n: Int)] = [:]
+        for a in pts {
+            guard let lat = a.lat, let lon = a.lon,
+                  abs(lat - region.center.latitude) <= halfLat, abs(lon - region.center.longitude) <= halfLon else { continue }
+            let key = "\(Int(floor(lat / cellLat))):\(Int(floor(lon / cellLon)))"
+            let c = cells[key] ?? (0, 0, 0)
+            cells[key] = (c.lat + lat, c.lon + lon, c.n + 1)
+        }
+        let top = cells.values.sorted { $0.n > $1.n }.prefix(400)
+        let maxN = Double(top.first?.n ?? 1)
+        let radius = cellLat * 111_000 * 1.1 // metres; neighbouring circles overlap into a glow
+        return top.map { c in
+            let n = Double(c.n)
+            return HeatSpot(center: CLLocationCoordinate2D(latitude: c.lat / n, longitude: c.lon / n),
+                            radius: radius * (0.7 + 0.6 * sqrt(n / maxN)), alpha: 0.12 + 0.38 * sqrt(n / maxN))
+        }
+    }
+
     /** Asks for the position once (when-in-use) and centres the map on it. */
     private func locate() async {
         locating = true
@@ -875,7 +908,6 @@ struct PlacesScreen: View {
             Toast.shared.show("無法取得你的位置。請稍後再試一次。")
         }
     }
-    #endif
 
     private func frame(_ pts: [Asset]) {
         guard !didFrame, let initial = Self.initialRegion(for: pts) else { return }
@@ -907,6 +939,17 @@ struct PlacesScreen: View {
         return cells.values.map { PlaceCluster(items: $0.sorted { ($0.takenAt ?? "") > ($1.takenAt ?? "") }) }
     }
 }
+
+/** One circle of the Places heat layer. */
+struct HeatSpot: Identifiable {
+    let center: CLLocationCoordinate2D
+    let radius: CLLocationDistance
+    let alpha: Double
+    var id: String { "\(center.latitude),\(center.longitude)" }
+}
+
+/** The web's warm heat colour. */
+private let heatColor = Color(red: 0.93, green: 0.55, blue: 0.49)
 
 struct PlaceCluster: Identifiable, Hashable {
     let items: [Asset]

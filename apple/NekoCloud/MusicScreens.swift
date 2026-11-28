@@ -70,6 +70,7 @@ struct MusicScreen: View {
     @State private var importingMusic = false
 
     private var mode: MusicTabMode { MusicTabMode(rawValue: modeRaw) ?? .library }
+    private var indexing: Bool { (cache.summary?.pending ?? 0) > 0 || cache.summary?.scanning == true }
     private var albums: [MusicAlbum] { cache.albums }
     private var artists: [MusicArtist] { cache.artists }
     private var allTracks: [Track] { cache.tracks }
@@ -93,8 +94,12 @@ struct MusicScreen: View {
                                 Button("重試") { Task { await load() } }
                             }
                             .containerRelativeFrame(.vertical) { h, _ in h * 0.7 }
+                        } else if cache.summary?.tracks == 0, indexing {
+                            let n = cache.summary?.pending ?? 0
+                            EmptyState(icon: "waveform", title: "正在索引音樂", message: n > 0 ? "已找到 \(n) 首歌曲，讀取完標籤就會出現在這裡。" : "正在儲存空間中尋找音檔…")
+                                .containerRelativeFrame(.vertical) { h, _ in h * 0.7 }
                         } else if cache.summary?.tracks == 0 {
-                            EmptyState(icon: "music.note", title: "沒有音樂", message: "將音樂檔案放進 NAS 的音樂資料夾，就會出現在這裡。")
+                            EmptyState(icon: "music.note", title: "沒有音樂", message: "從右上角選擇音樂所在的儲存空間，裡面的音檔會自動索引。")
                                 .containerRelativeFrame(.vertical) { h, _ in h * 0.7 }
                         } else if mode == .home {
                             homeView
@@ -116,13 +121,21 @@ struct MusicScreen: View {
         .searchable(text: $q, prompt: LibScope.music.isAll ? "搜尋歌曲、專輯和演出者" : "在 \(LibScope.music.libs.count) 個儲存空間中搜尋")
         .toolbar { musicToolbar }
         #endif
-        .refreshable { await load() }
+        .refreshable { await rescanAndLoad() }
         .onChange(of: LibScope.music.libs) {
             cache.albumDetails = [:]; cache.artistDetails = [:]
-            Task { await load(); await runSearch() }
+            Task { await rescanAndLoad(); await runSearch() }
         }
         .task {
-            if cache.summary == nil || albums.isEmpty { await load() }
+            if cache.summary == nil || albums.isEmpty { await rescanAndLoad() }
+        }
+        // While songs are being indexed, keep refreshing so they appear as they are read.
+        // shortcut: a track whose index job failed stays pending, so this keeps polling while the page is open; count only queued jobs if that bites.
+        .task(id: indexing) {
+            while indexing, !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(5))
+                await load()
+            }
         }
         .task(id: q) { await runSearch() }
         .fileImporter(isPresented: $importingMusic, allowedContentTypes: musicUploadTypes, allowsMultipleSelection: true) { r in
@@ -477,6 +490,12 @@ struct MusicScreen: View {
         try? await Task.sleep(for: .milliseconds(250))
         guard !Task.isCancelled else { return }
         await attempt { trackResults = try await Api.tracks(q: t) }
+    }
+
+    /** Look again for audio files on the NAS first; the server skips libraries scanned in the last minute. */
+    private func rescanAndLoad() async {
+        try? await Api.rescan(libs: LibScope.music.libs)
+        await load()
     }
 
     private func load() async {

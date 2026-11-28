@@ -91,7 +91,7 @@ func TestMusicEndToEnd(t *testing.T) {
 	drain(t, s)
 
 	sum := c.do("GET", "/api/music", nil, 200)
-	if sum["albums"] != 1.0 || sum["tracks"] != 2.0 || sum["source"] != "Home / 音樂" || sum["uploadDir"] != "音樂" {
+	if sum["albums"] != 1.0 || sum["tracks"] != 2.0 || sum["pending"] != 0.0 || sum["scanning"] != false || sum["source"] != "Home / 音樂" || sum["uploadDir"] != "音樂" {
 		t.Fatalf("summary: %v", sum)
 	}
 	albums := c.do("GET", "/api/music/albums", nil, 200)["list"].([]any)
@@ -129,6 +129,11 @@ func TestMusicEndToEnd(t *testing.T) {
 	other := "00000000-0000-0000-0000-000000000000"
 	if s := c.do("GET", "/api/music?lib="+other+"&lib='x", nil, 200); s["tracks"] != 0.0 || s["libraries"].([]any)[0].(map[string]any)["tracks"] != 2.0 {
 		t.Fatalf("summary for other lib: %v", s)
+	}
+	// A library with no music yet is still offered as a source.
+	c.do("POST", "/api/admin/libraries", map[string]any{"name": "Zed", "path": t.TempDir(), "photos": false}, 201)
+	if l := c.do("GET", "/api/music", nil, 200)["libraries"].([]any); len(l) != 2 || l[1].(map[string]any)["tracks"] != 0.0 {
+		t.Fatalf("empty library not offered: %v", l)
 	}
 	if l := c.do("GET", "/api/music/tracks?lib="+other+"&lib="+lib, nil, 200)["list"].([]any); len(l) != 2 {
 		t.Fatalf("tracks for two libs: %v", l)

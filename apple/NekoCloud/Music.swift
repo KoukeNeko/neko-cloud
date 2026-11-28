@@ -69,7 +69,11 @@ struct MusicSummary: Codable, Sendable, Hashable {
     let tracks: Int
     let artists: Int
     var source: String? = nil
-    /** Every library holding music, whatever the source choice. */
+    /** Songs found but not yet indexed, in the chosen sources. */
+    var pending: Int? = nil
+    /** A scan of a chosen source is still looking for files. */
+    var scanning: Bool? = nil
+    /** Every library the user can see (with or without music), whatever the source choice. */
     var libraries: [MusicLibrary]? = nil
     /** Where uploads go: the library and folder holding most of the music, if the user may write there. */
     var uploadLib: String? = nil

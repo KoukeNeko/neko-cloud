@@ -350,8 +350,11 @@ func trackSQL(r *http.Request) string {
 // trackVisible is every track the user may see, narrowed to the repeated lib=<id> values when given.
 func trackVisible(r *http.Request) string { return trackSeen(r) + libsOnly(r, "t.library_id") }
 
-func trackSeen(r *http.Request) string {
-	return "t.ready AND NOT t.missing AND NOT starts_with(t.rel_path, '" + trashDir + "/') AND " + canSee(r, "t.library_id")
+func trackSeen(r *http.Request) string { return "t.ready AND " + trackLive(r) }
+
+// trackLive is a track on disk, out of the trash, in a library the user can see; ready or not.
+func trackLive(r *http.Request) string {
+	return "NOT t.missing AND NOT starts_with(t.rel_path, '" + trashDir + "/') AND " + canSee(r, "t.library_id")
 }
 
 var uuidShape = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
@@ -435,14 +438,27 @@ func (s *Server) musicSummary(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	out["albums"], out["tracks"], out["artists"] = albums, tracks, artists
-	// Every library holding music, ignoring lib=, so clients can offer the choice.
-	type libCount struct {
-		ID     string `json:"id"`
-		Name   string `json:"name"`
-		Tracks int    `json:"tracks"`
+	// Found but not yet read by index_track, so clients can say music is on its way.
+	// A scan still walking a library has not found its songs yet.
+	var pending int
+	var scanning bool
+	if err := s.db.QueryRow(r.Context(), `SELECT (SELECT count(*) FROM tracks t WHERE NOT t.ready AND `+trackLive(r)+libsOnly(r, "t.library_id")+`),
+		EXISTS (SELECT 1 FROM jobs j JOIN libraries l ON l.id::text = j.payload->>'library'
+			WHERE j.kind = 'scan_library' AND j.status IN ('queued', 'running') AND `+canSee(r, "l.id")+libsOnly(r, "l.id")+`)`).
+		Scan(&pending, &scanning); err != nil {
+		return err
 	}
-	rows, err := s.db.Query(r.Context(), `SELECT l.id::text, l.name, count(*)::int FROM tracks t JOIN libraries l ON l.id = t.library_id
-		WHERE `+trackSeen(r)+` GROUP BY l.id, l.name ORDER BY lower(l.name)`)
+	out["pending"], out["scanning"] = pending, scanning
+	// Every library the user can see, ignoring lib=, so clients can offer any of them as a music source.
+	type libCount struct {
+		ID      string `json:"id"`
+		Name    string `json:"name"`
+		Tracks  int    `json:"tracks"`
+		Pending int    `json:"pending"`
+	}
+	rows, err := s.db.Query(r.Context(), `SELECT l.id::text, l.name, count(t.id) FILTER (WHERE t.ready)::int, count(t.id) FILTER (WHERE NOT t.ready)::int
+		FROM libraries l LEFT JOIN tracks t ON t.library_id = l.id AND NOT t.missing AND NOT starts_with(t.rel_path, '`+trashDir+`/')
+		WHERE `+canSee(r, "l.id")+` GROUP BY l.id, l.name ORDER BY lower(l.name)`)
 	if err != nil {
 		return err
 	}

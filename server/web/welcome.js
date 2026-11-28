@@ -34,19 +34,25 @@ async function folderStep(path = "") {
     if (path) return folderStep(); // a typed path that doesn't open: back to the start
     f = { path: "", parent: "", root: "/media", dirs: [] };
   }
-  const haveLibs = (await api("GET", ApiPaths.libraries).catch(() => [])).length > 0;
+  const libs = await api("GET", "/admin/libraries").catch(() => []);
+  const haveLibs = libs.length > 0;
+  // Why a folder can't be picked: it nests with an existing library (the server refuses that too).
+  const blocked = (p) => {
+    const l = libs.find((l) => within(p, l.path) || within(l.path, p));
+    return l && (within(p, l.path) ? `在「${l.name}」裡` : "包含已加入的資料夾");
+  };
   const empty = !f.dirs.length;
-  const hereAddable = f.path && !f.library && f.path !== f.root; // the media root itself is a mount, not a library
+  const hereAddable = f.path && !f.library && f.path !== f.root && !blocked(f.path); // the media root itself is a mount, not a library
   wz.innerHTML = `${head(0, "選擇要加入的資料夾", "可以從不同位置勾選多個資料夾。Neko Cloud 會為裡面的檔案和相片建立索引，檔案會留在原來的位置，不會被移動或複製。")}
     <div class="wz-path">
       <button type="button" class="ib" id="wzUp" ${f.parent ? "" : "disabled"} aria-label="上一層" title="上一層">${icon("arrow_upward")}</button>
       <span class="mono" title="${esc(f.path)}">${esc(shortPath(f.path))}</span>
       ${f.library ? `<span class="tag">已加入</span>` : hereAddable ? `<label class="check here"><input type="checkbox" id="wzHere" ${picked.has(f.path) ? "checked" : ""}>選取這個資料夾</label>` : ""}
     </div>
-    ${empty ? emptyHTML(f) : `<ul class="wz-list" role="list">${f.dirs.map((d, i) => `<li>
-        <label class="check ${d.library ? "off" : ""}"><input type="checkbox" data-i="${i}" ${d.library || picked.has(d.path) ? "checked" : ""} ${d.library ? "disabled" : ""}>
-          ${icon("folder", "f")}<span class="n">${esc(d.name)}</span>${d.library ? `<span class="tag" title="儲存空間「${esc(d.library)}」">已加入</span>` : ""}</label>
-        <button type="button" class="ib" data-open="${i}" aria-label="開啟 ${esc(d.name)}" title="開啟">${icon("chevron_right")}</button></li>`).join("")}</ul>`}
+    ${empty ? emptyHTML(f) : `<ul class="wz-list" role="list">${f.dirs.map((d, i) => { const why = !d.library && blocked(d.path); return `<li>
+        <label class="check ${d.library || why ? "off" : ""}"><input type="checkbox" data-i="${i}" ${d.library || picked.has(d.path) ? "checked" : ""} ${d.library || why ? "disabled" : ""}>
+          ${icon("folder", "f")}<span class="n">${esc(d.name)}</span>${d.library ? `<span class="tag" title="儲存空間「${esc(d.library)}」">已加入</span>` : why ? `<span class="tag">${esc(why)}</span>` : ""}</label>
+        <button type="button" class="ib" data-open="${i}" aria-label="開啟 ${esc(d.name)}" title="開啟">${icon("chevron_right")}</button></li>`; }).join("")}</ul>`}
     <details class="wz-manual"><summary>${icon("chevron_right")}輸入完整路徑</summary>
       <form id="wzGo"><textarea class="mono" name="p" rows="3" placeholder="/volume1/photo&#10;/volume2/影片" aria-label="伺服器上的資料夾路徑，每行一個" required></textarea>
         <span class="hint">每行一個路徑，可以一次加入多個。</span><button class="btn ton">加入選取</button></form></details>
@@ -93,11 +99,13 @@ async function folderStep(path = "") {
       for (const p of new Set(box.value.split("\n").map((s) => s.trim()).filter(Boolean))) {
         try {
           const r = await api("GET", "/admin/folders?path=" + encodeURIComponent(p));
-          if (r.library) bad.push(`${p}（已加入）`); else if (!picked.has(r.path) && !pick(r.path, baseName(r.path))) bad.push(p);
-        } catch { bad.push(p); }
+          if (r.library) bad.push(`${p}（已加入）`);
+          else if (blocked(r.path)) bad.push(`${p}（${blocked(r.path)}）`);
+          else if (!picked.has(r.path) && !pick(r.path, baseName(r.path))) bad.push(p);
+        } catch { bad.push(`${p}（找不到）`); }
       }
-      box.value = bad.map((s) => s.replace(/（已加入）$/, "")).join("\n");
-      if (bad.length) toast("找不到或已加入：" + bad.join("、"), true);
+      box.value = bad.map((s) => s.replace(/（[^（]*）$/, "")).join("\n");
+      if (bad.length) toast("無法選取：" + bad.join("、"), true);
       sync();
     });
   };

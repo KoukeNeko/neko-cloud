@@ -201,6 +201,12 @@ func (s *Server) folders(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
+// nested reports whether child is strictly inside parent.
+func nested(child, parent string) bool {
+	rel, err := filepath.Rel(parent, child)
+	return err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
+}
+
 func (s *Server) createLibrary(w http.ResponseWriter, r *http.Request) error {
 	var in struct {
 		Name, Path string
@@ -221,6 +227,19 @@ func (s *Server) createLibrary(w http.ResponseWriter, r *http.Request) error {
 	if fi, err := os.Stat(in.Path); err != nil || !fi.IsDir() {
 		return errBad("伺服器上找不到這個資料夾：" + in.Path)
 	}
+	// A library inside another (or around one) would index the same files twice.
+	rows, err := s.db.Query(r.Context(), `SELECT name, path FROM libraries`)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var ln, lp string
+		if rows.Scan(&ln, &lp) == nil && lp != in.Path && (nested(in.Path, lp) || nested(lp, in.Path)) {
+			rows.Close()
+			return errBad("這個資料夾和儲存空間「" + ln + "」是上下層，同一批檔案不能加入兩次")
+		}
+	}
+	rows.Close()
 	var l Library
 	var owner *string
 	if in.Owner != "" {
@@ -229,7 +248,7 @@ func (s *Server) createLibrary(w http.ResponseWriter, r *http.Request) error {
 		}
 		owner = &in.Owner
 	}
-	err := s.db.QueryRow(r.Context(), `INSERT INTO libraries (name, path, photos, owner_id) VALUES ($1,$2,$3,$4::uuid)
+	err = s.db.QueryRow(r.Context(), `INSERT INTO libraries (name, path, photos, owner_id) VALUES ($1,$2,$3,$4::uuid)
 		ON CONFLICT (name) DO NOTHING RETURNING id, name, path, photos`, in.Name, in.Path, in.Photos, owner).Scan(&l.ID, &l.Name, &l.Path, &l.Photos)
 	if err != nil {
 		return httpError{409, "已經有同名的儲存空間"}

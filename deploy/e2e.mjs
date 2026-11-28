@@ -59,6 +59,11 @@ try {
       await page.waitForSelector("#app:not([hidden])");
       await page.goto(base + "/#/welcome");
       await page.waitForSelector(".wz-steps");
+      // photos/ holds the photos/2024 library now: it can't be added on top of it.
+      const photos = page.locator(".wz-list li", { hasText: "photos" });
+      assert(await photos.locator("input").isDisabled(), "a folder around an existing library can't be picked");
+      assert((await photos.textContent()).includes("包含已加入的資料夾"), "and it says why");
+      await page.waitForTimeout(400); // let the card finish rising
       await shot("1-folders-after-setup");
     }
     assert(errors.length === 0, `no script errors on ${name} (${errors.join("; ")})`);

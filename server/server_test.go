@@ -325,6 +325,9 @@ func TestEndToEnd(t *testing.T) {
 		t.Fatalf("want only sub/, got %v", sub)
 	}
 	c.do("GET", "/api/admin/folders?path=relative", nil, 400)
+	// Libraries can't nest: inside Home, or around it.
+	c.do("POST", "/api/admin/libraries", map[string]any{"name": "Sub", "path": filepath.Join(dir, "sub")}, 400)
+	c.do("POST", "/api/admin/libraries", map[string]any{"name": "Up", "path": filepath.Dir(dir)}, 400)
 	os.Remove(filepath.Join(dir, ".hidden"))
 
 	// Files: listing, traversal is clamped to the library root.

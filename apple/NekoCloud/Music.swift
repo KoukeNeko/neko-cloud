@@ -85,7 +85,15 @@ struct MusicLibrary: Codable, Sendable, Hashable { let id: String; let name: Str
 struct MusicAlbumDetail: Codable, Sendable, Hashable { let album: MusicAlbum; let tracks: [Track] }
 struct MusicArtistDetail: Codable, Sendable, Hashable { let artist: MusicArtist; let albums: [MusicAlbum] }
 struct PlaylistDetail: Codable, Sendable, Hashable { let playlist: Playlist; let tracks: [Track] }
-private struct LyricsReply: Codable { let lyrics: String; let synced: Bool }
+private struct LyricsReply: Codable {
+    struct Word: Codable { let t: Double; let d: Double; let text: String }
+    struct Line: Codable { let t: Double; var end: Double? = nil; let text: String; var words: [Word]? = nil; var tr: String? = nil; var roma: String? = nil }
+    let lyrics: String
+    let synced: Bool
+    /** Newer servers: where the lyrics came from and timed lines with words, translation and romanization. */
+    var source: String? = nil
+    var lines: [Line]? = nil
+}
 
 extension Api {
     // The library lists follow the music source choice; playlists, streams and covers never do.
@@ -109,7 +117,12 @@ extension Api {
     }
     static func lyrics(_ id: String) async throws -> Lyrics {
         let r: LyricsReply = try await get(ApiPaths.musicLyrics(id))
-        return Lyrics(text: r.lyrics, synced: r.synced)
+        guard r.synced, let lines = r.lines, !lines.isEmpty else { return Lyrics(text: r.lyrics, synced: r.synced) }
+        return Lyrics(source: r.source, lines: lines.enumerated().map { i, l in
+            Lyrics.Line(id: i, time: l.t, text: l.text, end: l.end,
+                        words: (l.words ?? []).map { Lyrics.Word(time: $0.t, duration: $0.d, text: $0.text) },
+                        translation: l.tr, romanization: l.roma)
+        })
     }
     static func playlists() async throws -> [Playlist] { try await get(ApiPaths.playlists) }
     static func playlist(_ id: String) async throws -> PlaylistDetail { try await get(ApiPaths.playlist(id)) }
@@ -290,13 +303,43 @@ nonisolated func dominantColor(from cg: CGImage) -> Color {
 // MARK: - Lyrics
 
 struct Lyrics: Sendable {
-    struct Line: Identifiable, Sendable { let id: Int; let time: Double?; let text: String }
+    struct Word: Sendable, Hashable { let time: Double; let duration: Double; let text: String }
+    struct Line: Identifiable, Sendable {
+        let id: Int
+        let time: Double?
+        let text: String
+        var end: Double? = nil
+        /** Word-by-word timing, when the source has it. */
+        var words: [Word] = []
+        var translation: String? = nil
+        var romanization: String? = nil
+    }
     let lines: [Line]
     let synced: Bool
+    /** local, kugou, netease or lrclib; nil from older servers. */
+    var source: String? = nil
 
     init(text: String, synced: Bool) {
         self.synced = synced
         lines = synced ? parseLRC(text) : text.split(separator: "\n", omittingEmptySubsequences: false).enumerated().map { Line(id: $0.offset, time: nil, text: String($0.element)) }
+    }
+
+    init(source: String?, lines: [Line]) {
+        self.source = source
+        self.lines = lines
+        synced = true
+    }
+
+    var wordSynced: Bool { lines.contains { !$0.words.isEmpty } }
+
+    /** Where the lyrics came from, for the credit under them. */
+    var sourceName: String? {
+        switch source {
+        case "kugou": "酷狗音樂"
+        case "netease": "網易雲音樂"
+        case "lrclib": "LRCLIB"
+        default: nil
+        }
     }
 
     /** The line being sung at [t] seconds. */
@@ -373,6 +416,11 @@ nonisolated func parseLRC(_ s: String) -> [Lyrics.Line] {
     @ObservationIgnored private var preloadedItem: (trackId: String, item: AVPlayerItem)?
 
     var current: Track? { queue[safe: index] }
+    /** The player's position right now; elapsed only moves every 0.15 s, too coarse for word-by-word lyrics. */
+    var playbackTime: Double {
+        let t = player.currentTime().seconds
+        return t.isFinite ? t : elapsed
+    }
     var upNext: ArraySlice<Track> { queue.isEmpty ? [] : queue[(index + 1)...] }
     var hasActiveSleepTimer: Bool { sleepAfterTrack || sleepEndDate != nil }
     var hasActiveABLoop: Bool { abStart != nil || abEnd != nil }

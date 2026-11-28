@@ -52,6 +52,13 @@ cd server; go run .
 | `NEKO_TRUST_PROXY` | `0`. Set to `1` to trust forwarding headers from configured proxy peers |
 | `NEKO_TRUSTED_PROXIES` | `127.0.0.1/32,::1/128`. Use a comma-separated list of your proxies' IPs or CIDRs |
 | `NEKO_MEDIA_ROOT` | `/media`. Where the setup page's folder picker starts (your home folder if it doesn't exist) |
+| `NEKO_LYRICS_ONLINE` | `on`. Set to `off` to use only lyrics stored with the songs |
+
+### Lyrics
+
+A song's lyrics come from a `.lrc` file with the same name next to it, or from its tags. Enhanced LRC (`<mm:ss.xx>` before each word) is read word by word, and a second line with the same time is taken as its translation.
+
+When a song has no lyrics of its own, or only line-timed ones, nekod looks it up on KuGou, NetEase Cloud Music and LRCLIB at the same time. It sends the title, artist, album and length, nothing else. A result is used only when its title and artist match and its length is within 3 seconds, so a live or radio version is not picked. The most detailed result wins: word-timed (KuGou), then line-timed, then plain text, and the song's own lyrics on a tie. KuGou and NetEase often add a Chinese translation and romanization, which the apps show under each line. Results, including "nothing found", are saved in the database; a miss is tried again after 3 days. `GET /api/music/tracks/{id}/lyrics?refresh=1` asks again.
 
 ### Place names
 

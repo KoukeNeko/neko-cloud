@@ -527,7 +527,9 @@ function togglePanel(which) {
   drawBar();
 }
 
-const lyr = { id: null, lines: [], synced: false, at: -1 };
+// lines: { t, words (the line's text), parts (timed words), tr (translation or romanization) }.
+const lyr = { id: null, lines: [], synced: false, at: -1, source: "", parts: false, raf: 0 };
+const lyricSources = { kugou: "酷狗音樂", netease: "網易雲音樂", lrclib: "LRCLIB" };
 
 async function drawPanel() {
   syncShown();
@@ -565,23 +567,29 @@ async function drawPanel() {
     panel.innerHTML = `<div class="phead"><b>歌詞</b><span class="dim ell">${esc(t.title)}</span><span class="grow"></span>
       <button class="ib" data-pclose title="關閉">${icon("close")}</button></div><div class="pbody lyr" id="lyrBody"><div class="loading">${icon("progress_activity")}</div></div>`;
     if (lyr.id !== t.id) {
-      lyr.id = t.id; lyr.lines = []; lyr.synced = false;
+      lyr.id = t.id; lyr.lines = []; lyr.synced = false; lyr.source = ""; lyr.parts = false;
       try {
         const r = await api("GET", ApiPaths.musicLyrics(t.id));
         if (lyr.id !== t.id) return;
         lyr.synced = r.synced;
-        lyr.lines = r.synced ? parseLRC(r.lyrics) : r.lyrics.split(/\r?\n/).map((words) => ({ t: -1, words }));
+        lyr.source = r.source || "";
+        lyr.lines = r.synced && r.lines?.length
+          ? r.lines.map((l) => ({ t: l.t, words: l.text, parts: l.words || [], tr: l.tr || l.roma || "" }))
+          : r.synced ? parseLRC(r.lyrics) : r.lyrics.split(/\r?\n/).map((words) => ({ t: -1, words }));
+        lyr.parts = lyr.lines.some((l) => l.parts?.length);
       } catch {}
     }
     if (P.panel !== "lyrics" || cur()?.id !== t.id) return;
     const body = $("#lyrBody", panel);
     body.classList.toggle("synced", lyr.synced);
+    const line = (l, i) => `<p data-l="${i}">${l.parts?.length ? l.parts.map((w) => `<span class="w">${esc(w.text)}</span>`).join("") : esc(l.words) || "&nbsp;"}${l.tr && l.words ? `<small>${esc(l.tr)}</small>` : ""}</p>`;
     body.innerHTML = lyr.lines.some((l) => l.words.trim())
-      ? lyr.lines.map((l, i) => `<p data-l="${i}">${esc(l.words) || "&nbsp;"}</p>`).join("")
-      : `<div class="empty">${icon("lyrics")}<h3>沒有歌詞</h3><p>可以在歌曲旁放一個同名的 .lrc 檔。</p></div>`;
+      ? lyr.lines.map(line).join("") + (lyricSources[lyr.source] ? `<div class="credit dim">歌詞來源：${lyricSources[lyr.source]}</div>` : "")
+      : `<div class="empty">${icon("lyrics")}<h3>沒有歌詞</h3><p>網路上也找不到這首歌的歌詞。可以在歌曲旁放一個同名的 .lrc 檔。</p></div>`;
     if (lyr.synced) $$("[data-l]", body).forEach((p) => (p.onclick = () => { audio.currentTime = lyr.lines[+p.dataset.l].t; audio.play().catch(() => {}); }));
     lyr.at = -1;
     syncLyrics();
+    if (lyr.parts && !lyr.raf) lyr.raf = requestAnimationFrame(lyricWords);
   }
   $("[data-pclose]", panel).onclick = () => togglePanel(P.panel);
 }
@@ -656,6 +664,21 @@ function syncLyrics() {
   $$(".cur", body).forEach((p) => p.classList.remove("cur"));
   const p = body && $(`[data-l="${at}"]`, body);
   if (p) { p.classList.add("cur"); body.scrollTo({ top: p.offsetTop - body.clientHeight / 2 + p.offsetHeight / 2, behavior: "smooth" }); }
+}
+
+// Word-by-word lyrics: every frame, each word of the sung line brightens by how much of it has been sung.
+function lyricWords() {
+  if (P.panel !== "lyrics" || !lyr.parts || lyr.id !== cur()?.id) { lyr.raf = 0; return; }
+  syncLyrics();
+  const l = lyr.lines[lyr.at], p = l?.parts.length && $(`#lyrBody [data-l="${lyr.at}"]`);
+  if (p) {
+    const now = audio.currentTime;
+    $$(".w", p).forEach((s, k) => {
+      const w = l.parts[k];
+      s.style.setProperty("--p", w.d > 0 ? Math.min(Math.max((now - w.t) / w.d, 0), 1) : now >= w.t ? 1 : 0);
+    });
+  }
+  lyr.raf = requestAnimationFrame(lyricWords);
 }
 
 // ================= shared actions =================

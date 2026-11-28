@@ -1268,15 +1268,36 @@ private struct LyricsPane: View {
                         }
                         ForEach(l.lines) { line in
                             let active = !l.synced || line.id == cur
-                            Text(line.text.isEmpty ? "♪" : line.text)
-                                .font(l.synced ? .system(size: 28, weight: .bold) : .title3.weight(.semibold))
-                                .foregroundStyle(active ? .white : .white.opacity(0.32))
-                                .scaleEffect(active ? 1.0 : 0.97, anchor: .leading)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .contentShape(.rect)
-                                .onTapGesture { if let t = line.time { music.seek(to: t) } }
-                                .animation(.easeInOut(duration: 0.3), value: active)
-                                .id(line.id)
+                            let font: Font = l.synced ? .system(size: 28, weight: .bold) : .title3.weight(.semibold)
+                            VStack(alignment: .leading, spacing: 6) {
+                                if l.synced && line.id == cur && !line.words.isEmpty {
+                                    // Word by word: each word brightens as it is sung, read from the player 30 times a second.
+                                    TimelineView(.animation(minimumInterval: 1 / 30, paused: !music.playing)) { _ in
+                                        sung(line, at: music.playbackTime).font(font)
+                                    }
+                                } else {
+                                    Text(line.text.isEmpty ? "♪" : line.text)
+                                        .font(font)
+                                        .foregroundStyle(active ? .white : .white.opacity(0.32))
+                                }
+                                if !line.text.isEmpty, let sub = line.translation ?? line.romanization, !sub.isEmpty {
+                                    Text(sub)
+                                        .font(.system(size: 17, weight: .semibold))
+                                        .foregroundStyle(.white.opacity(active ? 0.7 : 0.25))
+                                }
+                            }
+                            .scaleEffect(active ? 1.0 : 0.97, anchor: .leading)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(.rect)
+                            .onTapGesture { if let t = line.time { music.seek(to: t) } }
+                            .animation(.easeInOut(duration: 0.3), value: active)
+                            .id(line.id)
+                        }
+                        if let name = l.sourceName {
+                            Text("歌詞來源：\(name)")
+                                .font(.footnote)
+                                .foregroundStyle(.white.opacity(0.4))
+                                .padding(.top, 12)
                         }
                     }
                     .padding(.vertical, l.synced ? 120 : 16)
@@ -1311,6 +1332,14 @@ private struct LyricsPane: View {
                     .foregroundStyle(.white.opacity(0.6))
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    /** The line with sung words bright, the word being sung part way, and the rest dim. */
+    private func sung(_ line: Lyrics.Line, at t: Double) -> Text {
+        line.words.reduce(Text("")) { text, w in
+            let p = w.duration > 0 ? min(max((t - w.time) / w.duration, 0), 1) : (t >= w.time ? 1 : 0)
+            return text + Text(w.text).foregroundStyle(.white.opacity(0.32 + 0.68 * p))
         }
     }
 }

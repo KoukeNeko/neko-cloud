@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -58,6 +59,7 @@ func TestMusicEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.db.Close()
+	s.cfg.LyricsOnline = false // switched on below, against fake providers
 	if _, err := s.db.Exec(ctx, `DROP SCHEMA public CASCADE; CREATE SCHEMA public;`); err != nil {
 		t.Fatal(err)
 	}
@@ -109,6 +111,59 @@ func TestMusicEndToEnd(t *testing.T) {
 	c.do("GET", "/api/music/tracks/"+second+"/cover", nil, 404)
 	if ly := c.do("GET", "/api/music/tracks/"+id+"/lyrics", nil, 200); ly["synced"] != true {
 		t.Fatalf("lyrics: %v", ly)
+	}
+	// Online lyrics, from fake providers. KuGou lists a live take of "First" (wrong length) before the
+	// real one, which is word-synced with a translation and beats the line-synced .lrc. "Second" has no
+	// lyrics of its own; LRCLIB's exact lookup misses and its search finds it.
+	hits := map[string]int{}
+	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits[r.URL.Path]++
+		q := r.URL.Query()
+		switch r.URL.Path {
+		case "/kugou/search":
+			if q.Get("keyword") == "Moss First" {
+				writeJSON(w, 200, map[string]any{"candidates": []map[string]any{
+					{"id": "9", "accesskey": "k", "song": "First", "singer": "Moss", "duration": 9000},
+					{"id": "1", "accesskey": "k", "song": "First (Album Ver.)", "singer": "Moss", "duration": 31000},
+				}})
+				return
+			}
+			writeJSON(w, 200, map[string]any{"candidates": []any{}})
+		case "/kugou/download":
+			if q.Get("id") != "1" {
+				t.Errorf("downloaded the live take")
+			}
+			lang := base64.StdEncoding.EncodeToString([]byte(`{"content":[{"type":1,"lyricContent":[["你好"]]}]}`))
+			writeJSON(w, 200, map[string]any{"content": encodeKRC("[language:" + lang + "]\n[500,1000]<0,400,0>hel<400,600,0>lo\n")})
+		case "/netease/search":
+			writeJSON(w, 200, map[string]any{"result": map[string]any{"songs": []any{}}})
+		case "/lrclib/get":
+			http.NotFound(w, r)
+		case "/lrclib/search":
+			writeJSON(w, 200, []map[string]any{{"trackName": "Second", "artistName": "Moss", "duration": 30.0, "syncedLyrics": "[00:00.50]second line"}})
+		}
+	}))
+	defer fake.Close()
+	saved := []string{kugouSearchURL, kugouDownloadURL, neteaseSearchURL, neteaseLyricURL, lrclibURL}
+	kugouSearchURL, kugouDownloadURL, neteaseSearchURL, neteaseLyricURL, lrclibURL = fake.URL+"/kugou/search", fake.URL+"/kugou/download", fake.URL+"/netease/search", fake.URL+"/netease/lyric", fake.URL+"/lrclib"
+	defer func() {
+		kugouSearchURL, kugouDownloadURL, neteaseSearchURL, neteaseLyricURL, lrclibURL = saved[0], saved[1], saved[2], saved[3], saved[4]
+	}()
+	s.cfg.LyricsOnline = true
+	s.db.Exec(ctx, `UPDATE tracks SET duration_ms = 30000`) // song-like lengths, so the live take (9s) is too far off
+	ly := c.do("GET", "/api/music/tracks/"+id+"/lyrics?refresh=1", nil, 200)
+	if lines, _ := ly["lines"].([]any); ly["source"] != "kugou" || ly["words"] != true || len(lines) != 1 ||
+		lines[0].(map[string]any)["tr"] != "你好" || len(lines[0].(map[string]any)["words"].([]any)) != 2 || ly["lyrics"] != "[00:00.50]hello\n" {
+		t.Fatalf("online word lyrics: %v (provider calls %v)", ly, hits)
+	}
+	before := hits["/lrclib/search"]
+	for range 2 { // the second time comes from the cache
+		if ly := c.do("GET", "/api/music/tracks/"+second+"/lyrics", nil, 200); ly["source"] != "lrclib" || ly["synced"] != true {
+			t.Fatalf("lrclib lyrics: %v", ly)
+		}
+	}
+	if hits["/lrclib/search"] != before+1 {
+		t.Fatalf("lyrics not cached: %v", hits)
 	}
 	// Seeking: a Range request is answered with 206.
 	req, _ := http.NewRequest("GET", ts.URL+"/api/music/tracks/"+id+"/stream", nil)

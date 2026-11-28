@@ -1,0 +1,602 @@
+package main
+
+import (
+	"bytes"
+	"compress/zlib"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"net/http"
+	"net/url"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+	"unicode"
+
+	"golang.org/x/text/unicode/norm"
+)
+
+// Lyrics the way Better Lyrics finds them: the song's own .lrc or tags first, then KuGou (word by
+// word, with translation and romaji), NetEase (lines, translation, romaji) and LRCLIB (lines), asked
+// in parallel. A result counts only when its title, artist and length match the song; the best kind
+// (word-synced > line-synced > plain) wins, the song's own lyrics on a tie.
+
+type lyricWord struct {
+	T    float64 `json:"t"` // seconds from the start of the song
+	D    float64 `json:"d"`
+	Text string  `json:"text"`
+}
+
+type lyricLine struct {
+	T     float64     `json:"t"`
+	End   float64     `json:"end,omitempty"`
+	Text  string      `json:"text"`
+	Words []lyricWord `json:"words,omitempty"`
+	Tr    string      `json:"tr,omitempty"`   // translation
+	Roma  string      `json:"roma,omitempty"` // romanization
+}
+
+type lyricsDoc struct {
+	Source string      `json:"source"` // local, kugou, netease, lrclib; "" when nothing matched
+	Lines  []lyricLine `json:"lines,omitempty"`
+	Plain  string      `json:"plain,omitempty"`
+	Synced bool        `json:"synced"`
+	Words  bool        `json:"words"`
+}
+
+// rank orders kinds of lyrics: 3 word-synced, 2 line-synced, 1 plain, 0 none.
+func (d lyricsDoc) rank() int {
+	switch {
+	case d.Words:
+		return 3
+	case d.Synced:
+		return 2
+	case strings.TrimSpace(d.Plain) != "":
+		return 1
+	}
+	return 0
+}
+
+// text is the lyrics as LRC (or plain text) for clients that predate lines.
+func (d lyricsDoc) text() string {
+	if !d.Synced {
+		return d.Plain
+	}
+	var b strings.Builder
+	for _, l := range d.Lines {
+		ms := int(math.Round(l.T * 1000))
+		fmt.Fprintf(&b, "[%02d:%02d.%02d]%s\n", ms/60000, ms/1000%60, ms%1000/10, l.Text)
+	}
+	return b.String()
+}
+
+// ---- parsing ----
+
+var (
+	lrcStamp  = regexp.MustCompile(`\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]`)
+	wordStamp = regexp.MustCompile(`<(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?>`)
+	// Credit lines lyric sites put before the song ("作词 : n-buna").
+	creditLine = regexp.MustCompile(`(?i)^\s*(作?词|作?詞|作?曲|编曲|編曲|制作人?|製作人?|混音|母带|和声|吉他|贝斯|鼓|演唱|原唱|lyrics?|lyricist|composer|arranger|producer|vocals?)\s*[:：]`)
+)
+
+func stampSeconds(m []string) float64 {
+	min, _ := strconv.Atoi(m[1])
+	sec, _ := strconv.Atoi(m[2])
+	frac := 0.0
+	if m[3] != "" {
+		f, _ := strconv.Atoi(m[3])
+		frac = float64(f) / math.Pow(10, float64(len(m[3])))
+	}
+	return float64(min*60+sec) + frac
+}
+
+// parseLRC reads LRC, including enhanced word stamps "<mm:ss.xx>word" and the translation
+// convention of a second line with the same time. Plain text comes back as Plain.
+func parseLRC(text string) lyricsDoc {
+	text = strings.TrimPrefix(text, string(rune(0xFEFF)))
+	var lines []lyricLine
+	for _, raw := range strings.Split(strings.ReplaceAll(text, "\r", ""), "\n") {
+		stamps := lrcStamp.FindAllStringSubmatchIndex(raw, -1)
+		if len(stamps) == 0 || stamps[0][0] != strings.IndexByte(raw, '[') {
+			continue
+		}
+		end := 0
+		var times []float64
+		for _, s := range stamps {
+			if s[0] != end && strings.TrimSpace(raw[end:s[0]]) != "" {
+				break
+			}
+			times = append(times, stampSeconds(substrings(raw, s)))
+			end = s[1]
+		}
+		body := raw[end:]
+		words := parseWordStamps(body)
+		if words != nil {
+			body = ""
+			for _, w := range words {
+				body += w.Text
+			}
+		}
+		for _, t := range times {
+			lines = append(lines, lyricLine{T: t, Text: strings.TrimSpace(body), Words: words})
+		}
+	}
+	if len(lines) == 0 {
+		return lyricsDoc{Source: "local", Plain: strings.TrimSpace(text)}
+	}
+	sort.SliceStable(lines, func(i, j int) bool { return lines[i].T < lines[j].T })
+	// A second line at the same moment is the translation of the first.
+	out := lines[:0]
+	for _, l := range lines {
+		if n := len(out); n > 0 && out[n-1].T == l.T && out[n-1].Text != "" && out[n-1].Tr == "" && l.Words == nil {
+			out[n-1].Tr = l.Text
+			continue
+		}
+		out = append(out, l)
+	}
+	return finishLines(lyricsDoc{Source: "local", Synced: true}, out)
+}
+
+func substrings(s string, idx []int) []string {
+	out := make([]string, len(idx)/2)
+	for i := range out {
+		if idx[2*i] >= 0 {
+			out[i] = s[idx[2*i]:idx[2*i+1]]
+		}
+	}
+	return out
+}
+
+// parseWordStamps splits "<00:01.00>Hel<00:01.30>lo <00:01.80>" into timed words; nil without stamps.
+func parseWordStamps(body string) []lyricWord {
+	idx := wordStamp.FindAllStringSubmatchIndex(body, -1)
+	if len(idx) == 0 {
+		return nil
+	}
+	var words []lyricWord
+	for i, s := range idx {
+		t := stampSeconds(substrings(body, s))
+		if n := len(words); n > 0 && words[n-1].D == 0 {
+			words[n-1].D = t - words[n-1].T
+		}
+		next := len(body)
+		if i+1 < len(idx) {
+			next = idx[i+1][0]
+		}
+		if w := body[s[1]:next]; w != "" {
+			words = append(words, lyricWord{T: t, Text: w})
+		}
+	}
+	return words
+}
+
+// finishLines drops credit lines, fills line ends and marks word sync.
+func finishLines(d lyricsDoc, lines []lyricLine) lyricsDoc {
+	kept := lines[:0]
+	for _, l := range lines {
+		if creditLine.MatchString(l.Text) {
+			continue
+		}
+		kept = append(kept, l)
+	}
+	for i := range kept {
+		l := &kept[i]
+		if n := len(l.Words); n > 0 {
+			d.Words = true
+			if e := l.Words[n-1].T + l.Words[n-1].D; e > l.End {
+				l.End = e
+			}
+		}
+		if l.End == 0 && i+1 < len(kept) {
+			l.End = kept[i+1].T
+		}
+	}
+	// Leading and trailing blank lines carry nothing.
+	for len(kept) > 0 && kept[0].Text == "" {
+		kept = kept[1:]
+	}
+	for len(kept) > 0 && kept[len(kept)-1].Text == "" {
+		kept = kept[:len(kept)-1]
+	}
+	d.Lines = kept
+	if len(kept) == 0 {
+		return lyricsDoc{}
+	}
+	return d
+}
+
+var krcKey = []byte{64, 71, 97, 119, 94, 50, 116, 71, 81, 54, 49, 45, 206, 210, 110, 105}
+
+// decodeKRC turns KuGou's encrypted base64 "krc1" payload into its text.
+func decodeKRC(content string) (string, error) {
+	b, err := base64.StdEncoding.DecodeString(content)
+	if err != nil {
+		return "", err
+	}
+	if len(b) < 4 || string(b[:4]) != "krc1" {
+		return "", errors.New("not a krc file")
+	}
+	b = b[4:]
+	for i := range b {
+		b[i] ^= krcKey[i%len(krcKey)]
+	}
+	z, err := zlib.NewReader(bytes.NewReader(b))
+	if err != nil {
+		return "", err
+	}
+	defer z.Close()
+	out, err := io.ReadAll(io.LimitReader(z, 2<<20))
+	return string(out), err
+}
+
+var (
+	krcLine = regexp.MustCompile(`^\[(\d+),(\d+)\](.*)$`)
+	krcWord = regexp.MustCompile(`<(\d+),(\d+),\d+>([^<]*)`)
+	krcLang = regexp.MustCompile(`\[language:([^\]]*)\]`)
+)
+
+// parseKRC reads KuGou's word-timed lyrics; its language tag carries translation (type 1) and
+// romanization (type 0), one entry per lyric line.
+func parseKRC(text string) lyricsDoc {
+	var lines []lyricLine
+	for _, raw := range strings.Split(strings.ReplaceAll(text, "\r", ""), "\n") {
+		m := krcLine.FindStringSubmatch(raw)
+		if m == nil {
+			continue
+		}
+		start, _ := strconv.Atoi(m[1])
+		dur, _ := strconv.Atoi(m[2])
+		l := lyricLine{T: float64(start) / 1000, End: float64(start+dur) / 1000}
+		for _, w := range krcWord.FindAllStringSubmatch(m[3], -1) {
+			off, _ := strconv.Atoi(w[1])
+			d, _ := strconv.Atoi(w[2])
+			l.Words = append(l.Words, lyricWord{T: float64(start+off) / 1000, D: float64(d) / 1000, Text: w[3]})
+			l.Text += w[3]
+		}
+		l.Text = strings.TrimSpace(l.Text)
+		lines = append(lines, l)
+	}
+	if m := krcLang.FindStringSubmatch(text); m != nil {
+		var lang struct {
+			Content []struct {
+				Type         int        `json:"type"`
+				LyricContent [][]string `json:"lyricContent"`
+			} `json:"content"`
+		}
+		if raw, err := base64.StdEncoding.DecodeString(m[1]); err == nil && json.Unmarshal(raw, &lang) == nil {
+			for _, c := range lang.Content {
+				for i, parts := range c.LyricContent {
+					if i >= len(lines) {
+						break
+					}
+					s := strings.TrimSpace(strings.Join(parts, ""))
+					if c.Type == 1 {
+						lines[i].Tr = s
+					} else if c.Type == 0 {
+						lines[i].Roma = strings.Join(strings.Fields(strings.Join(parts, "")), " ")
+					}
+				}
+			}
+		}
+	}
+	// KuGou opens with a "Title - Artist" line timed like a lyric.
+	if len(lines) > 0 && strings.Contains(lines[0].Text, " - ") && lines[0].T < 1 {
+		lines = lines[1:]
+	}
+	return finishLines(lyricsDoc{Source: "kugou", Synced: true}, lines)
+}
+
+// ---- matching ----
+
+var bracketed = regexp.MustCompile(`[(（\[【「『].*?[)）\]】」』]`)
+
+// normName folds width and case and drops punctuation and "(Live)"-style notes, so tag spellings meet
+// site spellings: "ヨルシカ (Yorushika)" and "ヨルシカ" both become "ヨルシカ".
+func normName(s string) string {
+	s = norm.NFKC.String(strings.ToLower(s))
+	s = bracketed.ReplaceAllString(s, " ")
+	if i := strings.Index(s, " - "); i > 0 {
+		s = s[:i] // "Song - Remastered 2011"
+	}
+	for _, sep := range []string{" feat.", " ft.", " featuring "} {
+		if i := strings.Index(s, sep); i > 0 {
+			s = s[:i]
+		}
+	}
+	return strings.Map(func(r rune) rune {
+		if unicode.IsLetter(r) || unicode.IsNumber(r) {
+			return r
+		}
+		return -1
+	}, s)
+}
+
+func namesMatch(a, b string) bool {
+	a, b = normName(a), normName(b)
+	if a == "" || b == "" {
+		return a == b
+	}
+	return a == b || strings.Contains(a, b) || strings.Contains(b, a)
+}
+
+type lyricQuery struct {
+	Title, Artist, Album string
+	DurationMs           int
+}
+
+// matches says a site's song is this one: same title, a shared artist and, when both lengths are
+// known, within three seconds (a live take or a radio edit is a different recording).
+func (q lyricQuery) matches(title, artist string, durationMs int) bool {
+	if !namesMatch(q.Title, title) {
+		return false
+	}
+	if q.Artist != "" && artist != "" && !namesMatch(q.Artist, artist) {
+		return false
+	}
+	// Under five seconds is a misread length, not a song; treat it as unknown.
+	if q.DurationMs > 5000 && durationMs > 5000 && abs(q.DurationMs-durationMs) > 3000 {
+		return false
+	}
+	return true
+}
+
+func abs(n int) int {
+	if n < 0 {
+		return -n
+	}
+	return n
+}
+
+// ---- providers ----
+
+// Endpoints, variables so tests can point them at a fake server.
+var (
+	kugouSearchURL   = "https://krcs.kugou.com/search"
+	kugouDownloadURL = "https://lyrics.kugou.com/download"
+	neteaseSearchURL = "https://music.163.com/api/search/get"
+	neteaseLyricURL  = "https://music.163.com/api/song/lyric"
+	lrclibURL        = "https://lrclib.net/api"
+)
+
+var lyricsHTTP = &http.Client{Timeout: 8 * time.Second}
+
+func getJSON(ctx context.Context, u string, out any) error {
+	req, err := http.NewRequestWithContext(ctx, "GET", u, nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("User-Agent", "NekoCloud/"+version+" (https://github.com/KoukeNeko/neko-cloud)")
+	if strings.Contains(u, "163.com") {
+		req.Header.Set("Referer", "https://music.163.com")
+	}
+	res, err := lyricsHTTP.Do(req)
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	if res.StatusCode == 404 {
+		return errNoLyrics
+	}
+	if res.StatusCode != 200 {
+		return fmt.Errorf("%s: %s", req.URL.Host, res.Status)
+	}
+	return json.NewDecoder(io.LimitReader(res.Body, 4<<20)).Decode(out)
+}
+
+// errNoLyrics is a clean "this site has nothing for the song", as opposed to the site being down.
+var errNoLyrics = errors.New("no lyrics")
+
+func fetchKugou(ctx context.Context, q lyricQuery) (lyricsDoc, error) {
+	var found struct {
+		Candidates []struct {
+			ID        string `json:"id"`
+			AccessKey string `json:"accesskey"`
+			Song      string `json:"song"`
+			Singer    string `json:"singer"`
+			Duration  int    `json:"duration"`
+		} `json:"candidates"`
+	}
+	v := url.Values{"ver": {"1"}, "man": {"yes"}, "client": {"mobi"}, "keyword": {strings.TrimSpace(q.Artist + " " + q.Title)}, "hash": {""}}
+	if q.DurationMs > 0 {
+		v.Set("duration", strconv.Itoa(q.DurationMs))
+	}
+	if err := getJSON(ctx, kugouSearchURL+"?"+v.Encode(), &found); err != nil {
+		return lyricsDoc{}, err
+	}
+	for _, c := range found.Candidates {
+		if !q.matches(c.Song, c.Singer, c.Duration) {
+			continue
+		}
+		var dl struct {
+			Content string `json:"content"`
+		}
+		v := url.Values{"ver": {"1"}, "client": {"pc"}, "id": {c.ID}, "accesskey": {c.AccessKey}, "fmt": {"krc"}, "charset": {"utf8"}}
+		if err := getJSON(ctx, kugouDownloadURL+"?"+v.Encode(), &dl); err != nil {
+			return lyricsDoc{}, err
+		}
+		text, err := decodeKRC(dl.Content)
+		if err != nil {
+			continue
+		}
+		if d := parseKRC(text); d.rank() > 0 {
+			return d, nil
+		}
+	}
+	return lyricsDoc{}, errNoLyrics
+}
+
+func fetchNetease(ctx context.Context, q lyricQuery) (lyricsDoc, error) {
+	var found struct {
+		Result struct {
+			Songs []struct {
+				ID       int64  `json:"id"`
+				Name     string `json:"name"`
+				Duration int    `json:"duration"`
+				Artists  []struct {
+					Name string `json:"name"`
+				} `json:"artists"`
+			} `json:"songs"`
+		} `json:"result"`
+	}
+	v := url.Values{"s": {strings.TrimSpace(q.Title + " " + q.Artist)}, "type": {"1"}, "limit": {"10"}}
+	if err := getJSON(ctx, neteaseSearchURL+"?"+v.Encode(), &found); err != nil {
+		return lyricsDoc{}, err
+	}
+	for _, s := range found.Result.Songs {
+		artists := make([]string, len(s.Artists))
+		for i, a := range s.Artists {
+			artists[i] = a.Name
+		}
+		if !q.matches(s.Name, strings.Join(artists, " "), s.Duration) {
+			continue
+		}
+		var ly struct {
+			Lrc     struct{ Lyric string } `json:"lrc"`
+			Tlyric  struct{ Lyric string } `json:"tlyric"`
+			Romalrc struct{ Lyric string } `json:"romalrc"`
+			Nolyric bool                   `json:"nolyric"`
+		}
+		v := url.Values{"id": {strconv.FormatInt(s.ID, 10)}, "lv": {"1"}, "tv": {"-1"}, "rv": {"1"}}
+		if err := getJSON(ctx, neteaseLyricURL+"?"+v.Encode(), &ly); err != nil {
+			return lyricsDoc{}, err
+		}
+		if ly.Nolyric || strings.Contains(ly.Lrc.Lyric, "纯音乐，请欣赏") {
+			return lyricsDoc{}, errNoLyrics
+		}
+		d := parseLRC(ly.Lrc.Lyric)
+		d.Source = "netease"
+		if !d.Synced {
+			return d, nil
+		}
+		// Translation and romaji are separate LRC files timed to the same lines.
+		extra := func(text string, set func(*lyricLine, string)) {
+			byTime := map[int]string{}
+			for _, l := range parseLRC(text).Lines {
+				byTime[int(math.Round(l.T*1000))] = l.Text
+			}
+			for i := range d.Lines {
+				if s, ok := byTime[int(math.Round(d.Lines[i].T*1000))]; ok && s != "" {
+					set(&d.Lines[i], s)
+				}
+			}
+		}
+		extra(ly.Tlyric.Lyric, func(l *lyricLine, s string) { l.Tr = s })
+		extra(ly.Romalrc.Lyric, func(l *lyricLine, s string) { l.Roma = s })
+		return d, nil
+	}
+	return lyricsDoc{}, errNoLyrics
+}
+
+type lrclibRecord struct {
+	TrackName    string  `json:"trackName"`
+	ArtistName   string  `json:"artistName"`
+	Duration     float64 `json:"duration"`
+	Instrumental bool    `json:"instrumental"`
+	PlainLyrics  string  `json:"plainLyrics"`
+	SyncedLyrics string  `json:"syncedLyrics"`
+}
+
+func (r lrclibRecord) doc() lyricsDoc {
+	d := parseLRC(r.SyncedLyrics)
+	if !d.Synced {
+		d = lyricsDoc{Plain: strings.TrimSpace(r.PlainLyrics)}
+	}
+	d.Source = "lrclib"
+	return d
+}
+
+func fetchLrclib(ctx context.Context, q lyricQuery) (lyricsDoc, error) {
+	v := url.Values{"track_name": {q.Title}, "artist_name": {q.Artist}}
+	if q.Album != "" {
+		v.Set("album_name", q.Album)
+	}
+	if q.DurationMs > 0 {
+		v.Set("duration", strconv.Itoa(int(math.Round(float64(q.DurationMs)/1000))))
+	}
+	var rec lrclibRecord
+	err := getJSON(ctx, lrclibURL+"/get?"+v.Encode(), &rec)
+	if err == nil && !rec.Instrumental && rec.doc().rank() > 0 {
+		return rec.doc(), nil
+	}
+	if err != nil && !errors.Is(err, errNoLyrics) {
+		return lyricsDoc{}, err
+	}
+	// /get wants an exact album and length; search is looser, so check each hit ourselves.
+	var hits []lrclibRecord
+	if err := getJSON(ctx, lrclibURL+"/search?"+url.Values{"track_name": {q.Title}, "artist_name": {q.Artist}}.Encode(), &hits); err != nil {
+		return lyricsDoc{}, err
+	}
+	best := lyricsDoc{}
+	for _, h := range hits {
+		if !h.Instrumental && q.matches(h.TrackName, h.ArtistName, int(h.Duration*1000)) && h.doc().rank() > best.rank() {
+			best = h.doc()
+		}
+	}
+	if best.rank() == 0 {
+		return best, errNoLyrics
+	}
+	return best, nil
+}
+
+// lyricProviders run together; on a tie in kind, the earlier one wins.
+var lyricProviders = []struct {
+	name  string
+	fetch func(context.Context, lyricQuery) (lyricsDoc, error)
+}{{"kugou", fetchKugou}, {"netease", fetchNetease}, {"lrclib", fetchLrclib}}
+
+// fetchOnline asks every provider at once and keeps the best match. failed reports that a provider
+// could not be reached, so an empty answer is not remembered as "no lyrics".
+func fetchOnline(ctx context.Context, q lyricQuery) (best lyricsDoc, failed bool) {
+	if q.Title == "" {
+		return lyricsDoc{}, false
+	}
+	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	defer cancel()
+	docs := make([]lyricsDoc, len(lyricProviders))
+	errs := make([]error, len(lyricProviders))
+	var wg sync.WaitGroup
+	for i, p := range lyricProviders {
+		wg.Go(func() { docs[i], errs[i] = p.fetch(ctx, q) })
+	}
+	wg.Wait()
+	for i, d := range docs {
+		if errs[i] != nil && !errors.Is(errs[i], errNoLyrics) {
+			failed = true
+		}
+		if d.rank() > best.rank() {
+			best = d
+		}
+	}
+	return best, failed
+}
+
+// ---- serving ----
+
+// onlineLyrics returns the cached online result for a track, asking the providers when there is none,
+// it is a remembered miss older than three days, or refresh is set.
+func (s *Server) onlineLyrics(ctx context.Context, trackID string, q lyricQuery, refresh bool) lyricsDoc {
+	var d lyricsDoc
+	var raw []byte
+	var fresh bool
+	err := s.db.QueryRow(ctx, `SELECT body, source <> '' OR fetched_at > now() - interval '3 days' FROM track_lyrics WHERE track_id::text = $1`, trackID).
+		Scan(&raw, &fresh)
+	if err == nil && fresh && !refresh && json.Unmarshal(raw, &d) == nil {
+		return d
+	}
+	d, failed := fetchOnline(ctx, q)
+	if d.rank() == 0 && failed {
+		return d // a site was down: try again next time instead of remembering a miss
+	}
+	if body, err := json.Marshal(d); err == nil {
+		s.db.Exec(ctx, `INSERT INTO track_lyrics (track_id, source, body) VALUES ($1::uuid, $2, $3)
+			ON CONFLICT (track_id) DO UPDATE SET source = EXCLUDED.source, body = EXCLUDED.body, fetched_at = now()`, trackID, d.Source, body)
+	}
+	return d
+}

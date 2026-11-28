@@ -668,13 +668,37 @@ func (s *Server) musicStream(w http.ResponseWriter, r *http.Request) error {
 	return serveFile(w, r, root, rel, false) // ServeContent answers Range requests, so seeking works
 }
 
-// musicLyrics prefers a sidecar .lrc (synced) next to the track, then lyrics embedded in its tags.
+// musicLyrics answers with the song's own lyrics (a sidecar .lrc next to the track, then its tags) or,
+// when those are missing or less detailed, the best match found online (lyrics.go). lyrics and synced
+// stay for older clients; lines carries word timing, translation and romanization. refresh=1 asks the
+// providers again.
 func (s *Server) musicLyrics(w http.ResponseWriter, r *http.Request) error {
 	libID, rel, _, text, err := s.trackFor(r)
 	if err != nil {
 		return err
 	}
-	if l, err := s.library(r.Context(), libID); err == nil {
+	text = s.localLyrics(r.Context(), libID, rel, text)
+	d := parseLRC(text)
+	if strings.TrimSpace(text) == "" {
+		d = lyricsDoc{}
+	}
+	if s.cfg.LyricsOnline && d.rank() < 3 {
+		var q lyricQuery
+		if err := s.db.QueryRow(r.Context(), `SELECT title, CASE WHEN artist <> '' THEN artist ELSE album_artist END, album, duration_ms
+			FROM tracks WHERE id::text = $1`, r.PathValue("id")).Scan(&q.Title, &q.Artist, &q.Album, &q.DurationMs); err != nil {
+			return err
+		}
+		if o := s.onlineLyrics(r.Context(), r.PathValue("id"), q, r.URL.Query().Get("refresh") == "1"); o.rank() > d.rank() {
+			d, text = o, o.text()
+		}
+	}
+	writeJSON(w, 200, map[string]any{"lyrics": text, "synced": d.Synced, "source": d.Source, "words": d.Words, "lines": d.Lines})
+	return nil
+}
+
+// localLyrics prefers a sidecar .lrc next to the track over the lyrics in its tags.
+func (s *Server) localLyrics(ctx context.Context, libID, rel, text string) string {
+	if l, err := s.library(ctx, libID); err == nil {
 		if root, err := os.OpenRoot(l.Path); err == nil {
 			stem := strings.TrimSuffix(rel, path.Ext(rel))
 			for _, ext := range []string{".lrc", ".LRC"} {
@@ -690,11 +714,8 @@ func (s *Server) musicLyrics(w http.ResponseWriter, r *http.Request) error {
 			root.Close()
 		}
 	}
-	writeJSON(w, 200, map[string]any{"lyrics": text, "synced": lrcLine.MatchString(text)})
-	return nil
+	return text
 }
-
-var lrcLine = regexp.MustCompile(`(?m)^\s*\[\d{1,3}:\d{2}(?:[.:]\d{1,3})?\]`)
 
 func (s *Server) musicFavorite(w http.ResponseWriter, r *http.Request) error {
 	if _, _, _, _, err := s.trackFor(r); err != nil {

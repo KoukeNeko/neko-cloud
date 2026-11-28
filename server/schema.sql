@@ -336,6 +336,14 @@ CREATE TABLE IF NOT EXISTS tracks (
     created_at   timestamptz NOT NULL DEFAULT now(),
     UNIQUE (library_id, rel_path)
 );
+-- Lyrics found online (lyrics.go), so each song asks the providers once. source '' with no lines
+-- remembers that nothing matched, until fetched_at is old enough to try again.
+CREATE TABLE IF NOT EXISTS track_lyrics (
+    track_id   uuid PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,
+    source     text NOT NULL,
+    body       jsonb NOT NULL,
+    fetched_at timestamptz NOT NULL DEFAULT now()
+);
 CREATE INDEX IF NOT EXISTS tracks_album ON tracks (album_id);
 CREATE INDEX IF NOT EXISTS tracks_artist ON tracks (artist_id);
 CREATE TABLE IF NOT EXISTS track_favorites (

@@ -42,6 +42,7 @@ type Config struct {
 	SetupToken     string // optional explicit first-run setup token
 	MediaRoot      string // where the folder picker starts; the container's /media mount
 	UpdateDir      string // private volume shared with the optional Compose update agent
+	LyricsOnline   bool   // look up lyrics on KuGou, NetEase and LRCLIB (sends title, artist and album there)
 }
 
 type Server struct {
@@ -89,6 +90,7 @@ func loadConfig() Config {
 		SetupToken:     strings.TrimSpace(env("NEKO_SETUP_TOKEN", "")),
 		MediaRoot:      env("NEKO_MEDIA_ROOT", "/media"),
 		UpdateDir:      os.Getenv("NEKO_UPDATE_DIR"),
+		LyricsOnline:   env("NEKO_LYRICS_ONLINE", "on") != "off",
 	}
 }
 

@@ -574,6 +574,8 @@ button.store:hover, button.store.on { background: var(--hover2); }
 .chip:hover { background: var(--hover2); }
 .chip.on { background: var(--accent-soft); color: var(--accent-ink); }
 .chip.ghost { background: none; color: var(--muted); }
+.chips.jobf { padding: 0 0 var(--item); }
+.chip .num.dim { font-weight: 400; }
 .chip .i { font-size: 18px; }
 .chip .i:last-child:not(:first-child) { margin: 0 -6px 0 -4px; }
 .vsep { width: 1px; height: 20px; background: var(--line); margin: 0 4px; }
@@ -582,6 +584,7 @@ button.store:hover, button.store.on { background: var(--hover2); }
 .sec-t { display: flex; align-items: center; gap: 4px; }
 .sec-t:hover { color: var(--ink); }
 .grp-h { font-size: 13px; font-weight: 700; color: var(--muted); padding: var(--pad) 0 var(--stack); }
+.grp-h .num { margin-left: var(--stack); font-weight: 500; }
 .badge { font-size: 11px; font-weight: 500; color: var(--muted); background: var(--raised); padding: 1px var(--stack); border-radius: 6px; margin-left: var(--stack); display: inline-flex; align-items: center; gap: 3px; vertical-align: middle; }
 .badge .i { font-size: 13px; }
 tr.sel .badge { background: color-mix(in srgb, var(--raised) 40%, transparent); color: var(--accent-ink); }

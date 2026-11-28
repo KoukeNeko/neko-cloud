@@ -1,5 +1,5 @@
 // 管理: overview, storage, remote access, users and the job queue (admins only).
-import { $, esc, api, toast, busy, dialog, fmtBytes, fmtTime, since, session, nav, every } from "./core.js";
+import { $, $$, esc, api, toast, busy, dialog, fmtBytes, fmtTime, since, session, nav, every } from "./core.js";
 import { connectPage } from "./connect.js";
 
 function meter(used, total) {
@@ -179,14 +179,22 @@ function jobsTable(list) {
   }).join("")}</tbody></table>`;
 }
 
+const jobFilters = [["all", "全部", () => true], ["failed", "失敗", (j) => j.status === "failed"],
+  ["active", "進行中", (j) => j.status === "queued" || j.status === "running"], ["done", "完成", (j) => j.status === "done"]];
+let jobFilter = "all";
+
 async function jobs(view) {
   const draw = async () => {
     const g = nav.gen;
     const list = await api("GET", "/admin/jobs");
     if (g !== nav.gen) return;
     const failed = list.filter((j) => j.status === "failed").length;
+    const shown = list.filter(jobFilters.find(([k]) => k === jobFilter)[2]);
     page(view, "工作佇列", "掃描與縮圖在背景執行，失敗的工作會自動重試 3 次。",
-      `${failed ? `<p><button class="btn out" id="retry">重試 ${failed} 個失敗的工作</button></p>` : ""}${jobsTable(list)}`);
+      `<div class="chips jobf" role="group" aria-label="篩選">${jobFilters.map(([k, label, ok]) => `<button class="chip ${k === jobFilter ? "on" : ""}" data-jf="${k}" aria-pressed="${k === jobFilter}">${label}<span class="num dim">${list.filter(ok).length}</span></button>`).join("")}</div>
+      ${failed ? `<p><button class="btn out" id="retry">重試 ${failed} 個失敗的工作</button></p>` : ""}
+      ${shown.length || !list.length ? jobsTable(shown) : `<table class="grid-t"><tbody><tr><td class="dim">沒有符合這個篩選條件的工作。</td></tr></tbody></table>`}`);
+    $$("[data-jf]", view).forEach((b) => (b.onclick = () => { jobFilter = b.dataset.jf; draw(); }));
     if (failed) $("#retry").onclick = (e) => busy(e.currentTarget, async () => { const r = await api("POST", "/admin/jobs/retry"); toast(`已重新排入 ${r.retried} 個工作`); await draw(); });
   };
   every(draw, 4000);

@@ -80,6 +80,8 @@ volumes:
 
 `/volume1/homes` 包含各 DSM 帳號的家目錄。若只需索引單一帳號的檔案，請將掛載的主機路徑指定為 `/volume1/homes/帳號名稱`。
 
+若要啟用相片內容搜尋與人物辨識，可在同一份 `docker-compose.yml` 加入 [ML 服務](#ml-服務)。
+
 操作介面見 [Synology Container Manager 專案文件](https://kb.synology.com/en-global/DSM/help/ContainerManager/docker_project)。
 
 ### QNAP
@@ -206,8 +208,8 @@ docker compose -f docker-compose.yml up -d
 
 更新前請查閱目標版本的發布說明並備份資料。在原有 Compose 專案中執行更新，保留專案名稱及 `pgdata`、`nekodata` 資料卷，以沿用既有資料庫與快取。[GitHub Releases](https://github.com/KoukeNeko/neko-cloud/releases)
 
-- **單檔部署**。在 YAML 中更新 `nekod` 映像的版本標籤。在 NAS 管理介面儲存並重新部署，或於專案目錄執行 `docker compose -f docker-compose.yml up -d`。
-- **透過環境變數部署**。更新 `.env` 的 `NEKO_VERSION`，執行 `docker compose pull && docker compose up -d --no-build`。若發布說明要求更新 Compose 檔案，請保留原專案的環境設定及自訂掛載。
+- **單檔部署**。在 YAML 中更新 `nekod` 的映像標籤。若已啟用 ML，請將 `ml` 更新至相同版本。在 NAS 管理介面儲存並重新部署，或於專案目錄執行 `docker compose -f docker-compose.yml up -d`。
+- **透過環境變數部署**。更新 `.env` 的 `NEKO_VERSION`，執行 `docker compose pull && docker compose up -d --no-build`。若使用選用服務，請在兩個指令中加入對應的 `--profile`。若發布說明要求更新 Compose 檔案，請保留原專案的環境設定及自訂掛載。
 
 | GHCR 映像 | 用途 |
 | --- | --- |
@@ -244,7 +246,50 @@ docker compose exec -T db pg_dump -U neko -d neko > "neko-db-$(date +%Y%m%d-%H%M
 
 ### 選用服務
 
-專案的 Compose 檔案提供 `ml`、`worker`、`caddy` 與 `tailscale` profiles。`worker` 提供額外的背景處理服務。若要啟用內容搜尋及人物辨識，請在 `.env` 設定 `NEKO_ML_URL=http://ml:3003`，再執行 `docker compose --profile ml up -d --no-build`。ML 服務首次啟動時會下載約 1 GB 的模型。[Compose 檔案](docker-compose.yml)
+#### ML 服務
+
+ML 服務提供相片內容搜尋與人物辨識，以 NAS 的 CPU 執行。首次啟動需連網下載約 1 GB 的模型，並將模型快取儲存在 `mlmodels` 資料卷。
+
+**Synology 與其他單檔部署**
+
+1. 編輯既有的 `docker-compose.yml`。在 `services` 下，與 `db`、`nekod` 同一層加入以下服務。映像標籤請與 `nekod` 的版本一致。
+
+   ```yaml
+     ml:
+       image: ghcr.io/koukeneko/neko-cloud-ml:0.0.1
+       restart: unless-stopped
+       volumes:
+         - mlmodels:/models
+       healthcheck:
+         test:
+           - CMD
+           - python
+           - -c
+           - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:3003/health', timeout=3).close()"
+         interval: 10s
+         timeout: 5s
+         retries: 6
+         start_period: 30m
+   ```
+
+2. 在 `services.nekod.environment` 增加 `NEKO_ML_URL: "http://ml:3003"`。在既有的 `services.nekod.depends_on` 下，保留 `db`，並加入以下依賴，讓 `nekod` 在 ML 模型載入後啟動。
+
+   ```yaml
+         ml:
+           condition: service_healthy
+   ```
+
+3. 在檔案最下方的 `volumes` 加入 `mlmodels:`，與 `pgdata:`、`nekodata:` 同一層。儲存後重新部署原有專案。Synology 的 **網頁入口設定** 使用 `nekod`。ML 由 `nekod` 透過 Compose 內部網路存取，無須公開 `3003` 連接埠。
+
+首次部署時可在 Container Manager 查看 `ml` 容器日誌。模型載入完成後會顯示 `neko-ml listening`。
+
+**透過環境變數部署**
+
+在 `.env` 設定 `NEKO_ML_URL=http://ml:3003`。先執行 `docker compose --profile ml up -d --no-build ml` 啟動 ML 服務，待 `ml` 日誌顯示 `neko-ml listening` 後，再執行 `docker compose --profile ml up -d --no-build` 套用至伺服器。若已啟用 `worker`，重新部署時一併保留該 profile。
+
+#### 背景處理與外部存取
+
+專案的 Compose 檔案提供 `worker` profile，可啟動額外的背景處理服務。[Compose 檔案](docker-compose.yml)
 
 外部網路可透過 HTTPS 反向代理或 VPN 存取。若使用 `caddy` 或 `tailscale` profile，請從對應版本的原始碼套件取得設定檔，並依 Compose 檔案中的說明完成設定。[部署設定檔](deploy/) · [Compose 檔案](docker-compose.yml)
 

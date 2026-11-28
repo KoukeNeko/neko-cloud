@@ -162,18 +162,44 @@ jobs:
           cache-from: type=gha,scope=${{ matrix.name }}
           cache-to: type=gha,mode=max,scope=${{ matrix.name }}
 
-  # Smoke test the image the way a user runs it: compose up, wait for health, check the setup page answers.
+  # A fresh install exactly as the README says: .env, compose up, then the setup page in a real browser.
   compose:
-    name: Compose smoke test
+    name: Docker install end to end
     needs: [server]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: |
-          mkdir -p media/photos
-          printf 'NEKO_DB_PASSWORD=ci-password\nNEKO_BIND=127.0.0.1:8080\n' > .env
-          docker compose up -d --build --wait --wait-timeout 180
-          curl -fsS http://127.0.0.1:8080/api/health
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build the image and make a media folder with real photos
+        run: |
+          cp .env.example .env
+          sed -i 's/^NEKO_DB_PASSWORD=.*/NEKO_DB_PASSWORD=ci-password/; s/^NEKO_BIND=.*/NEKO_BIND=127.0.0.1:8080/' .env
+          docker compose build nekod
+          mkdir -p media/photos/2024 media/music media/extra
+          ffmpeg() { docker run --rm -v "$PWD/media:/media" --entrypoint ffmpeg ghcr.io/koukeneko/neko-cloud:latest -loglevel error "$@"; }
+          ffmpeg -f lavfi -i testsrc=size=1280x960 -frames:v 1 /media/photos/2024/IMG_0001.jpg
+          ffmpeg -f lavfi -i mandelbrot=size=1280x960 -frames:v 1 /media/extra/IMG_0002.jpg
+      - name: Start and wait until healthy
+        run: |
+          docker compose up -d --wait --wait-timeout 180
+          test "$(docker inspect -f '{{.State.Health.Status}}' "$(docker compose ps -q nekod)")" = healthy
           curl -fsS http://127.0.0.1:8080/api/setup | grep -q '"needsSetup":true'
+      - name: Walk through setup in a browser
+        run: |
+          npm i --no-save --prefix deploy playwright@1.50.1
+          npx --prefix deploy playwright install --with-deps chromium
+          node deploy/e2e.mjs http://127.0.0.1:8080 e2e-shots
+      - name: Data survives down and up
+        run: |
+          docker compose down
+          docker compose up -d --wait --wait-timeout 180
+          curl -fsS http://127.0.0.1:8080/api/setup | grep -q '"needsSetup":false'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: docker-e2e-screenshots
+          path: e2e-shots/
       - if: failure()
         run: docker compose logs --no-color

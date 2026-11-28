@@ -59,7 +59,7 @@ To build from this checkout instead of pulling, run `docker compose up -d --buil
 - **Apple**: iOS Simulator and macOS builds, unsigned.
 - **Windows**: `cargo test` and a release build (uploaded as an artifact).
 - **Container images**: built for amd64 and arm64 and pushed to GHCR; pull requests only build.
-- **Compose smoke test**: `docker compose up --wait`, then checks that health and the setup page answer.
+- **Docker install end to end**: a fresh `docker compose up` from `.env.example` with real photos in `/media`. A browser (Playwright) creates the admin, picks folders from several places and typed paths, and finishes setup. The job then checks the photos are indexed, the container reports healthy, and the data survives `down`/`up`. Screenshots are uploaded as an artifact.
 
 ## Run without containers (Windows dev)
 

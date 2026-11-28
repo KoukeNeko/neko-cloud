@@ -37,7 +37,10 @@ Neko Cloud 是部署於 NAS 的檔案、相片與裝置備份服務。伺服器�
 
 1. 映像標籤已固定在支援一鍵更新的版本 `${NEKO_VERSION:-0.0.2}`（若要部署其他版本，可在 [GitHub Releases](https://github.com/KoukeNeko/neko-cloud/releases) 查看版號並替換三處 `0.0.2`）。日後從 Web／App 點擊「更新伺服器」時，系統會把新版寫入同目錄 `.env` 內的 `NEKO_VERSION`。
 2. 將兩處 `REPLACE_WITH_HEX_PASSWORD` 替換為同一組隨機資料庫密碼。可執行 `openssl rand -hex 24` 產生十六進位字串，直接用於資料庫連線網址。
-3. 將 `updater` 中的 `/volume1/docker/neko-cloud`（環境變數與掛載兩端）、`NEKO_UPDATE_PROJECT_NAME`（專案名稱）及 `NEKO_UPDATE_COMPOSE_FILE`（檔案名稱，通常為 `docker-compose.yml` 或 `compose.yaml`）改成 NAS 上的實際值。若不需從網頁／App 一鍵更新，可省略 `updater` 服務、`NEKO_UPDATE_DIR` 及 `updatedata`。
+3. 調整 `updater` 的專案路徑、名稱與掛載（若不需從網頁／App 一鍵更新，可整個省略 `updater`、`NEKO_UPDATE_DIR` 及 `updatedata`）：
+   - `NEKO_UPDATE_PROJECT_DIR` 與掛載 `/volume1/docker/neko-cloud:/volume1/docker/neko-cloud` 的**左右兩端**都必須填入 NAS 上實際的專案資料夾絕對路徑（容器內的 Compose 須透過相同路徑交由主機 Docker 執行並寫入 `.env`）。
+   - `NEKO_UPDATE_PROJECT_NAME` 填入專案名稱（預設 `neko-cloud`），`NEKO_UPDATE_COMPOSE_FILE` 填入實際檔名（Synology Container Manager 新增專案時常存成 `compose.yaml`，而非 `docker-compose.yml`）。
+   - 其餘兩個掛載中，`updatedata:/updates` 用於和 `nekod` 傳遞更新狀態，`/var/run/docker.sock` 用於控制 Docker 重建容器（僅掛載給 `updater`）。
 4. 在 `services.nekod.volumes` 中設定共享資料夾。冒號左側填入 NAS 的絕對路徑，右側填入容器內的掛載路徑，每個資料夾一行並指定不同的 `/media` 子路徑；保留 `nekodata:/data` 以保存縮圖和地名資料。
 5. 若 NAS 的 `8080` 連接埠已被占用，將 `8080:8080` 調整為 `9080:8080`，並使用 `9080` 存取網頁。
 
@@ -330,7 +333,7 @@ docker compose -f docker-compose.yml up -d
 - **使用專案的 Compose 檔案**：在 `.env` 將 `NEKO_VERSION` 設為已部署的版本號，並填入 Docker 主機上的絕對專案路徑，例如 `NEKO_UPDATE_PROJECT_DIR=/volume1/docker/neko-cloud`。在原專案目錄執行 `docker compose --profile update up -d --no-build`，並帶入原本已啟用的 profiles。[Compose 檔案](docker-compose.yml)
 - **使用 NAS 單檔範例**：新部署可直接使用上方的[完整 YAML](#圖形介面用的-compose-yaml)（已內建 `updater` 與 `${NEKO_VERSION:-0.0.2}`）。既有的 `0.0.1` 專案則比對該範例，補上 `${NEKO_VERSION:-0.0.2}` 映像標籤、`NEKO_UPDATE_DIR: /updates`、`updatedata` 資料卷及 `updater` 服務（確認專案路徑、專案名稱與檔名一致），儲存並重新部署即可。
 
-更新服務會把選定版本寫入專案目錄的 `.env`，以便下次重新部署沿用。Docker socket 授予 Docker 主機管理權限，僅掛載至 `updater`。若更新失敗，請查看 `updater` 日誌，再從任一管理入口重新檢查並重試。新版發布說明若要求修改 Compose 結構，請在 NAS 手動套用該變更。
+更新服務會把選定版本寫入專案目錄的 `.env`，以便下次重新部署沿用。`updater` 需要三個掛載：`updatedata:/updates` 與 `nekod` 共用狀態（不須備份）、專案目錄雙向同路徑掛載供讀寫 Compose 與 `.env`，以及 `/var/run/docker.sock`（授予 Docker 主機管理權限，僅掛載至 `updater`）。若更新失敗，請查看 `updater` 日誌，再從任一管理入口重新檢查並重試。新版發布說明若要求修改 Compose 結構，請在 NAS 手動套用該變更。
 
 ### 備份
 

@@ -1,7 +1,7 @@
 // End-to-end check of a fresh Docker install, the way a user meets it: the setup page in a real
-// browser, folders picked from several places, then the photos indexed. Run by CI (see ci.yml):
+// browser, folders picked from several places (including a second disk mounted under /media), then the photos indexed. Run by CI (see ci.yml):
 //   node deploy/e2e.mjs http://127.0.0.1:8080 <screenshot dir>
-// Expects /media to hold photos/ (with 2024/), music/ and extra/; see the CI step that makes them.
+// Expects /media to hold photos/ (with 2024/), music/, extra/ and disk2/ (a separate mount); see the CI step that makes them.
 import { chromium } from "playwright";
 import { mkdirSync } from "node:fs";
 
@@ -30,19 +30,19 @@ try {
       assert(page.url().endsWith("#/welcome"), "setup opens after the admin account");
       await shot("1-folders");
 
-      // 2. Pick from several places: a top folder, a subfolder elsewhere, and a typed path.
+      // 2. Pick from several places like a file manager: open a folder, tick inside it, go back up by the path bar.
       const row = (n) => page.locator(".wz-list li", { hasText: n });
       await row("music").locator("input").check();
       await row("photos").locator("[data-open]").click();
-      await page.waitForSelector(".wz-path >> text=photos");
+      await page.waitForSelector(".wz-crumbs [aria-current] >> text=photos");
       await row("2024").locator("input").check();
       await page.locator("#wzHere").click(); // photos/ nests with photos/2024: refused
       assert(!(await page.locator("#wzHere").isChecked()), "a parent of a picked folder is refused");
-      await page.click(".wz-manual summary");
-      await page.fill(".wz-manual textarea", "/media/extra\n/media/does-not-exist");
-      await page.click("#wzGo .btn");
+      await page.click(".wz-crumbs [data-go='/media']");
+      await page.waitForSelector(".wz-crumbs [aria-current] >> text=media");
+      assert(await row("music").locator("input").isChecked(), "picks survive moving between folders");
+      await row("disk2").locator("input").check(); // the folder mounted by docker-compose.override.yml
       await page.waitForFunction(() => document.querySelectorAll(".wz-picked li").length === 3);
-      assert((await page.inputValue(".wz-manual textarea")).trim() === "/media/does-not-exist", "a missing typed path stays in the box");
       assert((await page.textContent("#wzAdd")).includes("3"), "the button counts 3 folders picked across places");
       await shot("2-picked");
 
@@ -74,7 +74,7 @@ try {
   const { token } = await (await fetch(base + "/api/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(user) })).json();
   const get = async (p) => (await fetch(base + "/api" + p, { headers: { authorization: "Bearer " + token } })).json();
   const libs = await get("/admin/libraries");
-  assert(libs.map((l) => l.path).sort().join() === "/media/extra,/media/music,/media/photos/2024", "libraries are the 3 picked folders: " + libs.map((l) => l.path));
+  assert(libs.map((l) => l.path).sort().join() === "/media/disk2,/media/music,/media/photos/2024", "libraries are the 3 picked folders: " + libs.map((l) => l.path));
   let sys;
   for (let i = 0; i < 60; i++) {
     sys = await get("/admin/system");

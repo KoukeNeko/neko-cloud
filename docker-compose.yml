@@ -2,6 +2,7 @@
 #   cp .env.example .env    # set NEKO_DB_PASSWORD and NEKO_MEDIA (your NAS folders)
 #   docker compose up -d    # then open http://<this machine>:8080
 # The setup page lists the folders under /media; pick the ones to add.
+# Folders on other disks: mount them under /media too, see docker-compose.override.example.yml.
 # Data lives in named volumes: pgdata (accounts, albums, index), nekodata (thumbnails).
 services:
   db:

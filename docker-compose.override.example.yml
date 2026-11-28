@@ -1,0 +1,17 @@
+# More folders than the one NEKO_MEDIA points at, e.g. a second disk or a USB drive.
+#   cp docker-compose.override.example.yml docker-compose.override.yml
+#   edit the left side of each line to a folder on this machine, then: docker compose up -d
+# Compose reads docker-compose.override.yml on its own, so docker-compose.yml stays untouched
+# and upgrades cleanly. Each folder shows up under /media in the setup page, ready to tick.
+# Add :ro to let Neko Cloud read a folder but never change it (uploads and deletes there then fail).
+services:
+  nekod:
+    volumes:
+      - /mnt/disk2/photos:/media/disk2-photos
+      - /mnt/usb/music:/media/usb-music:ro
+
+  # Only used with `--profile worker`; it needs the same folders at the same paths as nekod.
+  worker:
+    volumes:
+      - /mnt/disk2/photos:/media/disk2-photos
+      - /mnt/usb/music:/media/usb-music:ro

@@ -31,10 +31,20 @@ docker compose up -d
 Open `http://<this machine>:8080`. The first visit walks you through setup:
 
 1. **Create the admin account.** From outside your LAN this also asks for a setup code, printed in `docker compose logs nekod`.
-2. **Choose folders.** The page lists the folders under `/media` (your `NEKO_MEDIA`); tick the ones to add. Files stay where they are.
+2. **Choose folders.** The page browses the folders under `/media` (your `NEKO_MEDIA`) like a file manager: open folders, tick as many as you like from anywhere. Files stay where they are.
 3. **Connect devices.** Pair a phone by QR code, or copy the address for the desktop apps.
 
 You can reopen setup any time from 管理 → 總覽 while there is no storage yet, or at `#/welcome`.
+
+**Folders on more than one disk.** The container only sees what is mounted. Point `NEKO_MEDIA` at a folder that holds everything (Synology `/volume1`, QNAP `/share`, Unraid `/mnt/user`), or mount the others under `/media` with an override file, which Compose picks up on its own:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/KoukeNeko/neko-cloud/master/docker-compose.override.example.yml -o docker-compose.override.yml
+# edit the left side of each line, e.g. /mnt/disk2/photos:/media/disk2-photos
+docker compose up -d
+```
+
+They then appear under `/media` in setup, ready to tick.
 
 | Volume | Holds | Back it up? |
 |---|---|---|

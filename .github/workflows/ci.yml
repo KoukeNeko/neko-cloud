@@ -177,10 +177,12 @@ jobs:
           cp .env.example .env
           sed -i 's/^NEKO_DB_PASSWORD=.*/NEKO_DB_PASSWORD=ci-password/; s/^NEKO_BIND=.*/NEKO_BIND=127.0.0.1:8080/' .env
           docker compose build nekod
-          mkdir -p media/photos/2024 media/music media/extra
-          ffmpeg() { docker run --rm -v "$PWD/media:/media" --entrypoint ffmpeg ghcr.io/koukeneko/neko-cloud:latest -loglevel error "$@"; }
+          mkdir -p media/photos/2024 media/music media/extra disk2
+          # A folder outside NEKO_MEDIA, mounted the way docker-compose.override.example.yml shows.
+          sed 's#/mnt/disk2/photos:/media/disk2-photos#./disk2:/media/disk2#; /usb-music/d' docker-compose.override.example.yml > docker-compose.override.yml
+          ffmpeg() { docker run --rm -v "$PWD/media:/media" -v "$PWD/disk2:/disk2" --entrypoint ffmpeg ghcr.io/koukeneko/neko-cloud:latest -loglevel error "$@"; }
           ffmpeg -f lavfi -i testsrc=size=1280x960 -frames:v 1 /media/photos/2024/IMG_0001.jpg
-          ffmpeg -f lavfi -i mandelbrot=size=1280x960 -frames:v 1 /media/extra/IMG_0002.jpg
+          ffmpeg -f lavfi -i mandelbrot=size=1280x960 -frames:v 1 /disk2/IMG_0002.jpg
       - name: Start and wait until healthy
         run: |
           docker compose up -d --wait --wait-timeout 180

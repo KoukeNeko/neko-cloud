@@ -762,6 +762,7 @@ impl Gallery {
         );
         let footer = StackPanel::new().spacing(6.0).margin(Thickness::new(ui::INSET, 8.0, ui::INSET, ui::INSET)).children((
             TextBlock::new().text(format!("{} · {}", self.s.username, self.s.server.trim_start_matches("http://"))).text_trimming(TextTrimming::CharacterEllipsis).opacity(0.8),
+            View::component::<crate::updates::UpdateButton>(self.s.clone()),
             Button::new().style(ButtonStyle::Subtle).on_click(cx.message(Msg::Logout)).content("登出"),
         ));
         let page: View = match self.current() {

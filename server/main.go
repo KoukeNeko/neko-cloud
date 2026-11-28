@@ -41,6 +41,7 @@ type Config struct {
 	LanURL         string // optional default LAN URL
 	SetupToken     string // optional explicit first-run setup token
 	MediaRoot      string // where the folder picker starts; the container's /media mount
+	UpdateDir      string // private volume shared with the optional Compose update agent
 }
 
 type Server struct {
@@ -55,6 +56,7 @@ type Server struct {
 	metaMu     sync.RWMutex
 	serverID   string
 	connectCfg *ConnectSettings
+	releases   releaseCache
 }
 
 func env(k, def string) string {
@@ -86,6 +88,7 @@ func loadConfig() Config {
 		LanURL:         strings.TrimRight(strings.TrimSpace(env("NEKO_LAN_URL", "")), "/"),
 		SetupToken:     strings.TrimSpace(env("NEKO_SETUP_TOKEN", "")),
 		MediaRoot:      env("NEKO_MEDIA_ROOT", "/media"),
+		UpdateDir:      os.Getenv("NEKO_UPDATE_DIR"),
 	}
 }
 
@@ -124,9 +127,15 @@ func openServer(ctx context.Context, cfg Config) (*Server, error) {
 }
 
 func main() {
-	cfg := loadConfig()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if len(os.Args) == 2 && os.Args[1] == "update-agent" {
+		if err := runUpdateAgent(ctx); err != nil {
+			log.Fatalf("update agent: %v", err)
+		}
+		return
+	}
+	cfg := loadConfig()
 
 	s, err := openServer(ctx, cfg)
 	if err != nil {

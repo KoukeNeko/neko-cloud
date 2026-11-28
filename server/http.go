@@ -207,6 +207,8 @@ func (s *Server) routes() http.Handler {
 	s.filesRoutes(auth, pub) // activity.go
 
 	admin("GET /api/admin/system", s.system)
+	admin("GET /api/admin/updates", s.getUpdateStatus)
+	admin("POST /api/admin/updates", s.requestUpdate)
 	admin("GET /api/admin/users", s.listUsers)
 	admin("POST /api/admin/users", s.createUser)
 	admin("DELETE /api/admin/users/{id}", s.deleteUser)

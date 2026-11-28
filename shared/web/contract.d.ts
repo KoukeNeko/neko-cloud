@@ -25,6 +25,8 @@ export declare const NekoRules: Readonly<{
 
 export declare const ApiPaths: Readonly<{
   health: string;
+  serverUpdateStatus: string;
+  serverUpdateApply: string;
   setupStatus: string;
   setup: string;
   login: string;
@@ -166,6 +168,15 @@ export interface HealthStatus {
   serverId?: string;
   proof?: string;
   wan?: string;
+}
+
+export interface ServerUpdateStatus {
+  current: string;
+  latest: string;
+  available: boolean;
+  ready: boolean;
+  state: string;
+  target: string;
 }
 
 export interface SetupStatus {

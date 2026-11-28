@@ -1,6 +1,7 @@
 // 管理: overview, storage, remote access, users and the job queue (admins only).
 import { $, $$, esc, api, toast, busy, dialog, fmtBytes, fmtTime, since, session, nav, every } from "./core.js";
 import { connectPage } from "./connect.js";
+import { mountUpdates } from "./updates.js";
 
 function meter(used, total) {
   const pct = total ? used / total : 0;
@@ -201,5 +202,16 @@ async function jobs(view) {
   await draw();
 }
 
-export const adminPages = { "": overview, storage, connect: connectPage, users, jobs };
-export const adminNav = [["", "monitoring", "總覽"], ["storage", "hard_drive", "儲存空間"], ["connect", "lan", "連線與裝置"], ["users", "group", "使用者"], ["jobs", "pending_actions", "工作佇列"]];
+function updates(view) {
+  const body = page(view, "版本更新", "", `
+    <p>目前伺服器版本 <strong id="updateVersion">讀取中…</strong></p>
+    <p>最新穩定版 <strong id="updateLatest">—</strong></p>
+    <p><button class="btn out" type="button" id="checkUpdate">檢查更新</button>
+      <button class="btn pri" type="button" id="applyUpdate" hidden>更新伺服器</button></p>
+    <p id="updateStatus" role="status"></p>
+    <p><a href="https://github.com/KoukeNeko/neko-cloud/releases" target="_blank" rel="noopener noreferrer">查看 GitHub Releases</a></p>`);
+  mountUpdates(body);
+}
+
+export const adminPages = { "": overview, storage, connect: connectPage, users, jobs, updates };
+export const adminNav = [["", "monitoring", "總覽"], ["storage", "hard_drive", "儲存空間"], ["connect", "lan", "連線與裝置"], ["users", "group", "使用者"], ["jobs", "pending_actions", "工作佇列"], ["updates", "system_update", "版本更新"]];

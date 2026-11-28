@@ -104,6 +104,21 @@ volumes:
 
 操作介面見 [Synology Container Manager 專案文件](https://kb.synology.com/en-global/DSM/help/ContainerManager/docker_project)。
 
+#### Synology Cloudflare Tunnel
+
+DSM 上的 Cloudflare Tunnel 套件可連線到 NAS 本機的 Compose 連接埠。保留專案的 bridge 網路，並在 `services.nekod.ports` 指定主機連接埠。若只透過 Tunnel 對外提供服務，可使用以下設定。
+
+```yaml
+ports:
+  - "127.0.0.1:8890:8080"
+```
+
+重新部署後，在 NAS 上執行 `curl -fsS http://127.0.0.1:8890/api/health`，確認回傳 Neko Cloud 的 JSON。接著將 Cloudflare Published application 的 Service URL 設為 `http://127.0.0.1:8890`。若也需要讓區網裝置直連，可將主機側改綁 NAS 的區網 IP，再讓 Tunnel 使用同一個 IP。
+
+若本機連線失敗，先在 Container Manager 確認 `nekod` 的連接埠對應與健康狀態。現有專案若仍對映 `8080:8080`，可先測試 `http://127.0.0.1:8080/api/health`。若容器內的 `8080` 也拒絕連線，請檢查 `nekod`、`db` 的日誌與啟動狀態。
+
+若 Tunnel 指向 Web Station 的入口連接埠，例如 `8889`，收到 404 或被轉送到自訂錯誤頁，請先確認該入口有對應至 `nekod`。也可直接使用上述 Compose 對應，並以公開網域的 `/api/health` 驗證來源服務。
+
 ### QNAP
 
 1. 在 QTS 或 QuTS hero 的 **App Center** 安裝並開啟 **Container Station 3**。
@@ -226,7 +241,7 @@ docker compose -f docker-compose.yml up -d
 
 ### 更新映像
 
-更新前請查閱目標版本的發布說明並備份資料。在原有 Compose 專案中執行更新，保留專案名稱及 `pgdata`、`nekodata` 資料卷，以沿用既有資料庫與快取。[GitHub Releases](https://github.com/KoukeNeko/neko-cloud/releases)
+更新前請查閱目標版本的發布說明並備份資料。在原有 Compose 專案中執行更新，保留專案名稱及 `pgdata`、`nekodata`、`mlmodels` 資料卷，以沿用既有資料庫、快取與模型。[GitHub Releases](https://github.com/KoukeNeko/neko-cloud/releases)
 
 - **單檔部署**。在 YAML 中更新 `nekod` 的映像標籤。若已啟用 ML，請將 `ml` 更新至相同版本。在 NAS 管理介面儲存並重新部署，或於專案目錄執行 `docker compose -f docker-compose.yml up -d`。
 - **透過環境變數部署**。更新 `.env` 的 `NEKO_VERSION`，執行 `docker compose pull && docker compose up -d --no-build`。若使用選用服務，請在兩個指令中加入對應的 `--profile`。若發布說明要求更新 Compose 檔案，請保留原專案的環境設定及自訂掛載。
@@ -237,6 +252,49 @@ docker compose -f docker-compose.yml up -d
 | `ghcr.io/koukeneko/neko-cloud-ml:0.0.1` | 選用的內容搜尋與人物辨識 |
 
 `latest` 隨預設分支的建置更新。指定發布版本標籤可固定部署版本。
+
+### 從 Web 或 App 更新伺服器
+
+啟用 Compose 更新服務後，管理員可檢查並套用 GitHub 最新穩定版。更新服務會拉取指定版本的映像並重建 `nekod`、已啟用的 `ml` 與運作中的 `worker`。內建網頁隨 `nekod` 更新。後端重啟期間，網頁與 App 可能暫時無法連線。
+
+| 平台 | 更新入口 |
+| --- | --- |
+| Web | **管理 → 版本更新** |
+| iOS、iPadOS、macOS | **我的帳號 → 伺服器管理 → 總覽 → 伺服器更新** |
+| Android | **帳號 → 伺服器更新** |
+| Windows | Neko Cloud 或 Neko 相片側邊欄的 **伺服器更新** |
+
+在上述頁面選擇 **檢查更新**，核對版本後選擇 **更新伺服器**。這些入口共用管理員權限與 NAS 上的更新進度。
+
+#### 啟用 Compose 更新服務
+
+既有的 `0.0.1` 部署須先手動升級至包含本功能的版本。更新服務使用單一 Compose 檔案，並要求已部署的 Neko 映像固定在可比較的版本。NAS 必須能連線到 GitHub 及 GHCR。
+
+**使用專案的 Compose 檔案**。在 `.env` 將 `NEKO_VERSION` 設為已部署的版本號，並填入 Docker 主機上的絕對專案路徑。例如 `NEKO_UPDATE_PROJECT_DIR=/volume1/docker/neko-cloud`。在原專案目錄執行 `docker compose --profile update up -d --no-build`，並帶入原本已啟用的 profiles。[Compose 檔案](docker-compose.yml)
+
+**使用 Synology 單檔範例**。在原有 `docker-compose.yml` 做以下調整。
+
+1. 將 `nekod` 和 `ml` 的 `image` 改成使用同一個版本變數。以下的 `X.Y.Z` 請填入支援此功能的已部署版本。
+   - `nekod` 使用 `ghcr.io/koukeneko/neko-cloud:${NEKO_VERSION:-X.Y.Z}`。
+   - 已啟用的 `ml` 使用 `ghcr.io/koukeneko/neko-cloud-ml:${NEKO_VERSION:-X.Y.Z}`。
+2. 在 `nekod.environment` 加上 `NEKO_UPDATE_DIR: /updates`，並在 `nekod.volumes` 加上 `updatedata:/updates`。在最外層的 `volumes` 宣告 `updatedata:`。
+3. 在 `services` 下加入以下服務。將環境變數及掛載兩端都設為 Container Manager 顯示的專案路徑，並確認專案名稱和 Compose 檔名一致。
+
+   ```yaml
+   updater:
+     image: ghcr.io/koukeneko/neko-cloud:updater-X.Y.Z
+     restart: unless-stopped
+     environment:
+       NEKO_UPDATE_PROJECT_DIR: /volume1/docker/neko-cloud
+       NEKO_UPDATE_PROJECT_NAME: neko-cloud
+       NEKO_UPDATE_COMPOSE_FILE: docker-compose.yml
+     volumes:
+       - updatedata:/updates
+       - /var/run/docker.sock:/var/run/docker.sock
+       - /volume1/docker/neko-cloud:/volume1/docker/neko-cloud
+   ```
+
+4. 將更新服務的映像標籤 `X.Y.Z` 改成對應版本，儲存並重新部署原有專案。更新服務會把選定版本寫入專案目錄的 `.env`，以便下次重新部署沿用。Docker socket 授予 Docker 主機管理權限，僅掛載至 `updater`。若更新失敗，請查看 `updater` 日誌，再從任一管理入口重新檢查並重試。新版發布說明若要求修改 Compose 結構，請在 NAS 手動套用該變更。
 
 ### 備份
 
@@ -264,6 +322,8 @@ docker compose exec -T db pg_dump -U neko -d neko > "neko-db-$(date +%Y%m%d-%H%M
 | 資料夾為空或無法寫入 | 確認掛載來源為 NAS 上已存在的資料夾，並檢查資料夾或資料集的權限，以及是否使用唯讀掛載。 |
 
 可在 Compose 專案中查看兩個容器的狀態及日誌。指令列分別使用 `docker compose ps` 與 `docker compose logs --tail=100 db nekod`。
+
+若既有 PostgreSQL 回報 `password authentication failed for user "neko"`，請保留 `pgdata`，並讓 `POSTGRES_PASSWORD` 與 `NEKO_DATABASE_URL` 使用資料庫現有的密碼。若需重設，可從資料庫容器以本機 socket 登入，例如 `docker compose exec db psql -U neko -d neko`，執行 `\password neko` 後，再更新 Compose 的兩處密碼設定並重新部署。
 
 ### 選用服務
 

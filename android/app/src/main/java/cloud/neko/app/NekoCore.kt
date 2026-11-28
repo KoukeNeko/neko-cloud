@@ -33,6 +33,8 @@ object NekoRules {
 /** Authoritative REST API paths (relative to /api). */
 object ApiPaths {
     const val HEALTH = "/health"
+    const val SERVER_UPDATE_STATUS = "/admin/updates"
+    const val SERVER_UPDATE_APPLY = "/admin/updates"
     const val SETUP_STATUS = "/setup"
     const val SETUP = "/setup"
     const val LOGIN = "/login"
@@ -177,6 +179,16 @@ data class HealthStatus(
     val serverId: String = "",
     val proof: String = "",
     val wan: String = "",
+)
+
+@Serializable
+data class ServerUpdateStatus(
+    val current: String,
+    val latest: String,
+    val available: Boolean,
+    val ready: Boolean,
+    val state: String,
+    val target: String,
 )
 
 @Serializable

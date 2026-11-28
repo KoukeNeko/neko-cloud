@@ -35,6 +35,7 @@ services:
       NEKO_PUBLIC_URL: ${NEKO_PUBLIC_URL:-}
       NEKO_LAN_URL: ${NEKO_LAN_URL:-}
       NEKO_SETUP_TOKEN: ${NEKO_SETUP_TOKEN:-}
+      NEKO_UPDATE_DIR: /updates
     ports:
       - "${NEKO_BIND:-127.0.0.1:8080}:8080"
     networks:
@@ -44,6 +45,7 @@ services:
     volumes:
       - nekodata:/data
       - ${NEKO_MEDIA:-./media}:/media
+      - updatedata:/updates
 
   # Optional: a separate worker box for thumbnails/indexing. Start with
   #   docker compose --profile worker up -d
@@ -52,6 +54,8 @@ services:
     image: ghcr.io/koukeneko/neko-cloud:${NEKO_VERSION:-latest}
     profiles: [worker]
     restart: unless-stopped
+    healthcheck:
+      disable: true
     depends_on:
       db:
         condition: service_healthy
@@ -73,6 +77,29 @@ services:
     restart: unless-stopped
     volumes:
       - mlmodels:/models
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:3003/health', timeout=3).close()"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30m
+
+  # Optional: apply administrator-requested updates to the existing Compose project.
+  updater:
+    image: ghcr.io/koukeneko/neko-cloud:updater-${NEKO_UPDATER_VERSION:-latest}
+    profiles: [update]
+    restart: unless-stopped
+    environment:
+      NEKO_UPDATE_PROJECT_DIR: ${NEKO_UPDATE_PROJECT_DIR:-/compose}
+      NEKO_UPDATE_PROJECT_NAME: ${COMPOSE_PROJECT_NAME:-neko-cloud}
+    volumes:
+      - updatedata:/updates
+      - /var/run/docker.sock:/var/run/docker.sock
+      - type: bind
+        source: ${NEKO_UPDATE_PROJECT_DIR:-/compose}
+        target: ${NEKO_UPDATE_PROJECT_DIR:-/compose}
+        bind:
+          create_host_path: false
 
   # Mode 1: Tailscale Funnel (zero port-forwarding, free *.ts.net HTTPS, phones need no VPN).
   #   TS_AUTHKEY=tskey-auth-... NEKO_TRUST_PROXY=1 docker compose --profile tailscale up -d
@@ -129,6 +156,7 @@ volumes:
   pgdata:
   nekodata:
   mlmodels:
+  updatedata:
   tsstate:
   caddydata:
   caddyconfig:

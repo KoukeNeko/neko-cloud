@@ -26,6 +26,8 @@ enum NekoRules {
 /** Authoritative REST API paths (relative to /api). */
 enum ApiPaths {
     nonisolated static let health = "/health"
+    nonisolated static let serverUpdateStatus = "/admin/updates"
+    nonisolated static let serverUpdateApply = "/admin/updates"
     nonisolated static let setupStatus = "/setup"
     nonisolated static let setup = "/setup"
     nonisolated static let login = "/login"
@@ -167,6 +169,15 @@ struct HealthStatus: Codable, Sendable, Hashable {
     var serverId: String? = nil
     var proof: String? = nil
     var wan: String? = nil
+}
+
+struct ServerUpdateStatus: Codable, Sendable, Hashable {
+    let current: String
+    let latest: String
+    let available: Bool
+    let ready: Bool
+    let state: String
+    let target: String
 }
 
 struct SetupStatus: Codable, Sendable, Hashable {

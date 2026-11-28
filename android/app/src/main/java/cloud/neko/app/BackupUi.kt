@@ -387,12 +387,14 @@ fun AccountScreen(nav: NavHostController) {
     val ctx = LocalContext.current
     val s = Auth.session.value ?: return
     var online by remember { mutableStateOf<Boolean?>(null) }
+    var isAdmin by remember(s.token) { mutableStateOf(false) }
     var libs by remember { mutableStateOf(listOf<Library>()) }
     var kept by remember { mutableLongStateOf(0L) }
     var keptN by remember { mutableIntStateOf(0) }
     var cache by remember { mutableLongStateOf(0L) }
     var confirmOut by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    LaunchedEffect(s.token) { attempt { isAdmin = Api.get<User>(ApiPaths.ME).isAdmin } }
     LaunchedEffect(Unit) {
         online = Api.reachable()
         attempt { libs = Api.libraries() }
@@ -429,6 +431,7 @@ fun AccountScreen(nav: NavHostController) {
                 }) { Text("清除") } }, colors = ListItemDefaults.colors(containerColor = Color.Transparent))
             ListItem(headlineContent = { Text("關於 Neko Cloud") }, supportingContent = { Text("版本 0.1.0 · 地圖 © OpenStreetMap 貢獻者") }, leadingContent = { Icon(Icons.Outlined.Info, null) },
                 colors = ListItemDefaults.colors(containerColor = Color.Transparent))
+            if (isAdmin) ServerUpdateAction()
             ListItem(headlineContent = { Text("登出", color = MaterialTheme.colorScheme.error) }, supportingContent = { Text("會停止自動備份") },
                 leadingContent = { Icon(Icons.AutoMirrored.Outlined.Logout, null, tint = MaterialTheme.colorScheme.error) },
                 modifier = Modifier.clickable { confirmOut = true }, colors = ListItemDefaults.colors(containerColor = Color.Transparent))

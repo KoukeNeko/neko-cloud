@@ -7,6 +7,11 @@ RUN go mod download
 COPY . .
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w -X main.version=$VERSION" -o /nekod .
 
+FROM alpine:3.22 AS updater
+RUN apk add --no-cache ca-certificates docker-cli docker-cli-compose
+COPY --from=build /nekod /usr/local/bin/nekod
+ENTRYPOINT ["nekod", "update-agent"]
+
 FROM alpine:3.22
 RUN apk add --no-cache ffmpeg tzdata ca-certificates && mkdir -p /media
 COPY --from=build /nekod /usr/local/bin/nekod

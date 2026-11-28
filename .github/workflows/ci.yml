@@ -129,6 +129,10 @@ jobs:
             context: server
           - name: neko-cloud-ml
             context: ml
+          - name: neko-cloud-updater
+            repository: neko-cloud
+            context: server
+            target: updater
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-qemu-action@v3
@@ -142,7 +146,9 @@ jobs:
       - id: meta
         uses: docker/metadata-action@v5
         with:
-          images: ghcr.io/koukeneko/${{ matrix.name }}
+          images: ghcr.io/koukeneko/${{ matrix.repository || matrix.name }}
+          flavor: |
+            prefix=${{ matrix.target == 'updater' && 'updater-' || '' }},onlatest=true
           tags: |
             type=raw,value=latest,enable={{is_default_branch}}
             type=semver,pattern={{version}}
@@ -154,6 +160,7 @@ jobs:
       - uses: docker/build-push-action@v6
         with:
           context: ${{ matrix.context }}
+          target: ${{ matrix.target }}
           platforms: ${{ github.event_name == 'pull_request' && 'linux/amd64' || 'linux/amd64,linux/arm64' }}
           push: ${{ github.event_name != 'pull_request' }}
           tags: ${{ steps.meta.outputs.tags }}
@@ -226,7 +233,8 @@ jobs:
           (cd neko-cloud-windows && zip -qr "../neko-cloud-windows-$TAG.zip" .)
           v="${TAG#v}"
           printf '%s\n' "Server images (linux/amd64, linux/arm64):" "" \
-            "    ghcr.io/koukeneko/neko-cloud:$v" "    ghcr.io/koukeneko/neko-cloud-ml:$v" "" \
+            "    ghcr.io/koukeneko/neko-cloud:$v" "    ghcr.io/koukeneko/neko-cloud-ml:$v" \
+            "    ghcr.io/koukeneko/neko-cloud:updater-$v" "" \
             "Install: see the README's Docker section. To stay on this version, set NEKO_VERSION=$v in .env." > notes.md
           gh release create "$TAG" -R "$GITHUB_REPOSITORY" --title "Neko Cloud $v" --notes-file notes.md --generate-notes \
             ${{ contains(github.ref_name, '-') && '--prerelease' || '' }} "neko-cloud-windows-$TAG.zip"

@@ -38,6 +38,8 @@ pub mod rules {
 /// Authoritative REST API paths (relative to /api).
 pub mod paths {
     pub const HEALTH: &str = "/health";
+    pub const SERVER_UPDATE_STATUS: &str = "/admin/updates";
+    pub const SERVER_UPDATE_APPLY: &str = "/admin/updates";
     pub const SETUP_STATUS: &str = "/setup";
     pub const SETUP: &str = "/setup";
     pub const LOGIN: &str = "/login";
@@ -193,6 +195,17 @@ pub struct HealthStatus {
     pub proof: String,
     #[serde(default, deserialize_with = "null_as_default")]
     pub wan: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ServerUpdateStatus {
+    pub current: String,
+    pub latest: String,
+    pub available: bool,
+    pub ready: bool,
+    pub state: String,
+    pub target: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

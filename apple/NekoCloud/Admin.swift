@@ -350,6 +350,13 @@ private struct OverviewPage: View {
         let sys = m.system
         let problems = sys?.problems ?? 0
         List {
+            Section {
+                NavigationLink {
+                    ServerUpdatesPage()
+                } label: {
+                    Label("伺服器更新", systemImage: "arrow.down.circle")
+                }
+            }
             if let sys {
                 Section {
                     VStack(alignment: .leading, spacing: 16) {
@@ -447,6 +454,89 @@ private struct OverviewPage: View {
         var parts = s.offline.map { "「\($0.name)」無法存取" }
         if s.failed > 0 { parts.append("\(s.failed) 個工作失敗") }
         return parts.joined(separator: " · ")
+    }
+}
+
+private struct ServerUpdatesPage: View {
+    @State private var info: ServerUpdateStatus?
+    @State private var error: String?
+    @State private var busy = false
+    @State private var confirming = false
+    private var active: Bool { info?.state == "queued" || info?.state == "running" }
+
+    var body: some View {
+        List {
+            Section {
+                LabeledContent("目前版本", value: info?.current ?? "—")
+                LabeledContent("最新穩定版", value: info?.latest.isEmpty == false ? info?.latest ?? "—" : "—")
+                Button("檢查更新") { Task { await refresh(check: true) } }
+                    .disabled(busy || active)
+                if let info, info.available && info.ready && !active {
+                    Button("更新伺服器") { confirming = true }.disabled(busy)
+                }
+            } footer: {
+                if let error { Text(error) }
+                else if let info { Text(message(info)) }
+            }
+        }
+        .grouped()
+        .adminPage("伺服器更新")
+        .task {
+            await refresh()
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(3)) } catch { return }
+                if active { await refresh() }
+            }
+        }
+        .confirmationDialog("更新至 v\(info?.latest ?? "")？", isPresented: $confirming, titleVisibility: .visible) {
+            Button("更新伺服器") {
+                if let target = info?.latest { Task { await apply(target) } }
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("更新期間，Neko Cloud 與 ML 服務可能暫時無法連線。")
+        }
+    }
+
+    private func refresh(check: Bool = false) async {
+        guard !busy else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            let query: [String: String?] = check ? ["check": "1"] : [:]
+            info = try await Api.get(ApiPaths.serverUpdateStatus, query)
+            error = nil
+        } catch {
+            if !Task.isCancelled {
+                self.error = active ? "正在等待伺服器重新啟動…" : error.localizedDescription
+            }
+        }
+    }
+
+    private func apply(_ target: String) async {
+        guard !busy else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            let data = try await Api.sendData("POST", ApiPaths.serverUpdateApply, ["target": target])
+            info = try JSONDecoder().decode(ServerUpdateStatus.self, from: data)
+            error = nil
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    private func message(_ info: ServerUpdateStatus) -> String {
+        switch info.state {
+        case "queued": return "已排程更新至 v\(info.target)"
+        case "running": return "正在更新至 v\(info.target)"
+        case "done": return "已完成 v\(info.target) 更新"
+        case "failed": return "更新至 v\(info.target) 失敗。請查看 updater 日誌。"
+        default:
+            if !info.ready { return "Compose 更新服務尚未啟用。" }
+            if info.available { return "有可用更新 v\(info.latest)。" }
+            return info.latest.isEmpty ? "" : "沒有可直接套用的穩定版更新。"
+        }
     }
 }
 

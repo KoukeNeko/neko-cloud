@@ -7,6 +7,7 @@ mod gallery;
 mod geo;
 mod ui;
 mod login;
+mod updates;
 
 use api::Session;
 use windows_reactor::*;

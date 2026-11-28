@@ -25,6 +25,8 @@ export const NekoRules = Object.freeze({
 
 export const ApiPaths = Object.freeze({
   health: "/health",
+  serverUpdateStatus: "/admin/updates",
+  serverUpdateApply: "/admin/updates",
   setupStatus: "/setup",
   setup: "/setup",
   login: "/login",

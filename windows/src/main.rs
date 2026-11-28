@@ -6,6 +6,7 @@ mod api;
 mod backup;
 mod files;
 mod login;
+mod updates;
 #[allow(dead_code)] // shared with Neko Photos; the panel constants are unused here
 mod ui;
 
@@ -97,6 +98,7 @@ impl Root {
         };
         let footer = StackPanel::new().spacing(6.0).margin(Thickness::new(ui::INSET, 8.0, ui::INSET, ui::INSET)).children((
             TextBlock::new().text(format!("{} · {}", s.username, s.server.trim_start_matches("http://"))).text_trimming(TextTrimming::CharacterEllipsis),
+            View::component::<updates::UpdateButton>(s.clone()),
             Button::new().style(ButtonStyle::Subtle).on_click(cx.message(Msg::Logout)).content("登出"),
         ));
         NavigationView::new()

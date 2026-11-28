@@ -56,6 +56,17 @@
       ]
     },
     {
+      "name": "ServerUpdateStatus",
+      "fields": [
+        { "name": "current", "type": "string" },
+        { "name": "latest", "type": "string" },
+        { "name": "available", "type": "bool" },
+        { "name": "ready", "type": "bool" },
+        { "name": "state", "type": "string" },
+        { "name": "target", "type": "string" }
+      ]
+    },
+    {
       "name": "SetupStatus",
       "fields": [
         { "name": "needsSetup", "type": "bool" },
@@ -424,6 +435,8 @@
   ],
   "endpoints": [
     { "id": "health", "method": "GET", "path": "/health", "auth": "public" },
+    { "id": "serverUpdateStatus", "method": "GET", "path": "/admin/updates", "auth": "admin" },
+    { "id": "serverUpdateApply", "method": "POST", "path": "/admin/updates", "auth": "admin" },
     { "id": "setupStatus", "method": "GET", "path": "/setup", "auth": "public" },
     { "id": "setup", "method": "POST", "path": "/setup", "auth": "public" },
     { "id": "login", "method": "POST", "path": "/login", "auth": "public" },

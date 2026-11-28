@@ -135,6 +135,8 @@ func TestMusicEndToEnd(t *testing.T) {
 			}
 			lang := base64.StdEncoding.EncodeToString([]byte(`{"content":[{"type":1,"lyricContent":[["你好"]]}]}`))
 			writeJSON(w, 200, map[string]any{"content": encodeKRC("[language:" + lang + "]\n[500,1000]<0,400,0>hel<400,600,0>lo\n")})
+		case "/qq/search":
+			writeJSON(w, 200, map[string]any{"data": map[string]any{"song": map[string]any{"list": []any{}}}})
 		case "/netease/search":
 			writeJSON(w, 200, map[string]any{"result": map[string]any{"songs": []any{}}})
 		case "/lrclib/get":
@@ -144,10 +146,12 @@ func TestMusicEndToEnd(t *testing.T) {
 		}
 	}))
 	defer fake.Close()
-	saved := []string{kugouSearchURL, kugouDownloadURL, neteaseSearchURL, neteaseLyricURL, lrclibURL}
+	saved := []string{kugouSearchURL, kugouDownloadURL, neteaseSearchURL, neteaseLyricURL, lrclibURL, qqSearchURL, qqLyricURL}
 	kugouSearchURL, kugouDownloadURL, neteaseSearchURL, neteaseLyricURL, lrclibURL = fake.URL+"/kugou/search", fake.URL+"/kugou/download", fake.URL+"/netease/search", fake.URL+"/netease/lyric", fake.URL+"/lrclib"
+	qqSearchURL, qqLyricURL = fake.URL+"/qq/search", fake.URL+"/qq/lyric"
 	defer func() {
 		kugouSearchURL, kugouDownloadURL, neteaseSearchURL, neteaseLyricURL, lrclibURL = saved[0], saved[1], saved[2], saved[3], saved[4]
+		qqSearchURL, qqLyricURL = saved[5], saved[6]
 	}()
 	s.cfg.LyricsOnline = true
 	s.db.Exec(ctx, `UPDATE tracks SET duration_ms = 30000`) // song-like lengths, so the live take (9s) is too far off

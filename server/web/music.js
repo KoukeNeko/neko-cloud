@@ -529,7 +529,7 @@ function togglePanel(which) {
 
 // lines: { t, words (the line's text), parts (timed words), tr (translation or romanization) }.
 const lyr = { id: null, lines: [], synced: false, at: -1, source: "", parts: false, raf: 0 };
-const lyricSources = { kugou: "酷狗音樂", netease: "網易雲音樂", lrclib: "LRCLIB" };
+const lyricSources = { kugou: "酷狗音樂", qq: "QQ 音樂", netease: "網易雲音樂", lrclib: "LRCLIB" };
 
 async function drawPanel() {
   syncShown();

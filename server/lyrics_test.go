@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/zlib"
 	"encoding/base64"
+	"encoding/hex"
 	"math"
 	"testing"
 )
@@ -118,5 +119,35 @@ func TestLyricMatching(t *testing.T) {
 	}
 	if !namesMatch("Ｈｅｌｌｏ (Remastered 2011)", "hello") || !namesMatch("Song - Live", "song") || !namesMatch("A feat. B", "a") {
 		t.Fatal("normalization")
+	}
+}
+
+func TestQRC(t *testing.T) {
+	qrc := "<?xml version=\"1.0\"?><QrcInfos><LyricInfo><Lyric_1 LyricType=\"1\" LyricContent=\"[ti:Song]\n[0,900]Song - Moss(0,900)\n[1000,800]hel(1000,300)lo(1300,500)\n[2000,500]a &amp; b(2000,500)\n\"/></LyricInfo></QrcInfos>"
+	var z bytes.Buffer
+	w := zlib.NewWriter(&z)
+	w.Write([]byte(qrc))
+	w.Close()
+	for z.Len()%8 != 0 {
+		z.WriteByte(0)
+	}
+	key := []byte("!@#)(*$%123ZXC!@!@#)(NHL")
+	enc := [3]qqKeys{qqKeySchedule(key[0:], false), qqKeySchedule(key[8:], true), qqKeySchedule(key[16:], false)}
+	var out []byte
+	for b := z.Bytes(); len(b) > 0; b = b[8:] {
+		blk := b[:8]
+		for k := range enc {
+			r := qqCrypt(blk, &enc[k])
+			blk = r[:]
+		}
+		out = append(out, blk...)
+	}
+	text, err := decodeQRC(hex.EncodeToString(out))
+	if err != nil || text != qrc {
+		t.Fatalf("round trip: %q %v", text, err)
+	}
+	d := parseQRC(text)
+	if !d.Words || len(d.Lines) != 2 || d.Lines[0].Text != "hello" || d.Lines[0].Words[1].T != 1.3 || d.Lines[1].Text != "a & b" {
+		t.Fatalf("parse: %+v", d.Lines)
 	}
 }

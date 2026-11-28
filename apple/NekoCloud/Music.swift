@@ -332,7 +332,7 @@ struct Lyrics: Sendable {
     }
     let lines: [Line]
     let synced: Bool
-    /** local, kugou, netease or lrclib; nil from older servers. */
+    /** local, kugou, qq, netease or lrclib; nil from older servers. */
     var source: String? = nil
 
     init(text: String, synced: Bool) {
@@ -352,6 +352,7 @@ struct Lyrics: Sendable {
     var sourceName: String? {
         switch source {
         case "kugou": "酷狗音樂"
+        case "qq": "QQ 音樂"
         case "netease": "網易雲音樂"
         case "lrclib": "LRCLIB"
         default: nil

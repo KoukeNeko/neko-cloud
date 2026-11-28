@@ -552,7 +552,7 @@ func fetchLrclib(ctx context.Context, q lyricQuery) (lyricsDoc, error) {
 var lyricProviders = []struct {
 	name  string
 	fetch func(context.Context, lyricQuery) (lyricsDoc, error)
-}{{"kugou", fetchKugou}, {"netease", fetchNetease}, {"lrclib", fetchLrclib}}
+}{{"kugou", fetchKugou}, {"qq", fetchQQ}, {"netease", fetchNetease}, {"lrclib", fetchLrclib}}
 
 //go:embed s2t.txt
 var s2tTable string

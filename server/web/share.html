@@ -76,7 +76,17 @@ pre.txt { text-align: left; white-space: pre-wrap; word-break: break-word; overf
 #pw input { display: block; width: 100%; margin: 20px 0 8px; padding: 12px 14px; border: 0; border-radius: 12px; background: var(--tile); color: var(--fg); font: inherit; }
 #pw .err { color: #C0392B; min-height: 1.5em; margin: 0 0 12px; }
 .msg .btn { display: inline-block; margin-top: 16px; }
+/* preview.js (Office, PDF.js, archives, code…) draws into .pvx-host with the app's tokens */
+.i { font-family: "Material Symbols Rounded"; font-weight: normal; font-style: normal; font-size: 20px; line-height: 1; display: inline-block; vertical-align: middle; font-feature-settings: "liga"; font-variation-settings: "wght" 300; white-space: nowrap; }
+.pvx-host { --ink: var(--fg); --chassis: var(--bg); --raised: #fff; --hover: #F0EDE9; --hover2: #E7E3DE; --line: #E2DDD7;
+  --accent: var(--primary); --on-accent: var(--on-primary); --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  width: 100%; min-height: 0; display: flex; flex-direction: column; text-align: left; }
+@media (prefers-color-scheme: dark) { .pvx-host { --raised: #232120; --hover: #211F1D; --hover2: #2C2A27; --line: #2C2A27; } }
+.one .pvx-host { height: calc(100vh - 120px); }
+.lb .pvx-host { height: 100%; color: #EAE6E1; --ink: #EAE6E1; --muted: #ABA59D; --chassis: #131211; --raised: #232120; --hover: #211F1D;
+  --hover2: #2C2A27; --line: #2C2A27; --accent: #A9C7A4; --on-accent: #142012; }
 </style>
+<link rel="stylesheet" href="/fonts/fonts.css">
 </head>
 <body>
 <header hidden id="hdr">
@@ -188,6 +198,24 @@ function previewEl(name, url, bytes) {
 }
 const noPreview = () => `這種檔案無法在瀏覽器中預覽${canDownload ? '，請下載後開啟' : ''}。`;
 
+// Files go through preview.js (Office, spreadsheets, slides, PDF.js, archives, code, RAW/HEIC, transcoded
+// video…). If it can't load, previewEl's built-in viewers above still work.
+let pvMod = null, pvCtl = null;
+const loadPreview = () => pvMod ??= (document.head.insertAdjacentHTML('beforeend', '<link rel="stylesheet" href="/preview.css">'), import('/preview.js'));
+function dropPreview() { pvCtl?.destroy(); pvCtl = null; }
+async function mountPreview(host, e, p, fallback) {
+  dropPreview();
+  const enc = encodeURIComponent(p);
+  try {
+    const m = await loadPreview();
+    if (!host.isConnected) return; // moved on to another file while it loaded
+    pvCtl = m.renderPreview(host, {
+      name: e.name, size: e.size, rawUrl: view(p), allowDownload: canDownload,
+      previewUrl: `${api('/preview')}?path=${enc}`, archiveUrl: `${api('/archive')}?path=${enc}`,
+    }, { onDownload: () => { if (canDownload) location.href = api('/file') + q(p); } });
+  } catch { host.replaceWith(fallback()); }
+}
+
 function showFiles(data) {
   const f = data.file;
   document.title = `${data.title} · Neko Cloud`;
@@ -203,9 +231,14 @@ function showFiles(data) {
   const main = $('main');
   if (!f.dir) {
     $('count').textContent = size(f.size) + (canDownload ? '' : ' · 僅供線上預覽');
-    const el = previewEl(f.name, view(data.path), f.size);
-    if (el) { main.innerHTML = '<div class="one"></div>'; main.firstChild.append(el); }
-    else main.innerHTML = `<div class="msg"><h2>${esc(f.name)}</h2><p>${size(f.size)}</p><p>${noPreview()}</p></div>`;
+    main.innerHTML = '<div class="one"><div class="pvx-host"></div></div>';
+    mountPreview(main.querySelector('.pvx-host'), f, data.path, () => {
+      const el = previewEl(f.name, view(data.path), f.size);
+      if (el) return el;
+      const m = document.createElement('div'); m.className = 'msg';
+      m.innerHTML = `<h2>${esc(f.name)}</h2><p>${size(f.size)}</p><p>${noPreview()}</p>`;
+      return m;
+    });
     return;
   }
   $('count').textContent = `${data.entries.length} 個項目`;
@@ -220,16 +253,20 @@ function showFiles(data) {
 
 // A shared folder's files open in the same viewer as shared photos, one after another.
 let files = [], mode = 'photos';
-function clearStage() { $('stage').querySelectorAll('img,video,audio,iframe,pre,.card').forEach(e => e.remove()); }
+function clearStage() { dropPreview(); $('stage').querySelectorAll('img,video,audio,iframe,pre,.card,.pvx-host').forEach(e => e.remove()); }
 function showFile(i) {
   mode = 'files';
   cur = (i + files.length) % files.length;
   const e = files[cur];
   clearStage();
-  let el = previewEl(e.name, view(e.path), e.size);
-  if (!el) { el = document.createElement('div'); el.className = 'card'; el.innerHTML = `<b>${esc(e.name)}</b>${size(e.size)} · ${noPreview()}`; }
-  if (el.tagName === 'VIDEO' || el.tagName === 'AUDIO') el.autoplay = true;
-  $('stage').prepend(el);
+  const host = document.createElement('div'); host.className = 'pvx-host';
+  $('stage').prepend(host);
+  mountPreview(host, e, e.path, () => {
+    let el = previewEl(e.name, view(e.path), e.size);
+    if (!el) { el = document.createElement('div'); el.className = 'card'; el.innerHTML = `<b>${esc(e.name)}</b>${size(e.size)} · ${noPreview()}`; }
+    if (el.tagName === 'VIDEO' || el.tagName === 'AUDIO') el.autoplay = true;
+    return el;
+  });
   $('lbName').textContent = e.name;
   $('lbDate').textContent = size(e.size);
   $('dl').textContent = '下載';
@@ -260,7 +297,9 @@ $('close').onclick = hide;
 $('prev').onclick = () => step(-1);
 $('next').onclick = () => step(1);
 addEventListener('keydown', e => {
+  if (pvCtl?.handleKey?.(e)) return; // find in PDF/code, leave an archive entry, …
   if (!$('lb').classList.contains('open')) return;
+  if (e.target.closest?.('input,textarea')) return;
   if (e.key === 'Escape') hide(); else if (e.key === 'ArrowLeft') step(-1); else if (e.key === 'ArrowRight') step(1);
 });
 let sx = null;

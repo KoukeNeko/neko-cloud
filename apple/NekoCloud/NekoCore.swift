@@ -48,6 +48,8 @@ enum ApiPaths {
     nonisolated static let files = "/files"
     nonisolated static let fileStat = "/files/stat"
     nonisolated static let fileDownload = "/files/download"
+    nonisolated static let filePreview = "/files/preview"
+    nonisolated static let fileArchive = "/files/archive"
     nonisolated static let fileUpload = "/files/upload"
     nonisolated static let fileMkdir = "/files/mkdir"
     nonisolated static let fileMove = "/files/move"
@@ -111,6 +113,8 @@ enum ApiPaths {
     nonisolated static func publicShare(_ token: String) -> String { "/s/\(token)" }
     nonisolated static func publicShareFile(_ token: String, _ asset: String, _ what: String) -> String { "/s/\(token)/\(asset)/\(what)" }
     nonisolated static func publicShareDownload(_ token: String) -> String { "/s/\(token)/file" }
+    nonisolated static func publicSharePreview(_ token: String) -> String { "/s/\(token)/preview" }
+    nonisolated static func publicShareArchive(_ token: String) -> String { "/s/\(token)/archive" }
     nonisolated static func publicShareZip(_ token: String) -> String { "/s/\(token)/zip" }
     nonisolated static func publicShareUnlock(_ token: String) -> String { "/s/\(token)/unlock" }
     nonisolated static func shareUpdate(_ token: String) -> String { "/shares/\(token)" }

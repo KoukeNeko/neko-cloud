@@ -60,6 +60,8 @@ pub mod paths {
     pub const FILES: &str = "/files";
     pub const FILE_STAT: &str = "/files/stat";
     pub const FILE_DOWNLOAD: &str = "/files/download";
+    pub const FILE_PREVIEW: &str = "/files/preview";
+    pub const FILE_ARCHIVE: &str = "/files/archive";
     pub const FILE_UPLOAD: &str = "/files/upload";
     pub const FILE_MKDIR: &str = "/files/mkdir";
     pub const FILE_MOVE: &str = "/files/move";
@@ -123,6 +125,8 @@ pub mod paths {
     pub fn public_share(token: &str) -> String { format!("/s/{token}") }
     pub fn public_share_file(token: &str, asset: &str, what: &str) -> String { format!("/s/{token}/{asset}/{what}") }
     pub fn public_share_download(token: &str) -> String { format!("/s/{token}/file") }
+    pub fn public_share_preview(token: &str) -> String { format!("/s/{token}/preview") }
+    pub fn public_share_archive(token: &str) -> String { format!("/s/{token}/archive") }
     pub fn public_share_zip(token: &str) -> String { format!("/s/{token}/zip") }
     pub fn public_share_unlock(token: &str) -> String { format!("/s/{token}/unlock") }
     pub fn share_update(token: &str) -> String { format!("/shares/{token}") }

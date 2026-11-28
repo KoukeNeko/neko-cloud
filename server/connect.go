@@ -514,7 +514,9 @@ func (s *Server) isFunnelShareOnlyBlocked(r *http.Request) bool {
 		return false
 	}
 	p := r.URL.Path
-	if p == "/api/health" || strings.HasPrefix(p, "/s/") || strings.HasPrefix(p, "/api/s/") || p == "/share.html" || p == "/style.css" {
+	if p == "/api/health" || strings.HasPrefix(p, "/s/") || strings.HasPrefix(p, "/api/s/") ||
+		strings.HasPrefix(p, "/vendor/") || strings.HasPrefix(p, "/fonts/") ||
+		p == "/share.html" || p == "/style.css" || p == "/preview.js" || p == "/preview-parsers.js" || p == "/preview.css" {
 		return false
 	}
 	return true

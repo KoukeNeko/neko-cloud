@@ -319,43 +319,50 @@ func (s *Server) sharedAssets(r *http.Request, sh shareRow) ([]Asset, error) {
 // folder itself (or a shared file's folder), so neither ".." nor a symlink can reach past it.
 // rel is relative to that root; the caller closes it.
 func (s *Server) shareTarget(r *http.Request) (root *os.Root, sh shareRow, rel string, err error) {
+	root, sh, _, rel, _, err = s.shareTargetLib(r)
+	return root, sh, rel, err
+}
+
+func (s *Server) shareTargetLib(r *http.Request) (root *os.Root, sh shareRow, l Library, rel, libRel string, err error) {
 	sh, err = s.shareByToken(r)
 	if err != nil {
-		return nil, sh, "", err
+		return nil, sh, l, "", "", err
 	}
 	if sh.lib == nil {
-		return nil, sh, "", errNotFound("這個分享連結沒有檔案")
+		return nil, sh, l, "", "", errNotFound("這個分享連結沒有檔案")
 	}
-	l, err := s.library(r.Context(), *sh.lib) // no user here: the link itself is the permission
+	l, err = s.library(r.Context(), *sh.lib) // no user here: the link itself is the permission
 	if err != nil {
-		return nil, sh, "", errNotFound("這個分享連結不存在或已過期")
+		return nil, sh, l, "", "", errNotFound("這個分享連結不存在或已過期")
 	}
 	lib, err := openRoot(l)
 	if err != nil {
-		return nil, sh, "", err
+		return nil, sh, l, "", "", err
 	}
 	defer lib.Close()
 	base := cleanRel(*sh.file)
 	if nekoPath(base) { // in the trash: the link sleeps until the item is restored
-		return nil, sh, "", errNotFound("這個分享連結不存在或已過期")
+		return nil, sh, l, "", "", errNotFound("這個分享連結不存在或已過期")
 	}
 	info, err := lib.Stat(base)
 	if err != nil {
-		return nil, sh, "", err
+		return nil, sh, l, "", "", err
 	}
 	rel = cleanRel(r.URL.Query().Get("path")) // cleanRel clamps ".."
 	dir := base
+	libRel = path.Join(base, rel)
 	if !info.IsDir() {
 		dir, rel = path.Dir(base), path.Base(base) // a file link has nothing to browse
+		libRel = base
 	}
 	if nekoPath(rel) {
-		return nil, sh, "", errNotFound("找不到")
+		return nil, sh, l, "", "", errNotFound("找不到")
 	}
 	root, err = lib.OpenRoot(dir)
 	if err != nil {
-		return nil, sh, "", err
+		return nil, sh, l, "", "", err
 	}
-	return root, sh, rel, nil
+	return root, sh, l, rel, libRel, nil
 }
 
 // publicFolder is the public view of a file link: the item, and a listing when it's a folder.

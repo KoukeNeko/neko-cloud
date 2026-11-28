@@ -47,6 +47,8 @@ export declare const ApiPaths: Readonly<{
   files: string;
   fileStat: string;
   fileDownload: string;
+  filePreview: string;
+  fileArchive: string;
   fileUpload: string;
   fileMkdir: string;
   fileMove: string;
@@ -110,6 +112,8 @@ export declare const ApiPaths: Readonly<{
   publicShare: (token: string) => string;
   publicShareFile: (token: string, asset: string, what: string) => string;
   publicShareDownload: (token: string) => string;
+  publicSharePreview: (token: string) => string;
+  publicShareArchive: (token: string) => string;
   publicShareZip: (token: string) => string;
   publicShareUnlock: (token: string) => string;
   shareUpdate: (token: string) => string;

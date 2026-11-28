@@ -131,6 +131,8 @@ func (s *Server) routes() http.Handler {
 	auth("GET /api/files", s.listDir)
 	auth("GET /api/files/stat", s.statFile)
 	auth("GET /api/files/download", s.download)
+	auth("GET /api/files/preview", s.previewFile)
+	auth("GET /api/files/archive", s.archiveFile)
 	auth("PUT /api/files/upload", s.upload)
 	auth("POST /api/files/mkdir", s.mkdir)
 	auth("POST /api/files/move", s.move)
@@ -196,6 +198,8 @@ func (s *Server) routes() http.Handler {
 	pub("GET /api/s/{token}", s.publicShare)
 	pub("GET /api/s/{token}/{asset}/{what}", s.publicFile)
 	pub("GET /api/s/{token}/file", s.publicShareFile)
+	pub("GET /api/s/{token}/preview", s.publicSharePreview)
+	pub("GET /api/s/{token}/archive", s.publicShareArchive)
 	pub("GET /api/s/{token}/zip", s.publicShareZip)
 	pub("GET /s/{token}", s.sharePage)
 	s.musicRoutes(auth) // music.go

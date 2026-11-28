@@ -49,6 +49,7 @@ try {
       // 3. Add, then the devices step.
       await page.click("#wzAdd");
       await page.waitForSelector(".wz-dev");
+      assert(!(await page.locator("#toast.show").count()), "the folder step's warning is gone on the devices step");
       await shot("3-devices");
       await page.click("#wzDone");
       await page.waitForURL(/#\/photos/);

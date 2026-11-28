@@ -139,6 +139,7 @@ function emptyHTML(f) {
 // ---- step 2: devices ----
 function deviceStep() {
   const wz = $("#wz");
+  $("#toast").className = ""; // a warning from the folder step doesn't belong on this one
   const addr = location.origin;
   wz.innerHTML = `${head(1, "連接你的裝置", "在手機和電腦安裝 Neko Cloud App，就能備份相片、瀏覽檔案。")}
     <ul class="wz-dev" role="list">
@@ -153,7 +154,7 @@ function deviceStep() {
     <button type="button" class="btn txt" id="wzBack">${icon("arrow_back")}回到資料夾</button>`;
   $("#wzPair").onclick = () => openPairDialog();
   $("#wzCopy").onclick = () => navigator.clipboard?.writeText(addr).then(() => toast("已複製位址"), () => toast(addr)) ?? toast(addr);
-  $("#wzBack").onclick = () => folderStep();
+  $("#wzBack").onclick = () => { $("#toast").className = ""; folderStep(); };
   $("#wzDone").onclick = finish;
 }
 

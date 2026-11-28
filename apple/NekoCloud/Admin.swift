@@ -823,10 +823,20 @@ private struct PairSheet: View {
     let m: AdminModel
     @Environment(\.dismiss) private var dismiss
     @State private var created: AdminPairCreated?
+    /** Who the device signs in as: nil until the users load, "" for the signed-in admin. */
+    @State private var userId: String?
 
     var body: some View {
         NavigationStack {
             VStack(spacing: 18) {
+                if let users = m.users, users.count > 1 {
+                    Picker("配對給", selection: Binding(get: { userId ?? "" }, set: { userId = $0 })) {
+                        ForEach(users) { u in
+                            Text(u.username == Auth.shared.session?.username ? "\(u.username)（你）" : u.username).tag(u.id)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                }
                 Text("在新裝置的 Neko Cloud 中選擇「掃描配對」，然後掃描下方的 QR Code。").font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
                 if let created, let img = qr(created.uri) {
                     img.interpolation(.none).resizable().scaledToFit().frame(width: 232, height: 232)
@@ -853,8 +863,16 @@ private struct PairSheet: View {
             #endif
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
             .task {
+                if m.users == nil { await m.loadUsers() }
+                userId = m.users?.first { $0.username == Auth.shared.session?.username }?.id ?? ""
+            }
+            // A new code for each choice: a code is bound to its user when made.
+            .task(id: userId) {
+                guard let uid = userId else { return }
+                created = nil
                 await attempt {
-                    let c = try JSONDecoder().decode(AdminPairCreated.self, from: try await Api.sendData("POST", "/pair/create", [:]))
+                    let body: [String: Any] = uid.isEmpty ? [:] : ["userId": uid]
+                    let c = try JSONDecoder().decode(AdminPairCreated.self, from: try await Api.sendData("POST", "/pair/create", body))
                     created = c; m.pairId = c.id
                 }
             }

@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 enum TrackListKind: Hashable { case all, recent, favorites, lossless }
 
@@ -63,6 +64,7 @@ struct MusicScreen: View {
     @State private var trackResults: [Track]?
     @State private var creatingPlaylist = false
     @State private var newPlaylistName = ""
+    @State private var importingMusic = false
 
     private var mode: MusicTabMode { MusicTabMode(rawValue: modeRaw) ?? .library }
     private var albums: [MusicAlbum] { cache.albums }
@@ -120,6 +122,9 @@ struct MusicScreen: View {
             if cache.summary == nil || albums.isEmpty { await load() }
         }
         .task(id: q) { await runSearch() }
+        .fileImporter(isPresented: $importingMusic, allowedContentTypes: musicUploadTypes, allowsMultipleSelection: true) { r in
+            if case .success(let urls) = r { Task { await uploadMusic(urls) } }
+        }
         .alert("新播放清單", isPresented: $creatingPlaylist) {
             TextField("名稱", text: $newPlaylistName)
             Button("建立") {
@@ -170,6 +175,11 @@ struct MusicScreen: View {
             Button { newPlaylistName = ""; creatingPlaylist = true } label: { Image(systemName: "text.badge.plus") }
                 .tint(.primary)
                 .accessibilityLabel("新增播放清單")
+            if cache.summary?.uploadLib != nil {
+                Button { importingMusic = true } label: { Image(systemName: "square.and.arrow.up") }
+                    .tint(.primary)
+                    .accessibilityLabel("上傳音樂")
+            }
         }
         if #available(iOS 26, *) { ToolbarSpacer(.fixed, placement: .topBarTrailing) }
         ToolbarItem(placement: .topBarTrailing) { AccountButton().tint(.primary) }
@@ -189,6 +199,11 @@ struct MusicScreen: View {
             }
             .tint(.primary)
             .accessibilityLabel("新增播放清單")
+            if cache.summary?.uploadLib != nil {
+                Button { importingMusic = true } label: { Image(systemName: "square.and.arrow.up") }
+                    .tint(.primary)
+                    .accessibilityLabel("上傳音樂")
+            }
             AccountButton()
                 .tint(.primary)
         }
@@ -484,7 +499,36 @@ struct MusicScreen: View {
         }
         await music.loadFavs()
     }
+
+    /** The web's pickMusicUpload: songs and .lrc lyrics go to the folder the server picks for music. */
+    private func uploadMusic(_ urls: [URL]) async {
+        guard let lib = cache.summary?.uploadLib else { return }
+        let dir = cache.summary?.uploadDir ?? ""
+        var done = 0
+        for (i, u) in urls.enumerated() {
+            Toast.shared.show("正在上傳 \(i + 1) / \(urls.count)：\(u.lastPathComponent)")
+            let ok = u.startAccessingSecurityScopedResource()
+            defer { if ok { u.stopAccessingSecurityScopedResource() } }
+            do {
+                _ = try await Api.upload(lib, dir.isEmpty ? u.lastPathComponent : "\(dir)/\(u.lastPathComponent)", file: u, rename: true)
+                done += 1
+            } catch {
+                Toast.shared.show("無法上傳「\(u.lastPathComponent)」：\(error.localizedDescription)")
+                return
+            }
+        }
+        guard done > 0 else { return }
+        Toast.shared.show("已上傳 \(done) 個檔案，正在讀取歌曲資訊…")
+        // The NAS reads tags in the background; look again once it has had a moment.
+        for s in [3, 8] {
+            try? await Task.sleep(for: .seconds(s))
+            await load()
+        }
+    }
 }
+
+/** Audio files and .lrc lyrics, for the music upload picker. */
+private let musicUploadTypes: [UTType] = [.audio] + [UTType(filenameExtension: "lrc")].compactMap { $0 }
 
 // MARK: - Apple Music Editorial & Shelf Cards
 
@@ -846,6 +890,7 @@ struct TrackRow: View {
                 Button("加入播放清單", systemImage: "text.badge.plus") {
                     adding = true
                 }
+                Button("下載", systemImage: "arrow.down.circle") { download() }
             } label: {
                 Image(systemName: "ellipsis")
                     .font(.subheadline)
@@ -866,8 +911,17 @@ struct TrackRow: View {
             Button("加入播放清單", systemImage: "text.badge.plus") {
                 adding = true
             }
+            Button("下載", systemImage: "arrow.down.circle") { download() }
         }
         .sheet(isPresented: $adding) { PlaylistPicker(trackIds: [track.id]) }
+    }
+
+    /** The original file, handed to the share sheet so it can be saved to Files or sent on. */
+    private func download() {
+        Task {
+            Toast.shared.show("正在下載…")
+            await attempt { presentShare([try await Api.downloadTrack(track.id)]) }
+        }
     }
 }
 
@@ -995,6 +1049,10 @@ struct MusicAlbumScreen: View {
                         Button("播放全部", systemImage: "play.fill") { music.play(d.tracks) }
                         Button("隨機播放", systemImage: "shuffle") { music.play(d.tracks, shuffled: true) }
                         Button("加入播放清單", systemImage: "text.badge.plus") { addingAlbum = true }
+                        let allFav = albumFav(d.tracks)
+                        Button(allFav ? "從喜好項目移除專輯" : "將專輯加入喜好項目", systemImage: allFav ? "star.slash" : "star") {
+                            Task { await favAlbum(d.tracks, on: !allFav) }
+                        }
                     }
                 } label: {
                     Image(systemName: "ellipsis")
@@ -1077,6 +1135,17 @@ struct MusicAlbumScreen: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("加入播放清單")
+
+                let allFav = albumFav(tracks)
+                Button { Task { await favAlbum(tracks, on: !allFav) } } label: {
+                    Image(systemName: allFav ? "star.fill" : "star")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(allFav ? Color.orange : Color.primary)
+                        .frame(width: 48, height: 48)
+                        .background(.ultraThinMaterial, in: .circle)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(allFav ? "從喜好項目移除專輯" : "將專輯加入喜好項目")
             }
             .disabled(tracks.isEmpty)
             .padding(.horizontal, 24)
@@ -1084,6 +1153,14 @@ struct MusicAlbumScreen: View {
             .padding(.bottom, 18)
         }
         .frame(maxWidth: .infinity)
+    }
+
+    private func albumFav(_ tracks: [Track]) -> Bool { !tracks.isEmpty && tracks.allSatisfy { music.favs.contains($0.id) } }
+
+    /** Every track of the album in or out of 喜好項目, as the web's album heart does. */
+    private func favAlbum(_ tracks: [Track], on: Bool) async {
+        for t in tracks where music.favs.contains(t.id) != on { await music.toggleFav(t.id) }
+        if tracks.allSatisfy({ music.favs.contains($0.id) == on }) { Toast.shared.show(on ? "已將專輯加入喜好項目" : "已將專輯從喜好項目移除") }
     }
 
     private func load() async {

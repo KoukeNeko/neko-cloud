@@ -69,6 +69,9 @@ struct MusicSummary: Codable, Sendable, Hashable {
     var source: String? = nil
     /** Every library holding music, whatever the source choice. */
     var libraries: [MusicLibrary]? = nil
+    /** Where uploads go: the library and folder holding most of the music, if the user may write there. */
+    var uploadLib: String? = nil
+    var uploadDir: String? = nil
 }
 
 struct MusicLibrary: Codable, Sendable, Hashable { let id: String; let name: String; let tracks: Int }
@@ -89,6 +92,8 @@ extension Api {
         try await get(ApiPaths.musicTracks, ["fav": fav ? "1" : nil, "artist": artist, "q": q], libs: LibScope.music.libs)
     }
     static func coverURL(_ id: String?) -> URL? { id.flatMap { try? url(ApiPaths.musicCover($0)) } }
+    /** The track's original file, named as on the NAS. */
+    static func downloadTrack(_ id: String) async throws -> URL { try await download(try url(ApiPaths.musicStream(id))) }
     static func setTrackFavorite(_ id: String, _ on: Bool) async throws {
         try await send(on ? "PUT" : "DELETE", on ? ApiPaths.musicFavoritePut(id) : ApiPaths.musicFavoriteDelete(id))
     }

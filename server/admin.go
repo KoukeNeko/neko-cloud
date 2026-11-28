@@ -341,3 +341,14 @@ func (s *Server) retryJobs(w http.ResponseWriter, r *http.Request) error {
 	writeJSON(w, 200, map[string]int64{"retried": tag.RowsAffected()})
 	return nil
 }
+
+// dismissJobs drops failed jobs the admin chose to ignore: all of them, or the one in the path.
+// Only failed rows go, so a queued or running job is never lost.
+func (s *Server) dismissJobs(w http.ResponseWriter, r *http.Request) error {
+	tag, err := s.db.Exec(r.Context(), `DELETE FROM jobs WHERE status='failed' AND ($1 = '' OR id::text = $1)`, r.PathValue("id"))
+	if err != nil {
+		return err
+	}
+	writeJSON(w, 200, map[string]int64{"dismissed": tag.RowsAffected()})
+	return nil
+}

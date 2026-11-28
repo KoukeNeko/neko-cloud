@@ -371,6 +371,23 @@ func TestEndToEnd(t *testing.T) {
 	os.Remove(filepath.Join(dir, "sub", "c.jpg")) // back to two photos for the checks below
 	c.do("POST", "/api/admin/libraries/"+lib+"/scan", nil, 202)
 	drain(t, s)
+
+	// Dismissing failed jobs: one by id, then the rest; a queued job is never touched.
+	var f1 int64
+	s.db.QueryRow(ctx, `INSERT INTO jobs (kind, payload, status, run_after) VALUES ('x', '{}', 'failed', now()), ('x', '{}', 'failed', now()),
+		('x', '{}', 'queued', now() + interval '1 day') RETURNING id`).Scan(&f1)
+	if d := c.do("DELETE", fmt.Sprintf("/api/admin/jobs/%d", f1), nil, 200)["dismissed"]; d != 1.0 {
+		t.Fatalf("dismiss one: %v", d)
+	}
+	if d := c.do("DELETE", "/api/admin/jobs", nil, 200)["dismissed"]; d != 1.0 {
+		t.Fatalf("dismiss all: %v", d)
+	}
+	var queued int
+	s.db.QueryRow(ctx, `SELECT count(*) FROM jobs WHERE kind='x'`).Scan(&queued)
+	if queued != 1 {
+		t.Fatalf("queued job lost: %d left", queued)
+	}
+	s.db.Exec(ctx, `DELETE FROM jobs WHERE kind='x'`)
 	if n := len(c.do("GET", "/api/photos/timeline", nil, 200)["assets"].([]any)); n != 2 {
 		t.Fatalf("after removing the rescanned photo timeline has %d", n)
 	}

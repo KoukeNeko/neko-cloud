@@ -146,6 +146,15 @@ private struct Retried: Decodable { var retried = 0 }
         }
     }
 
+    /** Drops failed jobs the admin chose to ignore: one, or all when [id] is nil. */
+    func dismissFailed(_ id: Int64? = nil) async {
+        await attempt {
+            try await Api.send("DELETE", id.map { "/admin/jobs/\($0)" } ?? "/admin/jobs")
+            if id == nil { Toast.shared.show("已清除失敗的工作") }
+            await loadJobs(); await loadSystem()
+        }
+    }
+
     @discardableResult
     func putConnect(_ body: [String: Any]) async -> Bool {
         var ok = false
@@ -1085,28 +1094,45 @@ private struct JobsPage: View {
 
     var body: some View {
         let shown = (m.jobs ?? []).filter { m.matches($0, m.jobFilter) }
+        let failed = m.count(.failed)
         List {
+            // Filter and actions share one clear row, so they sit together instead of a section gap apart.
             Section {
-                Picker("篩選", selection: $m.jobFilter) {
-                    ForEach(AdminModel.JobFilter.allCases) { Text("\($0.rawValue) \(m.count($0))").tag($0) }
+                VStack(spacing: 12) {
+                    Picker("篩選", selection: $m.jobFilter) {
+                        ForEach(AdminModel.JobFilter.allCases) { Text("\($0.rawValue) \(m.count($0))").tag($0) }
+                    }
+                    .pickerStyle(.segmented).labelsHidden()
+                    if failed > 0 {
+                        HStack(spacing: 10) {
+                            Button { Task { await m.retryFailed() } } label: {
+                                Label("重試 \(failed) 個", systemImage: "arrow.clockwise").frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            Button(role: .destructive) { Task { await m.dismissFailed() } } label: {
+                                Label("全部清除", systemImage: "trash").frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.bordered).tint(.red)
+                        }
+                        .controlSize(.large).buttonBorderShape(.capsule)
+                    }
                 }
-                .pickerStyle(.segmented).labelsHidden()
                 .listRowBackground(Color.clear).listRowInsets(EdgeInsets())
             }
-            if m.count(.failed) > 0 {
-                Section {
-                    Button { Task { await m.retryFailed() } } label: {
-                        Label("重試 \(m.count(.failed)) 個失敗的工作", systemImage: "arrow.clockwise").frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.borderedProminent).controlSize(.large).buttonBorderShape(.capsule)
-                    .listRowBackground(Color.clear).listRowInsets(EdgeInsets())
-                }
-            }
             Section {
-                ForEach(shown) { j in row(j) }
-            } footer: { Text("失敗的工作會自動重試 3 次。") }
+                ForEach(shown) { j in
+                    row(j).swipeActions {
+                        if j.status == "failed" {
+                            Button("清除", systemImage: "trash", role: .destructive) { Task { await m.dismissFailed(j.id) } }
+                        }
+                    }
+                }
+            } footer: { Text(failed > 0 ? "失敗的工作會自動重試 3 次。向左滑動可清除單一工作。" : "失敗的工作會自動重試 3 次。") }
         }
         .grouped()
+        #if os(iOS)
+        .listSectionSpacing(.compact)
+        #endif
         .overlay { if m.jobs == nil { ProgressView() } else if shown.isEmpty { EmptyState(icon: "checkmark.circle", title: "沒有工作", message: "目前沒有符合這個篩選條件的工作。") } }
         .adminPage("工作佇列", subtitle: "掃描與縮圖在背景執行")
         .refreshable { await m.loadJobs(); await m.loadSystem() }
@@ -1119,19 +1145,21 @@ private struct JobsPage: View {
         case "failed": ("失敗", .red)
         default: ("完成", .green)
         }
-        return VStack(alignment: .leading, spacing: 4) {
-            HStack {
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline) {
                 Text("\(jobName(j.kind)) \(Text("#\(j.id)").font(.subheadline.monospaced()).foregroundStyle(.secondary))")
                 Spacer()
                 Pill(text: label, color: color)
             }
             Text("嘗試 \(j.attempts) 次 · \(ago(j.updatedAt))").font(.footnote).foregroundStyle(.secondary)
             if !j.error.isEmpty {
-                Text(j.error).font(.footnote.monospaced()).foregroundStyle(.red)
-                    .padding(8).frame(maxWidth: .infinity, alignment: .leading).background(Color.red.opacity(0.12), in: .rect(cornerRadius: 10))
+                Text(j.error).font(.caption.monospaced()).foregroundStyle(.red)
+                    .padding(.horizontal, 10).padding(.vertical, 8)
+                    .frame(maxWidth: .infinity, alignment: .leading).background(Color.red.opacity(0.12), in: .rect(cornerRadius: 10))
+                    .padding(.top, 2)
             }
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, 8)
     }
 }
 

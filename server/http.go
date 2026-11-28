@@ -220,6 +220,8 @@ func (s *Server) routes() http.Handler {
 	admin("POST /api/admin/libraries/{id}/scan", s.scanLibrary)
 	admin("GET /api/admin/jobs", s.listJobs)
 	admin("POST /api/admin/jobs/retry", s.retryJobs)
+	admin("DELETE /api/admin/jobs", s.dismissJobs)
+	admin("DELETE /api/admin/jobs/{id}", s.dismissJobs)
 	admin("GET /api/admin/connect", s.getAdminConnect)
 	admin("PUT /api/admin/connect", s.putAdminConnect)
 	admin("POST /api/admin/connect/probe", s.probeAdminConnect)

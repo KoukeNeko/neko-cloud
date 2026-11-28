@@ -19,6 +19,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/rwcarlsen/goexif/exif"
@@ -224,6 +225,10 @@ func (s *Server) jobScan(ctx context.Context, libID string) error {
 				return nil
 			}
 			rel, _ := filepath.Rel(l.Path, p)
+			if !utf8.ValidString(rel) { // Postgres text can't hold it, and one such name would fail the whole scan
+				log.Printf("scan %s: skipped %q: file name is not UTF-8", l.Name, rel)
+				return nil
+			}
 			files = append(files, seen{filepath.ToSlash(rel), info})
 			return nil
 		})
@@ -239,7 +244,10 @@ func (s *Server) jobScan(ctx context.Context, libID string) error {
 		}
 		for _, f := range files {
 			if err := s.trackFile(ctx, l.ID, f.rel, f.info); err != nil {
-				return err
+				if ctx.Err() != nil {
+					return err
+				}
+				log.Printf("scan %s: skipped %s: %v", l.Name, f.rel, err) // one bad file must not stop the rest
 			}
 		}
 	}

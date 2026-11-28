@@ -289,13 +289,7 @@ enum Api {
     static func call(_ req: URLRequest) async throws -> Data {
         let data: Data, resp: URLResponse
         do { (data, resp) = try await http.data(for: req) } catch {
-            // Left home mid-session: drop the LAN route and retry once over WAN.
-            if let lan = LanRoute.lan, let s = Auth.shared.session, let u = req.url?.absoluteString, u.hasPrefix(lan), (error as? URLError)?.code != .cancelled {
-                LanRoute.lan = nil
-                var again = req
-                again.url = URL(string: s.server + u.dropFirst(lan.count))
-                return try await call(again)
-            }
+            if let again = wanRetry(req, after: error) { return try await call(again) }
             throw offline(error)
         }
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
@@ -305,8 +299,36 @@ enum Api {
         throw ApiError(message: msg ?? "伺服器傳回錯誤（\(code)）。請稍後再試一次。", code: code)
     }
 
+    /** Left home mid-session: drops the LAN route and gives [req] back pointed at the WAN, or nil when that does not apply. */
+    static func wanRetry(_ req: URLRequest, after error: Error) -> URLRequest? {
+        guard let lan = LanRoute.lan, let s = Auth.shared.session, let u = req.url?.absoluteString, u.hasPrefix(lan),
+              (error as? URLError)?.code != .cancelled, !(error is CancellationError) else { return nil }
+        LanRoute.lan = nil
+        var again = req
+        again.url = URL(string: s.server + u.dropFirst(lan.count))
+        return again
+    }
+
+    private static let offlineDir: URL = {
+        let d = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appending(path: "api")
+        try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+        return d
+    }()
+
+    /** Every answer is kept on disk (per sign-in), and shown again when the NAS cannot be reached. */
     static func get<T: Decodable>(_ path: String, _ q: [String: String?] = [:], libs: [String] = []) async throws -> T {
-        try JSONDecoder().decode(T.self, from: try await call(request(url(path, q, libs: libs))))
+        let u = try url(path, q, libs: libs)
+        let key = (Auth.shared.session?.token ?? "") + u.absoluteString
+        let file = offlineDir.appending(path: SHA256.hash(data: Data(key.utf8)).map { String(format: "%02x", $0) }.joined())
+        do {
+            let data = try await call(request(u))
+            let value = try JSONDecoder().decode(T.self, from: data)
+            Task.detached(priority: .utility) { try? data.write(to: file) }
+            return value
+        } catch let e as ApiError where e.code == 0 { // no connection; server errors keep their code
+            guard let data = try? Data(contentsOf: file), let value = try? JSONDecoder().decode(T.self, from: data) else { throw e }
+            return value
+        }
     }
 
     static func send(_ method: String, _ path: String, _ body: [String: Any]? = nil, _ q: [String: String?] = [:]) async throws {

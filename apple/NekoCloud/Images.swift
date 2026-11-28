@@ -62,8 +62,15 @@ nonisolated final class ImageStore: @unchecked Sendable {
                 req = await MainActor.run { Api.request(url) }
             }
             if Task.isCancelled { return nil }
-            guard let (d, r) = try? await http.data(for: req),
-                  (r as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+            var reply: (Data, URLResponse)?
+            do { reply = try await http.data(for: req) } catch {
+                // Left home with the LAN route still set: Api.call recovers from this, so must images.
+                let failure = error as? URLError ?? URLError(.unknown) // URLError is Sendable; cancellation is checked first
+                if prebuilt == nil, !Task.isCancelled, let again = await MainActor.run(body: { Api.wanRetry(req, after: failure) }) {
+                    reply = try? await http.data(for: again)
+                }
+            }
+            guard let (d, r) = reply, (r as? HTTPURLResponse)?.statusCode == 200 else { return nil }
             data = d
             if disk {
                 let bytes = d

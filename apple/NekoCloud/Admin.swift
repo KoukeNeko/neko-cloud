@@ -11,6 +11,8 @@ struct AdminStore: Codable, Sendable, Hashable, Identifiable {
     var total: Int64 = 0
     var free: Int64 = 0
     var assets = 0
+    /** Indexes photos and videos; nil from older servers. */
+    var photos: Bool? = nil
     var used: Int64 { max(total - free, 0) }
     var fraction: Double { total > 0 ? Double(used) / Double(total) : 0 }
 }
@@ -577,6 +579,9 @@ private struct StoragePage: View {
         .sheet(isPresented: $adding) { AddStoreSheet(m: m) }
         .confirmationDialog(menu?.name ?? "", isPresented: Binding(get: { menu != nil }, set: { if !$0 { menu = nil } }), titleVisibility: .visible, presenting: menu) { s in
             Button("重新掃描") { Task { await scan(s) } }
+            if let on = s.photos {
+                Button(on ? "停止索引相片（只用於檔案）" : "索引相片與影片") { Task { await setPhotos(s, !on) } }
+            }
             Button("移除儲存空間…", role: .destructive) { removing = s }
             Button("取消", role: .cancel) {}
         } message: { Text($0.path) }
@@ -588,6 +593,14 @@ private struct StoragePage: View {
 
     private func scan(_ s: AdminStore) async {
         await attempt { try await Api.send("POST", "/admin/libraries/\(s.id)/scan"); Toast.shared.show("已開始掃描「\(s.name)」"); await m.loadJobs() }
+    }
+
+    private func setPhotos(_ s: AdminStore, _ on: Bool) async {
+        await attempt {
+            try await Api.send("PUT", "/admin/libraries/\(s.id)/photos", ["photos": on])
+            Toast.shared.show(on ? "「\(s.name)」開始索引相片" : "「\(s.name)」的相片已從相片中移除")
+            await m.loadSystem()
+        }
     }
 
     private func remove(_ s: AdminStore) async {

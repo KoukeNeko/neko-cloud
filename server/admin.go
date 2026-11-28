@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -56,16 +57,17 @@ func (s *Server) system(w http.ResponseWriter, r *http.Request) error {
 		Total     uint64 `json:"total"`
 		Free      uint64 `json:"free"`
 		Assets    int    `json:"assets"`
+		Photos    bool   `json:"photos"`
 	}
 	stores := []storage{}
-	rows, err = s.db.Query(ctx, `SELECT l.id, l.name, l.path, count(a.id) FILTER (WHERE NOT a.missing)
+	rows, err = s.db.Query(ctx, `SELECT l.id, l.name, l.path, count(a.id) FILTER (WHERE NOT a.missing), l.photos
 		FROM libraries l LEFT JOIN assets a ON a.library_id = l.id GROUP BY l.id ORDER BY l.name`)
 	if err != nil {
 		return err
 	}
 	for rows.Next() {
 		var st storage
-		rows.Scan(&st.ID, &st.Name, &st.Path, &st.Assets)
+		rows.Scan(&st.ID, &st.Name, &st.Path, &st.Assets, &st.Photos)
 		stores = append(stores, st)
 	}
 	rows.Close()
@@ -207,6 +209,53 @@ func nested(child, parent string) bool {
 	return err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
 }
 
+// checkNested refuses a library inside another (or around one) when both index photos, since the same
+// photos would show twice. A Files-only parent (photos off) may hold a photo library, e.g. home and home/Photos.
+func (s *Server) checkNested(ctx context.Context, selfID, path string, photos bool) error {
+	rows, err := s.db.Query(ctx, `SELECT name, path, photos FROM libraries WHERE id::text <> $1`, selfID)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var ln, lp string
+		var lphotos bool
+		if rows.Scan(&ln, &lp, &lphotos) == nil && photos && lphotos && (lp == path || nested(path, lp) || nested(lp, path)) {
+			return errBad("這個資料夾和儲存空間「" + ln + "」是上下層，兩邊都索引相片會重複；請先關閉其中一個的「索引相片與影片」")
+		}
+	}
+	return rows.Err()
+}
+
+// setLibraryPhotos turns photo indexing on or off. Off hides the library's photos (marked missing, so
+// albums and favourites come back if it is turned on again); on rescans.
+func (s *Server) setLibraryPhotos(w http.ResponseWriter, r *http.Request) error {
+	var in struct{ Photos bool }
+	if err := decode(r, &in); err != nil {
+		return err
+	}
+	id := r.PathValue("id")
+	var path string
+	if err := s.db.QueryRow(r.Context(), `SELECT path FROM libraries WHERE id::text = $1`, id).Scan(&path); err != nil {
+		return errNotFound("找不到這個儲存空間")
+	}
+	if err := s.checkNested(r.Context(), id, path, in.Photos); err != nil {
+		return err
+	}
+	if _, err := s.db.Exec(r.Context(), `UPDATE libraries SET photos = $2 WHERE id::text = $1`, id, in.Photos); err != nil {
+		return err
+	}
+	if in.Photos {
+		if err := s.enqueue(r.Context(), "scan_library", map[string]string{"library": id}); err != nil {
+			return err
+		}
+	} else if _, err := s.db.Exec(r.Context(), `UPDATE assets SET missing = true WHERE library_id::text = $1 AND NOT missing`, id); err != nil {
+		return err
+	}
+	w.WriteHeader(204)
+	return nil
+}
+
 func (s *Server) createLibrary(w http.ResponseWriter, r *http.Request) error {
 	var in struct {
 		Name, Path string
@@ -227,19 +276,9 @@ func (s *Server) createLibrary(w http.ResponseWriter, r *http.Request) error {
 	if fi, err := os.Stat(in.Path); err != nil || !fi.IsDir() {
 		return errBad("伺服器上找不到這個資料夾：" + in.Path)
 	}
-	// A library inside another (or around one) would index the same files twice.
-	rows, err := s.db.Query(r.Context(), `SELECT name, path FROM libraries`)
-	if err != nil {
+	if err := s.checkNested(r.Context(), "", in.Path, in.Photos); err != nil {
 		return err
 	}
-	for rows.Next() {
-		var ln, lp string
-		if rows.Scan(&ln, &lp) == nil && lp != in.Path && (nested(in.Path, lp) || nested(lp, in.Path)) {
-			rows.Close()
-			return errBad("這個資料夾和儲存空間「" + ln + "」是上下層，同一批檔案不能加入兩次")
-		}
-	}
-	rows.Close()
 	var l Library
 	var owner *string
 	if in.Owner != "" {
@@ -248,7 +287,7 @@ func (s *Server) createLibrary(w http.ResponseWriter, r *http.Request) error {
 		}
 		owner = &in.Owner
 	}
-	err = s.db.QueryRow(r.Context(), `INSERT INTO libraries (name, path, photos, owner_id) VALUES ($1,$2,$3,$4::uuid)
+	err := s.db.QueryRow(r.Context(), `INSERT INTO libraries (name, path, photos, owner_id) VALUES ($1,$2,$3,$4::uuid)
 		ON CONFLICT (name) DO NOTHING RETURNING id, name, path, photos`, in.Name, in.Path, in.Photos, owner).Scan(&l.ID, &l.Name, &l.Path, &l.Photos)
 	if err != nil {
 		return httpError{409, "已經有同名的儲存空間"}

@@ -218,6 +218,7 @@ func (s *Server) routes() http.Handler {
 	admin("GET /api/admin/folders", s.folders)
 	admin("DELETE /api/admin/libraries/{id}", s.deleteLibrary)
 	admin("POST /api/admin/libraries/{id}/scan", s.scanLibrary)
+	admin("PUT /api/admin/libraries/{id}/photos", s.setLibraryPhotos)
 	admin("GET /api/admin/jobs", s.listJobs)
 	admin("POST /api/admin/jobs/retry", s.retryJobs)
 	admin("DELETE /api/admin/jobs", s.dismissJobs)

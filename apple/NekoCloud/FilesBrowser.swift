@@ -173,14 +173,14 @@ struct DriveScreen: View {
                 }
                 Button("取消", role: .cancel) {}
             } message: {
-                Text("刪除的項目會移至「最近刪除」，並在 30 天後永久移除。")
+                Text("刪除的項目會移到「最近刪除」，並在 30 天後永久刪除。")
             }
     }
 
     private var deleteTitle: String {
         guard let list = deletingEntries else { return "" }
-        if list.count == 1, let first = list.first { return "刪除「\(first.name)」？" }
-        return "刪除 \(list.count) 個項目？"
+        if list.count == 1, let first = list.first { return "要刪除「\(first.name)」嗎？" }
+        return "要刪除 \(list.count) 個項目嗎？"
     }
 
     // MARK: - Content (Grid vs List)
@@ -363,7 +363,7 @@ struct DriveScreen: View {
         .swipeActions(edge: .leading, allowsFullSwipe: true) {
             if !selecting {
                 let on = e.starred == true
-                Button(on ? "移除喜好" : "喜好項目", systemImage: on ? "star.slash" : "star.fill") {
+                Button(on ? "從喜好項目移除" : "加入喜好項目", systemImage: on ? "star.slash" : "star.fill") {
                     Task { await toggleStar(e) }
                 }
                 .tint(.orange)
@@ -422,7 +422,7 @@ struct DriveScreen: View {
         }
         Section {
             if !dir.isEmpty {
-                Button("立即下載 ZIP", systemImage: "icloud.and.arrow.down") {
+                Button("下載 ZIP", systemImage: "icloud.and.arrow.down") {
                     let current = Entry(name: titleText, path: dir, dir: true, lib: lib)
                     Task { await downloadZip([current]) }
                 }
@@ -484,7 +484,7 @@ struct DriveScreen: View {
             if canWrite {
                 Button("新增資料夾", systemImage: "folder.badge.plus") { newName = ""; naming = true }
                 Button("上傳檔案", systemImage: "arrow.up.doc") { importing = true }
-                Button("選擇照片或影片", systemImage: "photo.on.rectangle") { pickingPhotos = true }
+                Button("選擇相片或影片", systemImage: "photo.on.rectangle") { pickingPhotos = true }
             }
             Divider()
             Picker("顯示方式", selection: $viewModeRaw) {
@@ -597,13 +597,13 @@ struct DriveScreen: View {
                 Button("加入喜好項目", systemImage: "star") {
                     Task { await starSelected(chosen, on: true) }
                 }
-                Button("下載為 ZIP", systemImage: "doc.zipper") {
+                Button("下載 ZIP", systemImage: "doc.zipper") {
                     Task { await downloadZip(chosen) }
                 }
             } label: {
                 Image(systemName: "ellipsis.circle")
             }
-            .accessibilityLabel("更多動作")
+            .accessibilityLabel("更多")
             .disabled(chosen.isEmpty || busyAction)
         }
     }
@@ -792,7 +792,7 @@ struct DriveScreen: View {
             }
         }
         if done > 0 {
-            Toast.shared.show(done == 1 ? "已移至最近刪除" : "已將 \(done) 個項目移至最近刪除")
+            Toast.shared.show(done == 1 ? "已移到「最近刪除」" : "已將 \(done) 個項目移到「最近刪除」")
             exitSelect()
             await load()
         }
@@ -1052,10 +1052,10 @@ struct SharedFilesScreen: View {
             if items == nil {
                 ProgressView()
             } else if list.isEmpty {
-                EmptyState(icon: "folder.badge.person.crop", title: "沒有共享的項目", message: "其他人與你共用的檔案、資料夾或相簿會顯示在這裡。")
+                EmptyState(icon: "folder.badge.person.crop", title: "沒有共用的項目", message: "其他人與你共用的檔案、資料夾或相簿會顯示在這裡。")
             }
         }
-        .navigationTitle("共享")
+        .navigationTitle("共用")
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Menu {
@@ -1086,7 +1086,7 @@ struct SharedFilesScreen: View {
             items: s.items,
             shared: true
         )
-        let sub = s.by.isEmpty ? (s.libName ?? "") : "由 \(s.by) 共享"
+        let sub = s.by.isEmpty ? (s.libName ?? "") : "由 \(s.by) 共用"
 
         if s.kind == "album", let albumId = s.album {
             if grid {
@@ -1191,7 +1191,7 @@ struct FileTrashScreen: View {
             if items == nil {
                 ProgressView()
             } else if list.isEmpty {
-                EmptyState(icon: "trash", title: "沒有最近刪除的項目", message: "從檔案刪除的項目會保留 30 天，之後永久移除。")
+                EmptyState(icon: "trash", title: "沒有最近刪除的項目", message: "從檔案刪除的項目會保留 30 天，之後會永久刪除。")
             }
         }
         .navigationTitle(selecting ? (selected.isEmpty ? "選取項目" : "已選取 \(selected.count) 個項目") : "最近刪除")
@@ -1203,7 +1203,7 @@ struct FileTrashScreen: View {
         .task { await load() }
         .refreshable { await load() }
         .confirmationDialog(
-            confirmDestroy?.count == 1 ? "永久刪除「\(confirmDestroy?.first?.name ?? "")」？" : "永久刪除 \(confirmDestroy?.count ?? 0) 個項目？",
+            confirmDestroy?.count == 1 ? "要永久刪除「\(confirmDestroy?.first?.name ?? "")」嗎？" : "要永久刪除 \(confirmDestroy?.count ?? 0) 個項目嗎？",
             isPresented: Binding(get: { confirmDestroy != nil }, set: { if !$0 { confirmDestroy = nil } }),
             titleVisibility: .visible
         ) {
@@ -1214,10 +1214,10 @@ struct FileTrashScreen: View {
             }
             Button("取消", role: .cancel) {}
         } message: { Text("此動作無法復原。") }
-        .confirmationDialog("清空所有最近刪除的項目？", isPresented: $confirmEmpty, titleVisibility: .visible) {
+        .confirmationDialog("要永久刪除所有項目嗎？", isPresented: $confirmEmpty, titleVisibility: .visible) {
             Button("全部永久刪除", role: .destructive) { Task { await emptyAll() } }
             Button("取消", role: .cancel) {}
-        } message: { Text("所有垃圾桶內的檔案都將被永久移除，無法復原。") }
+        } message: { Text("「最近刪除」中的所有項目都會永久刪除。此動作無法復原。") }
     }
 
     private var trashBanner: some View {
@@ -1264,7 +1264,7 @@ struct FileTrashScreen: View {
 
     @ViewBuilder private func trashContextMenu(_ t: TrashItem) -> some View {
         Button("復原", systemImage: "arrow.uturn.backward") { Task { await restore([t]) } }
-        Button("立即刪除", systemImage: "trash", role: .destructive) { confirmDestroy = [t] }
+        Button("永久刪除", systemImage: "trash", role: .destructive) { confirmDestroy = [t] }
     }
 
     @ToolbarContentBuilder private func trashToolbar(list: [TrashItem]) -> some ToolbarContent {
@@ -1301,7 +1301,7 @@ struct FileTrashScreen: View {
                     if !list.isEmpty {
                         Button("選取", systemImage: "checkmark.circle") { selecting = true }
                         Button("全部復原", systemImage: "arrow.uturn.backward") { Task { await restore(list) } }
-                        Button("清空垃圾桶", systemImage: "trash", role: .destructive) { confirmEmpty = true }
+                        Button("全部刪除", systemImage: "trash", role: .destructive) { confirmEmpty = true }
                         Divider()
                     }
                     Picker("顯示方式", selection: $viewModeRaw) {
@@ -1370,7 +1370,7 @@ struct FileTrashScreen: View {
     private func emptyAll() async {
         await attempt {
             try await Api.emptyFileTrash()
-            Toast.shared.show("已清空最近刪除")
+            Toast.shared.show("已永久刪除所有項目")
             selecting = false
             selected.removeAll()
             await load()

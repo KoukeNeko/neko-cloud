@@ -860,7 +860,7 @@ struct PhotoGrid<Header: View>: View {
             swiftUIGrid(shown: shown)
             #endif
         }
-        .sheet(item: $adding) { AlbumPicker(ids: [$0.id]) }        .confirmationDialog("刪除這個項目？", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible) {
+        .sheet(item: $adding) { AlbumPicker(ids: [$0.id]) }        .confirmationDialog("要刪除這個項目嗎？", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible) {
             Button("刪除", role: .destructive) {
                 guard let a = deleting else { return }
                 Task { await attempt { try await Api.deletePhoto(a.id); Marks.shared.deleted.insert(a.id); onRemove?(a) } }
@@ -1819,6 +1819,11 @@ final class ZoomablePhotoGridController: UIViewController, UICollectionViewDataS
     override func viewSafeAreaInsetsDidChange() {
         super.viewSafeAreaInsetsDidChange()
         applyContentInsets()
+        // A title that arrives late (an album's name) grows the bar; the offset would stay put and read as scrolled,
+        // collapsing the large title. Until the user scrolls, stay at the very top so it shows expanded.
+        if !oldestFirst && !userHasScrolled && primaryCV != nil {
+            primaryCV.contentOffset.y = -(view.safeAreaInsets.top + primaryCV.contentInset.top)
+        }
     }
 
     override func viewDidLayoutSubviews() {
@@ -2856,7 +2861,7 @@ struct PhotosScreen: View {
         ZStack {
             // Keep FeedGrid mounted so switching 年/月/全部 never tears down or hangs the LazyVGrid.
             FeedGrid(feed: home.feed, empty: home.filter == 3
-                     ? EmptyState(icon: "heart", title: "還沒有我的最愛", message: "在相片上點愛心，就會出現在這裡。")
+                     ? EmptyState(icon: "heart", title: "還沒有我的最愛", message: "點一下相片上的愛心，相片就會出現在這裡。")
                      : EmptyState(icon: "photo.on.rectangle", title: "這裡還沒有相片", message: "開啟自動備份，或在 NAS 的相片儲存空間放入相片。"),
                      selection: $selection, oldestFirst: true, position: $home.position, onRange: { next in
                          if next != range.text { range.text = next }
@@ -3267,6 +3272,12 @@ struct SearchScreen: View {
                 }
             }
         }
+        #if os(iOS)
+        // Clear of the scope switch above; below, the search field floats over the keyboard and isn't part of the
+        // keyboard's safe area, so the last rows would end up under it.
+        .safeAreaPadding(.top, 8)
+        .safeAreaPadding(.bottom, 72)
+        #endif
         .selectable($selection, toggle: scope == .photos && !trimmed.isEmpty && !visiblePhotos.isEmpty)
         .navigationTitle("搜尋")
         .searchable(text: $q, prompt: "搜尋相片、音樂和檔案")
@@ -3383,7 +3394,7 @@ struct SearchScreen: View {
         let empty = !hasPhotos && !hasMusic && !hasFiles
 
         if empty && searching {
-            ProgressView("搜尋中…")
+            ProgressView("正在搜尋…")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if empty && hasSearched {
             ContentUnavailableView.search(text: q)
@@ -3418,12 +3429,12 @@ struct SearchScreen: View {
                                     .onTapGesture { openViewer(visiblePhotos, i) }
                             }
                         }
-                        .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
+                        .listRowInsets(EdgeInsets(top: 16, leading: 16, bottom: 16, trailing: 16)) // even all round, like the card's sides
 
                         if visiblePhotos.count > 6 {
                             Button { scope = .photos } label: {
                                 HStack {
-                                    Text("查看全部 \(visiblePhotos.count) 張相片")
+                                    Text("查看全部 \(visiblePhotos.count) 個項目")
                                     Spacer()
                                     Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
                                 }
@@ -3491,7 +3502,7 @@ struct SearchScreen: View {
     @ViewBuilder private var photosScopeView: some View {
         let hasAny = !visiblePhotos.isEmpty || !matchedPeople.isEmpty || !matchedPlaces.isEmpty || !matchedPhotoAlbums.isEmpty
         if !hasAny && searching {
-            ProgressView("搜尋中…").frame(maxWidth: .infinity, maxHeight: .infinity)
+            ProgressView("正在搜尋…").frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if !hasAny && hasSearched {
             ContentUnavailableView.search(text: q)
         } else {
@@ -3534,7 +3545,7 @@ struct SearchScreen: View {
     @ViewBuilder private var musicScopeView: some View {
         let empty = matchedArtists.isEmpty && matchedMusicAlbums.isEmpty && trackHits.isEmpty
         if empty && searching {
-            ProgressView("搜尋中…").frame(maxWidth: .infinity, maxHeight: .infinity)
+            ProgressView("正在搜尋…").frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if empty && hasSearched {
             ContentUnavailableView.search(text: q)
         } else {
@@ -3561,7 +3572,7 @@ struct SearchScreen: View {
 
     @ViewBuilder private var filesScopeView: some View {
         if fileHits.isEmpty && searching {
-            ProgressView("搜尋中…").frame(maxWidth: .infinity, maxHeight: .infinity)
+            ProgressView("正在搜尋…").frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if fileHits.isEmpty && hasSearched {
             ContentUnavailableView.search(text: q)
         } else {

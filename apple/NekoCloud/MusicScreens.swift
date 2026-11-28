@@ -89,7 +89,7 @@ struct MusicScreen: View {
                             }
                             .containerRelativeFrame(.vertical) { h, _ in h * 0.7 }
                         } else if cache.summary?.tracks == 0 {
-                            EmptyState(icon: "music.note", title: "沒有音樂", message: "把音樂檔放進 NAS 的音樂資料夾，就會出現在這裡。")
+                            EmptyState(icon: "music.note", title: "沒有音樂", message: "將音樂檔案放進 NAS 的音樂資料夾，就會出現在這裡。")
                                 .containerRelativeFrame(.vertical) { h, _ in h * 0.7 }
                         } else if mode == .home {
                             homeView
@@ -216,7 +216,7 @@ struct MusicScreen: View {
                     libraryDivider
                     libraryRow(icon: "music.note", title: "歌曲", route: .musicTracks(.all))
                     libraryDivider
-                    libraryRow(icon: "star", title: "我的最愛", route: .musicTracks(.favorites))
+                    libraryRow(icon: "star", title: "喜好項目", route: .musicTracks(.favorites))
                     libraryDivider
                     libraryRow(icon: "waveform", title: "高解析度與無損", route: .musicTracks(.lossless))
                     libraryDivider
@@ -353,7 +353,7 @@ struct MusicScreen: View {
                                 if !favTracks.isEmpty {
                                     StationCard(
                                         title: "最愛精選混音",
-                                        subtitle: "\(favTracks.count) 首星號歌曲",
+                                        subtitle: "\(favTracks.count) 首喜好的歌曲",
                                         icon: "star.fill",
                                         colors: [Color(red: 0.95, green: 0.26, blue: 0.45), Color(red: 0.62, green: 0.22, blue: 0.85)]
                                     ) {
@@ -364,7 +364,7 @@ struct MusicScreen: View {
                                 if !losslessTracks.isEmpty {
                                     StationCard(
                                         title: "無損音質電台",
-                                        subtitle: "\(losslessTracks.count) 首無損曲目",
+                                        subtitle: "\(losslessTracks.count) 首無損歌曲",
                                         icon: "waveform",
                                         colors: [Color(red: 0.20, green: 0.44, blue: 0.96), Color(red: 0.16, green: 0.72, blue: 0.86)]
                                     ) {
@@ -381,7 +381,7 @@ struct MusicScreen: View {
                 if !artists.isEmpty {
                     VStack(alignment: .leading, spacing: 12) {
                         NavigationLink(value: Route.musicArtists) {
-                            MusicSectionHeading(title: "喜愛的藝人", chevron: true)
+                            MusicSectionHeading(title: "喜愛的演出者", chevron: true)
                         }
                         .buttonStyle(.plain)
                         ScrollView(.horizontal, showsIndicators: false) {
@@ -854,7 +854,7 @@ struct TrackRow: View {
                     .contentShape(.rect)
             }
             .buttonStyle(.borderless)
-            .accessibilityLabel("更多動作")
+            .accessibilityLabel("更多")
         }
         .contextMenu {
             Button(fav ? "取消喜好項目" : "加入喜好項目", systemImage: fav ? "star.slash" : "star") {
@@ -937,7 +937,7 @@ struct MusicAlbumScreen: View {
                     // Album metadata footer (IMG_2882 / IMG_2883)
                     VStack(alignment: .leading, spacing: 3) {
                         if a.year > 0 { Text("\(a.year) 年") }
-                        Text("\(a.tracks) 首歌曲、\(totalLength(a.durationMs))")
+                        Text("\(a.tracks) 首歌曲，\(totalLength(a.durationMs))")
                         let spec = formatBadge(codec: a.codec, bitDepth: a.bitDepth, sampleRate: a.sampleRate)
                         if !spec.isEmpty { Text(spec) }
                     }
@@ -1280,7 +1280,7 @@ struct TrackListScreen: View {
         switch kind {
         case .all: "歌曲"
         case .recent: "最近加入"
-        case .favorites: "我的最愛"
+        case .favorites: "喜好項目"
         case .lossless: "高解析度與無損"
         }
     }
@@ -1342,9 +1342,9 @@ struct TrackListScreen: View {
                 if !q.isEmpty {
                     ContentUnavailableView.search(text: q)
                 } else if kind == .favorites {
-                    EmptyState(icon: "star", title: "沒有我的最愛", message: "在歌曲上點星號，就會出現在這裡。")
+                    EmptyState(icon: "star", title: "沒有喜好項目", message: "將歌曲加入喜好項目，就會出現在這裡。")
                 } else if kind == .lossless {
-                    EmptyState(icon: "waveform", title: "沒有無損音檔", message: "放入 FLAC、ALAC、WAV、AIFF 或 DSD 音樂檔就會出現在這裡。")
+                    EmptyState(icon: "waveform", title: "沒有無損音檔", message: "將 FLAC、ALAC、WAV、AIFF 或 DSD 音樂檔案放進 NAS，就會出現在這裡。")
                 } else {
                     EmptyState(icon: "music.note", title: "沒有音樂", message: "")
                 }
@@ -1473,7 +1473,7 @@ struct PlaylistsScreen: View {
             Button("儲存") { if let p = renaming { Task { await attempt { try await Api.renamePlaylist(p.id, name.trimmingCharacters(in: .whitespaces)); await load() } } } }
             Button("取消", role: .cancel) {}
         }
-        .confirmationDialog("刪除「\(deleting?.name ?? "")」？", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible) {
+        .confirmationDialog("要刪除「\(deleting?.name ?? "")」嗎？", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible) {
             Button("刪除", role: .destructive) { if let p = deleting { Task { await attempt { try await Api.deletePlaylist(p.id); await load() } } } }
             Button("取消", role: .cancel) {}
         } message: { Text("歌曲本身會留在 NAS 上。") }
@@ -1578,7 +1578,7 @@ struct PlaylistScreen: View {
             Button("儲存") { Task { await attempt { try await Api.renamePlaylist(id, name.trimmingCharacters(in: .whitespaces)); await load() } } }
             Button("取消", role: .cancel) {}
         }
-        .confirmationDialog("刪除這個播放清單？", isPresented: $deleting, titleVisibility: .visible) {
+        .confirmationDialog("要刪除這個播放清單嗎？", isPresented: $deleting, titleVisibility: .visible) {
             Button("刪除", role: .destructive) { Task { await attempt { try await Api.deletePlaylist(id); dismiss() } } }
             Button("取消", role: .cancel) {}
         } message: { Text("歌曲本身會留在 NAS 上。") }

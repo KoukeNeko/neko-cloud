@@ -54,7 +54,7 @@ private struct MemoryCard: View {
             .overlay(alignment: .bottomLeading) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(memory.title).font(.title.bold()).lineLimit(1)
-                    Text("\(memory.subtitle) · \(assets.count) 張").font(.subheadline).opacity(0.85).lineLimit(1)
+                    Text("\(memory.subtitle) · \(assets.count) 項").font(.subheadline).opacity(0.85).lineLimit(1)
                 }
                 .foregroundStyle(.white).padding(.leading, 18).padding(.trailing, 72).padding(.bottom, 16)
             }

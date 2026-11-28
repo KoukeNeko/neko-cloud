@@ -49,7 +49,7 @@ struct NekoCloudApp: App {
                 }
                 switch r {
                 case .done(let s): Auth.shared.set(s)
-                case .waiting: error = "等待網頁核准逾時，請重新產生 QR Code。"
+                case .waiting: error = "網頁未在時限內核准。請在網頁重新產生 QR Code 後再試一次。"
                 }
             } catch is CancellationError {
             } catch {
@@ -182,7 +182,7 @@ struct Root: View {
         switch r {
         case .account: AccountScreen()
         case .favorites:
-            FeedScreen(title: "我的最愛", empty: EmptyState(icon: "star", title: "還沒有我的最愛", message: "在相片上點星號，就會出現在這裡。"),
+            FeedScreen(title: "我的最愛", empty: EmptyState(icon: "star", title: "還沒有我的最愛", message: "點一下相片上的愛心，相片就會出現在這裡。"),
                        feed: Feed { try await Api.timeline(cursor: $0, fav: true) })
         case .videos:
             FeedScreen(title: "影片", empty: EmptyState(icon: "film", title: "沒有影片", message: "NAS 上的影片會出現在這裡。"),
@@ -346,9 +346,9 @@ struct LoginScreen: View {
                         Image(systemName: "cloud.fill").font(.system(size: 44)).foregroundStyle(Color.accent)
                         Text("連線到你的 NAS").font(.title2.bold())
                         #if os(iOS)
-                        Text("在電腦開 Neko Cloud 網頁，從右上角選「掃碼配對手機」，再用 iPhone 的相機掃描畫面上的 QR Code。").font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                        Text("在電腦上開啟 Neko Cloud 網頁，從右上角選擇「掃碼配對手機」，再用 iPhone 的相機掃描畫面上的 QR Code。").font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
                         #else
-                        Text("在 Neko Cloud 網頁右上角選「掃碼配對手機」並複製配對連結，貼到下方「NAS 位址」即可登入。").font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                        Text("在 Neko Cloud 網頁右上角選擇「掃碼配對手機」並複製配對連結，再貼到下方的「NAS 位址」即可登入。").font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
                         #endif
                         if pair.busy { ProgressView() }
                     }

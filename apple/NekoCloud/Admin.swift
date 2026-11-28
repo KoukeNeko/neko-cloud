@@ -313,10 +313,10 @@ private struct StoreRow: View {
                 HStack {
                     Text("\(Text(fmtBytes(store.used)).fontWeight(.semibold).foregroundStyle(.primary)) / \(fmtBytes(store.total))")
                     Spacer()
-                    Text("\(store.assets.formatted()) 張相片與影片")
+                    Text("\(store.assets.formatted()) 項相片與影片")
                 }.font(.footnote).foregroundStyle(.secondary)
             } else {
-                Text("資料夾無法存取，請確認磁碟已掛載。").font(.subheadline).foregroundStyle(.secondary)
+                Text("無法存取資料夾。請確認磁碟已掛載。").font(.subheadline).foregroundStyle(.secondary)
             }
         }
         .padding(.vertical, 4).contentShape(.rect)
@@ -358,7 +358,7 @@ private struct OverviewPage: View {
                                 .font(.system(size: 28)).foregroundStyle(problems > 0 ? .orange : .green)
                                 .frame(width: 56, height: 56).background((problems > 0 ? Color.orange : .green).opacity(0.15), in: .rect(cornerRadius: 18))
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(problems > 0 ? "有 \(problems) 件事需要處理" : "運作正常").font(.title3.bold())
+                                Text(problems > 0 ? "有 \(problems) 個問題需要處理" : "運作正常").font(.title3.bold())
                                 Text(summary(sys)).font(.subheadline).foregroundStyle(.secondary)
                             }
                         }
@@ -378,7 +378,7 @@ private struct OverviewPage: View {
                                 HStack(spacing: 12) {
                                     Tile(icon: "externaldrive.badge.xmark", color: .red)
                                     VStack(alignment: .leading) {
-                                        Text("\(s.name) 無法存取").foregroundStyle(.primary)
+                                        Text("「\(s.name)」無法存取").foregroundStyle(.primary)
                                         Text(s.path).font(.footnote.monospaced()).foregroundStyle(.secondary)
                                     }
                                     Spacer()
@@ -481,18 +481,18 @@ private struct StoragePage: View {
             Button("移除儲存空間…", role: .destructive) { removing = s }
             Button("取消", role: .cancel) {}
         } message: { Text($0.path) }
-        .confirmationDialog("移除 \(removing?.name ?? "")？", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible, presenting: removing) { s in
+        .confirmationDialog("要移除「\(removing?.name ?? "")」嗎？", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible, presenting: removing) { s in
             Button("移除", role: .destructive) { Task { await remove(s) } }
             Button("取消", role: .cancel) {}
         } message: { _ in Text("只會從 Neko Cloud 移除，伺服器上的檔案不受影響。") }
     }
 
     private func scan(_ s: AdminStore) async {
-        await attempt { try await Api.send("POST", "/admin/libraries/\(s.id)/scan"); Toast.shared.show("已開始掃描 \(s.name)"); await m.loadJobs() }
+        await attempt { try await Api.send("POST", "/admin/libraries/\(s.id)/scan"); Toast.shared.show("已開始掃描「\(s.name)」"); await m.loadJobs() }
     }
 
     private func remove(_ s: AdminStore) async {
-        await attempt { try await Api.send("DELETE", "/admin/libraries/\(s.id)"); Toast.shared.show("已移除 \(s.name)"); await m.loadSystem() }
+        await attempt { try await Api.send("DELETE", "/admin/libraries/\(s.id)"); Toast.shared.show("已移除「\(s.name)」"); await m.loadSystem() }
     }
 }
 
@@ -554,7 +554,7 @@ private struct AddStoreSheet: View {
         do {
             try await Api.send("POST", "/admin/libraries", ["name": name, "path": path, "photos": photos, "owner": owner])
             await m.loadSystem()
-            Toast.shared.show(photos ? "已加入，開始掃描" : "已加入")
+            Toast.shared.show(photos ? "已新增儲存空間，開始掃描" : "已新增儲存空間")
             dismiss()
         } catch is CancellationError {} catch { self.error = error.localizedDescription }
     }
@@ -593,13 +593,13 @@ private struct ConnectPage: View {
                         set: { v in updateDraft { $0.mode = v } }
                     )) {
                         Text("Tailscale Funnel").tag("funnel")
-                        Text("一般標準連線").tag("standard")
+                        Text("標準連線").tag("standard")
                     }
                     .pickerStyle(.segmented).labelsHidden()
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets())
                 } header: { Text("連線方式") } footer: {
-                    Text(c.mode == "funnel" ? "免買網域、免開 Port，經 Tailscale 對外。" : "DuckDNS、自己的網域或純區網。")
+                    Text(c.mode == "funnel" ? "不需購買網域或開放連接埠，經由 Tailscale 對外連線。" : "使用 DuckDNS、自有網域，或只在區網內使用。")
                 }
                 Section {
                     VStack(alignment: .leading, spacing: 8) {
@@ -614,11 +614,11 @@ private struct ConnectPage: View {
                     if !c.lanUrl.isEmpty { LabeledContent("區網直連位址") { Text(c.lanUrl.replacingOccurrences(of: "http://", with: "")).font(.callout.monospaced()) } }
                     if !c.publicURL.isEmpty { Button("複製網址") { copyText(c.publicURL) } }
                     Button("檢測連線") { Task { await probe(c) } }
-                    Button("更改網址…") { draft = c.publicURL; editing = true }
+                    Button("變更網址…") { draft = c.publicURL; editing = true }
                 }
                 if c.mode == "funnel", let f = m.funnel { funnelSection(f) }
                 Section {
-                    toggle("新裝置掃碼需由網頁核准", "掃碼後還要按「核准」才會登入", c.requireApproval) { $0.requireApproval = $1 }
+                    toggle("新裝置掃碼後需經核准", "掃描 QR Code 後，需由管理員按「核准」才會登入", c.requireApproval) { $0.requireApproval = $1 }
                     toggle("管理介面僅限區網存取", "外網只開放一般 App 與公開分享連結", c.adminLanOnly) { $0.adminLanOnly = $1 }
                 } header: { Text("安全防護") }
             }
@@ -628,12 +628,12 @@ private struct ConnectPage: View {
                         Tile(icon: icon(s.platform), color: .gray, size: 40)
                         VStack(alignment: .leading, spacing: 1) {
                             Text(s.deviceName.isEmpty ? "已登入裝置" : s.deviceName)
-                            Text([s.username, s.current ? "這支裝置" : ago(s.lastSeenAt)].joined(separator: " · ")).font(.footnote).foregroundStyle(.secondary)
+                            Text([s.username, s.current ? "這台裝置" : ago(s.lastSeenAt)].joined(separator: " · ")).font(.footnote).foregroundStyle(.secondary)
                         }
                     }
                     .swipeActions { if !s.current { Button("登出", role: .destructive) { revoke = s } } }
                 }
-            } header: { Text("已登入裝置（\(m.sessions?.count ?? 0)）") } footer: { Text("向左滑動可登出裝置。閒置 30 天自動過期。") }
+            } header: { Text("已登入裝置（\(m.sessions?.count ?? 0)）") } footer: { Text("向左滑動可登出裝置。閒置超過 30 天的裝置會自動過期。") }
         }
         .grouped()
         #if os(iOS)
@@ -660,7 +660,7 @@ private struct ConnectPage: View {
         }
         .adminPage("連線與裝置", subtitle: c.map { c in
             let host = URL(string: c.publicURL)?.host() ?? ""
-            return (c.mode == "funnel" ? "Tailscale Funnel" : "一般標準連線") + (host.isEmpty ? "" : "（\(host)）")
+            return (c.mode == "funnel" ? "Tailscale Funnel" : "標準連線") + (host.isEmpty ? "" : "（\(host)）")
         })
         .toolbar { ToolbarItem(placement: .primaryAction) { Button("掃碼配對新裝置", systemImage: "qrcode") { pairing = true } } }
         .refreshable {
@@ -669,7 +669,7 @@ private struct ConnectPage: View {
             if !hasChanges, let current = m.connect { edited = current }
         }
         .sheet(isPresented: $pairing) { PairSheet(m: m) }
-        .alert("更改網址", isPresented: $editing) {
+        .alert("變更網址", isPresented: $editing) {
             TextField("https://", text: $draft)
                 #if os(iOS)
                 .textInputAutocapitalization(.never).keyboardType(.URL)
@@ -681,13 +681,13 @@ private struct ConnectPage: View {
                 }
             }
             Button("取消", role: .cancel) {}
-        } message: { Text("外網網址需以 https:// 開頭，留空代表不設定。按下底部「儲存變更」後才會正式送出。") }
-        .confirmationDialog("登出 \(revoke?.deviceName ?? "")？", isPresented: Binding(get: { revoke != nil }, set: { if !$0 { revoke = nil } }), titleVisibility: .visible, presenting: revoke) { s in
+        } message: { Text("外網網址需以 https:// 開頭；留空表示不設定。按下底部的「儲存變更」後才會生效。") }
+        .confirmationDialog("要登出「\(revoke?.deviceName ?? "")」嗎？", isPresented: Binding(get: { revoke != nil }, set: { if !$0 { revoke = nil } }), titleVisibility: .visible, presenting: revoke) { s in
             Button("登出裝置", role: .destructive) {
                 Task { await attempt { try await Api.send("DELETE", "/admin/sessions/\(s.id)"); await m.loadSessions() } }
             }
             Button("取消", role: .cancel) {}
-        } message: { _ in Text("這支裝置需要重新登入。") }
+        } message: { _ in Text("登出後，該裝置需要重新登入。") }
     }
 
     private var savePill: some View {
@@ -716,7 +716,7 @@ private struct ConnectPage: View {
                         Image(systemName: "checkmark")
                             .font(.subheadline.weight(.bold))
                     }
-                    Text(saving ? "儲存中…" : "儲存變更")
+                    Text(saving ? "正在儲存…" : "儲存變更")
                         .font(.subheadline.weight(.semibold))
                 }
                 .foregroundStyle(.white)
@@ -766,7 +766,7 @@ private struct ConnectPage: View {
                 HStack(spacing: 12) {
                     Tile(icon: icon(p.platform), color: .orange, size: 40)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text("\(p.deviceName.isEmpty ? "新裝置" : p.deviceName) 想要登入").font(.headline)
+                        Text("\(p.deviceName.isEmpty ? "新裝置" : p.deviceName) 要求登入").font(.headline)
                         Text("以 \(p.username) 的帳號 · 驗證碼 \(Text(p.spacedCode).font(.subheadline.monospaced()).foregroundStyle(.primary))").font(.footnote).foregroundStyle(.secondary)
                     }
                 }
@@ -827,7 +827,7 @@ private struct PairSheet: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 18) {
-                Text("在手機的 Neko Cloud 選「掃描配對」，對準下面的 QR Code。").font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                Text("在新裝置的 Neko Cloud 中選擇「掃描配對」，然後掃描下方的 QR Code。").font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
                 if let created, let img = qr(created.uri) {
                     img.interpolation(.none).resizable().scaledToFit().frame(width: 232, height: 232)
                         .padding(16).background(.white, in: .rect(cornerRadius: 28))
@@ -905,14 +905,14 @@ private struct UsersPage: View {
         .toolbar { ToolbarItem(placement: .primaryAction) { Button("新增使用者", systemImage: "person.badge.plus") { adding = true } } }
         .refreshable { await m.loadUsers() }
         .sheet(isPresented: $adding) { AddUserSheet(m: m) }
-        .alert("重設 \(resetting?.username ?? "") 的密碼", isPresented: Binding(get: { resetting != nil }, set: { if !$0 { resetting = nil } })) {
+        .alert("重設「\(resetting?.username ?? "")」的密碼", isPresented: Binding(get: { resetting != nil }, set: { if !$0 { resetting = nil } })) {
             SecureField("新密碼", text: $password)
             Button("重設") {
                 if let u = resetting { Task { await attempt { try await Api.send("POST", "/admin/users/\(u.id)/password", ["password": password]); Toast.shared.show("已重設密碼") } } }
             }
             Button("取消", role: .cancel) {}
-        } message: { Text("對方下次登入要使用新密碼。") }
-        .confirmationDialog("刪除 \(deleting?.username ?? "")？", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible, presenting: deleting) { u in
+        } message: { Text("此使用者下次登入時需使用新密碼。") }
+        .confirmationDialog("要刪除「\(deleting?.username ?? "")」嗎？", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible, presenting: deleting) { u in
             Button("刪除帳號", role: .destructive) {
                 Task { await attempt { try await Api.send("DELETE", "/admin/users/\(u.id)"); await m.loadUsers(); await m.loadSystem() } }
             }
@@ -941,7 +941,7 @@ private struct AddUserSheet: View {
                         .autocorrectionDisabled()
                     SecureField("密碼", text: $password)
                 } footer: { if let error { Text(error).foregroundStyle(.red) } }
-                Section { Toggle("管理員", isOn: $admin) } footer: { Text("管理員可以使用伺服器管理。") }
+                Section { Toggle("管理員", isOn: $admin) } footer: { Text("管理員可以使用「伺服器管理」。") }
             }
             .formStyle(.grouped)
             .navigationTitle("新增使用者")
@@ -999,7 +999,7 @@ private struct JobsPage: View {
             } footer: { Text("失敗的工作會自動重試 3 次。") }
         }
         .grouped()
-        .overlay { if m.jobs == nil { ProgressView() } else if shown.isEmpty { EmptyState(icon: "checkmark.circle", title: "沒有工作", message: "") } }
+        .overlay { if m.jobs == nil { ProgressView() } else if shown.isEmpty { EmptyState(icon: "checkmark.circle", title: "沒有工作", message: "目前沒有符合這個篩選條件的工作。") } }
         .adminPage("工作佇列", subtitle: "掃描與縮圖在背景執行")
         .refreshable { await m.loadJobs(); await m.loadSystem() }
     }

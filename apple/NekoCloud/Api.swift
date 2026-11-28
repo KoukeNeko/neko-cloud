@@ -198,7 +198,7 @@ enum Api {
     }()
 
     private static func session() throws -> Session {
-        guard let s = Auth.shared.session else { throw ApiError(message: "請先登入", code: 401) }
+        guard let s = Auth.shared.session else { throw ApiError(message: "請先登入。", code: 401) }
         return s
     }
 
@@ -227,7 +227,7 @@ enum Api {
     /** Cleartext only inside the home network; a public host over http:// would expose the token and photos. */
     static func checkCleartext(_ base: String) throws {
         if let u = URL(string: base), u.scheme == "http", !isLocalHost(u.host ?? "") {
-            throw ApiError(message: "拒絕以未加密的 http:// 連線外網位址，請改用 https://")
+            throw ApiError(message: "無法以未加密的 http:// 連線到外部網路位址。請改用 https:// 開頭的位址。")
         }
     }
 
@@ -241,7 +241,7 @@ enum Api {
     /** A failed connection as a message to show, except when the page asking went away. */
     static func offline(_ e: Error) -> Error {
         if e is CancellationError || (e as? URLError)?.code == .cancelled { return CancellationError() }
-        return ApiError(message: "連不上 NAS：\(e.localizedDescription)")
+        return ApiError(message: "無法連線到 NAS：\(e.localizedDescription)")
     }
 
     @discardableResult
@@ -261,7 +261,7 @@ enum Api {
         if (200..<300).contains(code) { return data }
         if code == 401 { Auth.shared.set(nil) }
         let msg = (try? JSONDecoder().decode(ApiErrorBody.self, from: data))?.error
-        throw ApiError(message: msg ?? "伺服器回應 \(code)", code: code)
+        throw ApiError(message: msg ?? "伺服器傳回錯誤（\(code)）。請稍後再試一次。", code: code)
     }
 
     static func get<T: Decodable>(_ path: String, _ q: [String: String?] = [:], libs: [String] = []) async throws -> T {
@@ -285,16 +285,16 @@ enum Api {
     /** POSTs JSON before sign-in (login and pairing) and decodes the reply, turning server errors into readable messages. */
     private static func postPublic<T: Decodable>(_ base: String, _ path: String, _ body: [String: Any]) async throws -> T {
         try checkCleartext(base)
-        guard let u = URL(string: base + NekoRules.apiPrefix + path) else { throw ApiError(message: "NAS 位址格式錯誤") }
+        guard let u = URL(string: base + NekoRules.apiPrefix + path) else { throw ApiError(message: "NAS 位址格式不正確。請確認後再試一次。") }
         var r = URLRequest(url: u)
         r.httpMethod = "POST"
         r.setValue("application/json", forHTTPHeaderField: "Content-Type")
         r.httpBody = try JSONSerialization.data(withJSONObject: body)
         let data: Data, resp: URLResponse
-        do { (data, resp) = try await http.data(for: r) } catch { throw ApiError(message: "連不上 \(base)（\(error.localizedDescription)）") }
+        do { (data, resp) = try await http.data(for: r) } catch { throw ApiError(message: "無法連線到 \(base)（\(error.localizedDescription)）。請確認網路連線與 NAS 位址後再試一次。") }
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(code) else {
-            throw ApiError(message: (try? JSONDecoder().decode(ApiErrorBody.self, from: data))?.error ?? "伺服器回應 \(code)", code: code)
+            throw ApiError(message: (try? JSONDecoder().decode(ApiErrorBody.self, from: data))?.error ?? "伺服器傳回錯誤（\(code)）。請稍後再試一次。", code: code)
         }
         return try JSONDecoder().decode(T.self, from: data)
     }
@@ -322,22 +322,22 @@ enum Api {
     private static func pairResult(_ base: String, _ link: PairLink, _ r: PairClaimReply) throws -> Pairing {
         switch r.status {
         case "approved":
-            guard let token = r.token else { throw ApiError(message: "伺服器未回傳登入憑證") }
+            guard let token = r.token else { throw ApiError(message: "伺服器沒有傳回登入憑證。請再試一次。") }
             let wan = r.wanServer.flatMap { $0.isEmpty ? nil : $0 } ?? link.wan
             let lan = r.lanServer.flatMap { $0.isEmpty ? nil : $0 } ?? link.lan
             // Save WAN as the canonical address; Route switches to LAN while at home.
             return .done(Session(server: wan.isEmpty ? lan : wan, token: token, username: r.user?.username ?? "", serverId: r.serverId, lanServer: lan))
         case "pending":
             return .waiting(base: base, link: link, id: r.id ?? "", verifyCode: r.verifyCode ?? "", pollToken: r.pollToken ?? "")
-        case "rejected": throw ApiError(message: "配對請求已在網頁上被拒絕")
-        case "expired": throw ApiError(message: "配對碼已過期，請在網頁重新產生")
-        default: throw ApiError(message: "未知的配對狀態：\(r.status)")
+        case "rejected": throw ApiError(message: "配對要求已在網頁上被拒絕。")
+        case "expired": throw ApiError(message: "配對碼已過期。請在網頁重新產生 QR Code。")
+        default: throw ApiError(message: "無法辨識的配對狀態（\(r.status)）。請在網頁重新產生 QR Code。")
         }
     }
 
     /** Claims a nekocloud://pair link (from the QR code), trying the home address first. */
     static func claimPair(_ raw: String) async throws -> Pairing {
-        guard let link = parsePairUri(raw) else { throw ApiError(message: "這不是 Neko Cloud 的配對 QR Code，請在網頁重新產生") }
+        guard let link = parsePairUri(raw) else { throw ApiError(message: "這不是 Neko Cloud 的配對 QR Code。請在網頁重新產生後再掃描。") }
         // await can't sit inside a && / || autoclosure; probe only when both routes exist.
         let lanFirst = link.lan.isEmpty ? false : link.wan.isEmpty ? true : await answers(link.lan)
         let base = lanFirst ? link.lan : link.wan
@@ -482,7 +482,7 @@ enum Api {
         do { (_, resp) = try await http.upload(for: r, fromFile: file) } catch { throw offline(error) }
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
         if code == 409 { return false }
-        guard (200..<300).contains(code) else { throw ApiError(message: "上傳失敗（\(code)）", code: code) }
+        guard (200..<300).contains(code) else { throw ApiError(message: "無法上傳（\(code)）。請稍後再試一次。", code: code) }
         return true
     }
 
@@ -493,7 +493,7 @@ enum Api {
         do { (_, resp) = try await http.upload(for: r, from: data) } catch { throw offline(error) }
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
         if code == 409 { return false }
-        guard (200..<300).contains(code) else { throw ApiError(message: "上傳失敗（\(code)）", code: code) }
+        guard (200..<300).contains(code) else { throw ApiError(message: "無法上傳（\(code)）。請稍後再試一次。", code: code) }
         return true
     }
 
@@ -502,7 +502,7 @@ enum Api {
         let tmp: URL, resp: URLResponse
         do { (tmp, resp) = try await http.download(for: request(url)) } catch { throw offline(error) }
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-        guard (200..<300).contains(code) else { throw ApiError(message: "下載失敗（\(code)）", code: code) }
+        guard (200..<300).contains(code) else { throw ApiError(message: "無法下載（\(code)）。請稍後再試一次。", code: code) }
         let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let dest = dir.appending(path: name ?? resp.suggestedFilename ?? url.lastPathComponent)
@@ -512,11 +512,11 @@ enum Api {
 
     static func health() async throws -> HealthStatus {
         guard let s = Auth.shared.session, let u = URL(string: (LanRoute.lan ?? s.server) + NekoRules.apiPrefix + ApiPaths.health) else {
-            throw ApiError(message: "請先登入", code: 401)
+            throw ApiError(message: "請先登入。", code: 401)
         }
         let (data, resp) = try await http.data(for: URLRequest(url: u))
         guard (200..<300).contains((resp as? HTTPURLResponse)?.statusCode ?? 0) else {
-            throw ApiError(message: "無法取得伺服器狀態")
+            throw ApiError(message: "無法取得伺服器狀態。請稍後再試一次。")
         }
         return try JSONDecoder().decode(HealthStatus.self, from: data)
     }
@@ -543,7 +543,7 @@ enum Api {
         let resp: URLResponse
         do { (_, resp) = try await http.upload(for: r, fromFile: file) } catch { throw offline(error) }
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-        guard (200..<300).contains(code) else { throw ApiError(message: "上傳失敗（\(code)）", code: code) }
+        guard (200..<300).contains(code) else { throw ApiError(message: "無法上傳（\(code)）。請稍後再試一次。", code: code) }
     }
 }
 

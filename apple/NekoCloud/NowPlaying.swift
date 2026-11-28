@@ -575,7 +575,7 @@ struct NowPlayingScreen: View {
                 }
                 Button("加入播放清單", systemImage: "text.badge.plus") { adding = true }
                 Divider()
-                Button("訊號路徑與發燒設定", systemImage: "waveform.path.ecg") {
+                Button("訊號路徑與音質", systemImage: "waveform.path.ecg") {
                     music.refreshAudioRoute()
                     showSignalPath = true
                 }
@@ -653,7 +653,7 @@ struct NowPlayingScreen: View {
                     .background(.white.opacity(0.13), in: .capsule)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("檢視訊號路徑與發燒設定")
+                .accessibilityLabel("檢視訊號路徑與音質")
 
                 if music.hasActiveABLoop {
                     Button { music.clearLoop() } label: {
@@ -690,7 +690,7 @@ struct NowPlayingScreen: View {
                             Image(systemName: "moon.zzz.fill")
                                 .font(.system(size: 9))
                             if music.sleepAfterTrack {
-                                Text("本曲止")
+                                Text("本曲結束")
                             } else {
                                 Text(fmtDuration(Int64(music.sleepRemaining) * 1000))
                             }
@@ -884,7 +884,7 @@ private struct SignalPathSheet: View {
                             dotColor: isLosslessCodec(track.codec) ? Color(red: 0.20, green: 0.84, blue: 0.45) : .secondary,
                             title: "來源檔案",
                             primary: detailedAudioSpec(track).isEmpty ? "音訊檔案" : detailedAudioSpec(track),
-                            secondary: isLAN ? "NAS 區網直連（無轉碼串流）" : "NAS 外網原檔串流（無轉碼）",
+                            secondary: isLAN ? "NAS 區網直連（原檔串流，無轉碼）" : "NAS 外網連線（原檔串流，無轉碼）",
                             connectedBelow: true
                         )
 
@@ -912,7 +912,7 @@ private struct SignalPathSheet: View {
                     // A-B Passage Loop (for headphone/DAC auditioning)
                     VStack(alignment: .leading, spacing: 12) {
                         HStack {
-                            Label("A-B 段落試聽循環", systemImage: "repeat")
+                            Label("A-B 段落循環", systemImage: "repeat")
                                 .font(.subheadline.weight(.semibold))
                             Spacer()
                             if let a = music.abStart {
@@ -924,7 +924,7 @@ private struct SignalPathSheet: View {
 
                         HStack(spacing: 10) {
                             Button { music.setLoopA() } label: {
-                                Text(music.abStart == nil ? "設起點 A" : "重設 A")
+                                Text(music.abStart == nil ? "設定起點 A" : "重設 A")
                                     .font(.subheadline.weight(.semibold))
                                     .frame(maxWidth: .infinity)
                                     .padding(.vertical, 9)
@@ -933,7 +933,7 @@ private struct SignalPathSheet: View {
                             .buttonStyle(.plain)
 
                             Button { music.setLoopB() } label: {
-                                Text(music.abEnd == nil ? "設終點 B" : "重設 B")
+                                Text(music.abEnd == nil ? "設定終點 B" : "重設 B")
                                     .font(.subheadline.weight(.semibold))
                                     .frame(maxWidth: .infinity)
                                     .padding(.vertical, 9)
@@ -951,7 +951,7 @@ private struct SignalPathSheet: View {
                                         .background(.white.opacity(0.14), in: .circle)
                                 }
                                 .buttonStyle(.plain)
-                                .accessibilityLabel("清除循環")
+                                .accessibilityLabel("取消 A-B 循環")
                             }
                         }
 
@@ -983,7 +983,7 @@ private struct SignalPathSheet: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("無縫播放（Gapless）")
                                     .font(.subheadline.weight(.medium))
-                                Text("預載下一首曲目，現場與古典樂章銜接零間隙")
+                                Text("預先載入下一首歌曲，讓現場錄音與古典樂章無間隙銜接。")
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                             }
@@ -995,7 +995,7 @@ private struct SignalPathSheet: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("自動對齊硬體取樣率")
                                     .font(.subheadline.weight(.medium))
-                                Text("外接 USB DAC 時請求切換至音檔原生取樣率")
+                                Text("連接 USB DAC 時，切換為音檔的原生取樣率。")
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                             }
@@ -1010,7 +1010,7 @@ private struct SignalPathSheet: View {
                                     .font(.subheadline.weight(.medium))
                                 Spacer()
                                 if music.playbackRate != 1.0 {
-                                    Text("會經過時間伸縮處理")
+                                    Text("已啟用時間伸縮")
                                         .font(.caption2)
                                         .foregroundStyle(.orange)
                                 }
@@ -1044,10 +1044,10 @@ private struct SignalPathSheet: View {
                             }
                             HStack(spacing: 8) {
                                 sleepChip("關閉", active: !music.hasActiveSleepTimer) { music.clearSleepTimer() }
-                                sleepChip("本曲止", active: music.sleepAfterTrack) { music.setSleepAfterCurrentTrack() }
-                                sleepChip("15分", active: false) { music.setSleepTimer(minutes: 15) }
-                                sleepChip("30分", active: false) { music.setSleepTimer(minutes: 30) }
-                                sleepChip("60分", active: false) { music.setSleepTimer(minutes: 60) }
+                                sleepChip("本曲結束", active: music.sleepAfterTrack) { music.setSleepAfterCurrentTrack() }
+                                sleepChip("15 分", active: false) { music.setSleepTimer(minutes: 15) }
+                                sleepChip("30 分", active: false) { music.setSleepTimer(minutes: 30) }
+                                sleepChip("60 分", active: false) { music.setSleepTimer(minutes: 60) }
                             }
                         }
                     }
@@ -1124,14 +1124,14 @@ private struct SignalPathSheet: View {
     private func verdictSubtitle(quality: SignalQuality, route: AudioRouteInfo, srcRateText: String, hwRateText: String) -> String {
         switch quality {
         case .bitPerfect:
-            return "來源與輸出取樣率一致（\(hwRateText)），未經額外 DSP 改動。"
+            return "來源與輸出取樣率一致（\(hwRateText)），未經額外 DSP 處理。"
         case .losslessResampled:
             if music.playbackRate != 1.0 {
                 return "正在以 \(String(format: "%.2gx", music.playbackRate)) 播放，已啟用時間伸縮。"
             }
             return "無損音檔經系統混音器輸出（來源 \(srcRateText) → 硬體 \(hwRateText)）。"
         case .bluetoothCompressed:
-            return "藍牙（\(route.portName)）會重新壓縮無損音訊；改接有線或 USB DAC 可獲最佳音質。"
+            return "藍牙（\(route.portName)）會重新壓縮無損音訊；改用有線耳機或 USB DAC 可獲得最佳音質。"
         case .lossy:
             return "音檔本身為有損壓縮格式（\(track.codec.isEmpty ? "Lossy" : track.codec)）。"
         }
@@ -1154,7 +1154,7 @@ private struct SignalPathSheet: View {
 
     private var engineSecondary: String {
         if music.gapless {
-            return music.gaplessPreloaded ? "無縫播放開啟 · 下一首已預載" : "無縫播放開啟"
+            return music.gaplessPreloaded ? "無縫播放已開啟 · 下一首已預先載入" : "無縫播放已開啟"
         }
         return "無縫播放已關閉"
     }
@@ -1306,7 +1306,7 @@ private struct LyricsPane: View {
                 Image(systemName: "quote.bubble")
                     .font(.largeTitle)
                     .foregroundStyle(.white.opacity(0.4))
-                Text(music.lyrics == nil ? "載入歌詞中…" : "沒有歌詞")
+                Text(music.lyrics == nil ? "正在載入歌詞…" : "沒有歌詞")
                     .font(.headline)
                     .foregroundStyle(.white.opacity(0.6))
             }
@@ -1340,7 +1340,7 @@ private struct UpNextPane: View {
                 Text("繼續播放")
                     .font(.headline)
                     .foregroundStyle(.white)
-                Text(music.autoPlay ? "播完清單後自動播放相似音樂" : "待播清單中共有 \(next.count) 首歌曲")
+                Text(music.autoPlay ? "待播清單播完後，會自動播放相似的音樂" : "待播清單中共有 \(next.count) 首歌曲")
                     .font(.caption)
                     .foregroundStyle(.white.opacity(0.6))
             }
@@ -1350,7 +1350,7 @@ private struct UpNextPane: View {
                     Image(systemName: music.autoPlay ? "infinity" : "list.bullet")
                         .font(.title2)
                         .foregroundStyle(.white.opacity(0.4))
-                    Text(music.autoPlay ? "這首歌結束後將自動接續播放" : "沒有待播歌曲")
+                    Text(music.autoPlay ? "這首歌結束後，會自動接續播放" : "沒有待播歌曲")
                         .font(.subheadline)
                         .foregroundStyle(.white.opacity(0.6))
                 }

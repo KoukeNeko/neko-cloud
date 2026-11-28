@@ -217,7 +217,7 @@ enum SignalQuality: Equatable, Sendable {
 /** "1 小時 12 分" or "24 分" */
 func totalLength(_ ms: Int64) -> String {
     let m = Int(ms / 60000)
-    return m >= 60 ? "\(m / 60) 小時 \(m % 60) 分" : "\(max(m, 1)) 分"
+    return m >= 60 ? "\(m / 60) 小時 \(m % 60) 分鐘" : "\(max(m, 1)) 分鐘"
 }
 
 /** Average color of a CGImage for subtle ambient album/player gradients. */
@@ -510,7 +510,7 @@ nonisolated func parseLRC(_ s: String) -> [Lyrics.Line] {
         if let m = minutes, m > 0 {
             sleepEndDate = Date.now.addingTimeInterval(TimeInterval(m * 60))
             sleepRemaining = m * 60
-            Toast.shared.show("將在 \(m) 分鐘後停止播放")
+            Toast.shared.show("已設定在 \(m) 分鐘後停止播放")
         } else {
             sleepEndDate = nil
             sleepRemaining = 0
@@ -523,7 +523,7 @@ nonisolated func parseLRC(_ s: String) -> [Lyrics.Line] {
         sleepRemaining = 0
         sleepAfterTrack = true
         syncGaplessQueue()
-        Toast.shared.show("播完這首後將停止播放")
+        Toast.shared.show("已設定在這首歌播完後停止播放")
     }
 
     func clearSleepTimer() {
@@ -548,7 +548,7 @@ nonisolated func parseLRC(_ s: String) -> [Lyrics.Line] {
         sleepAfterTrack = false
         sleepRemaining = 0
         player.pause()
-        Toast.shared.show("睡眠定時已停止播放")
+        Toast.shared.show("已依睡眠定時器停止播放")
     }
 
     // ---- signal path diagnostics ----
@@ -654,7 +654,7 @@ nonisolated func parseLRC(_ s: String) -> [Lyrics.Line] {
         } else {
             queue.insert(track, at: min(index + 1, queue.count))
             syncGaplessQueue()
-            Toast.shared.show("已加入插播下一首")
+            Toast.shared.show("已設為下一首播放")
         }
     }
 

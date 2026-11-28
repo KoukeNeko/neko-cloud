@@ -61,7 +61,7 @@ private struct PersonPicker: View {
                         RemoteImage(url: Api.faceURL(p.id), maxPixel: 128).frame(width: 40, height: 40).clipShape(.circle)
                         VStack(alignment: .leading) {
                             Text(p.name.isEmpty ? "未命名" : p.name)
-                            Text("\(p.count) 張").font(.caption).foregroundStyle(.secondary)
+                            Text("\(p.count) 項").font(.caption).foregroundStyle(.secondary)
                         }
                     }
                 }.foregroundStyle(.primary)
@@ -99,7 +99,7 @@ struct SharesScreen: View {
                 .swipeActions { Button("停止分享", role: .destructive) { Task { await stop(s) } } }
             }
         }
-        .overlay { if shares?.isEmpty == true { EmptyState(icon: "link", title: "沒有分享連結", message: "選取相片或在相簿的選單建立分享連結。") } }
+        .overlay { if shares?.isEmpty == true { EmptyState(icon: "link", title: "沒有分享連結", message: "選取相片，或從相簿的選單建立分享連結。") } }
         .navigationTitle("分享連結")
         .task { await attempt { shares = try await Api.shares() } }
         .refreshable { await attempt { shares = try await Api.shares() } }
@@ -120,7 +120,7 @@ struct DuplicatesScreen: View {
         let extra = list.reduce(0) { $0 + $1.count - 1 }
         List {
             if !list.isEmpty {
-                Section { Text("內容完全相同的檔案。每組保留一份，其餘會移到「最近刪除」。").font(.footnote).foregroundStyle(.secondary) }
+                Section { Text("以下是內容完全相同的檔案。每組會保留一份，其餘移到「最近刪除」。").font(.footnote).foregroundStyle(.secondary) }
             }
             ForEach(list, id: \.first!.id) { g in
                 Section {
@@ -151,7 +151,7 @@ struct DuplicatesScreen: View {
         .navigationTitle("重複的相片")
         .toolbar { if extra > 0 { Button("清理全部") { confirm = list.filter { $0.dropFirst().allSatisfy { Marks.shared.canWrite($0) } } } } }
         .task { await Marks.shared.loadRoles(); await attempt { groups = try await Api.duplicates() } }
-        .confirmationDialog("移除 \((confirm ?? []).reduce(0) { $0 + $1.count - 1 }) 份重複項目？", isPresented: Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } }), titleVisibility: .visible) {
+        .confirmationDialog("要移除 \((confirm ?? []).reduce(0) { $0 + $1.count - 1 }) 份重複項目嗎？", isPresented: Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } }), titleVisibility: .visible) {
             Button("移除", role: .destructive) {
                 let ids = (confirm ?? []).flatMap { $0.dropFirst().map(\.id) }
                 Task {

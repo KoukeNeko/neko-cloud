@@ -66,7 +66,7 @@ import UIKit
             if let pick = libs.first(where: \.photos) ?? libs.first {
                 library = pick.id
             } else {
-                throw ApiError(message: "請先在帳號 → 相片備份選擇備份位置")
+                throw ApiError(message: "請先到「帳號 › 相片備份」選擇備份位置。")
             }
         }
         try await syncDevice()
@@ -75,7 +75,7 @@ import UIKit
         if targets.isEmpty, let ph = LocalImage.asset(base) {
             targets = Self.items(for: ph)
         }
-        guard !targets.isEmpty else { throw ApiError(message: "找不到這張本機相片") }
+        guard !targets.isEmpty else { throw ApiError(message: "這台裝置上已找不到這張相片。") }
 
         for item in targets {
             uploading = item.source
@@ -128,7 +128,7 @@ import UIKit
         running = true; error = nil
         defer { running = false; uploading = nil }
         let status = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
-        guard status == .authorized || status == .limited else { error = "沒有存取相片的權限"; return }
+        guard status == .authorized || status == .limited else { error = "沒有取用相片的權限。請到「設定」允許 App 取用你的相片。"; return }
         do {
             let missing = try await scan()
             for item in missing {
@@ -254,7 +254,7 @@ struct BackupScreen: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(status).font(.headline)
                         if let e = b.error { Text(e).font(.subheadline).foregroundStyle(.red) }
-                        else if let last = b.lastRun { Text("\(b.total) 項 · 最後一次 \(last.formatted(date: .abbreviated, time: .shortened))").font(.subheadline).foregroundStyle(.secondary) }
+                        else if let last = b.lastRun { Text("\(b.total) 項 · 上次備份 \(last.formatted(date: .abbreviated, time: .shortened))").font(.subheadline).foregroundStyle(.secondary) }
                     }
                 }.padding(.vertical, 4)
                 Button("立即備份") { Task { await b.run() } }.disabled(b.running || b.library.isEmpty)
@@ -295,9 +295,9 @@ struct BackupScreen: View {
     }
 
     private var status: String {
-        if b.running { return b.pending.map { "正在備份 · 剩 \($0) 項" } ?? "檢查中" }
-        if b.library.isEmpty { return "還沒有選擇備份位置" }
-        if let p = b.pending { return p == 0 ? "已全部備份" : "剩 \(p) 項等待備份" }
+        if b.running { return b.pending.map { "正在備份 · 還剩 \($0) 項" } ?? "正在檢查…" }
+        if b.library.isEmpty { return "尚未選擇備份位置" }
+        if let p = b.pending { return p == 0 ? "已全部備份" : "還有 \(p) 項等待備份" }
         return b.enabled ? "自動備份已開啟" : "自動備份已關閉"
     }
 }
@@ -364,10 +364,10 @@ struct BackupTargetScreen: View {
                 .accessibilityAddTraits(b.folder.isEmpty ? [] : .isSelected)
             }
             Section {
-                Toggle(isOn: $b.byMonth) { Text("自動建立年／月資料夾"); Text("依拍攝日期放進 2026 › 11 這樣的資料夾") }
-                Toggle(isOn: $b.rename) { Text("依拍攝日期改名"); Text("例如 IMG_20261126_095412.jpg，同一秒的會加上 _1、_2") }
+                Toggle(isOn: $b.byMonth) { Text("自動建立年／月資料夾"); Text("依拍攝日期放進「2026 › 11」這類資料夾") }
+                Toggle(isOn: $b.rename) { Text("依拍攝日期改名"); Text("例如 IMG_20261126_095412.jpg；同一秒拍攝的會加上 _1、_2") }
             } header: { Text("整理方式") } footer: {
-                Text("更改只影響之後備份的檔案，已經在 NAS 上的不會搬動。")
+                Text("變更只會套用到之後備份的檔案，已在 NAS 上的檔案不會移動。")
             }
         }
         .formStyle(.grouped)
@@ -391,7 +391,7 @@ struct BackupTargetScreen: View {
                 else { b.deviceName = text.trimmingCharacters(in: .whitespacesAndNewlines); sync() }
             }
             Button("取消", role: .cancel) {}
-        } message: { Text("會用在預設資料夾的名稱，方便在 NAS 上分辨是哪台裝置。") }
+        } message: { Text("這個名稱會用於預設資料夾，方便在 NAS 上分辨是哪台裝置。") }
         .alert("自訂資料夾", isPresented: $editingFolder) {
             TextField("資料夾", text: $text)
             Button("儲存") {
@@ -399,7 +399,7 @@ struct BackupTargetScreen: View {
                 else { b.folder = text.trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "/")); sync() }
             }
             Button("取消", role: .cancel) {}
-        } message: { Text("儲存空間裡的路徑，用 / 分隔，例如 相片/小明。") }
+        } message: { Text("輸入儲存空間中的路徑，以 / 分隔，例如「相片/小明」。") }
     }
 
     private func sync() { Task { await attempt { try await b.syncDevice() } } }
@@ -409,7 +409,7 @@ struct BackupTargetScreen: View {
 func validateBackupFolder(_ s: String) -> String? {
     let t = s.trimmingCharacters(in: .whitespaces)
     if t.isEmpty || t.hasPrefix(".") || t.contains(where: { "\\:*?\"<>|".contains($0) }) {
-        return "不能有 \\ : * ? \" < > |，也不能以 . 開頭"
+        return "資料夾不能空白、不能包含 \\ : * ? \" < > |，也不能以 . 開頭"
     }
     return nil
 }

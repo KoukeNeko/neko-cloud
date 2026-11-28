@@ -122,7 +122,7 @@ struct AccountScreen: View {
                 Toggle(isOn: $music.gapless) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("音樂無縫播放（Gapless）")
-                        Text("預載下一首曲目，消除樂章銜接停頓").font(.footnote).foregroundStyle(.secondary)
+                        Text("預先載入下一首歌曲，消除歌曲之間的停頓").font(.footnote).foregroundStyle(.secondary)
                     }
                 }
 
@@ -143,7 +143,7 @@ struct AccountScreen: View {
                     AccountTile(icon: "internaldrive", color: .secondary)
                     VStack(alignment: .leading, spacing: 1) {
                         Text("本機縮圖與封面快取")
-                        Text(cacheBytes.map { fmtBytes($0) } ?? "計算中…")
+                        Text(cacheBytes.map { fmtBytes($0) } ?? "正在計算…")
                             .font(.footnote.monospacedDigit())
                             .foregroundStyle(.secondary)
                     }
@@ -189,7 +189,7 @@ struct AccountScreen: View {
         .onChange(of: admin.open) {
             if !admin.open { Task { await admin.refreshFailed() } }
         }
-        .confirmationDialog("登出「\(displayName)」？", isPresented: $confirmLogout, titleVisibility: .visible) {
+        .confirmationDialog("要登出「\(displayName)」嗎？", isPresented: $confirmLogout, titleVisibility: .visible) {
             Button("登出", role: .destructive) {
                 Task {
                     try? await Api.send("POST", ApiPaths.logout)
@@ -199,7 +199,7 @@ struct AccountScreen: View {
             }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("會停止自動備份，並清除本機快取。")
+            Text("登出後會停止自動備份，並清除這台裝置上的快取。")
         }
     }
 
@@ -319,7 +319,7 @@ struct AccountScreen: View {
     }
 
     private var backupStatus: String {
-        if backup.running { return backup.pending.map { "剩 \($0) 項" } ?? "備份中" }
+        if backup.running { return backup.pending.map { "剩 \($0) 項" } ?? "正在備份" }
         if backup.library.isEmpty { return "未設定" }
         if let p = backup.pending { return p == 0 ? "已備份" : "剩 \(p) 項" }
         return backup.enabled ? "已開啟" : "已關閉"
@@ -333,7 +333,7 @@ struct AccountScreen: View {
     }
 
     private var librariesSubtitle: String {
-        if libraries.isEmpty { return loading ? "讀取中…" : "尚無可存取的儲存空間" }
+        if libraries.isEmpty { return loading ? "正在載入…" : "尚無可存取的儲存空間" }
         let names = libraries.prefix(2).map(\.name).joined(separator: "、")
         return libraries.count > 2 ? "\(names) 等" : names
     }
@@ -353,7 +353,7 @@ struct AccountScreen: View {
     }
 
     private func routeLabel(session s: Session?) -> String {
-        if isLAN { return "區網直連中（已驗證本機金鑰）" }
+        if isLAN { return "區網直連（已驗證本機金鑰）" }
         if let srv = s?.server, srv.hasPrefix("https://") { return "外網加密連線（HTTPS）" }
         if let srv = s?.server, srv.hasPrefix("http://") { return "區域網路 HTTP 連線" }
         return "未連線"
@@ -399,7 +399,7 @@ struct AccountScreen: View {
         if isLAN {
             Toast.shared.show("已切換至區網直連")
         } else {
-            Toast.shared.show("目前無法連上區網位址，維持外網連線")
+            Toast.shared.show("無法連上區網位址，繼續使用外網連線")
         }
     }
 }
@@ -473,13 +473,13 @@ private struct ChangePasswordSheet: View {
                         if let error {
                             Text(error).foregroundStyle(.red)
                         } else if !next.isEmpty && !lengthValid {
-                            Text("新密碼長度需為 8 到 72 個字元（目前 \(next.count) 字元）。").foregroundStyle(.orange)
+                            Text("新密碼長度需為 8 到 72 個字元（目前為 \(next.count) 個字元）。").foregroundStyle(.orange)
                         } else if !next.isEmpty && !differsFromCurrent {
                             Text("新密碼不能與目前的密碼相同。").foregroundStyle(.orange)
                         } else if !confirm.isEmpty && !matchesConfirm {
                             Text("兩次輸入的新密碼不一致。").foregroundStyle(.orange)
                         }
-                        Text("變更密碼後，其他已登入裝置上的憑證會立即失效，僅保留這支裝置的登入。")
+                        Text("變更密碼後，其他裝置會立即登出，只有這台裝置保持登入。")
                     }
                 }
             }
@@ -493,7 +493,7 @@ private struct ChangePasswordSheet: View {
                     Button("取消") { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(busy ? "儲存中…" : "更新") {
+                    Button(busy ? "正在儲存…" : "變更") {
                         Task { await submit() }
                     }
                     .disabled(!canSubmit)
@@ -510,7 +510,7 @@ private struct ChangePasswordSheet: View {
         defer { busy = false }
         do {
             try await Api.changePassword(current: current, next: next)
-            Toast.shared.show("密碼已更新，其他裝置已登出")
+            Toast.shared.show("已變更密碼，其他裝置已登出")
             onSuccess()
             dismiss()
         } catch is CancellationError {
@@ -530,7 +530,7 @@ private struct MyDevicesScreen: View {
     var body: some View {
         List {
             if let current = sessions.first(where: { $0.current == true }) {
-                Section("這支裝置") {
+                Section("這台裝置") {
                     sessionRow(current, isCurrent: true)
                 }
             }
@@ -571,7 +571,7 @@ private struct MyDevicesScreen: View {
         .refreshable { await reload() }
         .task { await reload() }
         .confirmationDialog(
-            "登出「\(revoking?.deviceName ?? "這台裝置")」？",
+            "要登出「\(revoking?.deviceName ?? "這台裝置")」嗎？",
             isPresented: Binding(get: { revoking != nil }, set: { if !$0 { revoking = nil } }),
             titleVisibility: .visible,
             presenting: revoking
@@ -581,7 +581,7 @@ private struct MyDevicesScreen: View {
             }
             Button("取消", role: .cancel) {}
         } message: { _ in
-            Text("該裝置之後需要重新輸入密碼或掃碼配對才能存取。")
+            Text("登出後，該裝置需要重新輸入密碼或掃描 QR Code 配對才能存取。")
         }
     }
 
@@ -692,7 +692,7 @@ private struct SelfPairSheet: View {
                     if let exp = parseDate(created.expiresAt) {
                         TimelineView(.periodic(from: .now, by: 1)) { ctx in
                             let left = max(Int(exp.timeIntervalSince(ctx.date)), 0)
-                            Text(left > 0 ? "\(left / 60) 分 \(left % 60) 秒後失效 · 僅限單次使用" : "配對碼已失效，請重新產生")
+                            Text(left > 0 ? "\(left / 60) 分 \(left % 60) 秒後失效 · 只能使用一次" : "配對碼已失效，請重新產生")
                                 .font(.footnote.monospacedDigit())
                                 .foregroundStyle(.secondary)
                         }
@@ -884,7 +884,7 @@ private struct MyLibrariesScreen: View {
                         .padding(.vertical, 4)
                     }
                 } footer: {
-                    Text("這裡顯示你目前帳號獲授權存取的 NAS 儲存空間與權限等級。")
+                    Text("這裡列出你的帳號可存取的 NAS 儲存空間與權限等級。")
                 }
             }
         }
@@ -895,7 +895,7 @@ private struct MyLibrariesScreen: View {
             if loaded == nil && libraries.isEmpty {
                 ProgressView()
             } else if shown.isEmpty {
-                EmptyState(icon: "externaldrive", title: "沒有可用的儲存空間", message: "請由管理員在伺服器管理為你的帳號開放儲存空間。")
+                EmptyState(icon: "externaldrive", title: "沒有可用的儲存空間", message: "請管理員在「伺服器管理」中為你的帳號開放儲存空間。")
             }
         }
         .navigationTitle("我的儲存空間")

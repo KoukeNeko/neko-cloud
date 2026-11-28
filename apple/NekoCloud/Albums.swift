@@ -56,7 +56,7 @@ struct AlbumsScreen: View {
                     }
                 }
                 if !shared.isEmpty {
-                    Shelf(title: "共享相簿") {
+                    Shelf(title: "共用相簿") {
                         ForEach(shared) { a in NavigationLink(value: Route.album(a.id)) { CoverTile(title: a.name, cover: a.coverId) } }
                     }
                 }
@@ -310,7 +310,7 @@ struct MemoriesScreen: View {
             }
             .padding(.horizontal, 16).padding(.vertical, 8)
         }
-        .overlay { if memories.list.isEmpty { EmptyState(icon: "sparkles.rectangle.stack", title: "還沒有回憶", message: "相片多一些之後，就會自動整理出回憶。") } }
+        .overlay { if memories.list.isEmpty { EmptyState(icon: "sparkles.rectangle.stack", title: "還沒有回憶", message: "相片累積得更多之後，會自動整理出回憶。") } }
         .navigationTitle("回憶")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
@@ -341,7 +341,7 @@ struct AllAlbumsScreen: View {
             }
             .padding(16)
         }
-        .overlay { if albums?.isEmpty == true { EmptyState(icon: "rectangle.stack", title: "沒有相簿", message: "") } }
+        .overlay { if albums?.isEmpty == true { EmptyState(icon: "rectangle.stack", title: "沒有相簿", message: "你建立的相簿和與你共用的相簿會顯示在這裡。") } }
         .navigationTitle("相簿")
         .task { await attempt { albums = try await Api.albums() } }
     }
@@ -385,11 +385,11 @@ struct AlbumScreen: View {
         let list = (album?.assets ?? []).filter { !Marks.shared.deleted.contains($0.id) && !removed.contains($0.id) }
         Group {
             if album != nil && list.isEmpty {
-                EmptyState(icon: "photo.on.rectangle", title: "這本相簿是空的", message: "在相片的檢視畫面按「加入相簿」。")
+                EmptyState(icon: "photo.on.rectangle", title: "這本相簿還沒有相片", message: "檢視相片時，點一下「加入相簿」即可加入這本相簿。")
             } else {
                 PhotoGrid(list: list, onRemove: { removed.insert($0.id) }, selection: $selection) {
                     if let a = album {
-                        Text("\(list.count) 項" + (a.mine ? "" : " · \(a.owner) 共享給你")).font(.footnote).foregroundStyle(.secondary)
+                        Text("\(list.count) 項" + (a.mine ? "" : " · \(a.owner) 與你共用")).font(.footnote).foregroundStyle(.secondary)
                             .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16).padding(.bottom, 8)
                     }
                 }
@@ -408,10 +408,10 @@ struct AlbumScreen: View {
                 if album?.mine == true { Button("刪除相簿", systemImage: "trash", role: .destructive) { confirm = true } }
             } label: { Image(systemName: "ellipsis") }.accessibilityLabel("更多")
         }
-        .confirmationDialog("刪除「\(album?.name ?? "")」？", isPresented: $confirm, titleVisibility: .visible) {
+        .confirmationDialog("要刪除「\(album?.name ?? "")」嗎？", isPresented: $confirm, titleVisibility: .visible) {
             Button("刪除", role: .destructive) { Task { await attempt { try await Api.deleteAlbum(id); dismiss() } } }
             Button("取消", role: .cancel) {}
-        } message: { Text("只刪除相簿，相片本身會留在 NAS 上。成員也會看不到這本相簿。") }
+        } message: { Text("只會刪除相簿，相片仍會留在 NAS 上。成員將無法再查看這本相簿。") }
     }
 
     private func link(_ days: Int) async {
@@ -426,7 +426,7 @@ struct PeopleScreen: View {
         let list = people?.people?.filter { !$0.hidden } ?? []
         Group {
             if people != nil && list.isEmpty {
-                EmptyState(icon: "person.2", title: "還沒有認出的人", message: people?.enabled == true ? "NAS 分析相片後，人物會出現在這裡。" : "NAS 沒有開啟人物辨識。")
+                EmptyState(icon: "person.2", title: "還沒有辨識出的人物", message: people?.enabled == true ? "NAS 分析相片後，人物會出現在這裡。" : "NAS 尚未開啟人物辨識。")
             } else {
                 ScrollView {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: 16)], spacing: 16) {
@@ -435,7 +435,7 @@ struct PeopleScreen: View {
                                 VStack(spacing: 4) {
                                     RemoteImage(url: Api.faceURL(p.id), maxPixel: 256).aspectRatio(1, contentMode: .fit).clipShape(.circle)
                                     Text(p.name.isEmpty ? "未命名" : p.name).font(.subheadline).lineLimit(1)
-                                    Text("\(p.count) 張").font(.caption).foregroundStyle(.secondary)
+                                    Text("\(p.count) 項").font(.caption).foregroundStyle(.secondary)
                                 }
                             }.buttonStyle(.plain)
                         }
@@ -497,7 +497,7 @@ struct PlacesScreen: View {
                         PlacePin(cluster: c)
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("\(c.items.count) 張相片")
+                    .accessibilityLabel("\(c.items.count) 個項目")
                 }
             }
         }
@@ -510,7 +510,7 @@ struct PlacesScreen: View {
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .ignoresSafeArea()
-        .overlay { if all != nil && pts.isEmpty { EmptyState(icon: "map", title: "沒有含位置的相片", message: "相片的 EXIF 有 GPS 才會出現在地圖上。").background(.regularMaterial, in: .rect(cornerRadius: 20)).padding(32) } }
+        .overlay { if all != nil && pts.isEmpty { EmptyState(icon: "map", title: "沒有含位置資訊的相片", message: "含有 GPS 位置資訊的相片會出現在地圖上。").background(.regularMaterial, in: .rect(cornerRadius: 20)).padding(32) } }
         #if os(iOS)
         // With any nav bar over it, MapKit draws a frosted strip it offers no switch for. As in Photos: no bar, only
         // floating glass buttons where the bar's would be.
@@ -682,10 +682,10 @@ struct DeletedScreen: View {
     var body: some View {
         Group {
             if let list, list.isEmpty {
-                EmptyState(icon: "trash", title: "沒有最近刪除的項目", message: "刪除的相片會先放在這裡，可以還原。")
+                EmptyState(icon: "trash", title: "沒有最近刪除的項目", message: "刪除的相片和影片會先移到這裡，之後可以還原。")
             } else {
                 PhotoGrid(list: list ?? [], onRemove: { a in self.list?.removeAll { $0.id == a.id } }) {
-                    Text("項目不會自動清除。永久刪除後就無法復原。").font(.footnote).foregroundStyle(.secondary)
+                    Text("這裡的項目不會自動清除。永久刪除後將無法復原。").font(.footnote).foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16).padding(.bottom, 8)
                 }
             }

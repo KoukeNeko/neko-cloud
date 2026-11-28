@@ -252,7 +252,7 @@ struct ViewerScreen: View {
                 Spacer()
                 if a.isLocal {
                     Button { Task { await deleteLocal(a) } } label: { Image(systemName: "trash") }
-                        .accessibilityLabel("從此裝置刪除")
+                        .accessibilityLabel("從這台裝置刪除")
                 } else if marks.canWrite(a) {
                     ViewerDeleteButton(permanent: false) { Task { await delete(a) } }
                 }
@@ -338,14 +338,14 @@ private struct ViewerDeleteButton: View {
         }
         .accessibilityLabel(permanent ? "永久刪除" : "刪除")
         .confirmationDialog(
-            permanent ? "永久刪除這個項目？" : "刪除這個項目？",
+            permanent ? "要永久刪除這個項目嗎？" : "要刪除這個項目嗎？",
             isPresented: $confirm,
             titleVisibility: .visible
         ) {
             Button(permanent ? "永久刪除" : "刪除", role: .destructive, action: onDelete)
             Button("取消", role: .cancel) {}
         } message: {
-            Text(permanent ? "檔案會從 NAS 上移除，無法復原。" : "會移到「最近刪除」，之後可以還原。")
+            Text(permanent ? "這個項目會從 NAS 上永久移除，無法復原。" : "會移到「最近刪除」，之後可以還原。")
         }
     }
 }

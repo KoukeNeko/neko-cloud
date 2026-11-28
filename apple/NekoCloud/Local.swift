@@ -34,7 +34,7 @@ struct CloudBadge: View {
         Image(systemName: state == .synced ? "checkmark.icloud.fill" : "icloud.and.arrow.up")
             .font(.caption2.weight(.semibold)).foregroundStyle(.white.opacity(state == .synced ? 0.85 : 1)).shadow(radius: 2).padding(5)
             .symbolEffect(.pulse.byLayer, isActive: state == .uploading)
-            .accessibilityLabel(state == .synced ? "已備份" : state == .uploading ? "備份中" : "尚未備份")
+            .accessibilityLabel(state == .synced ? "已備份" : state == .uploading ? "正在備份" : "尚未備份")
     }
 }
 
@@ -112,7 +112,7 @@ enum LocalMedia {
     /** The original file in a temporary folder, for sharing. */
     static func file(_ id: String) async throws -> URL {
         guard let a = LocalImage.asset(id), let r = PHAssetResource.assetResources(for: a).first(where: { $0.type == .photo || $0.type == .video })
-        else { throw ApiError(message: "找不到這張相片") }
+        else { throw ApiError(message: "這台裝置上已找不到這張相片。") }
         let dir = FileManager.default.temporaryDirectory.appending(path: "share-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let file = dir.appending(path: r.originalFilename)
@@ -124,7 +124,7 @@ enum LocalMedia {
 
     /** Deletes a device photo from the system Photo Library (iOS prompts the user natively). */
     static func delete(_ id: String) async throws {
-        guard let a = LocalImage.asset(id) else { throw ApiError(message: "找不到這張相片") }
+        guard let a = LocalImage.asset(id) else { throw ApiError(message: "這台裝置上已找不到這張相片。") }
         try await PHPhotoLibrary.shared().performChanges {
             PHAssetChangeRequest.deleteAssets([a] as NSArray)
         }

@@ -138,14 +138,14 @@ struct EditorScreen: View {
                     ToolbarItem(placement: .principal) { Button("重設") { edit = Edit(); ratio = 0 } }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(saving ? "儲存中…" : "儲存副本") { Task { await save() } }
+                    Button(saving ? "正在儲存…" : "儲存副本") { Task { await save() } }
                         .disabled(full == nil || saving || edit.isEmpty)
                 }
             }
-            .confirmationDialog("捨棄編輯？", isPresented: $leaving, titleVisibility: .visible) {
+            .confirmationDialog("要捨棄編輯內容嗎？", isPresented: $leaving, titleVisibility: .visible) {
                 Button("捨棄", role: .destructive) { dismiss() }
                 Button("繼續編輯", role: .cancel) {}
-            } message: { Text("還沒儲存的變更會不見。") }
+            } message: { Text("尚未儲存的變更將會遺失。") }
         }
         .preferredColorScheme(.dark)
         .interactiveDismissDisabled(!edit.isEmpty)
@@ -244,7 +244,7 @@ struct EditorScreen: View {
         do {
             guard let url = Api.originalURL(asset.id) else { return }
             let file = try await Api.download(url, name: asset.name)
-            guard let img = CIImage(contentsOf: file, options: [.applyOrientationProperty: true]) else { throw ApiError(message: "不支援這種格式") }
+            guard let img = CIImage(contentsOf: file, options: [.applyOrientationProperty: true]) else { throw ApiError(message: "不支援這種相片格式。") }
             source = file; full = img
             let scale = min(1, 1600 / max(img.extent.width, img.extent.height))
             small = img.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
@@ -285,17 +285,17 @@ struct EditorScreen: View {
                     return
                 }
             }
-            throw ApiError(message: "找不到可用的檔名")
+            throw ApiError(message: "無法儲存副本，因為這個資料夾已有太多編輯副本。請刪除或搬移一些副本後再試一次。")
         }
     }
 
     /** A JPEG of [img] with the original's EXIF and GPS (upright), dated [taken] on disk so the upload keeps it. */
     @concurrent nonisolated private static func writeJPEG(_ img: CIImage, metadataFrom src: URL, taken: Date?) async throws -> URL {
-        guard let cg = ciContext.createCGImage(img, from: img.extent) else { throw ApiError(message: "無法產生相片") }
+        guard let cg = ciContext.createCGImage(img, from: img.extent) else { throw ApiError(message: "無法產生編輯後的相片。請再試一次。") }
         let dir = FileManager.default.temporaryDirectory.appending(path: "edit-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let out = dir.appending(path: "edited.jpg")
-        guard let dest = CGImageDestinationCreateWithURL(out as CFURL, UTType.jpeg.identifier as CFString, 1, nil) else { throw ApiError(message: "無法產生相片") }
+        guard let dest = CGImageDestinationCreateWithURL(out as CFURL, UTType.jpeg.identifier as CFString, 1, nil) else { throw ApiError(message: "無法產生編輯後的相片。請再試一次。") }
         var props: [CFString: Any] = [kCGImageDestinationLossyCompressionQuality: 0.92, kCGImagePropertyOrientation: 1]
         if let s = CGImageSourceCreateWithURL(src as CFURL, nil), let meta = CGImageSourceCopyPropertiesAtIndex(s, 0, nil) as? [CFString: Any] {
             for k in [kCGImagePropertyExifDictionary, kCGImagePropertyGPSDictionary] { if let v = meta[k] { props[k] = v } }
@@ -306,7 +306,7 @@ struct EditorScreen: View {
             }
         }
         CGImageDestinationAddImage(dest, cg, props as CFDictionary)
-        guard CGImageDestinationFinalize(dest) else { throw ApiError(message: "無法產生相片") }
+        guard CGImageDestinationFinalize(dest) else { throw ApiError(message: "無法產生編輯後的相片。請再試一次。") }
         if let taken { try FileManager.default.setAttributes([.modificationDate: taken], ofItemAtPath: out.path) }
         return out
     }

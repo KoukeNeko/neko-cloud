@@ -748,7 +748,7 @@ struct FilesScreen: View {
             }
             NavigationLink(value: Route.filesShared) {
                 Label {
-                    Text("共享")
+                    Text("共用")
                 } icon: {
                     Image(systemName: "person.2")
                         .foregroundStyle(Color.accent)
@@ -804,7 +804,7 @@ struct FilesScreen: View {
         Section(isExpanded: $favoritesExpanded) {
             if starred.isEmpty {
                 if loaded {
-                    Label("長按資料夾或檔案並選擇「喜好項目」", systemImage: "star")
+                    Label("按住檔案或資料夾，然後選擇「加入喜好項目」。", systemImage: "star")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
@@ -921,7 +921,7 @@ struct FilesScreen: View {
                 }
             }
         } header: {
-            Text(searching ? "搜尋中…" : searchTruncated ? "找到超過 \(hits.count) 個項目" : "找到 \(hits.count) 個項目")
+            Text(searching ? "正在搜尋…" : searchTruncated ? "找到超過 \(hits.count) 個項目" : "找到 \(hits.count) 個項目")
         }
     }
 

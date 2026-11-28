@@ -51,7 +51,7 @@ struct FileInfoSheet: View {
             .sheet(isPresented: $sharingItem) {
                 ItemShareSheet(lib: lib, path: entry.path, name: entry.name, dir: entry.dir, canWrite: canWrite)
             }
-            .confirmationDialog("還原這個版本？", isPresented: Binding(get: { restoringVersion != nil }, set: { if !$0 { restoringVersion = nil } }), titleVisibility: .visible) {
+            .confirmationDialog("要還原這個版本嗎？", isPresented: Binding(get: { restoringVersion != nil }, set: { if !$0 { restoringVersion = nil } }), titleVisibility: .visible) {
                 Button("還原") {
                     if let v = restoringVersion {
                         Task { await restoreVersion(v) }
@@ -206,7 +206,7 @@ struct FileInfoSheet: View {
     private func restoreVersion(_ v: Entry) async {
         await attempt {
             try await Api.restoreFileVersion(lib, entry.path, version: v.path)
-            Toast.shared.show("已還原至選擇的版本")
+            Toast.shared.show("已還原至所選版本")
             onChanged?()
             await loadDetails()
         }
@@ -406,9 +406,9 @@ struct ItemShareSheet: View {
             #endif
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() }.bold() } }
             .task { await load() }
-            .confirmationDialog("停用這個連結？", isPresented: $stopping, titleVisibility: .visible) {
+            .confirmationDialog("要停用這個連結嗎？", isPresented: $stopping, titleVisibility: .visible) {
                 Button("停用連結", role: .destructive) { Task { await stop() } }
-            } message: { Text("已經拿到連結的人就打不開了。") }
+            } message: { Text("擁有此連結的人將無法再開啟。") }
         }
     }
 
@@ -424,7 +424,7 @@ struct ItemShareSheet: View {
                     }
                 }
                 ForEach(members) { m in
-                    person(m.username, note: "只能看到這個\(kind)") {
+                    person(m.username, note: "只能存取這個\(kind)") {
                         if canWrite {
                             Menu {
                                 Button("可檢視", systemImage: "checkmark") {}
@@ -443,7 +443,7 @@ struct ItemShareSheet: View {
                     Menu {
                         ForEach(candidates, id: \.self) { u in Button(u) { Task { await add(u) } } }
                     } label: {
-                        Label("新增使用者", systemImage: "person.badge.plus")
+                        Label("加入使用者", systemImage: "person.badge.plus")
                     }
                     .disabled(candidates.isEmpty)
                 }
@@ -493,7 +493,7 @@ struct ItemShareSheet: View {
                     Toggle(isOn: Binding(get: { link.hasPassword == true || settingPassword }, set: { on in
                         if on { settingPassword = true } else { settingPassword = false; password = ""; Task { await update(["password": ""], done: "已移除密碼") } }
                     })) {
-                        Label { Text("需要密碼"); if link.hasPassword == true { Text("開啟連結時要先輸入密碼") } } icon: { Image(systemName: "lock") }
+                        Label { Text("需要密碼"); if link.hasPassword == true { Text("開啟連結前需要輸入密碼") } } icon: { Image(systemName: "lock") }
                     }
                     if settingPassword {
                         HStack {
@@ -507,7 +507,7 @@ struct ItemShareSheet: View {
                     Button("停用連結", systemImage: "xmark.circle", role: .destructive) { stopping = true }
                 }
             } else if linkLoaded {
-                Text("還沒有公開連結。知道連結的人不用登入就能\(dir ? "瀏覽這個資料夾" : "查看這個檔案")。")
+                Text("還沒有公開連結。建立後，任何擁有連結的人都不必登入就能\(dir ? "瀏覽這個資料夾" : "檢視這個檔案")。")
                     .font(.subheadline).foregroundStyle(.secondary)
                 if canWrite { Button("建立連結", systemImage: "link") { Task { await create() } } }
             } else {
@@ -544,7 +544,7 @@ struct ItemShareSheet: View {
     private func add(_ username: String) async {
         await attempt {
             try await Api.addFileMember(lib, path, username: username)
-            Toast.shared.show("已分享給 \(username)")
+            Toast.shared.show("已與 \(username) 共用")
             data = try await Api.fileMembers(lib, path)
         }
     }
@@ -618,8 +618,8 @@ struct LibraryMembersSheet: View {
                             HStack(spacing: 12) {
                                 Avatar(name: m.username)
                                 Picker(m.username, selection: Binding(get: { m.canEdit }, set: { v in Task { await put(m.username, v) } })) {
-                                    Text("可以檢視").tag(false)
-                                    Text("可以編輯").tag(true)
+                                    Text("可檢視").tag(false)
+                                    Text("可編輯").tag(true)
                                 }
                             }
                             .contextMenu { Button("移除", systemImage: "person.badge.minus", role: .destructive) { Task { await remove(m) } } }
@@ -632,8 +632,8 @@ struct LibraryMembersSheet: View {
                             ForEach(candidates, id: \.self) { Text($0).tag($0) }
                         }
                         Picker("權限", selection: $addEdit) {
-                            Text("可以檢視").tag(false)
-                            Text("可以編輯").tag(true)
+                            Text("可檢視").tag(false)
+                            Text("可編輯").tag(true)
                         }
                         Button("加入") { Task { await put(adding, addEdit) } }.disabled(adding.isEmpty)
                     }

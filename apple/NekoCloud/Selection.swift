@@ -42,14 +42,14 @@ private struct SelectionActions: ViewModifier {
                         } label: { Image(systemName: "square.and.arrow.up") }
                             .accessibilityLabel("分享").disabled(ids.isEmpty || busy)
                         Spacer()
-                        Text(busy ? "準備中…" : ids.isEmpty ? "選取項目" : "已選取 \(ids.count) 項").font(.subheadline.weight(.semibold))
+                        Text(busy ? "正在準備…" : ids.isEmpty ? "選取項目" : "已選取 \(ids.count) 項").font(.subheadline.weight(.semibold))
                         Spacer()
                         Button { picking = true } label: { Image(systemName: "rectangle.stack.badge.plus") }.accessibilityLabel("加入相簿").disabled(ids.isEmpty)
                         // Removing from an album changes the album only; deleting needs edit access to every photo.
                         if albumId != nil || !ids.contains(where: { Marks.shared.readOnly.contains($0) }) {
                             Button(role: .destructive) { confirm = true } label: { Image(systemName: albumId == nil ? "trash" : "minus.circle") }
                                 .accessibilityLabel(albumId == nil ? "刪除" : "從相簿移除").disabled(ids.isEmpty)
-                                .confirmationDialog(albumId == nil ? "刪除 \(ids.count) 項？" : "從相簿移除 \(ids.count) 項？", isPresented: $confirm, titleVisibility: .visible) {
+                                .confirmationDialog(albumId == nil ? "要刪除 \(ids.count) 項嗎？" : "要從相簿移除 \(ids.count) 項嗎？", isPresented: $confirm, titleVisibility: .visible) {
                                     Button(albumId == nil ? "刪除" : "從相簿移除", role: .destructive) { Task { await remove(ids) } }
                                     Button("取消", role: .cancel) {}
                                 } message: {
@@ -75,7 +75,7 @@ private struct SelectionActions: ViewModifier {
         }
         onRemoved?(done)
         selection = nil
-        if albumId == nil && !done.isEmpty { Toast.shared.show("已將 \(done.count) 項移到最近刪除") }
+        if albumId == nil && !done.isEmpty { Toast.shared.show("已將 \(done.count) 項移到「最近刪除」") }
     }
 
     private func shareFiles(_ ids: [String]) async {

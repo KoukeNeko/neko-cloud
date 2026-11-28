@@ -471,10 +471,19 @@ enum Api {
     static func removeFileMember(_ lib: String, _ path: String, userId: String) async throws {
         try await send("DELETE", ApiPaths.fileMemberRemove, nil, ["lib": lib, "path": path, "user": userId])
     }
+    /** What happened lately in every library the user can see (others' opens are private). */
+    static func activityFeed() async throws -> [FileActivityItem] { try await (get(ApiPaths.activityFeed) as FileActivityListing).entries ?? [] }
+    /** 最近: [kind] is all, opened (by me), uploaded (by me) or others (changed by someone else). */
+    static func recentActivity(kind: String = "all") async throws -> [RecentItem] {
+        try await (get(ApiPaths.activityRecent, ["kind": kind]) as RecentListing).entries ?? []
+    }
 
-    /** Uploads a file; with [rename] true keeps both on conflict, else returns false on 409. */
-    static func upload(_ lib: String, _ path: String, file: URL, rename: Bool = false) async throws -> Bool {
-        var r = request(try url(ApiPaths.fileUpload, ["lib": lib, "path": path, "overwrite": "0", "rename": rename ? "1" : nil]), method: "PUT")
+    /**
+     * Uploads a file; with [rename] true keeps both on conflict, else returns false on 409.
+     * [replace] overwrites instead, and the old copy goes to the file's version history.
+     */
+    static func upload(_ lib: String, _ path: String, file: URL, rename: Bool = false, replace: Bool = false) async throws -> Bool {
+        var r = request(try url(ApiPaths.fileUpload, ["lib": lib, "path": path, "overwrite": replace ? "1" : "0", "rename": rename ? "1" : nil]), method: "PUT")
         if let m = try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate {
             r.setValue(String(Int64(m.timeIntervalSince1970 * 1000)), forHTTPHeaderField: "X-Mtime")
         }

@@ -34,6 +34,8 @@ struct DriveScreen: View {
     @State private var busyAction = false
 
     @State private var importing = false
+    @State private var importFolders = false
+    @State private var filter = FileFilter()
     @State private var pickingPhotos = false
     @State private var pickedPhotos: [PhotosPickerItem] = []
     @State private var uploading: String?
@@ -73,9 +75,9 @@ struct DriveScreen: View {
     private var visibleEntries: [Entry] {
         let trimmed = searchQuery.trimmingCharacters(in: .whitespaces)
         if !trimmed.isEmpty && searchScope == 1, let hits = libraryHits {
-            return sortEntries(hits, by: sort, ascending: ascending, foldersFirst: foldersFirst)
+            return sortEntries(hits.filter(filter.keeps), by: sort, ascending: ascending, foldersFirst: foldersFirst)
         }
-        var base = (entries ?? []).filter { !$0.name.hasPrefix(".neko") }
+        var base = (entries ?? []).filter { !$0.name.hasPrefix(".neko") && filter.keeps($0) }
         if !trimmed.isEmpty {
             let q = trimmed.lowercased()
             base = base.filter { $0.name.lowercased().contains(q) }
@@ -115,8 +117,9 @@ struct DriveScreen: View {
             .task(id: "\(searchQuery)#\(searchScope)") { await runLibrarySearch() }
             .refreshable { await load() }
             .quickLookPreview($preview)
-            .fileImporter(isPresented: $importing, allowedContentTypes: [.item], allowsMultipleSelection: true) { r in
-                if case .success(let urls) = r { Task { await uploadFiles(urls) } }
+            // One importer for files and folders: a second .fileImporter on the same view never presents.
+            .fileImporter(isPresented: $importing, allowedContentTypes: importFolders ? [.folder] : [.item], allowsMultipleSelection: true) { r in
+                if case .success(let urls) = r { Task { await uploadPicked(urls) } }
             }
             .photosPicker(isPresented: $pickingPhotos, selection: $pickedPhotos, matching: .any(of: [.images, .videos]))
             .onChange(of: pickedPhotos) {
@@ -211,6 +214,7 @@ struct DriveScreen: View {
         if viewMode == .grid {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
+                    if showChips { chips }
                     if let uploading {
                         uploadBanner(uploading)
                             .padding(.horizontal, 16)
@@ -242,6 +246,12 @@ struct DriveScreen: View {
             }
         } else {
             List {
+                if showChips {
+                    chips
+                        .listRowInsets(EdgeInsets())
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                }
                 if let uploading {
                     Section { uploadBanner(uploading) }
                 }
@@ -265,6 +275,13 @@ struct DriveScreen: View {
             }
             .listStyle(.plain)
         }
+    }
+
+    private var showChips: Bool { filter.on || !(entries ?? []).isEmpty }
+
+    private var chips: some View {
+        let source = searchScope == 1 && !searchQuery.isEmpty ? (libraryHits ?? []) : (entries ?? [])
+        return FileFilterChips(filter: $filter, owners: Set(source.compactMap(\.owner)).sorted())
     }
 
     private func uploadBanner(_ text: String) -> some View {
@@ -429,7 +446,8 @@ struct DriveScreen: View {
             }
             if canWrite {
                 Button("新增資料夾", systemImage: "folder.badge.plus") { newName = ""; naming = true }
-                Button("上傳檔案", systemImage: "arrow.up.doc") { importing = true }
+                Button("上傳檔案", systemImage: "arrow.up.doc") { importFolders = false; importing = true }
+                Button("上傳資料夾", systemImage: "square.and.arrow.up.on.square") { importFolders = true; importing = true }
             }
         }
         if !dir.isEmpty {
@@ -483,7 +501,8 @@ struct DriveScreen: View {
             }
             if canWrite {
                 Button("新增資料夾", systemImage: "folder.badge.plus") { newName = ""; naming = true }
-                Button("上傳檔案", systemImage: "arrow.up.doc") { importing = true }
+                Button("上傳檔案", systemImage: "arrow.up.doc") { importFolders = false; importing = true }
+                Button("上傳資料夾", systemImage: "square.and.arrow.up.on.square") { importFolders = true; importing = true }
                 Button("選擇相片或影片", systemImage: "photo.on.rectangle") { pickingPhotos = true }
             }
             Divider()
@@ -615,6 +634,8 @@ struct DriveScreen: View {
             ProgressView()
         } else if !searchQuery.trimmingCharacters(in: .whitespaces).isEmpty && items.isEmpty && !searching {
             ContentUnavailableView.search(text: searchQuery)
+        } else if items.isEmpty && filter.on {
+            EmptyState(icon: "line.3.horizontal.decrease.circle", title: "沒有符合篩選條件的項目", message: "請變更篩選條件，或清除篩選。")
         } else if items.isEmpty && uploading == nil {
             EmptyState(icon: "folder", title: "沒有項目", message: canWrite ? "點一下右上角「•••」新增資料夾或上傳檔案。" : "")
         }
@@ -798,16 +819,44 @@ struct DriveScreen: View {
         }
     }
 
-    private func uploadFiles(_ urls: [URL]) async {
+    /** Picked files go here by name; a picked folder goes with its whole subfolder tree. */
+    private func uploadPicked(_ urls: [URL]) async {
+        let scoped = urls.filter { $0.startAccessingSecurityScopedResource() }
+        defer { scoped.forEach { $0.stopAccessingSecurityScopedResource() } }
+        var files: [(url: URL, rel: String)] = []
+        for u in urls {
+            if (try? u.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true {
+                files += folderFiles(u)
+            } else {
+                files.append((url: u, rel: u.lastPathComponent))
+            }
+        }
+        await uploadFiles(files)
+    }
+
+    /** Every file under [root], with its path from the folder's own name down ("旅行/第一天/a.jpg"). */
+    private func folderFiles(_ root: URL) -> [(url: URL, rel: String)] {
+        let rootPath = root.resolvingSymlinksInPath().path
+        let walk = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.isRegularFileKey], options: [.skipsHiddenFiles])
+        var out: [(url: URL, rel: String)] = []
+        while let f = walk?.nextObject() as? URL {
+            guard (try? f.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true else { continue }
+            let p = f.resolvingSymlinksInPath().path
+            guard p.hasPrefix(rootPath + "/") else { continue }
+            out.append((url: f, rel: root.lastPathComponent + String(p.dropFirst(rootPath.count))))
+        }
+        return out
+    }
+
+    private func uploadFiles(_ files: [(url: URL, rel: String)]) async {
         var uploaded = 0
         var hasAudio = false
         let audioExts: Set<String> = ["mp3", "flac", "m4a", "aac", "alac", "ogg", "oga", "opus", "wav", "aif", "aiff", "dsf"]
-        for (i, u) in urls.enumerated() {
-            uploading = "正在上傳 \(u.lastPathComponent)（\(i + 1) / \(urls.count)）"
-            let ok = u.startAccessingSecurityScopedResource()
-            defer { if ok { u.stopAccessingSecurityScopedResource() } }
+        for (i, f) in files.enumerated() {
+            let u = f.url
+            uploading = "正在上傳 \(u.lastPathComponent)（\(i + 1) / \(files.count)）"
             do {
-                _ = try await Api.upload(lib, join(u.lastPathComponent), file: u, rename: true)
+                _ = try await Api.upload(lib, join(f.rel), file: u, rename: true)
                 uploaded += 1
                 if audioExts.contains(u.pathExtension.lowercased()) { hasAudio = true }
             } catch {
@@ -849,6 +898,7 @@ struct DriveScreen: View {
     /** After manual upload into a storage space, sync Recents, Photos timeline (now + after server indexing) and Music cache. */
     private func refreshAfterUpload(includeAudio: Bool) {
         FilesCache.shared.recent = nil
+        FilesCache.shared.recentItems = nil
         if includeAudio {
             MusicCache.shared.summary = nil
         }
@@ -873,39 +923,68 @@ struct RecentFilesScreen: View {
     @State private var query = ""
     @State private var preview: URL?
     @State private var infoTarget: (lib: String, libName: String, entry: Entry, canWrite: Bool)?
+    /** The web's 最近 chips: all, opened (by me), uploaded (by me), others (changed by someone else). */
+    @State private var kind = "all"
+    @State private var items: [RecentItem]? = FilesCache.shared.recentItems
+
+    private static let kinds = [("all", "全部"), ("opened", "我開啟的"), ("uploaded", "我上傳的"), ("others", "其他人修改的")]
 
     private var libs: [Library] { cache.libs }
-    private var entries: [Entry]? { cache.recent }
     private var viewMode: FilesViewMode { FilesViewMode(rawValue: viewModeRaw) ?? .list }
     private var libMap: [String: Library] { Dictionary(uniqueKeysWithValues: libs.map { ($0.id, $0) }) }
 
-    private var filtered: [Entry] {
-        let base = entries ?? []
+    private var filtered: [RecentItem] {
+        let base = items ?? []
         let q = query.trimmingCharacters(in: .whitespaces).lowercased()
         return q.isEmpty ? base : base.filter { $0.name.lowercased().contains(q) }
     }
 
+    /** Grouped by when the latest action happened, newest first, as the server orders them. */
+    private func groups(_ list: [RecentItem]) -> [(title: String, items: [RecentItem])] {
+        var order: [String] = []
+        var buckets: [String: [RecentItem]] = [:]
+        for r in list {
+            let k = fileDateGroup(parseDate(r.at))
+            if buckets[k] == nil { order.append(k) }
+            buckets[k, default: []].append(r)
+        }
+        return order.map { ($0, buckets[$0] ?? []) }
+    }
+
+    private var chips: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(Self.kinds, id: \.0) { k in
+                    Button { kind = k.0 } label: { filterChip(k.1, on: kind == k.0) }
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 6)
+        }
+        .buttonStyle(.plain)
+    }
+
     var body: some View {
         let list = filtered
-        let groups = groupEntries(list, by: .date)
+        let grouped = groups(list)
         Group {
             if viewMode == .grid {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
-                        ForEach(groups) { g in
+                        chips
+                        ForEach(grouped, id: \.title) { g in
                             Text(g.title)
                                 .font(.title3.bold())
                                 .padding(.horizontal, 16)
                                 .padding(.top, 16)
                                 .padding(.bottom, 6)
                             LazyVGrid(columns: [GridItem(.adaptive(minimum: 100, maximum: 130), spacing: 12)], spacing: 14) {
-                                ForEach(g.entries, id: \.self) { e in
-                                    let libId = e.lib ?? ""
-                                    Button { open(libId, e) } label: {
-                                        FileGridCell(entry: e, lib: libId, subtitle: libMap[libId]?.name ?? fileShortDate(e.mtime))
+                                ForEach(g.items) { r in
+                                    Button { open(r) } label: {
+                                        FileGridCell(entry: r.entry, lib: r.lib ?? "", subtitle: whyLine(r))
                                     }
                                     .buttonStyle(.plain)
-                                    .contextMenu { recentContextMenu(libId, e) }
+                                    .contextMenu { recentContextMenu(r) }
                                 }
                             }
                             .padding(.horizontal, 14)
@@ -915,16 +994,19 @@ struct RecentFilesScreen: View {
                 }
             } else {
                 List {
-                    ForEach(groups) { g in
+                    chips
+                        .listRowInsets(EdgeInsets())
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                    ForEach(grouped, id: \.title) { g in
                         Section(g.title) {
-                            ForEach(g.entries, id: \.self) { e in
-                                let libId = e.lib ?? ""
-                                let libName = libMap[libId]?.name ?? ""
-                                Button { open(libId, e) } label: {
-                                    FileListRow(entry: e, lib: libId, subtitle: "\(breadcrumbLabel(libName: libName, path: e.path))  ·  \(fmtBytes(e.size))")
+                            ForEach(g.items) { r in
+                                let libName = libMap[r.lib ?? ""]?.name ?? ""
+                                Button { open(r) } label: {
+                                    FileListRow(entry: r.entry, lib: r.lib ?? "", subtitle: "\(whyLine(r))  ·  \(breadcrumbLabel(libName: libName, path: r.path))")
                                 }
                                 .foregroundStyle(.primary)
-                                .contextMenu { recentContextMenu(libId, e) }
+                                .contextMenu { recentContextMenu(r) }
                             }
                         }
                     }
@@ -933,11 +1015,11 @@ struct RecentFilesScreen: View {
             }
         }
         .overlay {
-            if entries == nil {
+            if items == nil {
                 ProgressView()
             } else if list.isEmpty {
                 if !query.isEmpty { ContentUnavailableView.search(text: query) }
-                else { EmptyState(icon: "clock", title: "沒有最近項目", message: "最近修改或開啟的檔案會顯示在這裡。") }
+                else { EmptyState(icon: "clock", title: "沒有最近項目", message: "你開啟或上傳的檔案，以及其他人修改的檔案，會依時間顯示在這裡。") }
             }
         }
         .navigationTitle("最近項目")
@@ -959,7 +1041,7 @@ struct RecentFilesScreen: View {
                 }
             }
         }
-        .task { await load() }
+        .task(id: kind) { await load() }
         .refreshable { await load() }
         .quickLookPreview($preview)
         .sheet(isPresented: Binding(get: { infoTarget != nil }, set: { if !$0 { infoTarget = nil } })) {
@@ -971,10 +1053,11 @@ struct RecentFilesScreen: View {
         }
     }
 
-    @ViewBuilder private func recentContextMenu(_ libId: String, _ e: Entry) -> some View {
-        let libName = libMap[libId]?.name ?? ""
+    @ViewBuilder private func recentContextMenu(_ r: RecentItem) -> some View {
+        let libId = r.lib ?? ""
+        let e = r.entry
         Button("取得資訊", systemImage: "info.circle") {
-            infoTarget = (libId, libName, e, libMap[libId]?.role != "view")
+            infoTarget = (libId, libMap[libId]?.name ?? "", e, libMap[libId]?.role != "view")
         }
         Button("在所在資料夾中顯示", systemImage: "folder") {
             path.append(Route.drive(lib: libId, dir: parentPath(of: e.path)))
@@ -988,11 +1071,13 @@ struct RecentFilesScreen: View {
                 }
             }
         }
-        Button("分享", systemImage: "square.and.arrow.up") {
-            Task {
-                await attempt {
-                    if let u = Api.downloadURL(libId, e.path) {
-                        presentShare([try await Api.download(u, name: e.name)])
+        if !e.dir {
+            Button("分享", systemImage: "square.and.arrow.up") {
+                Task {
+                    await attempt {
+                        if let u = Api.downloadURL(libId, e.path) {
+                            presentShare([try await Api.download(u, name: e.name)])
+                        }
                     }
                 }
             }
@@ -1002,18 +1087,25 @@ struct RecentFilesScreen: View {
     private func load() async {
         await attempt {
             async let l = Api.libraries()
-            async let r = Api.recentFiles()
+            async let r = Api.recentActivity(kind: kind)
             cache.libs = try await l
-            cache.recent = try await r
+            let fresh = try await r
+            items = fresh
+            if kind == "all" { cache.recentItems = fresh }
         }
     }
 
-    private func open(_ libId: String, _ e: Entry) {
+    private func open(_ r: RecentItem) {
+        let libId = r.lib ?? ""
+        if r.dir {
+            path.append(Route.drive(lib: libId, dir: r.path))
+            return
+        }
         Task {
             await attempt {
-                if let u = Api.downloadURL(libId, e.path) {
-                    preview = try await Api.download(u, name: e.name)
-                    await Api.fileOpened(libId, e.path)
+                if let u = Api.downloadURL(libId, r.path) {
+                    preview = try await Api.download(u, name: r.name)
+                    await Api.fileOpened(libId, r.path)
                 }
             }
         }

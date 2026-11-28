@@ -10,6 +10,8 @@ import UniformTypeIdentifiers
     var libs: [Library] = []
     var starred: [Entry]?
     var recent: [Entry]?
+    /** 最近's items with their latest action (the web's activity/recent), for 首頁 and 最近項目. */
+    var recentItems: [RecentItem]?
     var shared: [SharedFileItem]?
     var trash: [TrashItem]?
     @ObservationIgnored private var listings: [String: [Entry]] = [:]
@@ -97,10 +99,169 @@ import UniformTypeIdentifiers
         libs = []
         starred = nil
         recent = nil
+        recentItems = nil
         shared = nil
         trash = nil
         listings = [:]
         inFlight = []
+    }
+}
+
+// MARK: - 最近 and 首頁 data
+
+/** A 最近 row: the item as it is now, with its latest action (the server's recentItem). */
+struct RecentItem: Codable, Sendable, Hashable, Identifiable {
+    let name: String
+    let path: String
+    var dir: Bool = false
+    var size: Int64 = 0
+    var mtime: String = ""
+    var lib: String? = nil
+    var asset: String? = nil
+    var starred: Bool? = nil
+    var owner: String? = nil
+    var items: Int? = nil
+    var shared: Bool? = nil
+    let action: String
+    let by: String
+    var mine: Bool = false
+    let at: String
+    /** The user's opens of it in the last 7 days. */
+    var opens: Int = 0
+
+    var entry: Entry { Entry(name: name, path: path, dir: dir, size: size, mtime: mtime, lib: lib, asset: asset, starred: starred, owner: owner, items: items, shared: shared) }
+    var id: String { "\(lib ?? ""):\(path)" }
+}
+
+struct RecentListing: Codable, Sendable, Hashable {
+    var entries: [RecentItem]? = nil
+}
+
+/** Why a file is suggested, as the web says it: "你 3 小時前開啟", "mom 昨天修改", "你這週常開啟". */
+func whyLine(_ r: RecentItem) -> String {
+    if r.mine && r.action == "open" && r.opens >= 3 { return "你這週常開啟" }
+    let verbs = ["open": "開啟", "upload": "上傳", "modify": "修改", "mkdir": "建立", "copy": "複製", "move": "搬移", "rename": "重新命名", "restore": "復原"]
+    let when = parseDate(r.at)?.formatted(.relative(presentation: .named)) ?? ""
+    return "\(r.mine ? "你" : r.by) \(when)\(verbs[r.action] ?? "")"
+}
+
+/** One line of 首頁's 最近活動; [n] > 1 is a run of uploads by one person into one folder. */
+struct FeedLine: Identifiable {
+    let a: FileActivityItem
+    var n = 1
+    var id: String { a.id }
+}
+
+/** The web's feedLines: consecutive uploads by the same person into the same folder collapse into one line. */
+func feedLines(_ list: [FileActivityItem], max: Int = 8) -> [FeedLine] {
+    var out: [FeedLine] = []
+    for a in list {
+        if let last = out.last?.a, a.action == "upload", last.action == "upload", last.by == a.by, last.lib == a.lib,
+           parentPath(of: last.path) == parentPath(of: a.path) {
+            out[out.count - 1].n += 1
+        } else {
+            out.append(FeedLine(a: a))
+        }
+    }
+    return Array(out.prefix(max))
+}
+
+/** "你上傳了 12 個項目到「旅行」", "kid 修改了「預算.xlsx」". */
+func feedText(_ l: FeedLine, libName: String) -> String {
+    let a = l.a
+    let name = "「\((a.path as NSString).lastPathComponent)」"
+    let what: String
+    switch a.action {
+    case "upload" where l.n > 1:
+        let dir = parentPath(of: a.path)
+        what = "上傳了 \(l.n) 個項目到「\(dir.isEmpty ? libName : (dir as NSString).lastPathComponent)」"
+    case "upload": what = "上傳了\(name)"
+    case "modify": what = "修改了\(name)"
+    case "mkdir": what = "建立了資料夾\(name)"
+    case "copy": what = "複製了\(name)"
+    case "move": what = "搬移了\(name)"
+    case "rename": what = "將「\(a.detail ?? "")」重新命名為\(name)"
+    case "restore": what = "復原了\(name)"
+    case "delete": what = "將\(name)移到「最近刪除」"
+    case "link": what = "建立了\(name)的分享連結"
+    case "share": what = "與 \(a.detail ?? "其他人") 共用\(name)"
+    default: what = "\(a.action)\(name)"
+    }
+    return (a.mine ? "你" : "\(a.by) ") + what
+}
+
+// MARK: - Filter Chips (the web's 類型, 擁有者, 修改時間 and 只看我的)
+
+struct FileFilter: Equatable {
+    var kind = ""
+    var owner = ""
+    var days = 0
+    var mine = false
+    var on: Bool { !kind.isEmpty || !owner.isEmpty || days > 0 || mine }
+
+    func keeps(_ e: Entry) -> Bool {
+        if !kind.isEmpty && fileKindGroup(e) != kind { return false }
+        if !owner.isEmpty && e.owner != owner { return false }
+        if mine && e.owner != Auth.shared.session?.username { return false }
+        if days > 0 && (parseDate(e.mtime) ?? .distantPast) < Date.now.addingTimeInterval(-Double(days) * 86400) { return false }
+        return true
+    }
+
+    static let kinds = ["資料夾", "影像", "影片", "音訊", "文件", "封存檔", "其他"]
+    static let dayChoices: [(Int, String)] = [(0, "不限"), (1, "今天"), (7, "過去 7 天"), (30, "過去 30 天"), (365, "過去一年")]
+}
+
+/** A pill-shaped filter button; filled while its filter is on. */
+func filterChip(_ title: String, on: Bool, menu: Bool = false) -> some View {
+    HStack(spacing: 4) {
+        if on { Image(systemName: "checkmark") }
+        Text(title)
+        if menu { Image(systemName: "chevron.down").font(.caption2.weight(.semibold)) }
+    }
+    .font(.subheadline.weight(.medium))
+    .foregroundStyle(on ? Color.white : Color.primary)
+    .padding(.horizontal, 12)
+    .padding(.vertical, 7)
+    .background(on ? Color.accent : Color.card, in: .capsule)
+    .contentShape(.capsule)
+}
+
+struct FileFilterChips: View {
+    @Binding var filter: FileFilter
+    /** Owners of the listed items, for the 擁有者 menu. */
+    let owners: [String]
+
+    private var me: String? { Auth.shared.session?.username }
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                Menu {
+                    Picker("類型", selection: $filter.kind) {
+                        Text("所有類型").tag("")
+                        ForEach(FileFilter.kinds, id: \.self) { Text($0).tag($0) }
+                    }
+                } label: { filterChip(filter.kind.isEmpty ? "類型" : filter.kind, on: !filter.kind.isEmpty, menu: true) }
+                Menu {
+                    Picker("擁有者", selection: $filter.owner) {
+                        Text("所有人").tag("")
+                        ForEach(owners, id: \.self) { o in Text(o == me ? "我" : o).tag(o) }
+                    }
+                } label: { filterChip(filter.owner.isEmpty ? "擁有者" : filter.owner == me ? "我" : filter.owner, on: !filter.owner.isEmpty, menu: true) }
+                Menu {
+                    Picker("修改時間", selection: $filter.days) {
+                        ForEach(FileFilter.dayChoices, id: \.0) { Text($0.1).tag($0.0) }
+                    }
+                } label: { filterChip(filter.days == 0 ? "修改時間" : FileFilter.dayChoices.first { $0.0 == filter.days }?.1 ?? "", on: filter.days > 0, menu: true) }
+                Button { filter.mine.toggle() } label: { filterChip("只看我的", on: filter.mine) }
+                if filter.on {
+                    Button { filter = FileFilter() } label: { filterChip("清除", on: false) }
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 6)
+        }
+        .buttonStyle(.plain)
     }
 }
 
@@ -719,9 +880,6 @@ struct FilesScreen: View {
     @ToolbarContentBuilder private var browseToolbar: some ToolbarContent {
         ToolbarItem(placement: .primaryAction) {
             Menu {
-                Button("分享連結", systemImage: "link") {
-                    path.append(Route.shares)
-                }
                 Button("重新整理", systemImage: "arrow.clockwise") {
                     Task { await loadAll() }
                 }
@@ -738,6 +896,14 @@ struct FilesScreen: View {
 
     @ViewBuilder private var browseMoreSection: some View {
         Section(isExpanded: $browseMoreExpanded) {
+            NavigationLink(value: Route.filesHome) {
+                Label {
+                    Text("首頁")
+                } icon: {
+                    Image(systemName: "house")
+                        .foregroundStyle(Color.accent)
+                }
+            }
             NavigationLink(value: Route.filesRecent) {
                 Label {
                     Text("最近項目")
@@ -751,6 +917,14 @@ struct FilesScreen: View {
                     Text("共用")
                 } icon: {
                     Image(systemName: "person.2")
+                        .foregroundStyle(Color.accent)
+                }
+            }
+            NavigationLink(value: Route.shares) {
+                Label {
+                    Text("我的連結")
+                } icon: {
+                    Image(systemName: "link")
                         .foregroundStyle(Color.accent)
                 }
             }
@@ -990,5 +1164,156 @@ struct FilesScreen: View {
             try await Api.setFileStarred(libId, e.path, false)
             cache.starred?.removeAll { $0.lib == libId && $0.path == e.path }
         }
+    }
+}
+
+// MARK: - Files Home (the web's 首頁)
+
+/** Folders and files the user is likely after, and what changed lately in every library they can see. */
+struct FilesHomeScreen: View {
+    @Binding var path: [Route]
+    @State private var cache = FilesCache.shared
+    @State private var feed: [FileActivityItem]?
+    @State private var preview: URL?
+
+    private struct Folder: Identifiable {
+        let lib: String
+        let path: String
+        let sub: String
+        var shared = false
+        var id: String { lib + "\n" + path }
+    }
+
+    private func libName(_ id: String) -> String { cache.libs.first { $0.id == id }?.name ?? "" }
+
+    /** Where my recent files live, then folders shared with me, most recent first. */
+    private var folders: [Folder] {
+        var seen = Set<String>()
+        var out: [Folder] = []
+        for r in cache.recentItems ?? [] {
+            let lib = r.lib ?? ""
+            let p = r.dir ? r.path : parentPath(of: r.path)
+            guard !p.isEmpty, !p.hasPrefix(".neko"), seen.insert(lib + "\n" + p).inserted else { continue }
+            out.append(Folder(lib: lib, path: p, sub: breadcrumbLabel(libName: libName(lib), path: p)))
+        }
+        for s in cache.shared ?? [] where s.kind == "item" && s.dir {
+            guard let lib = s.lib, let p = s.path, seen.insert(lib + "\n" + p).inserted else { continue }
+            out.append(Folder(lib: lib, path: p, sub: "由 \(s.by) 共用", shared: true))
+        }
+        return Array(out.prefix(4))
+    }
+
+    var body: some View {
+        let fold = folders
+        let files = Array((cache.recentItems ?? []).filter { !$0.dir }.prefix(4))
+        let lines = feedLines(feed ?? [])
+        List {
+            if !fold.isEmpty {
+                Section("建議資料夾") {
+                    ForEach(fold) { f in folderRow(f) }
+                }
+            }
+            Section("建議檔案") {
+                if files.isEmpty {
+                    Text("你開啟或上傳的檔案，以及其他人修改的檔案，會出現在這裡。")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(files) { r in
+                        Button { open(r.entry) } label: {
+                            FileListRow(entry: r.entry, lib: r.lib ?? "", subtitle: whyLine(r))
+                        }
+                        .foregroundStyle(.primary)
+                    }
+                }
+            }
+            Section("最近活動") {
+                if lines.isEmpty {
+                    Text(feed == nil ? "正在載入…" : "沒有最近活動。")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(lines) { l in
+                        Button { tap(l) } label: { feedRow(l) }
+                            .foregroundStyle(.primary)
+                    }
+                }
+            }
+        }
+        #if os(iOS)
+        .listStyle(.insetGrouped)
+        #endif
+        .navigationTitle("首頁")
+        .task { await load() }
+        .refreshable { await load() }
+        .quickLookPreview($preview)
+    }
+
+    private func folderRow(_ f: Folder) -> some View {
+        NavigationLink(value: Route.drive(lib: f.lib, dir: f.path)) {
+            HStack(spacing: 12) {
+                IOSFolderIcon(size: 34, shared: f.shared)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text((f.path as NSString).lastPathComponent)
+                        .lineLimit(1)
+                    Text(f.sub)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+        }
+    }
+
+    private func feedRow(_ l: FeedLine) -> some View {
+        HStack(spacing: 12) {
+            Avatar(name: l.a.by, size: 30)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(feedText(l, libName: libName(l.a.lib)))
+                    .font(.subheadline)
+                    .lineLimit(2)
+                Text(parseDate(l.a.at)?.formatted(.relative(presentation: .named)) ?? "")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(.vertical, 2)
+    }
+
+    /** A deleted item opens 最近刪除, a run of uploads its folder, anything else the item itself. */
+    private func tap(_ l: FeedLine) {
+        let a = l.a
+        if a.action == "delete" {
+            path.append(Route.filesTrash)
+        } else if l.n > 1 {
+            path.append(Route.drive(lib: a.lib, dir: parentPath(of: a.path)))
+        } else if a.dir {
+            path.append(Route.drive(lib: a.lib, dir: a.path))
+        } else {
+            open(Entry(name: (a.path as NSString).lastPathComponent, path: a.path, lib: a.lib))
+        }
+    }
+
+    private func open(_ e: Entry) {
+        let libId = e.lib ?? ""
+        Task {
+            await attempt {
+                if let u = Api.downloadURL(libId, e.path) {
+                    preview = try await Api.download(u, name: e.name)
+                    await Api.fileOpened(libId, e.path)
+                }
+            }
+        }
+    }
+
+    private func load() async {
+        async let l = try? Api.libraries()
+        async let r = try? Api.recentActivity()
+        async let s = try? Api.sharedWithMe()
+        async let f = try? Api.activityFeed()
+        if let v = await l { cache.libs = v }
+        if let v = await r { cache.recentItems = v }
+        if let v = await s { cache.shared = v }
+        feed = await f ?? []
     }
 }

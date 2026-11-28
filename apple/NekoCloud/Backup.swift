@@ -324,7 +324,7 @@ struct BackupTargetScreen: View {
     @State private var b = Backup.shared
     @State private var libs: [Library] = []
     @State private var naming = false
-    @State private var editingFolder = false
+    @State private var pickingFolder = false
     @State private var text = ""
 
     var body: some View {
@@ -353,13 +353,14 @@ struct BackupTargetScreen: View {
                 }
                 .foregroundStyle(.primary)
                 .accessibilityAddTraits(b.folder.isEmpty ? .isSelected : [])
-                Button { text = b.folder.isEmpty ? b.defaultFolder : b.folder; editingFolder = true } label: {
+                Button { pickingFolder = true } label: {
                     HStack {
-                        VStack(alignment: .leading) { Text("自訂"); Text(b.folder.isEmpty ? "未設定" : b.folder).font(.caption).foregroundStyle(.secondary) }
+                        VStack(alignment: .leading) { Text("自訂"); Text(b.folder.isEmpty ? "選擇儲存空間裡的資料夾" : b.folder).font(.caption).foregroundStyle(.secondary) }
                         Spacer()
                         if !b.folder.isEmpty { Image(systemName: "checkmark").foregroundStyle(Color.accent) }
                     }
                 }
+                .disabled(b.library.isEmpty)
                 .foregroundStyle(.primary)
                 .accessibilityAddTraits(b.folder.isEmpty ? [] : .isSelected)
             }
@@ -392,14 +393,21 @@ struct BackupTargetScreen: View {
             }
             Button("取消", role: .cancel) {}
         } message: { Text("這個名稱會用於預設資料夾，方便在 NAS 上分辨是哪台裝置。") }
-        .alert("自訂資料夾", isPresented: $editingFolder) {
-            TextField("資料夾", text: $text)
-            Button("儲存") {
-                if let err = validateBackupFolder(text) { Toast.shared.show(err) }
-                else { b.folder = text.trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "/")); sync() }
+        .sheet(isPresented: $pickingFolder) {
+            LibraryFolderPickerSheet(
+                lib: b.library,
+                libName: libName.isEmpty ? "儲存空間" : libName,
+                title: "選擇備份資料夾",
+                confirmTitle: "選擇",
+                initialDir: b.folder,
+                allowRoot: false,
+                rootHint: "請先點進一個資料夾，或點右上角新增資料夾作為備份位置。"
+            ) { picked in
+                b.folder = picked
+                pickingFolder = false
+                sync()
             }
-            Button("取消", role: .cancel) {}
-        } message: { Text("輸入儲存空間中的路徑，以 / 分隔，例如「相片/小明」。") }
+        }
     }
 
     private func sync() { Task { await attempt { try await b.syncDevice() } } }

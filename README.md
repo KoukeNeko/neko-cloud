@@ -144,6 +144,8 @@ ports:
 
 重新部署後，在 NAS 上執行 `curl -fsS http://127.0.0.1:8890/api/health`，確認回傳 Neko Cloud 的 JSON。接著將 Cloudflare Published application 的 Service URL 設為 `http://127.0.0.1:8890`。若也需要讓區網裝置直連，可將主機側改綁 NAS 的區網 IP，再讓 Tunnel 使用同一個 IP。
 
+為確保手機掃碼配對與公開分享連結能帶入你的對外網址，進入網頁後請到 **管理 → 連線與裝置 → 方式二：一般標準連線**，在「外網公開網址」填入 Cloudflare 對外網址（例如 `https://nas.example.com`），勾選 **信任反向代理標頭 `X-Forwarded-Proto`** 並儲存設定（亦可預先在 Compose `nekod.environment` 設定 `NEKO_PUBLIC_URL` 與 `NEKO_TRUST_PROXY: "1"`）。
+
 若本機連線失敗或被 DSM 防火牆攔截容器內網，請參考[疑難排解](#疑難排解)。若 Tunnel 指向 Web Station 的入口連接埠（例如 `8889`）卻收到 404 或自訂錯誤頁，請先確認該入口有對應至 `nekod`，或改用上述 Compose 連接埠對應。
 
 </details>
@@ -284,7 +286,7 @@ docker compose -f docker-compose.yml up -d
      若還沒建立帳號但日誌裡找不到這行，重啟一次 `nekod` 容器就會重新產生並印出。
    - **自訂安全碼**：也可預先在 `nekod` 的 `environment` 加上 `NEKO_SETUP_TOKEN` 指定固定安全碼（設定後就不會再於日誌產生亂數碼）。
 2. **選擇要索引的資料夾。** 在 `/media` 下勾選資料夾並按下加入。可進入子目錄繼續選取，切換目錄時會保留已勾選的項目。建立索引後，原始檔案仍保留在 NAS 上的原有位置。
-3. **連線至 Neko Cloud。** 使用設定精靈中的 QR Code 配對手機，或在客戶端輸入伺服器位址。亦可直接透過網頁瀏覽檔案及相片。
+3. **連線至 Neko Cloud。** 使用設定精靈中的 QR Code 配對手機，或在客戶端輸入伺服器位址。亦可直接透過網頁瀏覽檔案及相片。若透過 Cloudflare Tunnel 或反向代理從外網開啟精靈，配對 QR Code 預設仍只帶入區網位址；需先在 **管理 → 連線與裝置** 儲存外網公開網址，才會改為 `外網 HTTPS` 與 `區網自動直連`。
 
 管理員可透過 `/#/welcome` 重新開啟設定精靈。
 

@@ -613,7 +613,15 @@ fun DriveScreen(nav: NavHostController, startLib: String, startDir: String) {
             }
         }
         "move" -> sheetFor?.let { e ->
-            FolderPicker(lib, e, onDismiss = { dialog = null; sheetFor = null }) { dest ->
+            FolderPicker(
+                lib = lib,
+                libName = libs?.firstOrNull { it.id == lib }?.name.orEmpty().ifEmpty { "根目錄" },
+                title = "移動「${e.name}」",
+                confirmLabel = "移到這裡",
+                excludedPath = e.path,
+                cannotConfirm = { it == e.path.substringBeforeLast('/', ".") },
+                onDismiss = { dialog = null; sheetFor = null },
+            ) { dest ->
                 dialog = null; sheetFor = null
                 scope.launch { attempt { Api.move(lib, e.path, if (dest == ".") e.name else "$dest/${e.name}"); FileShelf.forget(lib, e.path); Toast.show("已移動到「${if (dest == ".") "根目錄" else dest}」"); load() } }
             }
@@ -645,23 +653,71 @@ fun SheetAction(icon: ImageVector, label: String, bad: Boolean = false, onClick:
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 private fun Modifier.combinedClickableCompat(onClick: () -> Unit, onLong: () -> Unit) = this.then(Modifier.combinedClickable(onClick = onClick, onLongClick = onLong))
 
-/** Pick a destination folder inside the same library. */
+/** Pick (and optionally create) a destination folder inside one storage library. */
 @Composable
-private fun FolderPicker(lib: String, moving: Entry, onDismiss: () -> Unit, onPick: (String) -> Unit) {
-    var at by remember { mutableStateOf(".") }
+internal fun FolderPicker(
+    lib: String,
+    libName: String,
+    title: String,
+    confirmLabel: String,
+    initialPath: String = ".",
+    excludedPath: String? = null,
+    allowRoot: Boolean = true,
+    rootHint: String? = null,
+    cannotConfirm: (String) -> Boolean = { false },
+    onDismiss: () -> Unit,
+    onPick: (String) -> Unit,
+) {
+    var at by remember(lib, initialPath) { mutableStateOf(initialPath.trim().trim('/').ifEmpty { "." }) }
     var dirs by remember { mutableStateOf(listOf<Entry>()) }
-    LaunchedEffect(at) { attempt { dirs = Api.list(lib, at).filter { it.dir && !it.name.startsWith(".neko") && it.path != moving.path } } }
-    GlassAlert(onDismissRequest = onDismiss, title = { Text("移動「${moving.name}」") },
+    var creating by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(at) {
+        try {
+            dirs = Api.list(lib, at).filter { it.dir && !it.name.startsWith(".neko") && it.path != excludedPath }
+        } catch (e: Exception) {
+            if (at != ".") at = at.substringBeforeLast('/', ".")
+            else Toast.show(e.message ?: "載入資料夾失敗")
+        }
+    }
+    GlassAlert(onDismissRequest = onDismiss, title = { Text(title) },
         text = {
             Column {
-                Text(if (at == ".") "根目錄" else at.replace("/", " › "), color = MaterialTheme.colorScheme.outline, style = MaterialTheme.typography.bodySmall)
+                Text(if (at == ".") libName else "$libName › ${at.replace("/", " › ")}", color = MaterialTheme.colorScheme.outline, style = MaterialTheme.typography.bodySmall)
                 Spacer(Modifier.height(8.dp))
                 LazyColumn(Modifier.heightIn(max = 320.dp)) {
                     if (at != ".") item { ListItem(headlineContent = { Text("上一層") }, leadingContent = { Icon(Icons.Filled.ArrowUpward, null) }, modifier = Modifier.clickable { at = at.substringBeforeLast('/', ".") }, colors = ListItemDefaults.colors(containerColor = Color.Transparent)) }
+                    if (dirs.isEmpty()) item { Text("沒有子資料夾", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline, modifier = Modifier.padding(vertical = 8.dp)) }
                     items(dirs, key = { it.path }) { d -> ListItem(headlineContent = { Text(d.name) }, leadingContent = { FolderIcon() }, modifier = Modifier.animateItem().clickable { at = d.path }, colors = ListItemDefaults.colors(containerColor = Color.Transparent)) }
+                }
+                TextButton(onClick = { creating = true }, contentPadding = PaddingValues(horizontal = 4.dp)) {
+                    Icon(Icons.Outlined.CreateNewFolder, null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("新增資料夾")
+                }
+                if (!allowRoot && at == "." && rootHint != null) {
+                    Text(rootHint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
                 }
             }
         },
-        confirmButton = { TextButton(onClick = { onPick(at) }, enabled = at != moving.path.substringBeforeLast('/', ".")) { Text("移到這裡") } },
+        confirmButton = { TextButton(onClick = { onPick(at) }, enabled = (allowRoot || at != ".") && !cannotConfirm(at)) { Text(confirmLabel) } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } })
+    if (creating) {
+        NameDialog("新資料夾", "名稱（可用 / 建立多層）", "", onDismiss = { creating = false }) { raw ->
+            creating = false
+            val n = raw.trim().trim('/')
+            val invalid = n.isEmpty() || n.split('/').any { it.isEmpty() || it.startsWith(".") || it.any { c -> c in "\\:*?\"<>|" } }
+            if (invalid) {
+                Toast.show("資料夾名稱格式不正確")
+            } else {
+                val target = if (at == ".") n else "$at/$n"
+                scope.launch {
+                    attempt {
+                        Api.mkdir(lib, target)
+                        at = target
+                    }
+                }
+            }
+        }
+    }
 }

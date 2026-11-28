@@ -147,7 +147,9 @@ function deviceStep() {
         <button type="button" class="btn ton sm" id="wzPair">顯示 QR Code</button></li>
       <li>${icon("laptop_mac")}<div class="t"><b>電腦與瀏覽器</b><span>輸入這個位址：</span><span class="mono">${esc(addr)}</span></div>
         <button type="button" class="btn ton sm" id="wzCopy">複製位址</button></li>
-      <li>${icon("public")}<div class="t"><b>在外面也能連線</b><span>用 Tailscale 或自己的網域，離開家裡也能備份和分享。</span></div>
+      <li>${icon("public")}<div class="t"><b>在外面也能連線</b><span>${location.protocol === "https:"
+        ? `你目前正透過 <span class="mono">${esc(addr)}</span> 連線；若要讓手機掃碼也帶入外網登入，請先在此儲存外網網址。`
+        : "用 Tailscale 或自己的網域，離開家裡也能備份和分享。"}</span></div>
         <a class="btn ton sm" href="#/admin/connect">設定</a></li>
     </ul>
     <button class="btn pri" id="wzDone">完成，開始使用</button>

@@ -62,6 +62,7 @@ export async function openPairDialog({ users = null, onPaired = null } = {}) {
           <div class="qr-bar"><i id="qrBarFill" style="width:100%"></i></div>
         </div>
         <div class="qr-routes" id="qrRouteTags"></div>
+        <div class="qr-hint" id="qrRouteHint" hidden></div>
       </div>
       <div id="dlgFeedback" class="dlg-feedback" hidden>${icon("check_circle", "f")}<span id="dlgFeedbackText"></span></div>
       <div class="dlg-acts spread">
@@ -169,6 +170,21 @@ export async function openPairDialog({ users = null, onPaired = null } = {}) {
         $("#qrRouteTags", form).innerHTML = res.wanServer
           ? `<span class="tag acc">外網 HTTPS</span><span class="tag ok">區網自動直連</span>`
           : `<span class="tag ok">僅限區網直連</span><span class="tag neu">未開啟外網登入</span>`;
+        const hint = $("#qrRouteHint", form);
+        if (res.wanServer) {
+          hint.textContent = res.lanServer ? `外網 ${res.wanServer} · 區網 ${res.lanServer}` : `外網 ${res.wanServer}`;
+          hint.hidden = false;
+        } else if (session.me?.isAdmin) {
+          hint.innerHTML = `${location.protocol === "https:"
+            ? `目前已透過 <span class="mono">${esc(location.origin)}</span> 連線，但尚未設定外網公開網址，配對碼僅包含區網位址。`
+            : "尚未設定外網公開網址，手機目前只會用區網位址連線。"
+          } <button type="button" class="qr-hint-link" id="qrGoConnect">前往「連線與裝置」開啟外網存取</button>`;
+          hint.hidden = false;
+          $("#qrGoConnect", form).onclick = () => { close(); location.hash = "#/admin/connect"; };
+        } else {
+          hint.textContent = "目前僅限同一區網 Wi-Fi 內掃碼配對；如需外網登入請洽管理員。";
+          hint.hidden = false;
+        }
         updateTick();
         tickTimer = setInterval(updateTick, 1000);
         pollTimer = setInterval(pollStatus, 1500);

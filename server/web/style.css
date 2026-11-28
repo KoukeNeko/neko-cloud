@@ -491,6 +491,9 @@ table.grid-t td .err { color: var(--bad); font: 12px/1.5 var(--mono); overflow-w
 .qr-bar { height: 4px; border-radius: 2px; background: var(--slot); overflow: hidden; }
 .qr-bar i { display: block; height: 100%; background: var(--accent); transition: width .4s linear; }
 .qr-routes { display: flex; justify-content: center; gap: 6px; flex-wrap: wrap; }
+.qr-hint { font-size: 12px; color: var(--muted); text-align: center; line-height: 1.5; max-width: 310px; overflow-wrap: anywhere; }
+.qr-hint-link { display: inline; padding: 0; border: 0; background: none; color: var(--accent-ink); font: inherit; font-weight: 600; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.qr-hint-link:hover { opacity: .85; }
 .dlg-feedback { font-size: 12.5px; font-weight: 500; color: var(--ok); background: color-mix(in srgb, var(--ok) 15%, transparent); padding: 7px 10px; border-radius: 9px; display: flex; align-items: center; gap: 6px; }
 .approve-box { padding: 16px; border-radius: 14px; background: var(--hover); display: grid; gap: 11px; text-align: center; }
 .code-6 { font: 700 32px/1.1 var(--mono); letter-spacing: .16em; padding: 10px 14px; border-radius: 12px; background: var(--raised); box-shadow: inset 0 0 0 1px var(--line); }

@@ -2,7 +2,7 @@
 //! (the same rule as the Android app) and remembers what was sent, so files already backed up are
 //! skipped without uploading, and nothing on the NAS is ever overwritten.
 
-use crate::api::{self, BackupCheckItem, BackupDevice, Library, R, Session};
+use crate::api::{self, BackupCheckItem, BackupDevice, Entry, Library, Listing, R, Session};
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use windows_reactor::*;
@@ -17,6 +17,11 @@ pub struct BackupPage {
     lib_idx: Option<usize>,
     device: BackupDevice,
     custom: bool, // custom folder chosen (its text may still be empty while typing)
+    picking_dir: bool,
+    pick_dir: String,
+    pick_dirs: Vec<Entry>,
+    pick_new: String,
+    pick_err: Option<String>,
     running: bool,
     root: PathBuf,
     queue: VecDeque<PathBuf>,
@@ -37,6 +42,14 @@ pub enum Msg {
     Name(String),
     FolderMode(Option<usize>),
     CustomFolder(String),
+    OpenDirPicker,
+    PickListed(String, R<Listing>),
+    PickEnter(Option<usize>),
+    PickUp,
+    PickNewChanged(String),
+    PickMkdir,
+    PickMkdirDone(String, R<()>),
+    PickClosed(ContentDialogResult),
     ByMonth(bool),
     Rename(bool),
     Start,
@@ -83,6 +96,11 @@ impl Component for BackupPage {
             libs: vec![],
             lib_idx: None,
             custom: !device.folder.is_empty(),
+            picking_dir: false,
+            pick_dir: String::new(),
+            pick_dirs: vec![],
+            pick_new: String::new(),
+            pick_err: None,
             device,
             running: false,
             root: PathBuf::new(),
@@ -129,6 +147,75 @@ impl Component for BackupPage {
                 }
             }
             Msg::CustomFolder(v) => self.device.folder = v,
+            Msg::OpenDirPicker => {
+                if self.lib_idx.is_none() {
+                    return;
+                }
+                self.picking_dir = true;
+                self.pick_err = None;
+                self.pick_new.clear();
+                let start = self.device.folder.trim().trim_matches(['/', '\\']).replace('\\', "/");
+                self.load_pick_dir(start, cx);
+            }
+            Msg::PickListed(path, r) => {
+                if !self.picking_dir || path != self.pick_dir {
+                    return;
+                }
+                match r {
+                    Ok(l) => {
+                        self.pick_err = None;
+                        self.pick_dirs = l.entries.into_iter().filter(|e| e.dir && !e.name.starts_with(".neko")).collect();
+                    }
+                    Err(e) => {
+                        if !path.is_empty() {
+                            let parent = path.rsplit_once('/').map(|(p, _)| p.to_string()).unwrap_or_default();
+                            self.load_pick_dir(parent, cx);
+                        } else {
+                            self.pick_dirs.clear();
+                            self.pick_err = Some(e);
+                        }
+                    }
+                }
+            }
+            Msg::PickEnter(Some(i)) => {
+                if let Some(d) = self.pick_dirs.get(i).cloned() {
+                    self.load_pick_dir(d.path, cx);
+                }
+            }
+            Msg::PickEnter(None) => {}
+            Msg::PickUp => {
+                let parent = self.pick_dir.rsplit_once('/').map(|(p, _)| p.to_string()).unwrap_or_default();
+                self.load_pick_dir(parent, cx);
+            }
+            Msg::PickNewChanged(v) => self.pick_new = v,
+            Msg::PickMkdir => {
+                let raw = self.pick_new.trim().trim_matches(['/', '\\']).replace('\\', "/");
+                let invalid = raw.is_empty()
+                    || raw.split('/').any(|seg| seg.is_empty() || seg.starts_with('.') || seg.contains(['\\', ':', '*', '?', '"', '<', '>', '|']));
+                if invalid {
+                    self.pick_err = Some("資料夾名稱不能空白、不能包含 \\ : * ? \" < > |，也不能以 . 開頭。".into());
+                    return;
+                }
+                let Some(lib) = self.lib_idx.and_then(|i| self.libs.get(i)).cloned() else { return };
+                let target = if self.pick_dir.is_empty() { raw } else { format!("{}/{raw}", self.pick_dir) };
+                self.pick_new.clear();
+                self.pick_err = None;
+                let s = self.s.clone();
+                let t2 = target.clone();
+                cx.spawn_background(move |_| {
+                    Msg::PickMkdirDone(t2, s.send("POST", "/files/mkdir", &[], Some(serde_json::json!({ "lib": lib.id, "path": target }))).map(|_| ()))
+                });
+            }
+            Msg::PickMkdirDone(target, r) => match r {
+                Ok(()) => self.load_pick_dir(target, cx),
+                Err(e) => self.pick_err = Some(e),
+            },
+            Msg::PickClosed(res) => {
+                self.picking_dir = false;
+                if res == ContentDialogResult::Primary && !self.pick_dir.is_empty() {
+                    self.device.folder = self.pick_dir.clone();
+                }
+            }
             Msg::ByMonth(v) => self.device.by_month = v,
             Msg::Rename(v) => self.device.rename = v,
             Msg::Start => {
@@ -233,7 +320,22 @@ impl Component for BackupPage {
                         .selected_index(Some(if self.custom { 1 } else { 0 }))
                         .on_selection_changed(cx.callback(Msg::FolderMode)),
                     if self.custom {
-                        TextBox::new().text(self.device.folder.clone()).placeholder_text("例如 相片/工作室電腦").is_enabled(idle).on_text_changed(cx.callback(Msg::CustomFolder)).into()
+                        StackPanel::new()
+                            .orientation(Orientation::Horizontal)
+                            .spacing(8.0)
+                            .children((
+                                TextBox::new()
+                                    .width(260.0)
+                                    .text(self.device.folder.clone())
+                                    .placeholder_text("例如 相片/工作室電腦")
+                                    .is_enabled(idle)
+                                    .on_text_changed(cx.callback(Msg::CustomFolder)),
+                                Button::new()
+                                    .is_enabled(idle && self.lib_idx.is_some())
+                                    .on_click(cx.message(Msg::OpenDirPicker))
+                                    .content("瀏覽資料夾…"),
+                            ))
+                            .into()
                     } else {
                         View::from(StackPanel::new())
                     },
@@ -275,6 +377,51 @@ impl Component for BackupPage {
                 .text_wrapping(TextWrapping::Wrap)
                 .foreground(ThemeBrush::SystemCritical),
         ));
+        let crumb = if self.pick_dir.is_empty() {
+            lib_name.clone()
+        } else {
+            format!("{lib_name} › {}", self.pick_dir.replace('/', " › "))
+        };
+        let pick_rows: Vec<KeyedView> = self
+            .pick_dirs
+            .iter()
+            .map(|d| {
+                KeyedView::new(
+                    d.path.clone(),
+                    StackPanel::new()
+                        .orientation(Orientation::Horizontal)
+                        .spacing(8.0)
+                        .margin(Thickness::xy(0.0, 4.0))
+                        .children((SymbolIcon::new().symbol(Symbol::Folder), TextBlock::new().text(d.name.clone()).vertical_alignment(VerticalAlignment::Center))),
+                )
+            })
+            .collect();
+        let picker_content = StackPanel::new().spacing(10.0).min_width(420.0).children((
+            StackPanel::new().orientation(Orientation::Horizontal).spacing(8.0).children((
+                Button::new().is_enabled(!self.pick_dir.is_empty()).on_click(cx.message(Msg::PickUp)).content("上一層"),
+                TextBlock::new().text(crumb).vertical_alignment(VerticalAlignment::Center).text_trimming(TextTrimming::CharacterEllipsis),
+            )),
+            if pick_rows.is_empty() {
+                View::from(TextBlock::new().text("沒有子資料夾").opacity(0.68).margin(Thickness::xy(0.0, 8.0)))
+            } else {
+                ListView::new()
+                    .height(220.0)
+                    .selection_mode(ListViewSelectionMode::Single)
+                    .selected_index(None)
+                    .on_selection_changed(cx.callback(Msg::PickEnter))
+                    .collection_slot(ListViewSlot::Items, pick_rows)
+            },
+            StackPanel::new().orientation(Orientation::Horizontal).spacing(8.0).children((
+                TextBox::new().width(280.0).text(self.pick_new.clone()).placeholder_text("新資料夾名稱（可用 / 建多層）").on_text_changed(cx.callback(Msg::PickNewChanged)),
+                Button::new().is_enabled(!self.pick_new.trim().is_empty()).on_click(cx.message(Msg::PickMkdir)).content("建立"),
+            )),
+            if self.pick_dir.is_empty() {
+                View::from(TextBlock::new().text("請點進一個資料夾或先建立新資料夾作為備份位置。").opacity(0.72).text_wrapping(TextWrapping::Wrap))
+            } else {
+                View::from(StackPanel::new())
+            },
+            InfoBar::new().is_open(self.pick_err.is_some()).severity(InfoBarSeverity::Error).message(self.pick_err.clone().unwrap_or_default()).is_closable(false),
+        ));
         let page = StackPanel::new().spacing(crate::ui::GAP).margin(crate::ui::band(crate::ui::TOP, crate::ui::BOTTOM)).children((
             TextBlock::new().text("備份").font_size(28.0).font_weight(FontWeight::SEMI_BOLD),
             TextBlock::new()
@@ -282,6 +429,14 @@ impl Component for BackupPage {
                 .text_wrapping(TextWrapping::Wrap)
                 .margin(Thickness::new(0.0, 0.0, 0.0, crate::ui::GAP)),
             form,
+            ContentDialog::new()
+                .is_open(self.picking_dir)
+                .title("選擇備份資料夾")
+                .primary_button_text("選擇")
+                .is_primary_button_enabled(!self.pick_dir.is_empty())
+                .close_button_text("取消")
+                .on_closed(cx.callback(Msg::PickClosed))
+                .content(picker_content),
         ));
         Border::new()
             .background(Color::transparent())
@@ -292,6 +447,14 @@ impl Component for BackupPage {
 }
 
 impl BackupPage {
+    fn load_pick_dir(&mut self, path: String, cx: &ComponentContext<Self>) {
+        let Some(lib) = self.lib_idx.and_then(|i| self.libs.get(i)).cloned() else { return };
+        self.pick_dir = path.clone();
+        self.pick_err = None;
+        let s = self.s.clone();
+        cx.spawn_background(move |_| Msg::PickListed(path.clone(), s.get("/files", &[("lib", &lib.id), ("path", &path)])));
+    }
+
     fn next_chunk(&mut self, cx: &ComponentContext<Self>) {
         if !self.running {
             return;

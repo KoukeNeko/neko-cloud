@@ -295,7 +295,7 @@ fun BackupTargetScreen(nav: NavHostController) {
                 SectionTitle("備份到")
                 SettingRow("儲存空間", Backup.libraryName.ifEmpty { "未選擇" }) { pickLib = true }
                 ChoiceRow("預設資料夾", Backup.defaultFolder, Backup.folder.isEmpty()) { save { Backup.folder = "" } }
-                ChoiceRow("自訂", Backup.folder.ifEmpty { "選擇儲存空間裡的資料夾" }, Backup.folder.isNotEmpty()) { editFolder = true }
+                ChoiceRow("自訂", Backup.folder.ifEmpty { "選擇儲存空間裡的資料夾" }, Backup.folder.isNotEmpty()) { if (Backup.library.isNotEmpty()) editFolder = true }
                 SectionTitle("整理方式")
                 ToggleRow("自動建立年／月資料夾", "依拍攝日期放進 2026 › 11 這樣的資料夾", Backup.byMonth) { v -> save { Backup.byMonth = v } }
                 ToggleRow("依拍攝日期改名", "例如 IMG_20261126_095412.jpg，同一秒的會加上 _1、_2", Backup.rename) { v -> save { Backup.rename = v } }
@@ -309,8 +309,18 @@ fun BackupTargetScreen(nav: NavHostController) {
     if (editName) TextDialog("裝置名稱", Backup.deviceName, "會用在預設資料夾的名稱，方便在 NAS 上分辨是哪支手機。", path = false, onDismiss = { editName = false }) { v ->
         editName = false; save { Backup.deviceName = v }
     }
-    if (editFolder) TextDialog("自訂資料夾", Backup.folder.ifEmpty { Backup.defaultFolder }, "儲存空間裡的路徑，用 / 分隔，例如 相片/小明。", path = true, onDismiss = { editFolder = false }) { v ->
-        editFolder = false; save { Backup.folder = v.trim().trim('/') }
+    if (editFolder) FolderPicker(
+        lib = Backup.library,
+        libName = Backup.libraryName.ifEmpty { "儲存空間" },
+        title = "選擇備份資料夾",
+        confirmLabel = "選擇",
+        initialPath = Backup.folder.ifEmpty { "." },
+        allowRoot = false,
+        rootHint = "請先點進一個資料夾或建立新資料夾作為備份位置。",
+        onDismiss = { editFolder = false },
+    ) { dest ->
+        editFolder = false
+        save { Backup.folder = dest }
     }
 }
 

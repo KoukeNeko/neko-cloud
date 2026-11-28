@@ -251,36 +251,57 @@ struct FileInfoSheet: View {
     }
 }
 
-// MARK: - Move Destination Picker (Apple iOS Files "搬移")
+// MARK: - Library Folder Picker & Move Sheet
 
-struct FileMoveSheet: View {
+/// Reusable sheet for browsing, creating, and picking a folder inside one storage library.
+struct LibraryFolderPickerSheet: View {
     let lib: String
     let libName: String
-    let items: [Entry]
-    let currentDir: String
-    let onMoved: () -> Void
+    let title: String
+    let confirmTitle: String
+    let blockedPaths: Set<String>
+    let allowRoot: Bool
+    let rootHint: String?
+    let busy: Bool
+    let cannotConfirm: (String) -> Bool
+    let onConfirm: (String) -> Void
 
     @Environment(\.dismiss) private var dismiss
-    @State private var dir: String = ""
+    @State private var dir: String
     @State private var folders: [Entry] = []
     @State private var loading = false
     @State private var creating = false
     @State private var newFolder = ""
-    @State private var moving = false
 
-    private var blockedPaths: Set<String> {
-        Set(items.filter(\.dir).map(\.path))
+    init(
+        lib: String,
+        libName: String,
+        title: String,
+        confirmTitle: String,
+        initialDir: String = "",
+        blockedPaths: Set<String> = [],
+        allowRoot: Bool = true,
+        rootHint: String? = nil,
+        busy: Bool = false,
+        cannotConfirm: @escaping (String) -> Bool = { _ in false },
+        onConfirm: @escaping (String) -> Void
+    ) {
+        self.lib = lib
+        self.libName = libName
+        self.title = title
+        self.confirmTitle = confirmTitle
+        self.blockedPaths = blockedPaths
+        self.allowRoot = allowRoot
+        self.rootHint = rootHint
+        self.busy = busy
+        self.cannotConfirm = cannotConfirm
+        self.onConfirm = onConfirm
+        let cleaned = initialDir.trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        _dir = State(initialValue: cleaned)
     }
 
-    private var canMoveHere: Bool {
-        if moving { return false }
-        if dir == currentDir { return false }
-        return !blockedPaths.contains { dir == $0 || dir.hasPrefix($0 + "/") }
-    }
-
-    private var headerTitle: String {
-        if items.count == 1, let first = items.first { return "搬移「\(first.name)」" }
-        return "搬移 \(items.count) 個項目"
+    private var confirmDisabled: Bool {
+        busy || (!allowRoot && dir.isEmpty) || cannotConfirm(dir)
     }
 
     var body: some View {
@@ -324,9 +345,13 @@ struct FileMoveSheet: View {
                 } header: {
                     Text(dir.isEmpty ? libName : ([libName] + dir.split(separator: "/").map(String.init)).joined(separator: " › "))
                         .textCase(nil)
+                } footer: {
+                    if !allowRoot && dir.isEmpty, let rootHint {
+                        Text(rootHint)
+                    }
                 }
             }
-            .navigationTitle(headerTitle)
+            .navigationTitle(title)
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
@@ -340,19 +365,22 @@ struct FileMoveSheet: View {
                     }
                     .accessibilityLabel("新增資料夾")
 
-                    Button("搬移") {
-                        Task { await performMove() }
+                    Button(confirmTitle) {
+                        onConfirm(dir)
                     }
                     .bold()
-                    .disabled(!canMoveHere)
+                    .disabled(confirmDisabled)
                 }
             }
             .task(id: dir) { await loadFolders() }
             .alert("新增資料夾", isPresented: $creating) {
-                TextField("資料夾名稱", text: $newFolder)
+                TextField("資料夾名稱或路徑", text: $newFolder)
                 Button("建立") {
-                    let n = newFolder.trimmingCharacters(in: .whitespaces)
-                    guard !n.isEmpty else { return }
+                    let n = newFolder.trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+                    if let err = validateBackupFolder(n) {
+                        Toast.shared.show(err)
+                        return
+                    }
                     let target = dir.isEmpty ? n : "\(dir)/\(n)"
                     Task {
                         await attempt {
@@ -362,24 +390,72 @@ struct FileMoveSheet: View {
                     }
                 }
                 Button("取消", role: .cancel) {}
+            } message: {
+                Text("可用 / 建立多層子資料夾，例如「相片/iPhone」。")
             }
         }
+    }
+
+    private static func dirsOnly(_ entries: [Entry]) -> [Entry] {
+        entries.filter { $0.dir && !$0.name.hasPrefix(".neko") }
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
     private func loadFolders() async {
         let cache = FilesCache.shared
         if let cached = cache.entries(lib: lib, dir: dir) {
-            folders = cached.filter { $0.dir && !$0.name.hasPrefix(".neko") }
-                .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+            folders = Self.dirsOnly(cached)
         }
         loading = true
         defer { loading = false }
-        let raw = (try? await cache.fetchList(lib: lib, dir: dir)) ?? []
-        folders = raw.filter { $0.dir && !$0.name.hasPrefix(".neko") }
-            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        do {
+            let raw = try await cache.fetchList(lib: lib, dir: dir)
+            folders = Self.dirsOnly(raw)
+        } catch {
+            // Fall back toward library root if the initial path does not exist on the NAS yet.
+            if !dir.isEmpty {
+                dir = parentPath(of: dir)
+                return
+            }
+            Toast.shared.show(error.localizedDescription)
+        }
+    }
+}
+
+struct FileMoveSheet: View {
+    let lib: String
+    let libName: String
+    let items: [Entry]
+    let currentDir: String
+    let onMoved: () -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var moving = false
+
+    private var blockedPaths: Set<String> {
+        Set(items.filter(\.dir).map(\.path))
     }
 
-    private func performMove() async {
+    private var headerTitle: String {
+        if items.count == 1, let first = items.first { return "搬移「\(first.name)」" }
+        return "搬移 \(items.count) 個項目"
+    }
+
+    var body: some View {
+        LibraryFolderPickerSheet(
+            lib: lib,
+            libName: libName,
+            title: headerTitle,
+            confirmTitle: "搬移",
+            blockedPaths: blockedPaths,
+            busy: moving,
+            cannotConfirm: { $0 == currentDir }
+        ) { destDir in
+            Task { await performMove(to: destDir) }
+        }
+    }
+
+    private func performMove(to dir: String) async {
         moving = true
         defer { moving = false }
         var done = 0

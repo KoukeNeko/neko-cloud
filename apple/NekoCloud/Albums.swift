@@ -891,8 +891,14 @@ struct PlacesScreen: View {
     private func locate() async {
         locating = true
         defer { locating = false }
+        #if os(iOS)
         let session = CLServiceSession(authorization: .whenInUse)
         defer { session.invalidate() }
+        #else
+        let manager = CLLocationManager() // no CLServiceSession on the Mac; kept alive while the updates run
+        manager.requestWhenInUseAuthorization()
+        defer { _ = manager }
+        #endif
         do {
             for try await u in CLLocationUpdate.liveUpdates() {
                 if u.authorizationDenied || u.authorizationDeniedGlobally {

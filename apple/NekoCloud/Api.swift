@@ -388,13 +388,20 @@ enum Api {
     }
     /** Creates a public link for an album, photos, or a file/folder; [days] 0 means it never expires. */
     static func createShare(albumId: String? = nil, ids: [String] = [], lib: String? = nil, path: String? = nil, title: String? = nil, days: Int = 0) async throws -> URL? {
+        shareURL(try await newShare(albumId: albumId, ids: ids, lib: lib, path: path, title: title, days: days))
+    }
+    static func newShare(albumId: String? = nil, ids: [String] = [], lib: String? = nil, path: String? = nil, title: String? = nil, days: Int = 0) async throws -> Share {
         var body: [String: Any]
         if let lib, let path { body = ["lib": lib, "path": path] }
         else if let albumId { body = ["albumId": albumId] }
         else { body = ["ids": ids] }
         if let title { body["title"] = title }
         if days > 0 { body["days"] = days }
-        return shareURL(try JSONDecoder().decode(Share.self, from: try await sendData("POST", ApiPaths.shareCreate, body)))
+        return try JSONDecoder().decode(Share.self, from: try await sendData("POST", ApiPaths.shareCreate, body))
+    }
+    /** Changes a link: "days" (0 never expires), "password" ("" removes it), or "allowDownload". */
+    static func updateShare(_ token: String, _ body: [String: Any]) async throws -> Share {
+        try JSONDecoder().decode(Share.self, from: try await sendData("PUT", ApiPaths.shareUpdate(token), body))
     }
     static func albums() async throws -> [Album] { try await get(ApiPaths.albums) }
     static func collections() async throws -> Collections { try await get(ApiPaths.photosCollections) }

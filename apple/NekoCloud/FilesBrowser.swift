@@ -44,6 +44,7 @@ struct DriveScreen: View {
     @State private var deletingEntries: [Entry]?
     @State private var movingEntries: [Entry]?
     @State private var infoEntry: Entry?
+    @State private var sharingEntry: Entry?
     @State private var sharingLibrary = false
 
     init(lib: String, dir: String, path: Binding<[Route]>) {
@@ -131,6 +132,9 @@ struct DriveScreen: View {
                 FileInfoSheet(lib: lib, libName: libName, entry: e, canWrite: canWrite) {
                     Task { await load() }
                 }
+            }
+            .sheet(item: $sharingEntry) { e in
+                ItemShareSheet(lib: lib, path: e.path, name: e.name, dir: e.dir, canWrite: canWrite)
             }
             .sheet(isPresented: Binding(get: { movingEntries != nil }, set: { if !$0 { movingEntries = nil } })) {
                 if let list = movingEntries {
@@ -384,11 +388,7 @@ struct DriveScreen: View {
         } else {
             Button("下載 ZIP", systemImage: "doc.zipper") { Task { await downloadZip([e]) } }
         }
-        Menu("建立分享連結", systemImage: "link") {
-            Button("永久") { Task { await createLink(e, days: 0) } }
-            Button("7 天") { Task { await createLink(e, days: 7) } }
-            Button("30 天") { Task { await createLink(e, days: 30) } }
-        }
+        Button("分享連結與權限", systemImage: "person.crop.circle.badge.plus") { sharingEntry = e }
         if canWrite {
             Divider()
             Button("刪除", systemImage: "trash", role: .destructive) { deletingEntries = [e] }
@@ -748,14 +748,6 @@ struct DriveScreen: View {
         let name = chosen.count == 1 ? "\(chosen[0].name).zip" : "Neko Cloud 下載.zip"
         await attempt {
             presentShare([try await Api.download(u, name: name)])
-        }
-    }
-
-    private func createLink(_ e: Entry, days: Int) async {
-        await attempt {
-            if let u = try await Api.createShare(lib: lib, path: e.path, days: days) {
-                presentShare([u])
-            }
         }
     }
 

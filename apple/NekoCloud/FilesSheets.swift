@@ -49,7 +49,7 @@ struct FileInfoSheet: View {
             .task { await loadDetails() }
             .quickLookPreview($preview)
             .sheet(isPresented: $sharingItem) {
-                ItemMembersSheet(lib: lib, path: entry.path, name: entry.name, canWrite: canWrite)
+                ItemShareSheet(lib: lib, path: entry.path, name: entry.name, dir: entry.dir, canWrite: canWrite)
             }
             .confirmationDialog("還原這個版本？", isPresented: Binding(get: { restoringVersion != nil }, set: { if !$0 { restoringVersion = nil } }), titleVisibility: .visible) {
                 Button("還原") {
@@ -121,18 +121,10 @@ struct FileInfoSheet: View {
                 }
             }
 
-            Menu {
-                Button("永久有效") { Task { await createLink(0) } }
-                Button("7 天後到期") { Task { await createLink(7) } }
-                Button("30 天後到期") { Task { await createLink(30) } }
-            } label: {
-                Label("建立公開分享連結", systemImage: "link")
-            }
-
             Button {
                 sharingItem = true
             } label: {
-                Label("成員共用權限", systemImage: "person.2")
+                Label("分享", systemImage: "person.crop.circle.badge.plus")
             }
         }
     }
@@ -209,14 +201,6 @@ struct FileInfoSheet: View {
             versions = (try? await Api.fileVersions(lib, entry.path)) ?? []
         }
         activities = await a
-    }
-
-    private func createLink(_ days: Int) async {
-        await attempt {
-            if let u = try await Api.createShare(lib: lib, path: entry.path, days: days) {
-                presentShare([u])
-            }
-        }
     }
 
     private func restoreVersion(_ v: Entry) async {
@@ -381,16 +365,25 @@ struct FileMoveSheet: View {
 
 // MARK: - Item Members Sheet
 
-struct ItemMembersSheet: View {
+/**
+ * Share a file or folder, as the web's dialog does (and Google Drive's): who has access, adding someone,
+ * and the public link with its expiry, password and download switch.
+ */
+struct ItemShareSheet: View {
     let lib: String
     let path: String
     let name: String
+    let dir: Bool
     let canWrite: Bool
 
     @Environment(\.dismiss) private var dismiss
     @State private var data: ItemMembersReply?
     @State private var users: [String] = []
-    @State private var adding = ""
+    @State private var link: Share?
+    @State private var linkLoaded = false
+    @State private var settingPassword = false
+    @State private var password = ""
+    @State private var stopping = false
 
     private var members: [ItemShareMember] { data?.members ?? [] }
     private var libUsers: [ItemLibraryUser] { data?.libraryUsers ?? [] }
@@ -398,87 +391,199 @@ struct ItemMembersSheet: View {
         let taken = Set(members.map(\.username) + libUsers.map(\.username) + [data?.owner ?? "", Auth.shared.session?.username ?? ""])
         return users.filter { !taken.contains($0) }
     }
+    private var kind: String { dir ? "資料夾" : "檔案" }
 
     var body: some View {
         NavigationStack {
-            List {
-                if let data {
-                    Section("存取權限") {
-                        HStack(spacing: 12) {
-                            Avatar(name: data.owner ?? "管理員")
-                            Text(data.owner ?? "管理員")
-                            Spacer()
-                            Text("擁有者").foregroundStyle(.secondary)
-                        }
-                        ForEach(libUsers) { u in
-                            HStack(spacing: 12) {
-                                Avatar(name: u.username)
-                                Text(u.username)
-                                Spacer()
-                                Text(u.canEdit ? "儲存空間編輯" : "儲存空間檢視")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                        ForEach(members) { m in
-                            HStack(spacing: 12) {
-                                Avatar(name: m.username)
-                                VStack(alignment: .leading) {
-                                    Text(m.username)
-                                    Text("僅限此項目 · 可檢視").font(.caption).foregroundStyle(.secondary)
-                                }
-                            }
-                            .swipeActions {
-                                if canWrite {
-                                    Button("移除", role: .destructive) { Task { await remove(m) } }
-                                }
-                            }
-                        }
-                    }
-
-                    if canWrite {
-                        Section("與其他帳號共用（唯讀）") {
-                            Picker("使用者", selection: $adding) {
-                                if candidates.isEmpty { Text("沒有其他可加入的使用者").tag("") }
-                                ForEach(candidates, id: \.self) { Text($0).tag($0) }
-                            }
-                            Button("加入") { Task { await add() } }
-                                .disabled(adding.isEmpty)
-                        }
-                        .disabled(candidates.isEmpty)
-                    }
-                }
+            Form {
+                peopleSection
+                linkSection
             }
-            .navigationTitle("共用「\(name)」")
+            .formStyle(.grouped)
+            .navigationTitle("分享「\(name)」")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() }.bold() } }
             .task { await load() }
+            .confirmationDialog("停用這個連結？", isPresented: $stopping, titleVisibility: .visible) {
+                Button("停用連結", role: .destructive) { Task { await stop() } }
+            } message: { Text("已經拿到連結的人就打不開了。") }
         }
     }
+
+    // MARK: People
+
+    @ViewBuilder private var peopleSection: some View {
+        Section {
+            if let data {
+                person(data.owner ?? "管理員", note: "擁有者")
+                ForEach(libUsers.filter { $0.username != data.owner }) { u in
+                    person(u.username, note: "\(data.library ?? "儲存空間") 的使用者") {
+                        Text(u.canEdit ? "可編輯" : "可檢視").foregroundStyle(.secondary)
+                    }
+                }
+                ForEach(members) { m in
+                    person(m.username, note: "只能看到這個\(kind)") {
+                        if canWrite {
+                            Menu {
+                                Button("可檢視", systemImage: "checkmark") {}
+                                Divider()
+                                Button("移除存取權", systemImage: "person.badge.minus", role: .destructive) { Task { await remove(m) } }
+                            } label: {
+                                Label("可檢視", systemImage: "chevron.up.chevron.down").labelStyle(.titleAndIcon)
+                            }
+                            .fixedSize()
+                        } else {
+                            Text("可檢視").foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                if canWrite {
+                    Menu {
+                        ForEach(candidates, id: \.self) { u in Button(u) { Task { await add(u) } } }
+                    } label: {
+                        Label("新增使用者", systemImage: "person.badge.plus")
+                    }
+                    .disabled(candidates.isEmpty)
+                }
+            } else {
+                ProgressView().frame(maxWidth: .infinity)
+            }
+        } header: {
+            Text("有存取權的使用者")
+        } footer: {
+            if canWrite && data != nil && candidates.isEmpty { Text("沒有其他可以加入的使用者。") }
+        }
+    }
+
+    private func person(_ name: String, note: String, @ViewBuilder trailing: () -> some View = { EmptyView() }) -> some View {
+        HStack(spacing: 12) {
+            Avatar(name: name)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(name == Auth.shared.session?.username ? "\(name)（你）" : name)
+                Text(note).font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer()
+            trailing()
+        }
+    }
+
+    // MARK: Link
+
+    @ViewBuilder private var linkSection: some View {
+        Section {
+            if let link, let url = Api.shareURL(link) {
+                Text(url.absoluteString).font(.callout.monospaced()).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
+                HStack {
+                    Button("複製連結", systemImage: "doc.on.doc") { copyText(url.absoluteString) }
+                    Spacer()
+                    ShareLink(item: url) { Label("傳送", systemImage: "square.and.arrow.up") }
+                }
+                .buttonStyle(.borderless)
+                if canWrite {
+                    Picker(selection: Binding(get: { days(link) }, set: { d in Task { await update(["days": d]) } })) {
+                        ForEach([1, 7, 30, 90], id: \.self) { Text("\($0) 天").tag($0) }
+                        Text("永不過期").tag(0)
+                        // An expiry set elsewhere that is not one of the above still shows.
+                        if ![0, 1, 7, 30, 90].contains(days(link)) { Text("\(days(link)) 天").tag(days(link)) }
+                    } label: {
+                        Label { Text("到期時間"); Text(expiry(link)) } icon: { Image(systemName: "calendar") }
+                    }
+                    Toggle(isOn: Binding(get: { link.hasPassword == true || settingPassword }, set: { on in
+                        if on { settingPassword = true } else { settingPassword = false; password = ""; Task { await update(["password": ""], done: "已移除密碼") } }
+                    })) {
+                        Label { Text("需要密碼"); if link.hasPassword == true { Text("開啟連結時要先輸入密碼") } } icon: { Image(systemName: "lock") }
+                    }
+                    if settingPassword {
+                        HStack {
+                            SecureField("4 到 72 個字元", text: $password)
+                            Button("設定") { Task { await setPassword() } }.disabled(password.count < 4)
+                        }
+                    }
+                    Toggle(isOn: Binding(get: { link.allowDownload != false }, set: { on in Task { await update(["allowDownload": on]) } })) {
+                        Label { Text("允許下載"); Text("關閉後只能線上預覽") } icon: { Image(systemName: "arrow.down.circle") }
+                    }
+                    Button("停用連結", systemImage: "xmark.circle", role: .destructive) { stopping = true }
+                }
+            } else if linkLoaded {
+                Text("還沒有公開連結。知道連結的人不用登入就能\(dir ? "瀏覽這個資料夾" : "查看這個檔案")。")
+                    .font(.subheadline).foregroundStyle(.secondary)
+                if canWrite { Button("建立連結", systemImage: "link") { Task { await create() } } }
+            } else {
+                ProgressView().frame(maxWidth: .infinity)
+            }
+        } header: {
+            Text("公開連結")
+        }
+    }
+
+    /** The link's length in days as set, as the web reads it; 0 when it never expires. */
+    private func days(_ s: Share) -> Int {
+        guard let x = s.expiresAt, let e = parseDate(x), let c = parseDate(s.createdAt) else { return 0 }
+        return max(1, Int((e.timeIntervalSince(c) / 86400).rounded()))
+    }
+
+    private func expiry(_ s: Share) -> String {
+        guard let x = s.expiresAt, let e = parseDate(x) else { return "連結不會自動失效" }
+        let left = Int(ceil(e.timeIntervalSinceNow / 86400))
+        return "\(e.formatted(date: .abbreviated, time: .shortened)) 到期 · " + (left <= 0 ? "已過期" : "剩 \(left) 天")
+    }
+
+    // MARK: Actions
 
     private func load() async {
         await attempt {
             data = try await Api.fileMembers(lib, path)
             users = (try? await Api.users()) ?? []
-            if !candidates.contains(adding) { adding = candidates.first ?? "" }
         }
+        link = (try? await Api.shares())?.first { $0.lib == lib && $0.file == path }
+        linkLoaded = true
     }
 
-    private func add() async {
-        guard !adding.isEmpty else { return }
+    private func add(_ username: String) async {
         await attempt {
-            try await Api.addFileMember(lib, path, username: adding)
-            Toast.shared.show("已與 \(adding) 共用")
-            await load()
+            try await Api.addFileMember(lib, path, username: username)
+            Toast.shared.show("已分享給 \(username)")
+            data = try await Api.fileMembers(lib, path)
         }
     }
 
     private func remove(_ m: ItemShareMember) async {
         await attempt {
             try await Api.removeFileMember(lib, path, userId: m.id)
-            await load()
+            Toast.shared.show("已移除 \(m.username)")
+            data = try await Api.fileMembers(lib, path)
+        }
+    }
+
+    private func create() async {
+        await attempt {
+            let s = try await Api.newShare(lib: lib, path: path, days: 30) // the web's default too
+            link = s
+            if let u = Api.shareURL(s) { copyText(u.absoluteString) }
+        }
+    }
+
+    private func update(_ body: [String: Any], done: String? = nil) async {
+        guard let token = link?.token else { return }
+        await attempt {
+            link = try await Api.updateShare(token, body)
+            if let done { Toast.shared.show(done) }
+        }
+    }
+
+    private func setPassword() async {
+        await update(["password": password], done: "已設定密碼")
+        if link?.hasPassword == true { settingPassword = false; password = "" }
+    }
+
+    private func stop() async {
+        guard let token = link?.token else { return }
+        await attempt {
+            try await Api.deleteShare(token)
+            link = nil
+            Toast.shared.show("已停用連結")
         }
     }
 }

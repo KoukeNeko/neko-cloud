@@ -661,6 +661,7 @@ struct FilesScreen: View {
     @State private var searching = false
     @State private var preview: URL?
     @State private var infoTarget: (lib: String, libName: String, entry: Entry, canWrite: Bool)?
+    @State private var shareTarget: (lib: String, entry: Entry, canWrite: Bool)?
     @State private var favoritesExpanded = true
     @State private var locationsExpanded = true
     @State private var browseMoreExpanded = true
@@ -701,6 +702,11 @@ struct FilesScreen: View {
         .refreshable { await loadAll() }
         .task(id: query) { await runSearch() }
         .quickLookPreview($preview)
+        .sheet(isPresented: Binding(get: { shareTarget != nil }, set: { if !$0 { shareTarget = nil } })) {
+            if let t = shareTarget {
+                ItemShareSheet(lib: t.lib, path: t.entry.path, name: t.entry.name, dir: t.entry.dir, canWrite: t.canWrite)
+            }
+        }
         .sheet(isPresented: Binding(get: { infoTarget != nil }, set: { if !$0 { infoTarget = nil } })) {
             if let t = infoTarget {
                 FileInfoSheet(lib: t.lib, libName: t.libName, entry: t.entry, canWrite: t.canWrite) {
@@ -828,6 +834,9 @@ struct FilesScreen: View {
                                 Task { await shareEntry(libId, e) }
                             }
                         }
+                        Button("分享連結與權限", systemImage: "person.crop.circle.badge.plus") {
+                            shareTarget = (libId, e, libMap[libId]?.role != "view")
+                        }
                         Button("從喜好項目移除", systemImage: "star.slash", role: .destructive) {
                             Task { await unstar(libId, e) }
                         }
@@ -896,6 +905,9 @@ struct FilesScreen: View {
                         Button("分享", systemImage: "square.and.arrow.up") {
                             Task { await shareEntry(libId, e) }
                         }
+                    }
+                    Button("分享連結與權限", systemImage: "person.crop.circle.badge.plus") {
+                        shareTarget = (libId, e, libMap[libId]?.role != "view")
                     }
                     let isStarred = e.starred == true
                     Button(isStarred ? "從喜好項目移除" : "加入喜好項目", systemImage: isStarred ? "star.slash" : "star") {

@@ -330,7 +330,7 @@ private func ago(_ s: String?) -> String {
     return f.localizedString(for: d, relativeTo: .now)
 }
 
-private func copyText(_ s: String) {
+func copyText(_ s: String) {
     #if os(iOS)
     UIPasteboard.general.string = s
     #else

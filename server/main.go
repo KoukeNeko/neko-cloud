@@ -20,7 +20,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-const version = "0.1.0"
+var version = "0.1.0" // release builds set it with -ldflags "-X main.version=…"
 
 //go:embed schema.sql
 var schemaSQL string
@@ -40,6 +40,7 @@ type Config struct {
 	PublicURL      string // optional default WAN HTTPS URL
 	LanURL         string // optional default LAN URL
 	SetupToken     string // optional explicit first-run setup token
+	MediaRoot      string // where the folder picker starts; the container's /media mount
 }
 
 type Server struct {
@@ -84,6 +85,7 @@ func loadConfig() Config {
 		PublicURL:      strings.TrimRight(strings.TrimSpace(env("NEKO_PUBLIC_URL", "")), "/"),
 		LanURL:         strings.TrimRight(strings.TrimSpace(env("NEKO_LAN_URL", "")), "/"),
 		SetupToken:     strings.TrimSpace(env("NEKO_SETUP_TOKEN", "")),
+		MediaRoot:      env("NEKO_MEDIA_ROOT", "/media"),
 	}
 }
 

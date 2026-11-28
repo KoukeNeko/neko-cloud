@@ -148,6 +148,59 @@ func (s *Server) resetPassword(w http.ResponseWriter, r *http.Request) error {
 	return s.setPassword(w, r, r.PathValue("id"), in.Password)
 }
 
+// folders lists the subfolders of a server path for the setup folder picker. Admins can already
+// add any absolute path as a library, so browsing grants nothing new. Empty path = the media root.
+func (s *Server) folders(w http.ResponseWriter, r *http.Request) error {
+	p := strings.TrimSpace(r.URL.Query().Get("path"))
+	if p == "" {
+		p = s.cfg.MediaRoot
+		if fi, err := os.Stat(p); err != nil || !fi.IsDir() {
+			p, _ = os.UserHomeDir()
+		}
+	}
+	if !filepath.IsAbs(p) {
+		return errBad("請填寫伺服器上的完整資料夾路徑")
+	}
+	p = filepath.Clean(p)
+	ents, err := os.ReadDir(p)
+	if err != nil {
+		return errBad("無法開啟這個資料夾：" + p)
+	}
+	used := map[string]string{}
+	rows, err := s.db.Query(r.Context(), `SELECT path, name FROM libraries`)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var lp, ln string
+		if rows.Scan(&lp, &ln) == nil {
+			used[filepath.Clean(lp)] = ln
+		}
+	}
+	rows.Close()
+	type dir struct {
+		Name    string `json:"name"`
+		Path    string `json:"path"`
+		Library string `json:"library,omitempty"` // name of the library already at this path
+	}
+	dirs := []dir{}
+	for _, e := range ents {
+		if strings.HasPrefix(e.Name(), ".") || strings.HasPrefix(e.Name(), "@") || strings.HasPrefix(e.Name(), "#") {
+			continue // .neko-trash, Synology @eaDir, #recycle
+		}
+		full := filepath.Join(p, e.Name())
+		if fi, err := os.Stat(full); err == nil && fi.IsDir() { // Stat follows symlinked folders
+			dirs = append(dirs, dir{e.Name(), full, used[full]})
+		}
+	}
+	parent := filepath.Dir(p)
+	if parent == p {
+		parent = ""
+	}
+	writeJSON(w, 200, map[string]any{"path": p, "parent": parent, "root": s.cfg.MediaRoot, "library": used[p], "dirs": dirs})
+	return nil
+}
+
 func (s *Server) createLibrary(w http.ResponseWriter, r *http.Request) error {
 	var in struct {
 		Name, Path string

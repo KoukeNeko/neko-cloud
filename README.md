@@ -1,5 +1,7 @@
 # Neko Cloud
 
+[![CI](https://github.com/KoukeNeko/neko-cloud/actions/workflows/ci.yml/badge.svg)](https://github.com/KoukeNeko/neko-cloud/actions/workflows/ci.yml)
+
 A self-hosted NAS app: one server (`nekod`, Go + PostgreSQL) with a Web Admin, and two Windows apps (Rust + WinUI 3): Neko Cloud for Files and Backup, and Neko 相片 for photos.
 
 - Your files stay where they are, in the same folders. Neko Cloud only indexes them. A moved file keeps its ID, so it stays in its albums.
@@ -15,31 +17,49 @@ apple/     Neko Cloud for iOS, iPadOS and macOS (SwiftUI)
 design/    UI mockups (open design/android/index.html?state=light|dark)
 ```
 
-## Run with Kiri (or Docker)
+## Install (Docker)
 
-[Kiri](https://github.com/libracoder/kiri) is Docker-compatible: it ships a `kiri` Docker context and its own `kiri compose`. On Windows it runs on WSL 2.
+Images for `linux/amd64` and `linux/arm64` are published to `ghcr.io/koukeneko/neko-cloud` on every push to `master` (`latest`) and for each `v*` tag. You need Docker with Compose v2 (Synology Container Manager, QNAP Container Station, Unraid and plain Linux all work).
 
-1. Put the folders you want to serve under `./media`, or change the `./media:/media` bind mount in `docker-compose.yml`.
-2. Set a database password:
+```sh
+curl -fsSLO https://raw.githubusercontent.com/KoukeNeko/neko-cloud/master/docker-compose.yml
+curl -fsSL https://raw.githubusercontent.com/KoukeNeko/neko-cloud/master/.env.example -o .env
+# edit .env: NEKO_DB_PASSWORD, and NEKO_MEDIA = the folder that holds your photos and files
+docker compose up -d
+```
 
-   ```powershell
-   $env:NEKO_DB_PASSWORD = "something-long"
-   ```
+Open `http://<this machine>:8080`. The first visit walks you through setup:
 
-3. Build the image and start everything:
+1. **Create the admin account.** From outside your LAN this also asks for a setup code, printed in `docker compose logs nekod`.
+2. **Choose folders.** The page lists the folders under `/media` (your `NEKO_MEDIA`); tick the ones to add. Files stay where they are.
+3. **Connect devices.** Pair a phone by QR code, or copy the address for the desktop apps.
 
-   ```powershell
-   kiri build -t neko-cloud/nekod ./server
-   kiri compose up -d
-   ```
+You can reopen setup any time from 管理 → 總覽 while there is no storage yet, or at `#/welcome`.
 
-   With Docker it is `docker compose up -d --build`. Running `docker --context kiri compose up -d` also works.
-4. Open `http://localhost:8080`. The first visit asks you to create the admin account.
-5. In **Storage**, add libraries by their path *inside the container*, e.g. `/media/photos`. Keep "索引相片與影片" ticked for libraries that should show up in the timeline.
+| Volume | Holds | Back it up? |
+|---|---|---|
+| `${NEKO_MEDIA}` → `/media` | Your own folders. Neko Cloud reads them and writes uploads, backups and `.neko-trash/` into them. | Yes, it's your data |
+| `pgdata` | PostgreSQL: accounts, albums, shares, people, the file index | Yes (`docker compose exec db pg_dump -U neko neko`) |
+| `nekodata` → `/data` | Thumbnails and the place-name table | No, they are rebuilt |
+| `mlmodels` | ML models (only with the `ml` profile) | No |
 
-A separate indexing/thumbnail worker is optional: `docker compose --profile worker up -d`. The Kiri README does not say whether compose profiles, `build:` or healthcheck conditions are supported. That is why step 3 builds the image first; nekod also retries the database for 30 s on its own. It needs the same `/media` and `/data` mounts as nekod.
+To upgrade: `docker compose pull && docker compose up -d`. To pin a version, set `NEKO_VERSION=0.2.0` in `.env`.
 
-Compose publishes nekod on `127.0.0.1:8080` by default. For direct access from other devices on your LAN, set `NEKO_BIND` to your NAS's LAN IP and port, for example `192.168.1.10:8080`. The Caddy and Tailscale profiles reach nekod through their private Compose network. Set `NEKO_TRUST_PROXY=1` for these profiles. Only the Tailscale profile needs `TS_AUTHKEY`.
+Compose listens on `NEKO_BIND` (`.env.example` uses `0.0.0.0:8080` so phones on your LAN can reach it). Optional profiles: `worker` (a second indexing box; it needs the same `/media` and `/data` mounts), `ml` (content search and people; set `NEKO_ML_URL=http://ml:3003`), and `tailscale` / `caddy` for remote access (set `NEKO_TRUST_PROXY=1`; see [docs/remote-access.md](docs/remote-access.md)).
+
+To build from this checkout instead of pulling, run `docker compose up -d --build`. [Kiri](https://github.com/libracoder/kiri) works too: `kiri build -t ghcr.io/koukeneko/neko-cloud ./server && kiri compose up -d`.
+
+## CI
+
+[`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs on every push and pull request:
+
+- **Server**: `go vet` and `go test` against PostgreSQL 17, with ffmpeg.
+- **Web and shared**: the generated platform code matches `shared/contract.json`, the conformance tests pass, and every web script parses.
+- **Android**: unit tests and a debug APK (uploaded as an artifact).
+- **Apple**: iOS Simulator and macOS builds, unsigned.
+- **Windows**: `cargo test` and a release build (uploaded as an artifact).
+- **Container images**: built for amd64 and arm64 and pushed to GHCR; pull requests only build.
+- **Compose smoke test**: `docker compose up --wait`, then checks that health and the setup page answer.
 
 ## Run without containers (Windows dev)
 
@@ -62,6 +82,7 @@ cd server; go run .
 | `NEKO_GEONAMES` | the GeoNames `cities15000.zip` URL |
 | `NEKO_TRUST_PROXY` | `0`. Set to `1` to trust forwarding headers from configured proxy peers |
 | `NEKO_TRUSTED_PROXIES` | `127.0.0.1/32,::1/128`. Use a comma-separated list of your proxies' IPs or CIDRs |
+| `NEKO_MEDIA_ROOT` | `/media`. Where the setup page's folder picker starts (your home folder if it doesn't exist) |
 
 ### Place names
 

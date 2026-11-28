@@ -1,6 +1,8 @@
 # Neko Cloud: PostgreSQL + nekod. Works with Docker or Kiri (see README.md).
-# Put the folders you want to serve under ./media (or change the bind mount);
-# in Web Admin, add libraries by their in-container path, e.g. /media/photos.
+#   cp .env.example .env    # set NEKO_DB_PASSWORD and NEKO_MEDIA (your NAS folders)
+#   docker compose up -d    # then open http://<this machine>:8080
+# The setup page lists the folders under /media; pick the ones to add.
+# Data lives in named volumes: pgdata (accounts, albums, index), nekodata (thumbnails).
 services:
   db:
     image: postgres:17-alpine
@@ -17,8 +19,8 @@ services:
       retries: 10
 
   nekod:
-    image: neko-cloud/nekod
-    build: ./server
+    image: ghcr.io/koukeneko/neko-cloud:${NEKO_VERSION:-latest}
+    build: ./server # `docker compose up -d --build` builds from this checkout instead
     restart: unless-stopped
     depends_on:
       db:
@@ -40,13 +42,13 @@ services:
         aliases: [nekod-proxy]
     volumes:
       - nekodata:/data
-      - ./media:/media
+      - ${NEKO_MEDIA:-./media}:/media
 
   # Optional: a separate worker box for thumbnails/indexing. Start with
   #   docker compose --profile worker up -d
   # It needs the same /media and /data mounts as nekod.
   worker:
-    image: neko-cloud/nekod
+    image: ghcr.io/koukeneko/neko-cloud:${NEKO_VERSION:-latest}
     profiles: [worker]
     restart: unless-stopped
     depends_on:
@@ -58,13 +60,13 @@ services:
       NEKO_ML_URL: ${NEKO_ML_URL:-}
     volumes:
       - nekodata:/data
-      - ./media:/media
+      - ${NEKO_MEDIA:-./media}:/media
 
   # Optional: content search and people (faces). Start with
   #   NEKO_ML_URL=http://ml:3003 docker compose --profile ml up -d
   # First start downloads ~1 GB of models into the mlmodels volume.
   ml:
-    image: neko-cloud/ml
+    image: ghcr.io/koukeneko/neko-cloud-ml:${NEKO_VERSION:-latest}
     build: ./ml
     profiles: [ml]
     restart: unless-stopped

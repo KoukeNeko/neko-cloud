@@ -774,6 +774,52 @@ select.sel-chip { width: auto; }
 .login .btn.pri { width: 100%; height: 48px; border-radius: 12px; margin-top: 4px; }
 .login .srv { display: flex; align-items: center; justify-content: center; gap: var(--stack); color: var(--muted); font-size: 12px; margin-top: 4px; }
 
+/* first-run setup (welcome.js): the sign-in card, wider, walking through two steps */
+.welcome { overflow-y: auto !important; }
+.welcome .card2 { width: min(560px, 100%); max-height: calc(100dvh - 2 * var(--pad)); overflow-y: auto; }
+.welcome .card2 > .btn.txt { justify-self: center; }
+.wz-steps { list-style: none; display: flex; gap: var(--pad); margin: 0 0 var(--stack); padding: 0; font-size: 13px; }
+.wz-steps li { display: flex; align-items: center; gap: var(--stack); }
+.wz-steps .dot { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; box-shadow: inset 0 0 0 1.5px var(--faint); font-size: 12px; font-weight: 600; }
+.wz-steps .dot .i { font-size: 16px; }
+.wz-steps .on { color: var(--ink); font-weight: 600; }
+.wz-steps .on .dot, .wz-steps .done .dot { background: var(--accent); color: var(--on-accent); box-shadow: none; }
+.wz-path { display: flex; align-items: center; gap: var(--stack); min-width: 0; }
+.wz-path .mono { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: color-mix(in srgb, var(--ink) 82%, transparent); }
+.welcome input::placeholder { color: color-mix(in srgb, var(--ink) 62%, transparent); }
+.welcome .tag { display: inline-flex; align-items: center; gap: 2px; font-size: 12px; font-weight: 500; color: var(--ink); background: var(--hover2); border-radius: 6px; padding: 1px 8px; white-space: nowrap; }
+.welcome .tag .i { font-size: 14px; }
+.wz-list { list-style: none; margin: 0; padding: 4px; border-radius: 14px; background: color-mix(in srgb, var(--ink) 5%, transparent); max-height: 300px; overflow-y: auto; }
+.wz-list li { display: flex; align-items: center; border-radius: 10px; }
+.wz-list li:hover { background: color-mix(in srgb, var(--ink) 6%, transparent); }
+.wz-list li:has(input:checked:not(:disabled)) { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.wz-list .check { flex: 1; min-width: 0; min-height: 44px; padding: 0 var(--stack) 0 var(--item); cursor: pointer; }
+.wz-list .check.off { cursor: default; color: var(--muted); }
+.wz-list .check .i { color: var(--k-folder); }
+.wz-list .n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wz-empty { display: grid; justify-items: center; gap: var(--stack); text-align: center; padding: var(--pad); border-radius: 14px; background: color-mix(in srgb, var(--ink) 5%, transparent); color: var(--muted); }
+.wz-empty > .i { font-size: 32px; }
+.wz-empty b { color: var(--ink); }
+.wz-empty code { font-family: var(--mono); font-size: 12px; background: var(--hover2); border-radius: 4px; padding: 1px 5px; color: var(--ink); }
+.wz-manual summary { cursor: pointer; font-size: 13px; width: max-content; list-style: none; display: flex; align-items: center; gap: 2px; }
+.wz-manual summary::-webkit-details-marker { display: none; }
+.wz-manual summary .i { font-size: 18px; transition: transform .15s var(--ease); }
+.wz-manual[open] summary .i { transform: rotate(90deg); }
+.wz-manual form { display: flex; gap: var(--stack); margin-top: var(--stack); }
+.wz-manual input { font-size: 16px; } /* 16px keeps iOS Safari from zooming in */
+.wz-dev { list-style: none; margin: 0 0 var(--stack); padding: 0; display: grid; gap: var(--stack); }
+.wz-dev li { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; align-items: center; gap: var(--item); padding: var(--item); border-radius: 14px; background: color-mix(in srgb, var(--ink) 5%, transparent); }
+.wz-dev li > .i { font-size: 24px; color: var(--accent); }
+.wz-dev a.btn { text-decoration: none; }
+.wz-dev .t { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.wz-dev .t span { font-size: 13px; color: color-mix(in srgb, var(--ink) 82%, transparent); } /* --muted is too faint on glass */
+.wz-dev .t .mono { color: var(--ink); overflow-wrap: anywhere; }
+@media (max-width: 480px) {
+  .login.welcome .card2 { padding: 28px 20px 20px; border-radius: 22px; }
+  .wz-dev li { grid-template-columns: 24px minmax(0, 1fr); align-items: start; }
+  .wz-dev li > .btn { grid-column: 2; justify-self: start; }
+}
+
 /* 首頁 */
 .home { padding-top: var(--pad); }
 .hello { font-size: 26px; font-weight: 700; margin: var(--stack) 0 var(--pad); letter-spacing: -.01em; }

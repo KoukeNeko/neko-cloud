@@ -309,6 +309,24 @@ func TestEndToEnd(t *testing.T) {
 	lib := c.do("POST", "/api/admin/libraries", map[string]any{"name": "Home", "path": dir, "photos": true}, 201)["id"].(string)
 	drain(t, s)
 
+	// The setup folder picker lists subfolders and marks the ones already added.
+	os.MkdirAll(filepath.Join(dir, ".hidden"), 0o755)
+	f := c.do("GET", "/api/admin/folders?path="+url.QueryEscape(filepath.Dir(dir)), nil, 200)
+	marked := false
+	for _, d := range f["dirs"].([]any) {
+		if m := d.(map[string]any); m["path"] == dir && m["library"] == "Home" {
+			marked = true
+		}
+	}
+	if f["path"] != filepath.Dir(dir) || !marked {
+		t.Fatalf("folders = %v", f)
+	}
+	if sub := c.do("GET", "/api/admin/folders?path="+url.QueryEscape(dir), nil, 200)["dirs"].([]any); len(sub) != 1 {
+		t.Fatalf("want only sub/, got %v", sub)
+	}
+	c.do("GET", "/api/admin/folders?path=relative", nil, 400)
+	os.Remove(filepath.Join(dir, ".hidden"))
+
 	// Files: listing, traversal is clamped to the library root.
 	ls := c.do("GET", "/api/files?lib="+lib+"&path=/", nil, 200)["entries"].([]any)
 	if len(ls) != 2 || ls[0].(map[string]any)["name"] != "sub" {

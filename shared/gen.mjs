@@ -402,7 +402,7 @@ function genSwift(c) {
     `    let n = name.trimmingCharacters(in: .whitespacesAndNewlines)`,
     `    let forbidden = CharacterSet(charactersIn: NekoRules.deviceNameForbiddenChars)`,
     `    if n.isEmpty || n.unicodeScalars.count > NekoRules.deviceNameMaxLen || n.hasPrefix(NekoRules.deviceNameForbiddenPrefix) || n.unicodeScalars.contains(where: { forbidden.contains($0) }) {`,
-    `        return "裝置名稱需為 1 到 64 個字，不能有 / \\\\ : * ? \\" < > | 或以 . 開頭"`,
+    `        return "裝置名稱須為 1 到 64 個字元，不能包含 / \\\\ : * ? \\" < > |，也不能以 . 開頭。"`,
     `    }`,
     `    return nil`,
     `}`,

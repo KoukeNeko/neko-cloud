@@ -61,7 +61,7 @@ async function overview(view) {
     $("#sysLed").className = "led " + (failed.length || anyOffline ? "warn" : online.length ? "ok" : "bad");
     page(view, "總覽", `${esc(sys.database)} · ${esc(sys.os)} · 已運作 ${since(sys.startedAt)}`, `
       <div class="bays">${sys.storage.length ? sys.storage.map((s, i) => bay(s, i, active, false)).join("")
-        : `<div class="bay empty">還沒有儲存空間。<a href="#/admin/storage">新增第一個資料夾</a>，Neko Cloud 會開始索引裡面的檔案和相片。</div>`}</div>
+        : `<div class="bay empty">還沒有儲存空間。<a href="#/welcome">選擇 NAS 上的資料夾</a>，Neko Cloud 會開始索引裡面的檔案和相片。</div>`}</div>
       <h2>狀態</h2>
       <div class="readouts">
         <div><div class="label">相片與影片</div><div class="value">${sys.counts.assets.toLocaleString("zh-TW")}</div></div>

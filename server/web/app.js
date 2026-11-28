@@ -8,6 +8,7 @@ import { photosNav, photosNavKey, showPhotos, pickPhotoUpload } from "./photos.j
 import { musicNav, musicNavKey, showMusic, pickMusicUpload } from "./music.js";
 import { adminPages, adminNav } from "./admin.js";
 import { openPairDialog, openMyDevicesDialog } from "./connect.js";
+import { renderWelcome } from "./welcome.js";
 
 const view = $("#view");
 
@@ -70,7 +71,8 @@ async function renderGate() {
       try {
         const r = await api("POST", needsSetup ? ApiPaths.setup : ApiPaths.login, body);
         setToken(r.token, remember);
-        route(); // keep the hash, so a deep link survives signing in
+        if (needsSetup && location.hash !== "#/welcome") location.hash = "#/welcome"; // hashchange routes there
+        else route(); // keep the hash, so a deep link survives signing in
       } catch (e) { $("#gateErr").textContent = e.message; }
     });
   };
@@ -277,6 +279,7 @@ async function route() {
     return;
   }
   if (gen !== nav.gen) return;
+  if (location.hash === "#/welcome" && session.me.isAdmin) return renderWelcome();
   $("#gate").hidden = true;
   $("#app").hidden = false;
   $("#adminRail").hidden = $("#sysLed").hidden = !session.me.isAdmin;
@@ -316,7 +319,8 @@ async function route() {
       renderAside("files", "files");
       $("#q").value = "";
       if (!lib) return void (view.innerHTML = `<div class="empty full">${icon("folder_off")}<h3>還沒有可以使用的儲存空間</h3>
-        <p>${session.me.isAdmin ? "到「管理 → 儲存空間」新增伺服器上的資料夾。" : "請擁有者或管理員在「共用」把你加進他的儲存空間。"}</p></div>`);
+        <p>${session.me.isAdmin ? "選擇 NAS 上要放進 Neko Cloud 的資料夾。" : "請擁有者或管理員在「共用」把你加進他的儲存空間。"}</p>
+        ${session.me.isAdmin ? `<a class="btn pri" href="#/welcome">選擇資料夾</a>` : ""}</div>`);
       await showDrive(view, ["files", lib, ...(lib === rest[0] ? rest.slice(1) : [])]);
     } else {
       renderAside("files", "home");

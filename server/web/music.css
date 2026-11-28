@@ -147,6 +147,10 @@ table.trk { width: 100%; border-collapse: separate; border-spacing: 0; table-lay
 .minfo .verdict.ok { background: var(--accent-soft); color: var(--accent-ink); }
 .minfo .verdict b, .minfo .verdict small { display: block; }
 .minfo .verdict small { opacity: .8; margin-top: 2px; }
+.minfo .gapless { display: flex; align-items: center; gap: var(--item); margin-top: var(--pad); padding: var(--item) var(--pad); border-radius: 14px; background: var(--hover2); }
+.minfo .gapless span { flex: 1; min-width: 0; }
+.minfo .gapless b, .minfo .gapless small { display: block; }
+.minfo .gapless small { color: var(--muted); font-size: 12px; margin-top: 2px; }
 .sp { display: flex; align-items: center; gap: var(--item); padding: 6px 0; position: relative; }
 .sp + .sp::before { content: ""; position: absolute; left: 17px; top: -8px; height: 12px; border-left: 1.5px solid var(--slot); }
 .sp .spi { width: 36px; height: 36px; border-radius: 10px; background: var(--hover2); display: grid; place-items: center; flex: none; }

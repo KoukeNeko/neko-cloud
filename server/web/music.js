@@ -42,13 +42,209 @@ const state = { sum: null, lists: {} }; // lists: track lists drawn on the page,
 
 // ================= player =================
 
-const audio = new Audio();
-audio.preload = "auto";
-audio.id = "player";
-audio.volume = 0.8;
-document.body.append(audio); // no controls, so invisible; in the DOM so it can be inspected
-// ab: the A-B loop (seconds, null when unset); sleep: { end } (ms) or { track: true } (stop after this song).
-const P = { queue: [], orig: null, idx: -1, shuffle: false, repeat: "off", panel: "", user: null, ab: { a: null, b: null }, rate: 1, sleep: null };
+const el = new Audio();
+el.preload = "auto";
+el.id = "player";
+el.volume = 0.8;
+document.body.append(el); // no controls, so invisible; in the DOM so it can be inspected
+// ab: the A-B loop (seconds, null when unset); sleep: { end } (ms) or { track: true } (stop after this song);
+// gapless: play through Web Audio, the next song scheduled to the sample where this one ends.
+const P = { queue: [], orig: null, idx: -1, shuffle: false, repeat: "off", panel: "", user: null, ab: { a: null, b: null }, rate: 1, sleep: null, gapless: false };
+
+// ---- gapless engine ----
+// With gapless on (and at 1x: an AudioBufferSourceNode can't keep the pitch at other speeds), a song is decoded
+// whole and played from memory, with the next one decoded and started at the exact end of this one. Songs of
+// GAPLESS_MAX or longer, and files the browser can't decode, play through the <audio> element as before.
+// shortcut: MP3/AAC encoder padding stays as decodeAudioData leaves it, so those may keep a few ms of silence.
+const GAPLESS_MAX = 20 * 60 * 1000;
+// cur/next: { i, t, buf, src, t0 } where t0 is the context time of the song's position 0.
+const wa = { on: false, ctx: null, gain: null, cache: new Map(), cur: null, next: null, paused: true, pos: 0, tick: 0, seq: 0, pending: false };
+const ev = (type) => audio.dispatchEvent(new Event(type));
+
+function context() {
+  if (!wa.ctx) {
+    wa.ctx = new AudioContext();
+    wa.gain = wa.ctx.createGain();
+    wa.gain.connect(wa.ctx.destination);
+    syncGain();
+  }
+  return wa.ctx;
+}
+function syncGain() { if (wa.gain) wa.gain.gain.value = el.muted ? 0 : el.volume; }
+
+// decoded fetches and decodes a song once; only the playing and the next one are kept.
+function decoded(t) {
+  if (!wa.cache.has(t.id)) {
+    const p = fetch(apiURL(ApiPaths.musicStream(t.id))).then((r) => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); })
+      .then((b) => context().decodeAudioData(b));
+    p.catch(() => wa.cache.delete(t.id));
+    wa.cache.set(t.id, p);
+  }
+  return wa.cache.get(t.id);
+}
+function prune() { for (const id of wa.cache.keys()) if (id !== wa.cur?.t.id && id !== wa.next?.t.id && id !== P.queue[upcoming()]?.id) wa.cache.delete(id); }
+
+// upcoming is the queue index that plays when this song ends by itself, or -1.
+function upcoming() {
+  if (P.sleep?.track || P.ab.b != null) return -1;
+  if (P.repeat === "one") return P.idx;
+  if (P.idx + 1 < P.queue.length) return P.idx + 1;
+  return P.repeat === "all" && P.queue.length ? 0 : -1;
+}
+
+const waPos = () => (wa.paused || !wa.cur ? wa.pos : Math.min(Math.max(wa.ctx.currentTime - wa.cur.t0, 0), wa.cur.buf.duration));
+
+function source(buf, at, offset) {
+  const s = wa.ctx.createBufferSource();
+  s.buffer = buf;
+  s.connect(wa.gain);
+  s.start(at, offset);
+  return s;
+}
+
+function silence() {
+  for (const s of [wa.cur?.src, wa.next?.src]) if (s) { s.onended = null; try { s.stop(); } catch {} s.disconnect(); }
+  if (wa.cur) wa.cur.src = null;
+  wa.next = null;
+  clearInterval(wa.tick);
+}
+
+function waStart() {
+  context().resume();
+  const at = wa.ctx.currentTime + 0.03, c = wa.cur;
+  c.src = source(c.buf, at, wa.pos);
+  c.t0 = at - wa.pos;
+  c.src.onended = () => waEnded(c);
+  wa.paused = false;
+  clearInterval(wa.tick);
+  wa.tick = setInterval(() => ev("timeupdate"), 250);
+  scheduleNext();
+}
+
+// scheduleNext decodes the song after this one and starts it where this one ends.
+async function scheduleNext() {
+  const i = upcoming(), t = P.queue[i], c = wa.cur;
+  if (wa.paused || wa.next || wa.pending || !t || t.durationMs >= GAPLESS_MAX) return;
+  wa.pending = true;
+  const buf = await decoded(t).catch(() => null);
+  wa.pending = false;
+  if (!buf || wa.cur !== c || wa.paused || wa.next || upcoming() !== i || P.queue[i] !== t) return;
+  const at = c.t0 + c.buf.duration;
+  if (at < wa.ctx.currentTime + 0.05) return; // too late to join; the ended path takes over
+  wa.next = { i, t, buf, src: source(buf, at, 0), t0: at };
+  prune();
+}
+
+// requeue drops a scheduled next song that is no longer next (queue edited, repeat changed, loop set…).
+function requeue() {
+  if (!wa.on || wa.paused) return;
+  const n = wa.next;
+  if (n && (upcoming() !== n.i || P.queue[n.i] !== n.t)) { n.src.onended = null; try { n.src.stop(); } catch {} n.src.disconnect(); wa.next = null; }
+  scheduleNext();
+}
+
+function waEnded(c) {
+  if (wa.cur !== c) return;
+  const n = wa.next;
+  if (n) { // already sounding: take it over without touching the audio
+    const c2 = (wa.cur = { ...n });
+    wa.next = null;
+    c2.src.onended = () => waEnded(c2);
+    P.idx = n.i;
+    P.ab = { a: null, b: null };
+    shown();
+    ev("loadedmetadata");
+    scheduleNext();
+    return;
+  }
+  silence();
+  wa.paused = true;
+  wa.pos = c.buf.duration;
+  ev("ended");
+}
+
+// The player the rest of the page uses: the <audio> element, or the Web Audio engine dressed as one.
+const audio = new (class extends EventTarget {
+  get currentTime() { return wa.on ? waPos() : el.currentTime; }
+  set currentTime(t) {
+    if (!wa.on) { el.currentTime = t; return; }
+    const playing = !wa.paused;
+    if (playing) { silence(); wa.paused = true; }
+    wa.pos = Math.min(Math.max(t, 0), wa.cur?.buf.duration ?? 0);
+    if (playing) waStart();
+    ev("timeupdate");
+  }
+  get duration() { return wa.on ? wa.cur?.buf.duration ?? NaN : el.duration; }
+  get paused() { return wa.on ? wa.paused : el.paused; }
+  play() {
+    if (!wa.on) return el.play();
+    if (wa.paused && wa.cur) { if (wa.pos >= wa.cur.buf.duration) wa.pos = 0; waStart(); ev("play"); }
+    return Promise.resolve();
+  }
+  pause() {
+    if (!wa.on) return el.pause();
+    if (wa.paused) return;
+    wa.pos = waPos();
+    silence();
+    wa.paused = true;
+    ev("pause");
+  }
+  get volume() { return el.volume; }
+  set volume(v) { el.volume = v; }
+  get muted() { return el.muted; }
+  set muted(v) { el.muted = v; }
+  get playbackRate() { return el.playbackRate; }
+  set playbackRate(v) { el.playbackRate = v; }
+  set defaultPlaybackRate(v) { el.defaultPlaybackRate = v; }
+  getAttribute(n) { return el.getAttribute(n); }
+  removeAttribute(n) { wa.on = false; silence(); wa.cur = null; wa.cache.clear(); el.removeAttribute(n); }
+})();
+for (const type of ["timeupdate", "play", "pause", "volumechange", "loadedmetadata", "ended", "error"])
+  el.addEventListener(type, () => { if (type === "volumechange") syncGain(); if (!wa.on || type === "volumechange") ev(type); });
+
+// open starts song t, through Web Audio when gapless can take it, else through the element.
+async function open(t, play, at) {
+  const seq = ++wa.seq;
+  silence();
+  wa.paused = true;
+  wa.cur = null;
+  wa.pos = at;
+  el.pause();
+  const buf = P.gapless && P.rate === 1 && t.durationMs < GAPLESS_MAX ? await decoded(t).catch(() => null) : null;
+  if (seq !== wa.seq) return;
+  if (buf) {
+    wa.on = true;
+    if (el.getAttribute("src")) { el.removeAttribute("src"); el.load(); }
+    wa.cur = { i: P.idx, t, buf, src: null, t0: 0 };
+    wa.paused = true;
+    wa.pos = Math.min(at, buf.duration);
+    prune();
+    ev("loadedmetadata");
+    if (play) audio.play(); else ev("pause");
+    if (P.panel === "info") drawPanel(); // the panel says which engine plays
+    return;
+  }
+  const was = wa.on;
+  wa.on = false;
+  wa.cur = null;
+  el.src = apiURL(ApiPaths.musicStream(t.id));
+  if (at) el.addEventListener("loadedmetadata", () => (el.currentTime = at), { once: true });
+  if (play) el.play().catch(() => {});
+  else if (was) ev("pause");
+  if (was && P.panel === "info") drawPanel();
+}
+
+// reopen moves the playing song to the other engine (gapless or speed changed), keeping place and play state.
+function reopen() { if (cur()) open(cur(), !audio.paused, audio.currentTime || 0); }
+
+// shown redraws everything that follows the current song.
+function shown() {
+  drawBar();
+  markPlaying();
+  mediaMeta();
+  if (P.panel) drawPanel();
+  save();
+}
 const cur = () => P.queue[P.idx];
 const storeKey = () => "neko.music." + (P.user || "");
 
@@ -56,8 +252,9 @@ function save() {
   if (!P.user) return;
   try {
     localStorage.setItem(storeKey(), JSON.stringify({ queue: P.queue.slice(0, 2000), idx: P.idx, t: audio.currentTime || 0,
-      shuffle: P.shuffle, repeat: P.repeat, vol: audio.volume, muted: audio.muted, rate: P.rate }));
+      shuffle: P.shuffle, repeat: P.repeat, vol: audio.volume, muted: audio.muted, rate: P.rate, gapless: P.gapless }));
   } catch {}
+  requeue(); // every queue or mode change saves, so the scheduled next song follows here
 }
 
 function restore() {
@@ -68,6 +265,7 @@ function restore() {
   P.repeat = ["off", "all", "one"].includes(s.repeat) ? s.repeat : "off";
   audio.volume = Math.min(1, Math.max(0, +s.vol || 0.8));
   audio.muted = !!s.muted;
+  P.gapless = !!s.gapless;
   setRate([0.75, 1, 1.25, 1.5].includes(+s.rate) ? +s.rate : 1);
   if (Array.isArray(s.queue) && s.queue[s.idx]) { P.queue = s.queue; load(s.idx, false, +s.t || 0); }
 }
@@ -77,15 +275,9 @@ function load(i, play = true, at = 0) {
   P.idx = i;
   const t = cur();
   if (!t) return;
-  audio.src = apiURL(ApiPaths.musicStream(t.id));
   P.ab = { a: null, b: null };
-  if (at)audio.addEventListener("loadedmetadata", () => (audio.currentTime = at), { once: true });
-  if (play) audio.play().catch(() => {});
-  drawBar();
-  markPlaying();
-  mediaMeta();
-  if (P.panel) drawPanel();
-  save();
+  open(t, play, at);
+  shown();
 }
 
 // playList starts a list at start; shuffle keeps start first and mixes the rest.
@@ -133,8 +325,10 @@ function enqueue(tracks, nextUp) {
 // ---- speed, skip, A-B loop, sleep timer ----
 
 function setRate(r) {
+  const switching = cur() && P.gapless && (r === 1) !== (P.rate === 1); // gapless runs at 1x only
   P.rate = r;
   audio.defaultPlaybackRate = audio.playbackRate = r; // a new src falls back to the default rate
+  if (switching) reopen();
   posState();
 }
 
@@ -417,8 +611,11 @@ function drawInfo() {
       <div class="verdict ${lossless ? "ok" : ""}"><b>${verdict}</b><small>${esc(note)}</small></div>
       <div class="sec">訊號路徑</div>
       ${node("music_note", "來源檔案", badge(t) || "未知格式", spec, lossless)}
-      ${node("memory", "解碼", "瀏覽器", P.rate === 1 ? "原速播放" : `倍速 ${P.rate}x · 時間伸縮`, P.rate === 1)}
+      ${node("memory", "解碼", wa.on ? "Web Audio · 無間隙" : "瀏覽器", P.rate === 1 ? "原速播放" : `倍速 ${P.rate}x · 時間伸縮`, P.rate === 1)}
       ${node("volume_up", "輸出", "系統音訊輸出", out ? `${khz(out)} kHz${resampled ? " · 重新取樣" : ""}` : "", !resampled)}
+      <div class="gapless"><span><b>無間隙播放</b><small>${!P.gapless ? "開啟後，下一首會從這首結束的那一刻接著播放，適合現場錄音與連續的專輯。"
+        : P.rate !== 1 ? "以 1x 播放時才會無間隙。" : wa.on ? "這首歌已載入記憶體，下一首會無縫接上。" : "這首歌太長或無法解碼，改用一般方式播放。"}</small></span>
+        <button type="button" class="sw" id="gapSw" role="switch" aria-checked="${P.gapless}" aria-label="無間隙播放"></button></div>
       <div class="sec">跳轉</div>
       <div class="chips">${chip('data-nudge="-5"', `${icon("skip_previous")}倒退 5 秒`)}${chip('data-nudge="5"', `快轉 5 秒${icon("skip_next")}`)}</div>
       <div class="sec">A-B 段落循環</div>
@@ -431,6 +628,7 @@ function drawInfo() {
       ${P.sleep ? `<p class="dim pnote num" id="sleepLeft">${sleepLabel()}</p>` : ""}
     </div>`;
   const redo = () => { drawInfo(); drawBar(); $("[data-pclose]", panel).onclick = () => togglePanel("info"); };
+  $("#gapSw", panel).onclick = () => { P.gapless = !P.gapless; save(); redo(); reopen(); };
   $$("[data-nudge]", panel).forEach((b) => (b.onclick = () => nudge(+b.dataset.nudge)));
   $$("[data-loop]", panel).forEach((b) => (b.onclick = () => { const k = b.dataset.loop; k === "a" ? setLoopA() : k === "b" ? setLoopB() : (P.ab = { a: null, b: null }); redo(); }));
   $$("[data-rate]", panel).forEach((b) => (b.onclick = () => { setRate(+b.dataset.rate); save(); redo(); }));

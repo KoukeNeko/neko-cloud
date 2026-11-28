@@ -3,6 +3,7 @@
 import { $, $$, esc, icon, api, apiURL, session, nav, toast, busy, dialog, sheet, fmtBytes, fmtTime } from "./core.js";
 import { ApiPaths, NekoRules } from "./contract.js";
 import { drive, menu } from "./drive.js";
+import { copyExif } from "./exif.js";
 
 export const photosNav = [
   ["", "photo_library", "時間軸"],
@@ -625,7 +626,12 @@ function overlay(html, cls = "") {
   o.className = "ph-overlay " + cls;
   o.innerHTML = html;
   const prev = document.activeElement;
-  const onKey = (e) => { if (e.key === "Escape" && !$("#dlg").open && o === $$(".ph-overlay").pop()) { e.stopPropagation(); o._close(); } };
+  const onKey = (e) => {
+    if (e.key !== "Escape" || $("#dlg").open || o !== $$(".ph-overlay").pop()) return;
+    e.stopPropagation();
+    e.preventDefault(); // else this same Escape cancels the confirmation dialog it opens
+    (o._mayClose?.() ?? Promise.resolve(true)).then((ok) => ok && o._close());
+  };
   o._close = () => { removeEventListener("keydown", onKey, true); o.remove(); o.onclose?.(); prev?.focus?.(); };
   addEventListener("keydown", onKey, true);
   document.body.append(o);
@@ -1619,9 +1625,22 @@ function openViewer(list, startIndex, { onChange = () => {}, deleted = false } =
       <div class="film glass" id="vFilm"></div></div>
     <aside class="side" id="vSide"></aside></div>`, "ph-vw-ov");
   const cur = () => list[idx];
-  const close = () => { removeEventListener("keydown", onKey); miniMap?.remove(); miniMap = null; o._close(); };
-  o.onclose = () => { removeEventListener("keydown", onKey); miniMap?.remove(); miniMap = null; };
-  const go = (i) => { if (i < 0 || i >= list.length) return; idx = i; playMotion = false; resetEd(); render(); };
+  // Leaving the editor with changes asks first, as the Apple editor does.
+  const mayLeave = async () => side !== "edit" || editIsEmpty(ed) || !!(await dialog({ title: "要捨棄編輯嗎？", text: "尚未儲存的變更將會遺失。", ok: "捨棄", danger: true }));
+  // Browser back: this capture listener runs before the router; it holds the route until the edit is settled.
+  const onHash = async (e) => {
+    if (side !== "edit" || editIsEmpty(ed)) return;
+    e.stopImmediatePropagation();
+    const back = e.oldURL;
+    if (await mayLeave()) { resetEd(); close(); dispatchEvent(new HashChangeEvent("hashchange")); }
+    else history.pushState(null, "", back);
+  };
+  addEventListener("hashchange", onHash, true);
+  const off = () => { removeEventListener("keydown", onKey); removeEventListener("hashchange", onHash, true); miniMap?.remove(); miniMap = null; };
+  const close = () => { off(); o._close(); };
+  o.onclose = off;
+  o._mayClose = mayLeave;
+  const go = async (i, force) => { if (i < 0 || i >= list.length || (!force && !(await mayLeave()))) return; idx = i; playMotion = false; resetEd(); render(); };
   const resetEd = () => (ed = freshEdit());
 
   function render() {
@@ -1799,8 +1818,13 @@ function openViewer(list, startIndex, { onChange = () => {}, deleted = false } =
       const c = out.getContext("2d", { willReadFrequently: true });
       c.drawImage(full, r.x, r.y, r.w, r.h, 0, 0, r.w, r.h);
       colorize(c, ed);
-      const blob = await new Promise((res) => out.toBlob(res, "image/jpeg", 0.92));
+      let blob = await new Promise((res) => out.toBlob(res, "image/jpeg", 0.92));
       if (!blob) throw new Error("無法產生編輯後的相片，相片可能太大");
+      // A JPEG original lends the copy its EXIF (date, GPS, camera); the browser has it cached from the preview.
+      if (/\.jpe?g$/i.test(a.path)) {
+        const orig = await fetch(src.src).then((r) => (r.ok ? r.arrayBuffer() : null)).catch(() => null);
+        if (orig) blob = new Blob([copyExif(new Uint8Array(orig), new Uint8Array(await blob.arrayBuffer()))], { type: "image/jpeg" });
+      }
       const stem = baseName(a.path).replace(/\.[^.]+$/, "");
       const dir = a.path.includes("/") ? a.path.slice(0, a.path.lastIndexOf("/") + 1) : "";
       // rename: a second edit becomes "-edited (1).jpg" instead of failing; X-Mtime keeps the capture date for the timeline.
@@ -1823,17 +1847,18 @@ function openViewer(list, startIndex, { onChange = () => {}, deleted = false } =
     src.src = apiURL(ApiPaths.photoOriginal(a.id));
   }
 
-  $("#vBack", o).onclick = close;
+  $("#vBack", o).onclick = async () => (await mayLeave()) && close();
   $("#vPrev", o).onclick = () => go(idx - 1);
   $("#vNext", o).onclick = () => go(idx + 1);
   $("#vMotion", o).onclick = () => { playMotion = !playMotion; render(); };
-  $("#vInfo", o).onclick = () => {
+  $("#vInfo", o).onclick = async () => {
+    if (!(await mayLeave())) return;
     const editing = side === "edit";
     side = side === "info" ? null : "info";
     setPref("viewerSide", side || "none");
     if (editing) { resetEd(); render(); } else renderSide();
   };
-  $("#vEdit", o)?.addEventListener("click", () => { side = side === "edit" ? "info" : "edit"; resetEd(); render(); });
+  $("#vEdit", o)?.addEventListener("click", async () => { if (!(await mayLeave())) return; side = side === "edit" ? "info" : "edit"; resetEd(); render(); });
   $("#vShare", o)?.addEventListener("click", () => createShareDialog({ ids: [cur().id], title: baseName(cur().path) }));
   $("#vAlb", o)?.addEventListener("click", () => addToAlbumDialog([cur().id], () => { infoCache.delete(cur().id); renderSide(); }));
   $("#vFav", o)?.addEventListener("click", (e) => busy(e.currentTarget, async () => {
@@ -1846,7 +1871,7 @@ function openViewer(list, startIndex, { onChange = () => {}, deleted = false } =
   const removeCur = () => {
     list.splice(idx, 1);
     onChange();
-    if (!list.length) close(); else go(Math.min(idx, list.length - 1));
+    if (!list.length) close(); else go(Math.min(idx, list.length - 1), true);
   };
   $("#vRestore", o)?.addEventListener("click", (e) => busy(e.currentTarget, async () => {
     await api("POST", ApiPaths.photoRestore(cur().id));

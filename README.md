@@ -29,10 +29,10 @@
 
 ### 圖形介面用的 Compose YAML
 
-下方各平台使用同一份 YAML。貼到該平台的 Compose 專案編輯器前，改好這三項。
+這是一份完整的 `docker-compose.yml`，可貼進 NAS 的 Compose 專案編輯器，也可[在終端機直接啟動](#指令列安裝)。範例會同時掛載 Synology 的 `/volume1/homes` 和 `/volume1/music`，這兩個掛載與資料庫設定都在同一個檔案。
 
 1. 把兩處 `REPLACE_WITH_HEX_PASSWORD` 換成同一組隨機資料庫密碼。可在有 OpenSSL 的電腦執行 `openssl rand -hex 24`。用十六進位可直接放進資料庫連線網址。
-2. 把 `/path/to/your/media` 換成 NAS 上的資料夾路徑。這個資料夾會出現在設定精靈的 `/media/library`。可把 `library` 改成容易辨識的名稱，或[增加其他掛載](#掛載多個資料夾)。
+2. 若你的 NAS 路徑不同，修改 `services.nekod.volumes` 裡冒號左邊的路徑。右邊是容器內的路徑，每個共享資料夾各占一行，掛到 `/media` 下不同的名稱。保留 `nekodata:/data`。
 3. 如果 NAS 的 `8080` 已被占用，把 `8080:8080` 改成 `9080:8080`，之後用 `9080` 開啟網頁。
 
 ```yaml
@@ -63,7 +63,8 @@ services:
       - "8080:8080"
     volumes:
       - nekodata:/data
-      - "/path/to/your/media:/media/library"
+      - "/volume1/homes:/media/homes"
+      - "/volume1/music:/media/music"
 
 volumes:
   pgdata:
@@ -74,7 +75,9 @@ volumes:
 
 1. 在 DSM 的 **套件中心**安裝並開啟 **Container Manager**。在 File Station 準備一個專案目錄，例如 `docker/neko-cloud`。
 2. 到 **專案 → 新增**，名稱填 `neko-cloud`，路徑選專案目錄。來源選擇建立 Compose 檔案，把[上面的 YAML](#圖形介面用的-compose-yaml)貼進編輯器。
-3. 完成精靈並啟動專案。YAML 已設定主機連接埠，可直接從區網[開啟網頁](#首次設定)。
+3. 完成精靈並啟動專案。從區網[開啟網頁](#首次設定)，在設定精靈勾選 `homes` 和 `music` 即可加入這兩個資料夾。
+
+`homes` 包含 NAS 上各帳號的家目錄。若只要加入某個人的檔案，把主機路徑改成 `/volume1/homes/帳號名稱` 即可。
 
 操作介面見 [Synology Container Manager 專案文件](https://kb.synology.com/en-global/DSM/help/ContainerManager/docker_project)。
 
@@ -138,6 +141,14 @@ volumes:
 
 在 NAS 的 SSH 終端機或 Linux 主機上操作。請在有 Docker 使用權限的帳號下執行，並先用 `docker compose version` 確認已安裝 Compose v2。
 
+**單檔安裝**。將[完整 YAML](#圖形介面用的-compose-yaml)存成 `docker-compose.yml`，修改密碼和掛載路徑，在同一目錄執行以下指令。這個範例只需要這一個設定檔。
+
+```sh
+docker compose -f docker-compose.yml up -d
+```
+
+**使用專案的環境變數範本**。需要選用的服務 profiles 時，可使用含 `.env` 的標準設定。
+
 1. 在 NAS 的持久儲存空間建立專案目錄，下載與伺服器版本相符的設定檔。
 
    ```sh
@@ -157,7 +168,7 @@ volumes:
    NEKO_VERSION=0.0.1
    ```
 
-   `NEKO_MEDIA` 會掛到容器的 `/media`。設定精靈可選取其中的子資料夾，例如 `/srv/media/Photos` 會顯示為 `/media/Photos`。若要加入整個獨立共享資料夾，可在啟動前把 `NEKO_MEDIA` 設成 `./media`、建立空的 `media` 目錄，再用 [override](#掛載多個資料夾) 把共享資料夾掛到 `/media/library`。
+   `NEKO_MEDIA` 會掛到容器的 `/media`。設定精靈可選取其中的子資料夾，例如 `/srv/media/Photos` 會顯示為 `/media/Photos`。若要加入整個獨立共享資料夾，可把 `NEKO_MEDIA` 設成 `./media`、建立空的 `media` 目錄，再在同一份 YAML [新增一行掛載](#掛載多個資料夾)，把共享資料夾掛到 `/media/library`。
 
    `NEKO_BIND` 可改成 `0.0.0.0:9080` 以避開主機連接埠衝突，也可以指定 NAS 的區網 IP，例如 `192.168.1.10:8080`。
 
@@ -182,12 +193,11 @@ volumes:
 
 ## 掛載多個資料夾
 
-每個額外的 NAS 資料夾都應掛到 `/media` 下不同的子目錄。例如把另一顆硬碟掛成 `/media/disk2-photos`。加上 `:ro` 可設為唯讀，適合只索引的資料夾。
+在[同一份 Compose YAML](#圖形介面用的-compose-yaml)的 `services.nekod.volumes` 底下，每個 NAS 資料夾各加一行。以 Synology 為例，`/volume1/homes:/media/homes` 和 `/volume1/music:/media/music` 分別對應設定精靈裡的 `homes` 和 `music`。若已有索引，新增掛載時請保留原有的容器路徑。
 
-- **圖形介面**：編輯原本的專案，在 `services.nekod.volumes` 保留 `nekodata:/data` 與原有的媒體掛載，再加上例如 `"/mnt/disk2/photos:/media/disk2-photos:ro"`，儲存並重新部署。
-- **指令列**：將 [docker-compose.override.example.yml](https://raw.githubusercontent.com/KoukeNeko/neko-cloud/v0.0.1/docker-compose.override.example.yml) 存為同目錄的 `docker-compose.override.yml`，只保留需要的掛載並改成實際路徑。若有啟用 `worker`，它也需要相同的媒體掛載。已啟動的專案可用 `docker compose up -d --no-build` 套用變更。
+另一顆硬碟上的資料夾也能用同樣的方式掛載，例如 `"/mnt/disk2/photos:/media/disk2-photos:ro"`。最後的 `:ro` 代表唯讀，適合只索引的資料夾。
 
-重新部署後，回到[設定精靈](#首次設定)加入新掛載的資料夾。
+若有啟用 `worker`，也把相同的媒體掛載加到 `services.worker.volumes`。存檔並重新部署後，回到[設定精靈](#首次設定)加入新掛載的資料夾。
 
 ## 更新與維護
 
@@ -195,8 +205,8 @@ volumes:
 
 先查看 [GitHub Releases](https://github.com/KoukeNeko/neko-cloud/releases)並備份資料，然後更新原本的 Compose 專案。沿用專案名稱及 `pgdata`、`nekodata` 資料卷，避免讓服務接到新的空資料庫。
 
-- **圖形介面**：改 `nekod` 映像的版本標籤，例如從 `ghcr.io/koukeneko/neko-cloud:0.0.1` 換成發佈頁指定的版本，儲存後重新部署。
-- **指令列**：更新 `.env` 的 `NEKO_VERSION`，執行 `docker compose pull && docker compose up -d --no-build`。若發佈說明要求更新 Compose 檔，沿用原專案目錄的環境設定與自訂掛載。
+- **單檔設定**：改 YAML 中 `nekod` 映像的版本標籤，例如從 `ghcr.io/koukeneko/neko-cloud:0.0.1` 換成發佈頁指定的版本。在 NAS 管理介面儲存並重新部署，或再執行一次單檔安裝的啟動指令。
+- **使用 `.env` 的設定**：更新 `NEKO_VERSION`，執行 `docker compose pull && docker compose up -d --no-build`。若發佈說明要求更新 Compose 檔，沿用原專案目錄的環境設定與自訂掛載。
 
 | GHCR 映像 | 用途 |
 | --- | --- |
@@ -211,7 +221,7 @@ volumes:
 | --- | --- |
 | 掛載到 `/media` 的 NAS 資料夾 | 原檔、裝置備份和 `.neko-trash/`。用 NAS 原有的快照或備份流程保存。 |
 | `pgdata` | 管理員與帳號、相簿、分享、人物及索引。定期匯出 PostgreSQL。 |
-| 專案設定 | 保存 Compose YAML，以及使用的 `.env` 和 override 檔。設定含有資料庫密碼，請存放在只有管理員可存取的位置。 |
+| 專案設定 | 保存 Compose YAML。若使用 `.env`，一併備份。設定含有資料庫密碼，請存放在只有管理員可存取的位置。 |
 | `nekodata` 與 `mlmodels` | 縮圖、地名資料及選用的 ML 模型，可重新產生或下載。 |
 
 在指令列專案目錄執行以下指令，將資料庫備份寫到 NAS 本機，再複製到備份位置。用圖形介面部署時，可在 NAS 的 SSH 終端機以 `docker exec <db 容器名稱> pg_dump -U neko -d neko` 匯出，將容器名稱換成管理介面中該專案的 `db` 容器名稱，同樣把輸出導向備份檔。

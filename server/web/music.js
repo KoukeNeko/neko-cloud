@@ -9,6 +9,7 @@ export const musicNav = [
   ["albums", "album", "專輯"],
   ["artists", "mic", "演出者"],
   ["songs", "queue_music", "歌曲"],
+  ["lossless", "graphic_eq", "高解析度與無損"],
   ["playlists", "playlist_play", "播放清單"],
 ];
 // Which sidebar entry a sub-page belongs to.
@@ -22,18 +23,228 @@ const mins = (ms) => { const m = Math.max(1, Math.round((ms || 0) / 60000)); ret
 const quality = (a) => (a.codec ? a.codec + (a.bitDepth ? ` ${a.bitDepth}bit` : a.bitrate ? ` ${a.bitrate}kbps` : "") : "");
 const n = (x) => Number(x || 0).toLocaleString("zh-TW");
 const inMusic = () => location.hash.startsWith("#/music");
+// Format rules as in the Apple app (Music.swift).
+const isLossless = (c) => /FLAC|ALAC|WAV|PCM|AIF|DSD|DSF/i.test(c || "");
+const isHiRes = (t) => isLossless(t.codec) && (/DSD|DSF/i.test(t.codec) || (t.bitDepth >= 24 && t.sampleRate > 48000) || t.sampleRate >= 88200);
+const khz = (r) => String(Math.round(r / 100) / 10);
+const badge = (t) => (t.bitDepth && t.sampleRate ? `${t.codec} ${t.bitDepth}/${khz(t.sampleRate)}` : t.codec || "");
+const FORMATS = [
+  ["all", "全部", () => true],
+  ["hires", "高解析度", isHiRes],
+  ["flac", "FLAC", (t) => /FLAC/i.test(t.codec)],
+  ["alac", "ALAC", (t) => /ALAC/i.test(t.codec)],
+  ["pcm", "WAV / AIFF", (t) => /WAV|AIF|PCM/i.test(t.codec)],
+  ["dsd", "DSD", (t) => /DSD|DSF/i.test(t.codec)],
+];
 const shuffled = (a) => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 
 const state = { sum: null, lists: {} }; // lists: track lists drawn on the page, by key, for clicks
 
 // ================= player =================
 
-const audio = new Audio();
-audio.preload = "auto";
-audio.id = "player";
-audio.volume = 0.8;
-document.body.append(audio); // no controls, so invisible; in the DOM so it can be inspected
-const P = { queue: [], orig: null, idx: -1, shuffle: false, repeat: "off", panel: "", user: null };
+const el = new Audio();
+el.preload = "auto";
+el.id = "player";
+el.volume = 0.8;
+document.body.append(el); // no controls, so invisible; in the DOM so it can be inspected
+// ab: the A-B loop (seconds, null when unset); sleep: { end } (ms) or { track: true } (stop after this song);
+// gapless: play through Web Audio, the next song scheduled to the sample where this one ends.
+const P = { queue: [], orig: null, idx: -1, shuffle: false, repeat: "off", panel: "", user: null, ab: { a: null, b: null }, rate: 1, sleep: null, gapless: false };
+
+// ---- gapless engine ----
+// With gapless on (and at 1x: an AudioBufferSourceNode can't keep the pitch at other speeds), a song is decoded
+// whole and played from memory, with the next one decoded and started at the exact end of this one. Songs of
+// GAPLESS_MAX or longer, and files the browser can't decode, play through the <audio> element as before.
+// shortcut: MP3/AAC encoder padding stays as decodeAudioData leaves it, so those may keep a few ms of silence.
+const GAPLESS_MAX = 20 * 60 * 1000;
+// cur/next: { i, t, buf, src, t0 } where t0 is the context time of the song's position 0.
+const wa = { on: false, ctx: null, gain: null, cache: new Map(), cur: null, next: null, paused: true, pos: 0, tick: 0, seq: 0, pending: false };
+const ev = (type) => audio.dispatchEvent(new Event(type));
+
+function context() {
+  if (!wa.ctx) {
+    wa.ctx = new AudioContext();
+    wa.gain = wa.ctx.createGain();
+    wa.gain.connect(wa.ctx.destination);
+    syncGain();
+  }
+  return wa.ctx;
+}
+function syncGain() { if (wa.gain) wa.gain.gain.value = el.muted ? 0 : el.volume; }
+
+// decoded fetches and decodes a song once; only the playing and the next one are kept.
+function decoded(t) {
+  if (!wa.cache.has(t.id)) {
+    const p = fetch(apiURL(ApiPaths.musicStream(t.id))).then((r) => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); })
+      .then((b) => context().decodeAudioData(b));
+    p.catch(() => wa.cache.delete(t.id));
+    wa.cache.set(t.id, p);
+  }
+  return wa.cache.get(t.id);
+}
+function prune() { for (const id of wa.cache.keys()) if (id !== wa.cur?.t.id && id !== wa.next?.t.id && id !== P.queue[upcoming()]?.id) wa.cache.delete(id); }
+
+// upcoming is the queue index that plays when this song ends by itself, or -1.
+function upcoming() {
+  if (P.sleep?.track || P.ab.b != null) return -1;
+  if (P.repeat === "one") return P.idx;
+  if (P.idx + 1 < P.queue.length) return P.idx + 1;
+  return P.repeat === "all" && P.queue.length ? 0 : -1;
+}
+
+const waPos = () => (wa.paused || !wa.cur ? wa.pos : Math.min(Math.max(wa.ctx.currentTime - wa.cur.t0, 0), wa.cur.buf.duration));
+
+function source(buf, at, offset) {
+  const s = wa.ctx.createBufferSource();
+  s.buffer = buf;
+  s.connect(wa.gain);
+  s.start(at, offset);
+  return s;
+}
+
+function silence() {
+  for (const s of [wa.cur?.src, wa.next?.src]) if (s) { s.onended = null; try { s.stop(); } catch {} s.disconnect(); }
+  if (wa.cur) wa.cur.src = null;
+  wa.next = null;
+  clearInterval(wa.tick);
+}
+
+function waStart() {
+  context().resume();
+  const at = wa.ctx.currentTime + 0.03, c = wa.cur;
+  c.src = source(c.buf, at, wa.pos);
+  c.t0 = at - wa.pos;
+  c.src.onended = () => waEnded(c);
+  wa.paused = false;
+  clearInterval(wa.tick);
+  wa.tick = setInterval(() => ev("timeupdate"), 250);
+  scheduleNext();
+}
+
+// scheduleNext decodes the song after this one and starts it where this one ends.
+async function scheduleNext() {
+  const i = upcoming(), t = P.queue[i], c = wa.cur;
+  if (wa.paused || wa.next || wa.pending || !t || t.durationMs >= GAPLESS_MAX) return;
+  wa.pending = true;
+  const buf = await decoded(t).catch(() => null);
+  wa.pending = false;
+  if (!buf || wa.cur !== c || wa.paused || wa.next || upcoming() !== i || P.queue[i] !== t) return;
+  const at = c.t0 + c.buf.duration;
+  if (at < wa.ctx.currentTime + 0.05) return; // too late to join; the ended path takes over
+  wa.next = { i, t, buf, src: source(buf, at, 0), t0: at };
+  prune();
+}
+
+// requeue drops a scheduled next song that is no longer next (queue edited, repeat changed, loop set…).
+function requeue() {
+  if (!wa.on || wa.paused) return;
+  const n = wa.next;
+  if (n && (upcoming() !== n.i || P.queue[n.i] !== n.t)) { n.src.onended = null; try { n.src.stop(); } catch {} n.src.disconnect(); wa.next = null; }
+  scheduleNext();
+}
+
+function waEnded(c) {
+  if (wa.cur !== c) return;
+  const n = wa.next;
+  if (n) { // already sounding: take it over without touching the audio
+    const c2 = (wa.cur = { ...n });
+    wa.next = null;
+    c2.src.onended = () => waEnded(c2);
+    P.idx = n.i;
+    P.ab = { a: null, b: null };
+    shown();
+    ev("loadedmetadata");
+    scheduleNext();
+    return;
+  }
+  silence();
+  wa.paused = true;
+  wa.pos = c.buf.duration;
+  ev("ended");
+}
+
+// The player the rest of the page uses: the <audio> element, or the Web Audio engine dressed as one.
+const audio = new (class extends EventTarget {
+  get currentTime() { return wa.on ? waPos() : el.currentTime; }
+  set currentTime(t) {
+    if (!wa.on) { el.currentTime = t; return; }
+    const playing = !wa.paused;
+    if (playing) { silence(); wa.paused = true; }
+    wa.pos = Math.min(Math.max(t, 0), wa.cur?.buf.duration ?? 0);
+    if (playing) waStart();
+    ev("timeupdate");
+  }
+  get duration() { return wa.on ? wa.cur?.buf.duration ?? NaN : el.duration; }
+  get paused() { return wa.on ? wa.paused : el.paused; }
+  play() {
+    if (!wa.on) return el.play();
+    if (wa.paused && wa.cur) { if (wa.pos >= wa.cur.buf.duration) wa.pos = 0; waStart(); ev("play"); }
+    return Promise.resolve();
+  }
+  pause() {
+    if (!wa.on) return el.pause();
+    if (wa.paused) return;
+    wa.pos = waPos();
+    silence();
+    wa.paused = true;
+    ev("pause");
+  }
+  get volume() { return el.volume; }
+  set volume(v) { el.volume = v; }
+  get muted() { return el.muted; }
+  set muted(v) { el.muted = v; }
+  get playbackRate() { return el.playbackRate; }
+  set playbackRate(v) { el.playbackRate = v; }
+  set defaultPlaybackRate(v) { el.defaultPlaybackRate = v; }
+  getAttribute(n) { return el.getAttribute(n); }
+  removeAttribute(n) { wa.on = false; silence(); wa.cur = null; wa.cache.clear(); el.removeAttribute(n); }
+})();
+for (const type of ["timeupdate", "play", "pause", "volumechange", "loadedmetadata", "ended", "error"])
+  el.addEventListener(type, () => { if (type === "volumechange") syncGain(); if (!wa.on || type === "volumechange") ev(type); });
+
+// open starts song t, through Web Audio when gapless can take it, else through the element.
+async function open(t, play, at) {
+  const seq = ++wa.seq;
+  silence();
+  wa.paused = true;
+  wa.cur = null;
+  wa.pos = at;
+  el.pause();
+  const buf = P.gapless && P.rate === 1 && t.durationMs < GAPLESS_MAX ? await decoded(t).catch(() => null) : null;
+  if (seq !== wa.seq) return;
+  if (buf) {
+    wa.on = true;
+    if (el.getAttribute("src")) { el.removeAttribute("src"); el.load(); }
+    wa.cur = { i: P.idx, t, buf, src: null, t0: 0 };
+    wa.paused = true;
+    wa.pos = Math.min(at, buf.duration);
+    prune();
+    ev("loadedmetadata");
+    if (play) audio.play(); else ev("pause");
+    if (P.panel === "info") drawPanel(); // the panel says which engine plays
+    return;
+  }
+  const was = wa.on;
+  wa.on = false;
+  wa.cur = null;
+  el.src = apiURL(ApiPaths.musicStream(t.id));
+  if (at) el.addEventListener("loadedmetadata", () => (el.currentTime = at), { once: true });
+  if (play) el.play().catch(() => {});
+  else if (was) ev("pause");
+  if (was && P.panel === "info") drawPanel();
+}
+
+// reopen moves the playing song to the other engine (gapless or speed changed), keeping place and play state.
+function reopen() { if (cur()) open(cur(), !audio.paused, audio.currentTime || 0); }
+
+// shown redraws everything that follows the current song.
+function shown() {
+  drawBar();
+  markPlaying();
+  mediaMeta();
+  if (P.panel) drawPanel();
+  save();
+}
 const cur = () => P.queue[P.idx];
 const storeKey = () => "neko.music." + (P.user || "");
 
@@ -41,8 +252,9 @@ function save() {
   if (!P.user) return;
   try {
     localStorage.setItem(storeKey(), JSON.stringify({ queue: P.queue.slice(0, 2000), idx: P.idx, t: audio.currentTime || 0,
-      shuffle: P.shuffle, repeat: P.repeat, vol: audio.volume, muted: audio.muted }));
+      shuffle: P.shuffle, repeat: P.repeat, vol: audio.volume, muted: audio.muted, rate: P.rate, gapless: P.gapless }));
   } catch {}
+  requeue(); // every queue or mode change saves, so the scheduled next song follows here
 }
 
 function restore() {
@@ -53,6 +265,8 @@ function restore() {
   P.repeat = ["off", "all", "one"].includes(s.repeat) ? s.repeat : "off";
   audio.volume = Math.min(1, Math.max(0, +s.vol || 0.8));
   audio.muted = !!s.muted;
+  P.gapless = !!s.gapless;
+  setRate([0.75, 1, 1.25, 1.5].includes(+s.rate) ? +s.rate : 1);
   if (Array.isArray(s.queue) && s.queue[s.idx]) { P.queue = s.queue; load(s.idx, false, +s.t || 0); }
 }
 
@@ -61,14 +275,9 @@ function load(i, play = true, at = 0) {
   P.idx = i;
   const t = cur();
   if (!t) return;
-  audio.src = apiURL(ApiPaths.musicStream(t.id));
-  if (at) audio.addEventListener("loadedmetadata", () => (audio.currentTime = at), { once: true });
-  if (play) audio.play().catch(() => {});
-  drawBar();
-  markPlaying();
-  mediaMeta();
-  if (P.panel) drawPanel();
-  save();
+  P.ab = { a: null, b: null };
+  open(t, play, at);
+  shown();
 }
 
 // playList starts a list at start; shuffle keeps start first and mixes the rest.
@@ -113,6 +322,57 @@ function enqueue(tracks, nextUp) {
   save();
 }
 
+// ---- speed, skip, A-B loop, sleep timer ----
+
+function setRate(r) {
+  const switching = cur() && P.gapless && (r === 1) !== (P.rate === 1); // gapless runs at 1x only
+  P.rate = r;
+  audio.defaultPlaybackRate = audio.playbackRate = r; // a new src falls back to the default rate
+  if (switching) reopen();
+  posState();
+}
+
+const nudge = (s) => { if (cur()) audio.currentTime = Math.min(Math.max(audio.currentTime + s, 0), audio.duration || 0); };
+
+function setLoopA() {
+  P.ab.a = audio.currentTime;
+  if (P.ab.b != null && P.ab.b <= P.ab.a + 0.4) P.ab.b = null;
+}
+
+function setLoopB() {
+  const now = audio.currentTime;
+  if (P.ab.a != null && now > P.ab.a + 0.4) { P.ab.b = now; audio.currentTime = P.ab.a; }
+  else P.ab = { a: now, b: null };
+}
+
+let sleepTick = 0;
+function setSleep(s) {
+  P.sleep = s;
+  clearInterval(sleepTick);
+  if (s?.end) sleepTick = setInterval(tickSleep, 1000);
+  if (s) toast(s.track ? "已設定在這首歌播完後停止播放" : `已設定在 ${Math.round((s.end - Date.now()) / 60000)} 分鐘後停止播放`);
+}
+
+function tickSleep() {
+  if (P.sleep?.end && Date.now() >= P.sleep.end) return stopForSleep();
+  const el = $("#sleepLeft");
+  if (el) el.textContent = sleepLabel();
+}
+
+function stopForSleep() {
+  setSleep(null);
+  audio.pause();
+  toast("已依睡眠定時器停止播放");
+  if (P.panel === "info") drawPanel();
+}
+
+const sleepLabel = () => {
+  if (!P.sleep) return "";
+  if (P.sleep.track) return "這首歌播完後停止";
+  const s = Math.max(0, Math.ceil((P.sleep.end - Date.now()) / 1000));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")} 後停止`;
+};
+
 // ---- the bar ----
 
 document.body.insertAdjacentHTML("beforeend", `
@@ -129,6 +389,7 @@ document.body.insertAdjacentHTML("beforeend", `
       <button class="ib" id="npOpen" title="打開音樂">${icon("open_in_full")}</button></div>
     <div class="prog"><span class="num" id="npCur">0:00</span><input type="range" class="rng" id="npSeek" min="0" max="1000" value="0" aria-label="播放進度"><span class="num" id="npDur">0:00</span></div></div>
   <div class="right">
+    <button class="ib" id="npInfo" title="播放控制與音質">${icon("tune")}</button>
     <button class="ib" id="npLyr" title="歌詞">${icon("lyrics")}</button>
     <button class="ib" id="npQue" title="播放佇列">${icon("queue_music")}</button>
     <button class="ib" id="npMute"></button>
@@ -158,6 +419,8 @@ function drawBar() {
   $("#npMute").title = audio.muted ? "取消靜音" : "靜音";
   $("#npLyr").classList.toggle("on", P.panel === "lyrics");
   $("#npQue").classList.toggle("on", P.panel === "queue");
+  $("#npInfo").classList.toggle("on", P.panel === "info");
+  $("#npInfo").classList.toggle("act", P.rate !== 1 || P.ab.a != null || !!P.sleep);
   setRange($("#npVol"), Math.round((audio.muted ? 0 : audio.volume) * 100));
   drawTime();
 }
@@ -197,7 +460,7 @@ addEventListener("resize", place);
 addEventListener("hashchange", syncShown);
 // Sign-out (the app hides) stops the music; sign-in restores that user's queue.
 new MutationObserver(() => {
-  if ($("#app").hidden) { audio.pause(); P.queue = []; P.idx = -1; P.user = null; P.panel = ""; audio.removeAttribute("src"); }
+  if ($("#app").hidden) { audio.pause(); P.queue = []; P.idx = -1; P.user = null; P.panel = ""; setSleep(null); audio.removeAttribute("src"); }
   else if (session.me && P.user !== session.me.id) { P.user = session.me.id; restore(); }
   syncShown();
 }).observe($("#app"), { attributes: true, attributeFilter: ["hidden"] });
@@ -216,9 +479,11 @@ $("#npSeek").oninput = (e) => { seeking = true; setRange(e.target, e.target.valu
 $("#npSeek").onchange = (e) => { seeking = false; if (audio.duration) audio.currentTime = (e.target.value / 1000) * audio.duration; };
 $("#npLyr").onclick = () => togglePanel("lyrics");
 $("#npQue").onclick = () => togglePanel("queue");
+$("#npInfo").onclick = () => togglePanel("info");
 
 let saved = 0;
 audio.addEventListener("timeupdate", () => {
+  if (P.ab.b != null && audio.currentTime >= P.ab.b) audio.currentTime = P.ab.a;
   drawTime();
   syncLyrics();
   if (Date.now() - saved > 5000) { saved = Date.now(); save(); posState(); }
@@ -226,7 +491,7 @@ audio.addEventListener("timeupdate", () => {
 for (const ev of ["play", "pause"]) audio.addEventListener(ev, () => { drawBar(); markPlaying(); if ("mediaSession" in navigator) navigator.mediaSession.playbackState = audio.paused ? "paused" : "playing"; save(); });
 audio.addEventListener("volumechange", () => { drawBar(); save(); });
 audio.addEventListener("loadedmetadata", drawTime);
-audio.addEventListener("ended", () => next(true));
+audio.addEventListener("ended", () => (P.sleep?.track ? stopForSleep() : next(true)));
 audio.addEventListener("error", () => { if (audio.getAttribute("src") && cur()) toast(`無法播放「${cur().title}」`, true); });
 addEventListener("pagehide", save);
 
@@ -267,17 +532,33 @@ const lyr = { id: null, lines: [], synced: false, at: -1 };
 async function drawPanel() {
   syncShown();
   if (!P.panel || !cur()) return;
-  if (P.panel === "queue") {
-    const row = (t, i) => `<div class="qrow ${i === P.idx ? "on" : ""}" data-q="${i}">${art(t.hasCover && t.id, "qa")}
+  if (P.panel === "info") drawInfo();
+  else if (P.panel === "queue") {
+    const last = P.queue.length - 1;
+    const row = (t, i) => `<div class="qrow ${i === P.idx ? "on" : ""}" data-q="${i}" ${i > P.idx ? 'draggable="true"' : ""}>${art(t.hasCover && t.id, "qa")}
       <div class="meta"><b>${esc(t.title)}</b><small>${esc(t.artist)}</small></div><span class="num dim">${dur(t.durationMs)}</span>
-      ${i === P.idx ? "" : `<button class="ib" data-qdel="${i}" title="從佇列移除">${icon("close")}</button>`}</div>`;
+      ${i === P.idx ? "" : `<span class="qmv"><button class="ib" data-qmv="${i},-1" title="上移" ${i <= P.idx + 1 ? "disabled" : ""}>${icon("arrow_upward")}</button><button class="ib" data-qmv="${i},1" title="下移" ${i >= last ? "disabled" : ""}>${icon("arrow_downward")}</button></span>
+        <button class="ib" data-qdel="${i}" title="從佇列移除">${icon("close")}</button>`}</div>`;
     const up = P.queue.slice(P.idx + 1);
     panel.innerHTML = `<div class="phead"><b>播放佇列</b><span class="grow"></span>${up.length ? `<button class="btn txt sm" id="qClear">清除接下來</button>` : ""}
       <button class="ib" data-pclose title="關閉">${icon("close")}</button></div>
       <div class="pbody"><div class="sec">正在播放</div>${row(cur(), P.idx)}
       ${up.length ? `<div class="sec">接下來 · ${up.length} 首</div>${up.map((t, k) => row(t, P.idx + 1 + k)).join("")}` : `<p class="dim pnote">佇列裡沒有其他歌曲了。</p>`}</div>`;
-    $$("[data-q]", panel).forEach((r) => (r.onclick = (e) => !e.target.closest("[data-qdel]") && load(+r.dataset.q)));
+    // Only what comes next moves, so the playing song keeps its place.
+    const move = (from, to) => {
+      if (from === to || from <= P.idx || to <= P.idx || to >= P.queue.length) return;
+      P.queue.splice(to, 0, ...P.queue.splice(from, 1));
+      P.orig = null; drawPanel(); save();
+    };
+    $$("[data-q]", panel).forEach((r) => (r.onclick = (e) => !e.target.closest("button") && load(+r.dataset.q)));
     $$("[data-qdel]", panel).forEach((b) => (b.onclick = () => { P.queue.splice(+b.dataset.qdel, 1); P.orig = null; drawPanel(); save(); }));
+    $$("[data-qmv]", panel).forEach((b) => (b.onclick = () => { const [i, d] = b.dataset.qmv.split(",").map(Number); move(i, i + d); }));
+    const body = $(".pbody", panel);
+    let from = -1;
+    body.ondragstart = (e) => { from = +e.target.closest("[data-q]")?.dataset.q; e.dataTransfer.effectAllowed = "move"; };
+    body.ondragover = (e) => { const r = e.target.closest("[draggable]"); if (from < 0 || !r) return; e.preventDefault(); $$(".drop", body).forEach((x) => x.classList.remove("drop")); r.classList.add("drop"); };
+    body.ondragend = () => { from = -1; $$(".drop", body).forEach((x) => x.classList.remove("drop")); };
+    body.ondrop = (e) => { const r = e.target.closest("[draggable]"); e.preventDefault(); if (r && from >= 0) move(from, +r.dataset.q); };
     $("#qClear", panel)?.addEventListener("click", () => { P.queue.length = P.idx + 1; P.orig = null; drawPanel(); save(); });
   } else {
     const t = cur();
@@ -303,6 +584,55 @@ async function drawPanel() {
     syncLyrics();
   }
   $("[data-pclose]", panel).onclick = () => togglePanel(P.panel);
+}
+
+// The output device's rate, read once from an AudioContext (the browser mixes everything to it).
+let outRate;
+function outputRate() {
+  if (outRate === undefined) try { const c = new AudioContext(); outRate = c.sampleRate; c.close(); } catch { outRate = 0; }
+  return outRate;
+}
+
+// The info panel: the signal path for the playing song, then skip, A-B loop, speed and sleep timer.
+function drawInfo() {
+  const t = cur(), out = outputRate(), lossless = isLossless(t.codec);
+  const spec = [t.codec, t.bitDepth && t.sampleRate ? `${t.bitDepth}-bit / ${khz(t.sampleRate)} kHz` : t.sampleRate ? `${khz(t.sampleRate)} kHz` : "", t.bitrate ? `${n(t.bitrate)} kbps` : ""].filter(Boolean).join(" · ");
+  const verdict = !lossless ? "標準音質" : isHiRes(t) ? "高解析度無損" : "無損";
+  const resampled = out && t.sampleRate && Math.abs(out - t.sampleRate) > 150;
+  const note = !lossless ? "來源是有損壓縮的音檔。"
+    : P.rate !== 1 ? `正在以 ${P.rate}x 播放，瀏覽器會做時間伸縮。`
+    : resampled ? `瀏覽器會將 ${khz(t.sampleRate)} kHz 的音訊重新取樣成輸出裝置的 ${khz(out)} kHz。`
+    : "音訊以原本的取樣率送到輸出裝置。";
+  const node = (ic, title, primary, secondary, ok) => `<div class="sp"><span class="spi">${icon(ic)}</span><div class="meta"><small>${title}</small><b>${esc(primary)}</b>${secondary ? `<small>${esc(secondary)}</small>` : ""}</div><span class="dot ${ok ? "ok" : ""}"></span></div>`;
+  const chip = (attr, label, on) => `<button class="chip ${on ? "on" : ""}" ${attr} aria-pressed="${!!on}">${label}</button>`;
+  const ab = P.ab;
+  panel.innerHTML = `<div class="phead"><b>播放控制與音質</b><span class="grow"></span><button class="ib" data-pclose title="關閉">${icon("close")}</button></div>
+    <div class="pbody minfo">
+      <div class="verdict ${lossless ? "ok" : ""}"><b>${verdict}</b><small>${esc(note)}</small></div>
+      <div class="sec">訊號路徑</div>
+      ${node("music_note", "來源檔案", badge(t) || "未知格式", spec, lossless)}
+      ${node("memory", "解碼", wa.on ? "Web Audio · 無間隙" : "瀏覽器", P.rate === 1 ? "原速播放" : `倍速 ${P.rate}x · 時間伸縮`, P.rate === 1)}
+      ${node("volume_up", "輸出", "系統音訊輸出", out ? `${khz(out)} kHz${resampled ? " · 重新取樣" : ""}` : "", !resampled)}
+      <div class="gapless"><span><b>無間隙播放</b><small>${!P.gapless ? "開啟後，下一首會從這首結束的那一刻接著播放，適合現場錄音與連續的專輯。"
+        : P.rate !== 1 ? "以 1x 播放時才會無間隙。" : wa.on ? "這首歌已載入記憶體，下一首會無縫接上。" : "這首歌太長或無法解碼，改用一般方式播放。"}</small></span>
+        <button type="button" class="sw" id="gapSw" role="switch" aria-checked="${P.gapless}" aria-label="無間隙播放"></button></div>
+      <div class="sec">跳轉</div>
+      <div class="chips">${chip('data-nudge="-5"', `${icon("skip_previous")}倒退 5 秒`)}${chip('data-nudge="5"', `快轉 5 秒${icon("skip_next")}`)}</div>
+      <div class="sec">A-B 段落循環</div>
+      <div class="chips">${chip("data-loop=a", `A${ab.a != null ? ` · ${dur(ab.a * 1000)}` : ""}`, ab.a != null)}${chip("data-loop=b", `B${ab.b != null ? ` · ${dur(ab.b * 1000)}` : ""}`, ab.b != null)}${ab.a != null ? chip("data-loop=clear", "清除") : ""}</div>
+      <p class="dim pnote">${ab.b != null ? "正在循環 A 到 B 這一段。" : ab.a != null ? "播到想結束的地方，再按 B。" : "先在段落開頭按 A，再在結尾按 B。"}</p>
+      <div class="sec">播放速度</div>
+      <div class="chips">${[0.75, 1, 1.25, 1.5].map((r) => chip(`data-rate="${r}"`, r + "x", P.rate === r)).join("")}</div>
+      <div class="sec">睡眠定時器</div>
+      <div class="chips">${chip("data-sleep=track", "本曲結束", P.sleep?.track)}${[15, 30, 60].map((m) => chip(`data-sleep="${m}"`, `${m} 分鐘`)).join("")}${P.sleep ? chip("data-sleep=off", "關閉") : ""}</div>
+      ${P.sleep ? `<p class="dim pnote num" id="sleepLeft">${sleepLabel()}</p>` : ""}
+    </div>`;
+  const redo = () => { drawInfo(); drawBar(); $("[data-pclose]", panel).onclick = () => togglePanel("info"); };
+  $("#gapSw", panel).onclick = () => { P.gapless = !P.gapless; save(); redo(); reopen(); };
+  $$("[data-nudge]", panel).forEach((b) => (b.onclick = () => nudge(+b.dataset.nudge)));
+  $$("[data-loop]", panel).forEach((b) => (b.onclick = () => { const k = b.dataset.loop; k === "a" ? setLoopA() : k === "b" ? setLoopB() : (P.ab = { a: null, b: null }); redo(); }));
+  $$("[data-rate]", panel).forEach((b) => (b.onclick = () => { setRate(+b.dataset.rate); save(); redo(); }));
+  $$("[data-sleep]", panel).forEach((b) => (b.onclick = () => { const k = b.dataset.sleep; setSleep(k === "off" ? null : k === "track" ? { track: true } : { end: Date.now() + k * 60000 }); redo(); }));
 }
 
 // parseLRC reads "[mm:ss.xx]words" lines (several stamps per line allowed) into time-sorted lines.
@@ -391,12 +721,13 @@ function trackTable(key, list, opts = {}) {
   state.lists[key] = list;
   const sortable = opts.sort;
   const th = (k, label, cls = "") => `<th class="${cls}">${sortable ? `<button class="srt ${sortable.by === k ? "on" : ""}" data-sort="${k}">${label}${sortable.by === k ? icon(sortable.dir > 0 ? "arrow_upward" : "arrow_downward") : ""}</button>` : label}</th>`;
-  return `<table class="trk" data-list="${key}"><thead><tr><th class="no">#</th>${th("title", "標題")}${th("artist", "演出者", "c-ar")}${opts.album ? th("album", "專輯", "c-al") : ""}${th("dur", "長度", "r")}<th class="act"></th></tr></thead>
+  return `<table class="trk" data-list="${key}"><thead><tr><th class="no">#</th>${th("title", "標題")}${th("artist", "演出者", "c-ar")}${opts.album ? th("album", "專輯", "c-al") : ""}${opts.fmt ? `<th class="c-fm">格式</th>` : ""}${th("dur", "長度", "r")}<th class="act"></th></tr></thead>
     <tbody>${list.map((t, i) => `<tr data-i="${i}" data-id="${esc(t.id)}" ${opts.playlist ? 'draggable="true"' : ""}>
       <td class="no"><span class="n">${opts.num === "track" ? t.track || "" : i + 1}</span>${icon("graphic_eq", "f eq")}${icon("play_arrow", "f pl")}</td>
       <td class="nm">${opts.cover ? art(t.hasCover && t.id, "tc") : ""}<span>${esc(t.title)}</span></td>
       <td class="dim c-ar"><a href="#/music/artist/${enc(t.artistId)}">${esc(t.artist)}</a></td>
       ${opts.album ? `<td class="dim c-al"><a href="#/music/album/${enc(t.albumId)}">${esc(t.album)}</a></td>` : ""}
+      ${opts.fmt ? `<td class="c-fm"><span class="fmt ${isHiRes(t) ? "hr" : ""}">${esc(badge(t))}</span></td>` : ""}
       <td class="r num dim">${dur(t.durationMs)}</td>
       <td class="act"><button class="ib fav ${t.fav ? "lit" : ""}" data-fav="${esc(t.id)}" title="喜歡">${icon("favorite", t.fav ? "f" : "")}</button><button class="ib" data-more aria-haspopup="menu" title="更多">${icon("more_vert")}</button></td></tr>`).join("")}</tbody></table>`;
 }
@@ -482,7 +813,7 @@ export async function showMusic(view, parts) {
   const arg = rest.join("/");
   state.lists = {};
   view.innerHTML = `<div class="loading">${icon("progress_activity")}</div>`;
-  const pages = { "": home, albums, album, artists, artist, songs, playlists, playlist, liked, search };
+  const pages = { "": home, albums, album, artists, artist, songs, lossless, playlists, playlist, liked, search };
   await (pages[sub] || home)(view, arg, nav.gen);
   syncShown();
 }
@@ -593,6 +924,32 @@ async function songs(view, _, gen, q) {
 }
 
 const search = (view, q, gen) => songs(view, null, gen, q);
+
+// Lossless songs only, narrowed by a format filter (only formats the library has are offered).
+async function lossless(view, _, gen) {
+  const base = (await api("GET", ApiPaths.musicTracks)).filter((t) => isLossless(t.codec)).sort((x, y) => x.title.localeCompare(y.title, "zh-Hant"));
+  if (!live(gen)) return;
+  const offered = FORMATS.filter(([k, , ok]) => k === "all" || base.some(ok));
+  let f = "all";
+  try { f = localStorage.getItem("neko.music.format") || "all"; } catch {}
+  if (!offered.some(([k]) => k === f)) f = "all";
+  const draw = () => {
+    const ok = FORMATS.find(([k]) => k === f)[2], list = base.filter(ok);
+    $(".psub", view).textContent = `${n(list.length)} 首`;
+    $$("[data-fmt]", view).forEach((b) => { b.classList.toggle("on", b.dataset.fmt === f); b.ariaPressed = b.dataset.fmt === f; });
+    $(".body", view).innerHTML = list.length ? scroll(trackTable("lossless", list, { album: true, cover: true, fmt: true })) : "";
+    wireTracks(view, "lossless");
+    $("[data-shuffle]", view).onclick = () => playList(list, Math.floor(Math.random() * list.length), true);
+    $("[data-playall]", view).onclick = () => playList(list, 0, false);
+  };
+  view.innerHTML = `<div class="head"><span class="ptitle">高解析度與無損</span><span class="psub num"></span><span class="grow"></span>
+    ${base.length ? `<button class="btn pri sm" data-playall>${icon("play_arrow", "f")}播放</button><button class="btn ton sm" data-shuffle>${icon("shuffle")}隨機播放</button>` : ""}</div>`
+    + (base.length ? `${offered.length > 1 ? `<div class="chips mfmt" role="group" aria-label="格式">${offered.map(([k, label]) => `<button class="chip" data-fmt="${k}">${label}</button>`).join("")}</div>` : ""}<div class="body"></div>`
+      : empty("graphic_eq", "沒有無損音檔", "將 FLAC、ALAC、WAV、AIFF 或 DSD 音樂檔案放進 NAS，就會出現在這裡。"));
+  if (!base.length) return;
+  $$("[data-fmt]", view).forEach((b) => (b.onclick = () => { f = b.dataset.fmt; try { localStorage.setItem("neko.music.format", f); } catch {} draw(); }));
+  draw();
+}
 
 async function playlists(view, _, gen) {
   const [list, favs] = await Promise.all([api("GET", ApiPaths.playlists), api("GET", ApiPaths.musicTracks, null, { fav: 1 })]);

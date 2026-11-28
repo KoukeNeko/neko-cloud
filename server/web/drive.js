@@ -138,6 +138,7 @@ const st = {
   sort: null,             // { col, dir }; null keeps the server's order
   filter: { kind: "", owner: "", days: 0, mine: false },
   recentKind: "",
+  group: pref("group", "none"), // "none" | "kind" | "date" | "size", as the Apple app's FilesGrouping
   sugOpen: pref("sugg", "1") === "1",
   pendingOpen: null,      // a key to preview once the folder has loaded (search results, 首頁)
 };
@@ -145,6 +146,11 @@ let view = null;           // <main>, set by showDrive
 const selected = () => st.items.filter((e) => st.sel.has(key(e)));
 const inTrash = () => st.at?.kind === "trash";
 export const lastFolder = () => pref("lastLib", "");
+// The folder on screen (for the search box's scope), or null.
+export const hereFolder = () => (st.at?.kind === "folder" && location.hash.startsWith("#/files") ?{ lib: st.at.lib, path: st.at.path } : null);
+// shortcut: folder scope filters the library's search hits (capped by the server), fine until folders hold more matches than the cap.
+export const inScope = (e, path) => !path || path === "." || e.path === path || e.path.startsWith(path + "/");
+export const searchHash = (q, lib, path) => "#/search/" + [q, ...(lib ? [lib, ...(path && path !== "." ? path.split("/") : [])] : [])].map(encodeURIComponent).join("/");
 
 // ---- columns ----
 
@@ -173,6 +179,30 @@ function sorted(items) {
   if (!s) return items;
   const by = s.col === "name" ? (e) => e.name.toLowerCase() : COLS[s.col].by;
   return [...items].sort((a, b) => (a.dir !== b.dir && st.at.kind === "folder" ? (a.dir ? -1 : 1) : (by(a) > by(b) ? 1 : by(a) < by(b) ? -1 : 0) * s.dir));
+}
+
+const GROUPABLE = ["folder", "search", "starred"];
+const GROUPINGS = [["none", "不分組"], ["kind", "依種類"], ["date", "依日期"], ["size", "依大小"]];
+const KIND_ORDER = [...KIND_FILTERS.map(([k]) => k), "file"];
+// groupOf gives an item's group as [rank, title]; groups show in rank order, items keep the sort inside them.
+function groupOf(e) {
+  if (st.group === "kind") { const [k, , label] = kindOf(e); return [KIND_ORDER.indexOf(k), label]; }
+  if (st.group === "size") {
+    if (e.dir) return [0, "資料夾"];
+    const i = [1e6, 1e8, 1e9].findIndex((b) => e.size < b);
+    return i < 0 ? [4, "大於 1 GB"] : [i + 1, ["小於 1 MB", "1 MB – 100 MB", "100 MB – 1 GB"][i]];
+  }
+  const d = dayDiff(e.mtime), t = new Date(e.mtime), now = new Date();
+  if (d <= 0) return [0, "今天"];
+  if (d === 1) return [1, "昨天"];
+  if (d < 7) return [2, "過去 7 天"];
+  if (d < 30) return [3, "過去 30 天"];
+  return [4 + now.getFullYear() * 12 + now.getMonth() - (t.getFullYear() * 12 + t.getMonth()), `${t.getFullYear()} 年 ${t.getMonth() + 1} 月`];
+}
+function grouped(items) {
+  const m = new Map();
+  for (const e of items) { const [r, t] = groupOf(e); if (!m.has(t)) m.set(t, { r, t, items: [] }); m.get(t).items.push(e); }
+  return [...m.values()].sort((a, b) => a.r - b.r);
 }
 
 // The grid's chips: 類型, 擁有者, 修改時間 and 只看我的.
@@ -238,9 +268,10 @@ function frame() {
   const tg = k === "trash" ? "" : `<div class="tg" role="group" aria-label="檢視方式"><button data-view="list" aria-label="清單" title="清單">${icon("view_list")}</button><button data-view="grid" aria-label="格狀" title="格狀">${icon("grid_view")}</button></div>`;
   view.innerHTML = `
     <div class="head">${k === "folder" ? `<nav class="path" aria-label="目前位置">${crumbs()}<span class="cnt" id="cnt"></span></nav>` : `<h1 class="ptitle">${title}</h1><span class="cnt" id="cnt"></span>`}
+      ${k === "search" && at.lib ? `<a class="chip on" href="${searchHash(at.q)}" title="改為搜尋所有儲存空間">${icon("folder")}${esc([libName(at.lib), ...(at.path ? at.path.split("/") : [])].join(" / "))}${icon("close")}</a>` : ""}
       <span class="grow"></span>
       ${k === "trash" ? `<button class="btn txt bad-t" id="emptyTrash">${icon("delete_sweep")}清空垃圾桶</button>` : ""}
-      ${tg}${k === "trash" ? "" : `<button class="ib" id="infoBtn" aria-label="詳細資料" title="詳細資料 (Alt+V D)">${icon("info")}</button>`}
+      ${tg}${GROUPABLE.includes(k) ? `<button class="ib ${st.group !== "none" ? "on" : ""}" id="grpBtn" aria-haspopup="menu" aria-label="分組方式" title="分組方式">${icon("segment")}</button>` : ""}${k === "trash" ? "" : `<button class="ib" id="infoBtn" aria-label="詳細資料" title="詳細資料 (Alt+V D)">${icon("info")}</button>`}
     </div>
     ${k === "recent" ? `<div class="chips" id="rchips">${[["", "全部"], ["opened", "我開過的"], ["uploaded", "我上傳的"], ["others", "別人修改的"]].map(([v2, l]) => `<button class="chip ${st.recentKind === v2 ? "on" : ""}" data-rk="${v2}">${l}</button>`).join("")}</div>` : ""}
     ${k === "trash" ? `<div class="note-wrap"><div class="note">${icon("info", "dim")}<div class="t">刪除的項目放在各儲存空間的 <span class="url">${NekoRules.trashDir}</span> 資料夾，清空之前都能還原到原位置。</div></div></div>` : ""}
@@ -252,6 +283,9 @@ function frame() {
     <div class="drop" id="drop" hidden></div>`;
   $$("[data-view]", view).forEach((b) => (b.onclick = () => { st.view = b.dataset.view; setPref(k === "starred" ? "viewStarred" : "view", st.view); draw(); }));
   $("#infoBtn")?.addEventListener("click", () => toggleDetails(!st.details));
+  $("#grpBtn")?.addEventListener("click", (e) => menu(e.currentTarget, GROUPINGS.map(([g, label]) => ({ icon: st.group === g ? "check" : "", label, run: () => {
+    st.group = g; setPref("group", g); $("#grpBtn").classList.toggle("on", g !== "none"); draw();
+  } }))));
   $("#emptyTrash")?.addEventListener("click", (e) => emptyTrash(e.currentTarget));
   $("#libBtn")?.addEventListener("click", (e) => libMenu(e.currentTarget));
   $("#curBtn")?.addEventListener("click", (e) => folderMenu(e.currentTarget));
@@ -340,6 +374,11 @@ function draw() {
   } else if (!items.length) {
     const [ic, h, p] = filterOn() ? ["filter_alt_off", "沒有符合篩選的項目", "換個條件，或清除篩選。"] : v.empty;
     html = chips + `<div class="empty">${icon(ic)}<h3>${h}</h3><p>${p}</p></div>`;
+  } else if (GROUPABLE.includes(k) && st.group !== "none") {
+    const why = (e) => (k === "starred" ? fmtTime(e.mtime) : undefined);
+    html = chips + grouped(items).map(({ t, items: g }, i) => `<div class="grp-h">${esc(t)}<span class="dim num">${g.length}</span></div>${grid
+      ? [g.filter((e) => e.dir).map(ftileHTML), g.filter((e) => !e.dir).map((e) => cardHTML(e, why(e)))].filter((x) => x.length).map((x) => `<div class="fgrid">${x.join("")}</div>`).join("")
+      : tableHTML(g, v.cols, i === 0)}`).join("");
   } else if (grid) {
     html = chips + gridHTML(items);
   } else if (k === "recent") {
@@ -1289,7 +1328,7 @@ async function load(keepSel) {
     folder: () => api("GET", ApiPaths.files, null, { lib: at.lib, path: at.path }),
     starred: () => api("GET", ApiPaths.fileStarred),
     recent: () => api("GET", ApiPaths.activityRecent, null, { kind: st.recentKind || "all" }),
-    search: () => api("GET", ApiPaths.fileSearch, null, { q: at.q }),
+    search: () => api("GET", ApiPaths.fileSearch, null, at.lib ? { q: at.q, lib: at.lib } : { q: at.q }).then((r) => ({ ...r, entries: r.entries.filter((e) => inScope(e, at.path)) })),
     trash: () => api("GET", ApiPaths.fileTrash),
   }[at.kind](), at.kind === "folder" ? recentActivity().catch(() => []) : null]);
   if (g !== nav.gen) return;
@@ -1305,7 +1344,7 @@ async function load(keepSel) {
   }
 }
 
-// parts: ["files", lib, ...path] | ["starred"] | ["recent"] | ["search", q] | ["trash"]
+// parts: ["files", lib, ...path] | ["starred"] | ["recent"] | ["search", q, lib?, ...path] | ["trash"]
 export async function showDrive(main, parts) {
   view = main;
   view.classList.remove("with-side");
@@ -1318,6 +1357,9 @@ export async function showDrive(main, parts) {
     }
     if (drive.libs.some((l) => l.id === lib)) setPref("lastLib", lib);
     st.at = { kind: "folder", lib, path: rest.length > 1 ? rest.slice(1).join("/") : "." };
+    st.view = pref("view", "list");
+  } else if (kind === "search") {
+    st.at = { kind, q: rest[0] ?? "", lib: rest[1] ?? "", path: rest.slice(2).join("/") };
     st.view = pref("view", "list");
   } else {
     st.at = { kind, q: rest.join("/") };

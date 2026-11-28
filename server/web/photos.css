@@ -322,6 +322,25 @@
 .ph-ed-btns { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-bottom: var(--pad); }
 .ph-ed-btns button { height: 34px; border-radius: 9px; background: #2B2927; color: #EAE6E1; display: inline-flex; align-items: center; justify-content: center; gap: 4px; font-size: 12px; }
 .ph-ed-btns button:hover { background: #353230; }
+.ph-ed-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: var(--stack); }
+.vw .ph-ed-chips .chip { background: #2B2927; color: #EAE6E1; height: 30px; }
+.vw .ph-ed-chips .chip:hover { background: #353230; }
+.vw .ph-ed-chips .chip.on { background: #A9C7A4; color: #1A1918; }
+.ph-ed-looks { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.ph-ed-looks button { display: grid; gap: 4px; justify-items: center; font-size: 12px; color: #ABA59D; padding: 0; }
+.ph-ed-looks canvas { width: 100%; aspect-ratio: 1; border-radius: 10px; background: #2B2927; outline: 2px solid transparent; outline-offset: 1px; }
+.ph-ed-looks button.on { color: #A9C7A4; }
+.ph-ed-looks button.on canvas { outline-color: #A9C7A4; }
+.ph-ed-stage { position: relative; overflow: hidden; border-radius: 4px; flex: none; touch-action: none; }
+.ph-ed-stage canvas { display: block; width: 100%; height: 100%; }
+.ph-crop { position: absolute; border: 1.5px solid #fff; box-shadow: 0 0 0 100vmax rgba(0,0,0,.55); cursor: move;
+  background: linear-gradient(rgba(255,255,255,.25), rgba(255,255,255,.25)) 33.33% 0 / 1px 100% no-repeat, linear-gradient(rgba(255,255,255,.25), rgba(255,255,255,.25)) 66.66% 0 / 1px 100% no-repeat,
+    linear-gradient(rgba(255,255,255,.25), rgba(255,255,255,.25)) 0 33.33% / 100% 1px no-repeat, linear-gradient(rgba(255,255,255,.25), rgba(255,255,255,.25)) 0 66.66% / 100% 1px no-repeat; }
+.ph-crop i { position: absolute; width: 20px; height: 20px; margin: -5px; border-radius: 50%; background: #fff; box-shadow: 0 1px 4px rgba(0,0,0,.4); }
+.ph-crop i:nth-child(1) { left: 0; top: 0; cursor: nwse-resize; }
+.ph-crop i:nth-child(2) { right: 0; top: 0; cursor: nesw-resize; }
+.ph-crop i:nth-child(3) { left: 0; bottom: 0; cursor: nesw-resize; }
+.ph-crop i:nth-child(4) { right: 0; bottom: 0; cursor: nwse-resize; }
 
 /* ---- memory player ---- */
 .mem2 { position: fixed; inset: 0; background: #000; overflow: hidden; animation: fade .2s; }

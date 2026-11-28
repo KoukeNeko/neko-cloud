@@ -3,6 +3,7 @@
 import { $, $$, esc, icon, api, apiURL, session, nav, toast, busy, dialog, sheet, fmtBytes, fmtTime } from "./core.js";
 import { ApiPaths, NekoRules } from "./contract.js";
 import { drive, menu } from "./drive.js";
+import { copyExif } from "./exif.js";
 
 export const photosNav = [
   ["", "photo_library", "時間軸"],
@@ -625,7 +626,12 @@ function overlay(html, cls = "") {
   o.className = "ph-overlay " + cls;
   o.innerHTML = html;
   const prev = document.activeElement;
-  const onKey = (e) => { if (e.key === "Escape" && !$("#dlg").open && o === $$(".ph-overlay").pop()) { e.stopPropagation(); o._close(); } };
+  const onKey = (e) => {
+    if (e.key !== "Escape" || $("#dlg").open || o !== $$(".ph-overlay").pop()) return;
+    e.stopPropagation();
+    e.preventDefault(); // else this same Escape cancels the confirmation dialog it opens
+    (o._mayClose?.() ?? Promise.resolve(true)).then((ok) => ok && o._close());
+  };
   o._close = () => { removeEventListener("keydown", onKey, true); o.remove(); o.onclose?.(); prev?.focus?.(); };
   addEventListener("keydown", onKey, true);
   document.body.append(o);
@@ -1280,6 +1286,7 @@ async function renderDuplicates(view) {
       return;
     }
     body.innerHTML = `<div class="sbar">${icon("auto_awesome")}<div class="t"><b>找到 ${groups.length} 組相似的相片，可省下 ${fmtBytes(sizeOf(del))}</b>每組已幫你留下畫質最好的一張，其餘預先勾選。</div>
+      <button class="btn ton" id="dupAll">${icon("delete_sweep")}清理全部</button>
       <button class="btn pri" id="dupGo" ${del.size ? "" : "disabled"}>${icon("delete")}刪除 ${del.size} 張重複</button></div>
       ${groups.map((g, gi) => {
         const k = g.assets[0], place = topPlaces(g.assets, 1)[0];
@@ -1303,12 +1310,17 @@ async function renderDuplicates(view) {
       toast("已記住，這組不會再出現");
       draw();
     })));
-    $("#dupGo", body).onclick = (e) => busy(e.currentTarget, async () => {
-      const ids = [...del], done = [];
+    const remove = async (ids) => {
+      const done = [];
       try { for (const id of ids) { await api("DELETE", ApiPaths.photoDelete(id)); done.push(id); } } finally {
         if (done.length) toast(`已把 ${done.length} 張移到最近刪除`, false, { label: "查看", run: () => (location.hash = "#/photos/deleted") });
         renderDuplicates(view);
       }
+    };
+    $("#dupGo", body).onclick = (e) => busy(e.currentTarget, () => remove([...del]));
+    $("#dupAll", body).onclick = (e) => busy(e.currentTarget, async () => {
+      const ids = groups.flatMap((g) => g.assets.slice(1).map((a) => a.id));
+      if (await dialog({ title: `要移除 ${ids.length} 份重複項目嗎？`, text: "每組保留畫質最好的一張，其餘移到「最近刪除」，之後可以還原。", ok: "移除", danger: true })) await remove(ids);
     });
   };
   draw();
@@ -1516,11 +1528,90 @@ function playStories(stories, start) {
 const infoCache = new Map();
 let miniMap = null;
 
+// ---- photo editor (the same recipe as the Apple editor, Editor.swift) ----
+
+const ED_PRESETS = ["原始", "鮮豔", "黑白", "復古", "冷調", "暖調", "褪色"];
+const ED_RATIOS = [["自由", null], ["原始", -1], ["1:1", 1], ["4:3", 4 / 3], ["3:2", 3 / 2], ["16:9", 16 / 9]];
+const ED_TOOLS = [["bright", "亮度"], ["contrast", "對比"], ["sat", "飽和度"], ["warmth", "色溫"]];
+// Sliders run -100…100, 0 leaves the photo as it is; crop is 0…1 of the turned photo, origin top-left.
+const freshEdit = () => ({ rot: 0, flipH: false, bright: 0, contrast: 0, sat: 0, warmth: 0, preset: 0, ratio: 0, crop: { x: 0, y: 0, w: 1, h: 1 } });
+const editIsEmpty = ({ crop: c, ...e }) => ED_TOOLS.every(([k]) => !e[k]) && !e.rot && !e.flipH && !e.preset && c.x < 1e-3 && c.y < 1e-3 && c.w > 0.999 && c.h > 0.999;
+const signed = (v) => (v > 0 ? "+" : "") + v;
+
+// colorMatrix turns the edit's colour into one 3×4 matrix (rows r, g, b; the last column an offset in 0…255).
+function colorMatrix(ed) {
+  let m = [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0]];
+  const then = (n) => (m = n.map((row) => [0, 1, 2, 3].map((j) => row[0] * m[0][j] + row[1] * m[1][j] + row[2] * m[2][j] + (j === 3 ? row[3] : 0))));
+  const L = [0.2126, 0.7152, 0.0722];
+  const sat = (s) => then([0, 1, 2].map((i) => [0, 1, 2].map((j) => (1 - s) * L[j] + (i === j ? s : 0)).concat(0)));
+  const lift = (v) => then([[1, 0, 0, v], [0, 1, 0, v], [0, 0, 1, v]]);
+  const contrast = (k) => then([[k, 0, 0, 128 * (1 - k)], [0, k, 0, 128 * (1 - k)], [0, 0, k, 128 * (1 - k)]]);
+  // Positive towards amber, negative towards blue; 1 is about +2000 K on the Apple editor's scale.
+  const warm = (w) => then([[1 + 0.1 * w, 0, 0, 0], [0, 1 + 0.02 * w, 0, 0], [0, 0, 1 - 0.14 * w, 0]]);
+  sat(1 + ed.sat / 100);
+  lift((ed.bright / 100) * 64);
+  contrast(1 + ed.contrast / 200);
+  if (ed.warmth) warm(ed.warmth / 100);
+  switch (ED_PRESETS[ed.preset]) {
+    case "鮮豔": sat(1.45); contrast(1.05); break;
+    case "黑白": sat(0); contrast(1.08); break;
+    case "復古": then([[0.393, 0.769, 0.189], [0.349, 0.686, 0.168], [0.272, 0.534, 0.131]].map((row, i) => row.map((v, j) => 0.7 * v + (i === j ? 0.3 : 0)).concat(0))); break;
+    case "冷調": warm(-0.8); break;
+    case "暖調": warm(0.8); break;
+    case "褪色": sat(0.7); contrast(0.85); lift(12); break;
+  }
+  return m;
+}
+
+function colorize(c, ed) {
+  const m = colorMatrix(ed);
+  if (m.every((row, i) => row.every((v, j) => Math.abs(v - (i === j ? 1 : 0)) < 1e-6))) return;
+  const img = c.getImageData(0, 0, c.canvas.width, c.canvas.height), p = img.data;
+  const [[a, b, cc, d], [e, f, g, h], [i, j, k, l]] = m;
+  for (let n = 0; n < p.length; n += 4) {
+    const r = p[n], gr = p[n + 1], bl = p[n + 2];
+    p[n] = a * r + b * gr + cc * bl + d; // Uint8ClampedArray clamps and rounds
+    p[n + 1] = e * r + f * gr + g * bl + h;
+    p[n + 2] = i * r + j * gr + k * bl + l;
+  }
+  c.putImageData(img, 0, 0);
+}
+
+// orientedCanvas draws img turned and flipped (as seen on screen), scaled so its long side is at most max.
+function orientedCanvas(img, ed, max = Infinity) {
+  const s = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+  const w = Math.round(img.naturalWidth * s), h = Math.round(img.naturalHeight * s), swap = ed.rot % 180 !== 0;
+  const cv = document.createElement("canvas");
+  cv.width = swap ? h : w;
+  cv.height = swap ? w : h;
+  const c = cv.getContext("2d");
+  c.translate(cv.width / 2, cv.height / 2);
+  if (ed.flipH) c.scale(-1, 1);
+  c.rotate((ed.rot * Math.PI) / 180);
+  c.drawImage(img, -w / 2, -h / 2, w, h);
+  return cv;
+}
+
+// resizeCrop moves one corner of s by (dx, dy); the opposite corner stays put. ratio (width / height) keeps its shape.
+function resizeCrop(s, corner, dx, dy, aspect, ratio) {
+  const left = corner % 2 === 0, top = corner < 2;
+  const fx = left ? s.x + s.w : s.x, fy = top ? s.y + s.h : s.y;
+  const x = Math.min(Math.max((left ? s.x : s.x + s.w) + dx, 0), 1), y = Math.min(Math.max((top ? s.y : s.y + s.h) + dy, 0), 1);
+  let w = Math.max(Math.abs(x - fx), 0.08), h = Math.max(Math.abs(y - fy), 0.08);
+  if (ratio) {
+    h = (w * aspect) / ratio;
+    const maxH = top ? fy : 1 - fy, maxW = left ? fx : 1 - fx;
+    if (h > maxH) { h = maxH; w = (h * ratio) / aspect; }
+    if (w > maxW) { w = maxW; h = (w * aspect) / ratio; }
+  }
+  return { x: left ? fx - w : fx, y: top ? fy - h : fy, w, h };
+}
+
 function openViewer(list, startIndex, { onChange = () => {}, deleted = false } = {}) {
   let idx = startIndex;
   let side = pref("viewerSide", "info") === "info" ? "info" : null; // null | "info" | "edit"
   let playMotion = false;
-  let ed = { rot: 0, flipH: false, bright: 100, contrast: 100, sat: 100 };
+  let ed = freshEdit();
   const o = overlay(`<div class="vw" role="dialog" aria-modal="true" aria-label="相片檢視器"><div class="stg">
       <div class="media" id="vMedia"></div>
       <div class="bar"><button class="ib" id="vBack" title="返回">${icon("arrow_back")}</button><div class="t"><b id="vWhen"></b><small id="vWhere"></small></div><span class="grow"></span>
@@ -1534,16 +1625,23 @@ function openViewer(list, startIndex, { onChange = () => {}, deleted = false } =
       <div class="film glass" id="vFilm"></div></div>
     <aside class="side" id="vSide"></aside></div>`, "ph-vw-ov");
   const cur = () => list[idx];
-  const close = () => { removeEventListener("keydown", onKey); miniMap?.remove(); miniMap = null; o._close(); };
-  o.onclose = () => { removeEventListener("keydown", onKey); miniMap?.remove(); miniMap = null; };
-  const go = (i) => { if (i < 0 || i >= list.length) return; idx = i; playMotion = false; resetEd(); render(); };
-  const resetEd = () => (ed = { rot: 0, flipH: false, bright: 100, contrast: 100, sat: 100 });
-  const applyEd = () => {
-    const img = $("#vImg", o);
-    if (!img) return;
-    img.style.filter = `brightness(${ed.bright}%) contrast(${ed.contrast}%) saturate(${ed.sat}%)`;
-    img.style.transform = `rotate(${ed.rot}deg) scaleX(${ed.flipH ? -1 : 1})`;
+  // Leaving the editor with changes asks first, as the Apple editor does.
+  const mayLeave = async () => side !== "edit" || editIsEmpty(ed) || !!(await dialog({ title: "要捨棄編輯嗎？", text: "尚未儲存的變更將會遺失。", ok: "捨棄", danger: true }));
+  // Browser back: this capture listener runs before the router; it holds the route until the edit is settled.
+  const onHash = async (e) => {
+    if (side !== "edit" || editIsEmpty(ed)) return;
+    e.stopImmediatePropagation();
+    const back = e.oldURL;
+    if (await mayLeave()) { resetEd(); close(); dispatchEvent(new HashChangeEvent("hashchange")); }
+    else history.pushState(null, "", back);
   };
+  addEventListener("hashchange", onHash, true);
+  const off = () => { removeEventListener("keydown", onKey); removeEventListener("hashchange", onHash, true); miniMap?.remove(); miniMap = null; };
+  const close = () => { off(); o._close(); };
+  o.onclose = off;
+  o._mayClose = mayLeave;
+  const go = async (i, force) => { if (i < 0 || i >= list.length || (!force && !(await mayLeave()))) return; idx = i; playMotion = false; resetEd(); render(); };
+  const resetEd = () => (ed = freshEdit());
 
   function render() {
     const a = cur();
@@ -1570,9 +1668,8 @@ function openViewer(list, startIndex, { onChange = () => {}, deleted = false } =
       // The thumbnail shows at once; the original replaces it when loaded (RAW/HEIC the browser can't draw keep the thumbnail).
       media.innerHTML = `<img id="vImg" src="${esc(thumbURL(a.id))}" alt="${esc(baseName(a.path))}">`;
       const full = new Image();
-      full.onload = () => { const img = $("#vImg", o); if (img && cur() === a) { img.src = full.src; applyEd(); } };
+      full.onload = () => { const img = $("#vImg", o); if (img && cur() === a) img.src = full.src; };
       full.src = apiURL(ApiPaths.photoOriginal(a.id));
-      applyEd();
     }
     const lo = Math.max(0, Math.min(idx - 6, list.length - 13)), hi = Math.min(list.length, lo + 13);
     $("#vFilm", o).innerHTML = list.slice(lo, hi).map((x, j) => `<button class="${lo + j === idx ? "on" : ""}" data-i="${lo + j}" aria-label="第 ${lo + j + 1} 張">${x.thumbReady ? `<img src="${esc(thumbURL(x.id))}" alt="">` : ""}</button>`).join("");
@@ -1621,54 +1718,147 @@ function openViewer(list, startIndex, { onChange = () => {}, deleted = false } =
     if (a.lat != null) drawMiniMap($("#vMap", box), a);
   }
 
+  // The photo shows whole on a canvas with the crop frame on top; the side panel holds crop, adjust and filters.
   function renderEditor(a, box) {
     miniMap?.remove(); miniMap = null;
-    box.innerHTML = `<div class="big">編輯相片</div><p class="dim" style="margin:4px 0 var(--pad)">另存成新檔案，原檔不會被改動。</p>
-      <div class="ph-ed-btns"><button id="edRotL">${icon("rotate_left")}左轉</button><button id="edRotR">${icon("rotate_right")}右轉</button><button id="edFlip">${icon("flip")}翻轉</button></div>
-      ${[["Br", "亮度", "bright", 50, 150], ["Co", "對比", "contrast", 50, 150], ["Sa", "飽和", "sat", 0, 200]].map(([k, l, f, lo, hi]) =>
-        `<div class="ph-ed-row"><label for="r${k}"><span>${l}</span><span class="mono" id="v${k}">${ed[f]}%</span></label><input type="range" min="${lo}" max="${hi}" value="${ed[f]}" id="r${k}" data-f="${f}"></div>`).join("")}
-      <div style="display:flex;gap:8px;margin-top:var(--pad)"><button class="btn ton" style="flex:1" id="edReset">重設</button><button class="btn pri" style="flex:1.4" id="edSave">另存副本</button></div>`;
-    $("#edRotL", box).onclick = () => { ed.rot = (ed.rot + 270) % 360; applyEd(); };
-    $("#edRotR", box).onclick = () => { ed.rot = (ed.rot + 90) % 360; applyEd(); };
-    $("#edFlip", box).onclick = () => { ed.flipH = !ed.flipH; applyEd(); };
-    $$("input[type=range]", box).forEach((r) => (r.oninput = () => { ed[r.dataset.f] = Number(r.value); $("#v" + r.id.slice(1), box).textContent = r.value + "%"; applyEd(); }));
-    $("#edReset", box).onclick = () => { resetEd(); applyEd(); renderEditor(a, box); };
-    $("#edSave", box).onclick = (e) => busy(e.currentTarget, async () => {
-      const img = $("#vImg", o);
-      if (!img?.naturalWidth) throw new Error("相片還在載入");
-      const swap = ed.rot % 180 !== 0;
-      const canvas = document.createElement("canvas");
-      canvas.width = swap ? img.naturalHeight : img.naturalWidth;
-      canvas.height = swap ? img.naturalWidth : img.naturalHeight;
-      const c = canvas.getContext("2d");
-      c.filter = `brightness(${ed.bright}%) contrast(${ed.contrast}%) saturate(${ed.sat}%)`;
-      c.translate(canvas.width / 2, canvas.height / 2);
-      c.rotate((ed.rot * Math.PI) / 180);
-      if (ed.flipH) c.scale(-1, 1);
-      c.drawImage(img, -img.naturalWidth / 2, -img.naturalHeight / 2);
-      const blob = await new Promise((res) => canvas.toBlob(res, "image/jpeg", 0.92));
+    const media = $("#vMedia", o);
+    media.innerHTML = `<div class="ph-ed-stage" id="edStage"><canvas id="edCv"></canvas><div class="ph-crop" id="edCrop">${[0, 1, 2, 3].map((c) => `<i data-c="${c}"></i>`).join("")}</div></div>`;
+    const stage = $("#edStage", media), cv = $("#edCv", media), frame = $("#edCrop", media);
+    const src = new Image();
+    let base = null; // the turned photo, at most 1600 px, for the preview
+    const aspect = () => base.width / base.height;
+    // Fixed ratios follow the photo: a portrait photo gets 3:4 rather than 4:3.
+    const ratioOf = (i) => { const r = ED_RATIOS[i][1]; return r == null ? null : r < 0 ? aspect() : aspect() < 1 && r !== 1 ? 1 / r : r; };
+    const ratioLabel = ([l, r]) => (base && r > 0 && r !== 1 && aspect() < 1 ? l.split(":").reverse().join(":") : l);
+    const applyRatio = () => {
+      const r = base && ratioOf(ed.ratio);
+      if (!r) return;
+      let w = 1, h = aspect() / r;
+      if (h > 1) { w = r / aspect(); h = 1; }
+      ed.crop = { x: (1 - w) / 2, y: (1 - h) / 2, w, h };
+    };
+    const fit = () => {
+      if (!base) return;
+      const s = Math.min(media.clientWidth / base.width, media.clientHeight / base.height);
+      stage.style.width = base.width * s + "px";
+      stage.style.height = base.height * s + "px";
+    };
+    const placeCrop = () => Object.assign(frame.style, { left: ed.crop.x * 100 + "%", top: ed.crop.y * 100 + "%", width: ed.crop.w * 100 + "%", height: ed.crop.h * 100 + "%" });
+    let queued = false;
+    const paint = () => {
+      if (queued || !base) return;
+      queued = true;
+      requestAnimationFrame(() => {
+        queued = false;
+        const c = cv.getContext("2d", { willReadFrequently: true });
+        c.drawImage(base, 0, 0);
+        colorize(c, ed);
+        placeCrop();
+        $("#edSave", box).disabled = editIsEmpty(ed);
+      });
+    };
+    const reorient = () => { base = orientedCanvas(src, ed, 1600); cv.width = base.width; cv.height = base.height; fit(); paint(); };
+    const ro = new ResizeObserver(() => (stage.isConnected ? fit() : ro.disconnect()));
+    ro.observe(media);
+
+    const draw = () => {
+      box.innerHTML = `<div class="big">編輯相片</div><p class="dim" style="margin:4px 0 0">另存成新檔案，原檔不會被改動。</p>
+        <div class="sideh">${icon("transform")}裁切與旋轉</div>
+        <div class="ph-ed-chips">${ED_RATIOS.map((r, i) => `<button class="chip ${ed.ratio === i ? "on" : ""}" data-ratio="${i}" aria-pressed="${ed.ratio === i}">${ratioLabel(r)}</button>`).join("")}</div>
+        <div class="ph-ed-btns"><button id="edRotL">${icon("rotate_left")}左轉</button><button id="edRotR">${icon("rotate_right")}右轉</button><button id="edFlip">${icon("flip")}翻轉</button></div>
+        <div class="sideh">${icon("tune")}調整</div>
+        ${ED_TOOLS.map(([f, l]) => `<div class="ph-ed-row"><label for="ed-${f}"><span>${l}</span><span class="mono" id="edv-${f}">${signed(ed[f])}</span></label><input type="range" min="-100" max="100" value="${ed[f]}" id="ed-${f}" data-f="${f}"></div>`).join("")}
+        <div class="sideh">${icon("filter")}濾鏡</div>
+        <div class="ph-ed-looks">${ED_PRESETS.map((p, i) => `<button class="${ed.preset === i ? "on" : ""}" data-look="${i}" aria-pressed="${ed.preset === i}"><canvas width="64" height="64"></canvas><span>${p}</span></button>`).join("")}</div>
+        <div style="display:flex;gap:8px;margin-top:var(--pad)"><button class="btn ton" style="flex:1" id="edReset">重設</button><button class="btn pri" style="flex:1.4" id="edSave" ${editIsEmpty(ed) ? "disabled" : ""}>另存副本</button></div>`;
+      $$("[data-ratio]", box).forEach((b) => (b.onclick = () => { ed.ratio = Number(b.dataset.ratio); applyRatio(); draw(); paint(); }));
+      const turn = (deg) => { ed.rot = (ed.rot + deg) % 360; ed.crop = { x: 0, y: 0, w: 1, h: 1 }; reorient(); applyRatio(); draw(); };
+      $("#edRotL", box).onclick = () => turn(270);
+      $("#edRotR", box).onclick = () => turn(90);
+      $("#edFlip", box).onclick = () => { ed.flipH = !ed.flipH; ed.crop.x = 1 - ed.crop.x - ed.crop.w; reorient(); };
+      $$("input[type=range]", box).forEach((r) => (r.oninput = () => { ed[r.dataset.f] = Number(r.value); $("#edv-" + r.dataset.f, box).textContent = signed(ed[r.dataset.f]); paint(); }));
+      $$("[data-look]", box).forEach((b) => (b.onclick = () => { ed.preset = Number(b.dataset.look); $$("[data-look]", box).forEach((x) => { x.classList.toggle("on", x === b); x.ariaPressed = x === b; }); paint(); }));
+      $("#edReset", box).onclick = () => { resetEd(); reorient(); draw(); };
+      $("#edSave", box).onclick = (e) => busy(e.currentTarget, save);
+      drawLooks();
+    };
+    // Each look on a small square of the photo.
+    const drawLooks = () => {
+      if (!base) return;
+      const s = Math.min(base.width, base.height);
+      $$("[data-look] canvas", box).forEach((c, i) => {
+        const x = c.getContext("2d", { willReadFrequently: true });
+        x.drawImage(base, (base.width - s) / 2, (base.height - s) / 2, s, s, 0, 0, 64, 64);
+        colorize(x, { ...freshEdit(), preset: i });
+      });
+    };
+
+    frame.onpointerdown = (e) => {
+      if (!base) return;
+      e.preventDefault();
+      frame.setPointerCapture(e.pointerId);
+      const s = { ...ed.crop }, corner = e.target.dataset.c, x0 = e.clientX, y0 = e.clientY, W = stage.clientWidth, H = stage.clientHeight;
+      frame.onpointermove = (m) => {
+        const dx = (m.clientX - x0) / W, dy = (m.clientY - y0) / H;
+        ed.crop = corner == null
+          ? { ...s, x: Math.min(Math.max(s.x + dx, 0), 1 - s.w), y: Math.min(Math.max(s.y + dy, 0), 1 - s.h) }
+          : resizeCrop(s, Number(corner), dx, dy, aspect(), ratioOf(ed.ratio));
+        placeCrop();
+        $("#edSave", box).disabled = editIsEmpty(ed);
+      };
+      frame.onpointerup = frame.onpointercancel = () => (frame.onpointermove = null);
+    };
+
+    async function save() {
+      if (!src.naturalWidth) throw new Error("相片還在載入");
+      const full = orientedCanvas(src, ed);
+      const r = { x: Math.round(ed.crop.x * full.width), y: Math.round(ed.crop.y * full.height), w: Math.max(1, Math.round(ed.crop.w * full.width)), h: Math.max(1, Math.round(ed.crop.h * full.height)) };
+      const out = document.createElement("canvas");
+      out.width = r.w; out.height = r.h;
+      const c = out.getContext("2d", { willReadFrequently: true });
+      c.drawImage(full, r.x, r.y, r.w, r.h, 0, 0, r.w, r.h);
+      colorize(c, ed);
+      let blob = await new Promise((res) => out.toBlob(res, "image/jpeg", 0.92));
+      if (!blob) throw new Error("無法產生編輯後的相片，相片可能太大");
+      // A JPEG original lends the copy its EXIF (date, GPS, camera); the browser has it cached from the preview.
+      if (/\.jpe?g$/i.test(a.path)) {
+        const orig = await fetch(src.src).then((r) => (r.ok ? r.arrayBuffer() : null)).catch(() => null);
+        if (orig) blob = new Blob([copyExif(new Uint8Array(orig), new Uint8Array(await blob.arrayBuffer()))], { type: "image/jpeg" });
+      }
       const stem = baseName(a.path).replace(/\.[^.]+$/, "");
       const dir = a.path.includes("/") ? a.path.slice(0, a.path.lastIndexOf("/") + 1) : "";
-      const res = await fetch(apiURL(ApiPaths.fileUpload, { lib: a.libraryId, path: `${dir}${stem}-edited.jpg` }), {
+      // rename: a second edit becomes "-edited (1).jpg" instead of failing; X-Mtime keeps the capture date for the timeline.
+      const res = await fetch(apiURL(ApiPaths.fileUpload, { lib: a.libraryId, path: `${dir}${stem}-edited.jpg`, rename: "1" }), {
         method: "PUT",
-        headers: { ...(session.token ? { Authorization: "Bearer " + session.token } : {}), "Content-Type": "image/jpeg" },
+        headers: { ...(session.token ? { Authorization: "Bearer " + session.token } : {}), "Content-Type": "image/jpeg", ...(a.takenAt ? { "X-Mtime": String(Date.parse(a.takenAt)) } : {}) },
         body: blob,
       });
       if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || `儲存失敗 (${res.status})`);
-      toast(`已另存為 ${stem}-edited.jpg`);
+      const saved = await res.json().catch(() => null);
+      toast(`已另存為 ${saved?.name || `${stem}-edited.jpg`}`);
       side = "info";
       resetEd();
-      applyEd();
-      renderSide();
-    });
+      render();
+    }
+
+    draw();
+    src.onload = () => { if (cur() !== a || side !== "edit") return; reorient(); applyRatio(); placeCrop(); drawLooks(); };
+    src.onerror = () => { media.innerHTML = `<div class="ph-map-off">${icon("error")}瀏覽器無法開啟這種相片格式</div>`; };
+    src.src = apiURL(ApiPaths.photoOriginal(a.id));
   }
 
-  $("#vBack", o).onclick = close;
+  $("#vBack", o).onclick = async () => (await mayLeave()) && close();
   $("#vPrev", o).onclick = () => go(idx - 1);
   $("#vNext", o).onclick = () => go(idx + 1);
   $("#vMotion", o).onclick = () => { playMotion = !playMotion; render(); };
-  $("#vInfo", o).onclick = () => { side = side === "info" ? null : "info"; setPref("viewerSide", side || "none"); renderSide(); };
-  $("#vEdit", o)?.addEventListener("click", () => { side = side === "edit" ? "info" : "edit"; if (side !== "edit") { resetEd(); applyEd(); } renderSide(); });
+  $("#vInfo", o).onclick = async () => {
+    if (!(await mayLeave())) return;
+    const editing = side === "edit";
+    side = side === "info" ? null : "info";
+    setPref("viewerSide", side || "none");
+    if (editing) { resetEd(); render(); } else renderSide();
+  };
+  $("#vEdit", o)?.addEventListener("click", async () => { if (!(await mayLeave())) return; side = side === "edit" ? "info" : "edit"; resetEd(); render(); });
   $("#vShare", o)?.addEventListener("click", () => createShareDialog({ ids: [cur().id], title: baseName(cur().path) }));
   $("#vAlb", o)?.addEventListener("click", () => addToAlbumDialog([cur().id], () => { infoCache.delete(cur().id); renderSide(); }));
   $("#vFav", o)?.addEventListener("click", (e) => busy(e.currentTarget, async () => {
@@ -1681,7 +1871,7 @@ function openViewer(list, startIndex, { onChange = () => {}, deleted = false } =
   const removeCur = () => {
     list.splice(idx, 1);
     onChange();
-    if (!list.length) close(); else go(Math.min(idx, list.length - 1));
+    if (!list.length) close(); else go(Math.min(idx, list.length - 1), true);
   };
   $("#vRestore", o)?.addEventListener("click", (e) => busy(e.currentTarget, async () => {
     await api("POST", ApiPaths.photoRestore(cur().id));

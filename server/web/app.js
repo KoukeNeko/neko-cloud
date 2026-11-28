@@ -2,7 +2,7 @@
 // Vanilla ES modules, no build step; talks to the same-origin /api.
 import { $, $$, esc, icon, api, apiURL, setToken, session, nav, toast, busy, dialog, sheet, fmtBytes, fmtTime } from "./core.js";
 import { ApiPaths } from "./contract.js";
-import { drive, showDrive, showShares, newFolder, newAlbum, pickUpload, menu, popover, closeMenu, folderHash, lastFolder, sharedWithMe, bayHTML, isHot, connectStorage, fileIcon, where, openEntry, kindOf, isMe } from "./drive.js";
+import { drive, showDrive, showShares, newFolder, newAlbum, pickUpload, menu, popover, closeMenu, folderHash, lastFolder, sharedWithMe, bayHTML, isHot, connectStorage, fileIcon, where, openEntry, kindOf, isMe, hereFolder, inScope, searchHash, libName } from "./drive.js";
 import { showHome } from "./home.js";
 import { photosNav, photosNavKey, showPhotos, pickPhotoUpload } from "./photos.js";
 import { musicNav, musicNavKey, showMusic, pickMusicUpload } from "./music.js";
@@ -153,7 +153,16 @@ function renderAside(space, current) {
 
 // ---- header ----
 const inFiles = () => !/^#\/(photos|music|admin)/.test(location.hash);
-const sq = { q: "", kind: "", hl: -1, rows: [], total: 0, timer: 0, seq: 0 };
+const sq = { q: "", kind: "", hl: -1, rows: [], total: 0, timer: 0, seq: 0, scope: "all" }; // scope: "all" | "lib" | "folder", offered inside a folder
+// Where the search looks: { lib, path } (path "" for the whole library), or null for every library.
+const scoped = () => { const h = hereFolder(); return !h || sq.scope === "all" ? null : { lib: h.lib, path: sq.scope === "folder" ? h.path : "" }; };
+const scopeChips = () => {
+  const h = hereFolder();
+  if (!h) return "";
+  const opts = [["all", "所有儲存空間"], ["lib", `整個「${libName(h.lib)}」`], ...(h.path !== "." ? [["folder", "此資料夾"]] : [])];
+  if (!opts.some(([k]) => k === sq.scope)) sq.scope = "all";
+  return `<div class="chips scope" role="group" aria-label="搜尋範圍">${opts.map(([k, l]) => `<button type="button" class="chip ${sq.scope === k ? "on" : ""}" data-scope="${k}" aria-pressed="${sq.scope === k}">${l}</button>`).join("")}</div>`;
+};
 const SCHIPS = [["pdf", "picture_as_pdf", "PDF"], ["image", "image", "圖片"], ["video", "movie", "影片"], ["folder", "folder", "資料夾"], ["shared", "group", "與我共用"], ["week", "event", "最近 7 天"]];
 const sfilter = (e) => !sq.kind || (sq.kind === "shared" ? !isMe(e.owner) : sq.kind === "week" ? Date.now() - new Date(e.mtime) < 7 * 864e5 : kindOf(e)[0] === sq.kind);
 const mark = (s, q) => { const i = s.toLowerCase().indexOf(q.toLowerCase()); return i < 0 || !q ? esc(s) : esc(s.slice(0, i)) + `<mark>${esc(s.slice(i, i + q.length))}</mark>` + esc(s.slice(i + q.length)); };
@@ -176,12 +185,13 @@ function paintSearch(files, photos) {
   const list = (sq.files ?? []).filter(sfilter).slice(0, 6), ph = sq.photos;
   sq.rows = [...list.map((e) => ({ e })), ...(ph?.assets?.length && !sq.kind ? [{ photos: true }] : [])];
   sq.hl = Math.min(sq.hl, sq.rows.length - 1);
-  d.innerHTML = `<div class="chips">${SCHIPS.map(([k, ic, l]) => `<button type="button" class="chip ${sq.kind === k ? "on" : ""}" data-k="${k}">${icon(ic, k === "pdf" ? "f k-pdf c" : "")}${l}</button>`).join("")}</div>
+  d.innerHTML = `${scopeChips()}<div class="chips">${SCHIPS.map(([k, ic, l]) => `<button type="button" class="chip ${sq.kind === k ? "on" : ""}" data-k="${k}">${icon(ic, k === "pdf" ? "f k-pdf c" : "")}${l}</button>`).join("")}</div>
     ${!q ? `<p class="dim pad">輸入檔名、類型或擁有者，按 Enter 搜尋。</p>` : sq.files == null ? `<p class="dim pad">搜尋中…</p>` : ""}
     ${list.length ? `<div class="lbl">檔案和資料夾</div>${list.map((e, i) => `<div class="sres ${sq.hl === i ? "hl" : ""}" data-r="${i}" role="option" aria-selected="${sq.hl === i}">${fileIcon(e)}<div class="t">${mark(e.name, q)}<small>${esc(where(e))}${e.dir ? ` · ${e.items ?? 0} 個項目` : ` · ${fmtTime(e.mtime)}`}${e.owner && !isMe(e.owner) ? ` · ${esc(e.owner)}` : ""}</small></div>${sq.hl === i ? `<span class="key">Enter</span>` : ""}</div>`).join("")}` : q && sq.files ? `<p class="dim pad">找不到名稱含「${esc(q)}」的檔案${sq.kind ? "（已套用篩選）" : ""}。</p>` : ""}
     ${sq.rows.at(-1)?.photos ? `<div class="lbl">相片內容</div><div class="sres ${sq.hl === sq.rows.length - 1 ? "hl" : ""}" data-r="${sq.rows.length - 1}" role="option"><img class="ph" alt="" src="${esc(apiURL(ApiPaths.photoThumb(ph.assets[0].id)))}"><div class="t">相片裡的「${esc(q)}」<small>相片庫 · ${fmtTime(ph.assets[0].takenAt)} · ${ph.assets.length} 張</small></div></div>` : ""}
     <div class="sfoot"><span>↑↓ 選擇 · Enter 開啟 · Tab 篩選</span>${q && sq.total ? `<button type="button" class="link" id="sAll">按 Enter 看全部 ${sq.total}${sq.more ? "+" : ""} 筆結果</button>` : ""}</div>`;
   $$("[data-k]", d).forEach((b) => (b.onmousedown = (ev) => { ev.preventDefault(); sq.kind = sq.kind === b.dataset.k ? "" : b.dataset.k; sq.hl = -1; paintSearch(); }));
+  $$("[data-scope]", d).forEach((b) => (b.onmousedown = (ev) => { ev.preventDefault(); sq.scope = b.dataset.scope; sq.hl = -1; runSearch(); }));
   $$("[data-r]", d).forEach((r) => (r.onmousedown = (ev) => { ev.preventDefault(); openResult(+r.dataset.r); }));
   $("#sAll", d)?.addEventListener("mousedown", (ev) => { ev.preventDefault(); searchAll(); });
 }
@@ -195,7 +205,8 @@ function openResult(i) {
 function searchAll() {
   closeSearch();
   $("#q").blur();
-  if (sq.q) location.hash = "#/search/" + encodeURIComponent(sq.q);
+  const s = scoped();
+  if (sq.q) location.hash = searchHash(sq.q, s?.lib, s?.path);
 }
 function runSearch() {
   const q = $("#q").value.trim(), seq = ++sq.seq;
@@ -204,8 +215,13 @@ function runSearch() {
   sq.photos = null;
   paintSearch();
   if (!q) return;
-  api("GET", ApiPaths.fileSearch, null, { q }).then((r) => { if (seq === sq.seq && $("#sdrop")) { sq.total = r.entries.length; sq.more = r.truncated; paintSearch(r.entries); } }).catch(() => seq === sq.seq && $("#sdrop") && paintSearch([]));
-  api("GET", ApiPaths.photosSearch, null, { q }).then((r) => seq === sq.seq && $("#sdrop") && paintSearch(undefined, r)).catch(() => {});
+  const s = scoped();
+  api("GET", ApiPaths.fileSearch, null, s ? { q, lib: s.lib } : { q }).then((r) => {
+    if (seq !== sq.seq || !$("#sdrop")) return;
+    const hits = s ? r.entries.filter((e) => inScope(e, s.path)) : r.entries;
+    sq.total = hits.length; sq.more = r.truncated; paintSearch(hits);
+  }).catch(() => seq === sq.seq && $("#sdrop") && paintSearch([]));
+  if (!s) api("GET", ApiPaths.photosSearch, null, { q }).then((r) => seq === sq.seq && $("#sdrop") && paintSearch(undefined, r)).catch(() => {});
 }
 $("#q").addEventListener("input", () => { if (!inFiles()) return; clearTimeout(sq.timer); sq.timer = setTimeout(runSearch, 180); });
 $("#q").addEventListener("focus", () => inFiles() && runSearch());
@@ -308,7 +324,7 @@ async function route() {
       await showShares(view, rest[0] === "links" ? "links" : "");
     } else if (["recent", "starred", "search", "trash"].includes(head)) {
       renderAside("files", head);
-      $("#q").value = head === "search" ? rest.join("/") : "";
+      $("#q").value = head === "search" ? rest[0] ?? "" : "";
       await showDrive(view, parts);
     } else if (head === "files") {
       // A library I'm a member of, or one I reach through an item someone shared with me.

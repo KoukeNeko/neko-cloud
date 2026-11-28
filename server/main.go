@@ -5,6 +5,7 @@ import (
 	"context"
 	_ "embed"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"net/netip"
@@ -112,8 +113,11 @@ func openServer(ctx context.Context, cfg Config) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := db.Exec(ctx, schemaSQL); err != nil {
-		return nil, err
+	// A query left running by a stopped nekod can hold a table lock for a long time; fail loudly instead of
+	// hanging before the port opens (the whole script is one implicit transaction, so SET LOCAL covers it).
+	log.Printf("nekod %s preparing the database", version)
+	if _, err := db.Exec(ctx, "SET LOCAL lock_timeout = '2min';\n"+schemaSQL); err != nil {
+		return nil, fmt.Errorf("database schema: %w (a query from before the restart may still hold a lock; restarting the db container ends it)", err)
 	}
 	s := &Server{
 		cfg:       cfg,

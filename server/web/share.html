@@ -62,6 +62,17 @@ main { padding: 0 0 calc(24px + env(safe-area-inset-bottom)); }
 .files .s { color: var(--muted); font-size: 13px; white-space: nowrap; }
 .one { max-width: 860px; margin: 24px auto 0; padding: 0 16px; text-align: center; }
 .one img { max-width: 100%; max-height: 70vh; border-radius: var(--r); }
+.one video { max-width: 100%; max-height: 70vh; border-radius: var(--r); background: #000; }
+.one audio { width: 100%; max-width: 560px; margin-top: 12vh; }
+.one iframe, .lb iframe { width: 100%; border: 0; background: #fff; }
+.one iframe { height: calc(100vh - 140px); border-radius: var(--r); }
+.lb iframe { align-self: stretch; }
+pre.txt { text-align: left; white-space: pre-wrap; word-break: break-word; overflow: auto; margin: 0; padding: 16px; font: 13px/1.6 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; border-radius: var(--r); }
+.one pre.txt { background: var(--tile); max-height: calc(100vh - 160px); }
+.lb pre.txt { background: rgba(255,255,255,.06); color: #eee; max-width: min(100%, 900px); max-height: 100%; }
+.lb audio { width: min(560px, 90%); }
+.lb .card { text-align: center; color: #b9c2cc; padding: 0 24px; }
+.lb .card b { display: block; color: #fff; font-size: 17px; margin-bottom: 4px; }
 #pw input { display: block; width: 100%; margin: 20px 0 8px; padding: 12px 14px; border: 0; border-radius: 12px; background: var(--tile); color: var(--fg); font: inherit; }
 #pw .err { color: #C0392B; min-height: 1.5em; margin: 0 0 12px; }
 .msg .btn { display: inline-block; margin-top: 16px; }
@@ -72,7 +83,7 @@ main { padding: 0 0 calc(24px + env(safe-area-inset-bottom)); }
   <div class="t"><h1 id="title"></h1><div class="sub" id="count"></div></div>
 </header>
 <main id="main"><div class="msg"><p>載入中…</p></div></main>
-<div class="lb" id="lb" role="dialog" aria-modal="true" aria-label="相片">
+<div class="lb" id="lb" role="dialog" aria-modal="true" aria-label="預覽">
   <div class="top">
     <button class="icon" id="close" aria-label="關閉">✕</button>
     <div class="meta"><div id="lbName"></div><div id="lbDate"></div></div>
@@ -147,11 +158,40 @@ load();
 
 const size = n => n < 1024 ? `${n} B` : n < 1048576 ? `${(n/1024).toFixed(1)} KB` : n < 1073741824 ? `${(n/1048576).toFixed(1)} MB` : `${(n/1073741824).toFixed(2)} GB`;
 const esc = s => s.replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+const view = p => `${api('/file')}?inline=1&path=${encodeURIComponent(p)}`;
+
+// What the browser can show by itself; anything else offers a download.
+const KINDS = {
+  image: 'jpg jpeg png gif webp avif bmp svg',
+  video: 'mp4 m4v mov webm',
+  audio: 'mp3 m4a aac flac wav ogg oga opus',
+  pdf: 'pdf',
+  text: 'txt md markdown json csv tsv log xml yml yaml toml ini conf cfg js mjs ts go py swift java kt c h cpp rs sh css html srt vtt',
+};
+const kindOf = n => { const x = (n.match(/\.([^.]+)$/)?.[1] || '').toLowerCase(); return Object.keys(KINDS).find(k => KINDS[k].split(' ').includes(x)); };
+const TEXT_MAX = 256 * 1024;
+function previewEl(name, url, bytes) {
+  const k = kindOf(name);
+  if (k === 'image') { const i = new Image(); i.alt = name; i.src = url; return i; }
+  if (k === 'video' || k === 'audio') {
+    const m = document.createElement(k); m.controls = true; m.playsInline = true; m.preload = 'metadata'; m.src = url; return m;
+  }
+  if (k === 'pdf') { const f = document.createElement('iframe'); f.title = name; f.src = url; return f; }
+  if (k === 'text') {
+    const p = document.createElement('pre'); p.className = 'txt'; p.textContent = '正在載入…';
+    fetch(url, { headers: { Range: `bytes=0-${TEXT_MAX - 1}` } }).then(r => r.ok ? r.text() : Promise.reject())
+      .then(t => { p.textContent = t + (bytes > TEXT_MAX ? '\n\n…僅顯示前 256 KB。如需完整內容，請下載檔案。' : ''); })
+      .catch(() => { p.textContent = '無法載入這個檔案。'; });
+    return p;
+  }
+  return null;
+}
+const noPreview = () => `這種檔案無法在瀏覽器中預覽${canDownload ? '，請下載後開啟' : ''}。`;
+
 function showFiles(data) {
   const f = data.file;
   document.title = `${data.title} · Neko Cloud`;
   $('title').textContent = data.path ? f.name : data.title;
-  const view = p => `${api('/file')}?inline=1&path=${encodeURIComponent(p)}`;
   if (canDownload) {
     const dl = document.createElement('a');
     dl.className = 'btn'; dl.textContent = f.dir ? '全部下載' : '下載';
@@ -162,24 +202,46 @@ function showFiles(data) {
   $('hdr').hidden = false;
   const main = $('main');
   if (!f.dir) {
-    $('count').textContent = size(f.size) + (canDownload ? '' : ' · 只能線上預覽');
-    main.innerHTML = /\.(jpe?g|png|gif|webp|avif)$/i.test(f.name)
-      ? `<div class="one"><img alt="${esc(f.name)}" src="${view(data.path)}"></div>`
-      : `<div class="msg"><h2>${esc(f.name)}</h2><p>${size(f.size)}</p><p><a class="btn" href="${view(data.path)}" target="_blank" rel="noopener">線上預覽</a></p></div>`;
+    $('count').textContent = size(f.size) + (canDownload ? '' : ' · 僅供線上預覽');
+    const el = previewEl(f.name, view(data.path), f.size);
+    if (el) { main.innerHTML = '<div class="one"></div>'; main.firstChild.append(el); }
+    else main.innerHTML = `<div class="msg"><h2>${esc(f.name)}</h2><p>${size(f.size)}</p><p>${noPreview()}</p></div>`;
     return;
   }
   $('count').textContent = `${data.entries.length} 個項目`;
+  files = data.entries.filter(e => !e.dir);
   const up = data.path ? `<li><a href="${q(data.path.split('/').slice(0, -1).join('/')) || location.pathname}"><span>↩</span><span class="n">上一層</span></a></li>` : '';
   main.innerHTML = data.entries.length || up
-    ? `<ul class="files">${up}${data.entries.map(e => `<li><a href="${e.dir ? q(e.path) : canDownload ? api('/file') + q(e.path) : view(e.path)}"${e.dir ? '' : canDownload ? ' download' : ' target="_blank" rel="noopener"'}>
+    ? `<ul class="files">${up}${data.entries.map(e => `<li><a href="${e.dir ? q(e.path) : view(e.path)}"${e.dir ? '' : ` data-f="${files.indexOf(e)}"`}>
         <span aria-hidden="true">${e.dir ? '📁' : '📄'}</span><span class="n">${esc(e.name)}</span><span class="s">${e.dir ? '' : size(e.size)}</span></a></li>`).join('')}</ul>`
     : `<div class="msg"><h2>這個資料夾是空的</h2></div>`;
+  main.querySelectorAll('[data-f]').forEach(a => (a.onclick = ev => { ev.preventDefault(); showFile(+a.dataset.f); }));
+}
+
+// A shared folder's files open in the same viewer as shared photos, one after another.
+let files = [], mode = 'photos';
+function clearStage() { $('stage').querySelectorAll('img,video,audio,iframe,pre,.card').forEach(e => e.remove()); }
+function showFile(i) {
+  mode = 'files';
+  cur = (i + files.length) % files.length;
+  const e = files[cur];
+  clearStage();
+  let el = previewEl(e.name, view(e.path), e.size);
+  if (!el) { el = document.createElement('div'); el.className = 'card'; el.innerHTML = `<b>${esc(e.name)}</b>${size(e.size)} · ${noPreview()}`; }
+  if (el.tagName === 'VIDEO' || el.tagName === 'AUDIO') el.autoplay = true;
+  $('stage').prepend(el);
+  $('lbName').textContent = e.name;
+  $('lbDate').textContent = size(e.size);
+  $('dl').textContent = '下載';
+  $('dl').href = api('/file') + q(e.path);
+  $('lb').classList.add('open');
 }
 
 function show(i) {
+  mode = 'photos';
   cur = (i + list.length) % list.length;
   const a = list[cur], st = $('stage');
-  st.querySelectorAll('img,video').forEach(e => e.remove());
+  clearStage();
   const el = document.createElement(a.kind === 'video' ? 'video' : 'img');
   el.src = api(`/${a.id}/original`);
   if (a.kind === 'video') { el.controls = true; el.autoplay = true; el.playsInline = true; el.poster = api(`/${a.id}/thumb`); }
@@ -188,20 +250,22 @@ function show(i) {
   const d = new Date(a.takenAt);
   $('lbName').textContent = a.name;
   $('lbDate').textContent = [dayLabel(d), d.toTimeString().slice(0,5), a.place].filter(Boolean).join(' · ');
+  $('dl').textContent = '下載原檔';
   $('dl').href = api(`/${a.id}/original`);
   $('lb').classList.add('open');
 }
-function hide() { $('lb').classList.remove('open'); $('stage').querySelectorAll('video').forEach(v => v.pause()); }
+function hide() { $('lb').classList.remove('open'); clearStage(); } // removing the element also stops playback
+const step = d => (mode === 'files' ? showFile : show)(cur + d);
 $('close').onclick = hide;
-$('prev').onclick = () => show(cur - 1);
-$('next').onclick = () => show(cur + 1);
+$('prev').onclick = () => step(-1);
+$('next').onclick = () => step(1);
 addEventListener('keydown', e => {
   if (!$('lb').classList.contains('open')) return;
-  if (e.key === 'Escape') hide(); else if (e.key === 'ArrowLeft') show(cur - 1); else if (e.key === 'ArrowRight') show(cur + 1);
+  if (e.key === 'Escape') hide(); else if (e.key === 'ArrowLeft') step(-1); else if (e.key === 'ArrowRight') step(1);
 });
 let sx = null;
 $('stage').addEventListener('touchstart', e => { sx = e.touches[0].clientX; }, { passive: true });
-$('stage').addEventListener('touchend', e => { if (sx === null) return; const dx = e.changedTouches[0].clientX - sx; if (Math.abs(dx) > 50) show(cur + (dx < 0 ? 1 : -1)); sx = null; });
+$('stage').addEventListener('touchend', e => { if (sx === null) return; const dx = e.changedTouches[0].clientX - sx; if (Math.abs(dx) > 50) step(dx < 0 ? 1 : -1); sx = null; });
 </script>
 </body>
 </html>

@@ -29,7 +29,7 @@ Neko Cloud 是部署於 NAS 的檔案、相片與裝置備份服務。伺服器�
 
 ### 圖形介面用的 Compose YAML
 
-下方的 `docker-compose.yml` 包含 PostgreSQL、Neko Cloud 及兩個 Synology 共享資料夾的掛載。可將同一份檔案用於 NAS 的 Compose 專案編輯器或[指令列部署](#指令列安裝)。
+下方的 `docker-compose.yml` 包含 PostgreSQL、Neko Cloud、ML 服務及兩個 Synology 共享資料夾的掛載。可將同一份檔案用於 NAS 的 Compose 專案編輯器或[指令列部署](#指令列安裝)。
 
 1. 將兩處 `REPLACE_WITH_HEX_PASSWORD` 替換為同一組隨機資料庫密碼。可執行 `openssl rand -hex 24` 產生十六進位字串，直接用於資料庫連線網址。
 2. 在 `services.nekod.volumes` 中設定共享資料夾。冒號左側填入 NAS 的絕對路徑，右側填入容器內的掛載路徑。每個資料夾使用一行，並指定不同的 `/media` 子路徑。保留 `nekodata:/data`，以保存縮圖和地名資料。
@@ -57,8 +57,11 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      ml:
+        condition: service_healthy
     environment:
       NEKO_DATABASE_URL: "postgres://neko:REPLACE_WITH_HEX_PASSWORD@db:5432/neko"
+      NEKO_ML_URL: "http://ml:3003"
     ports:
       - "8080:8080"
     volumes:
@@ -66,9 +69,26 @@ services:
       - "/volume1/homes:/media/homes"
       - "/volume1/music:/media/music"
 
+  ml:
+    image: ghcr.io/koukeneko/neko-cloud-ml:0.0.1
+    restart: unless-stopped
+    volumes:
+      - mlmodels:/models
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:3003/health', timeout=3).close()"
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30m
+
 volumes:
   pgdata:
   nekodata:
+  mlmodels:
 ```
 
 ### Synology
@@ -80,7 +100,7 @@ volumes:
 
 `/volume1/homes` 包含各 DSM 帳號的家目錄。若只需索引單一帳號的檔案，請將掛載的主機路徑指定為 `/volume1/homes/帳號名稱`。
 
-若要啟用相片內容搜尋與人物辨識，可在同一份 `docker-compose.yml` 加入 [ML 服務](#ml-服務)。
+首次啟動時，`nekod` 會等候 ML 模型下載及載入完成，之後才提供網頁服務。[ML 服務](#ml-服務)
 
 操作介面見 [Synology Container Manager 專案文件](https://kb.synology.com/en-global/DSM/help/ContainerManager/docker_project)。
 
@@ -239,6 +259,7 @@ docker compose exec -T db pg_dump -U neko -d neko > "neko-db-$(date +%Y%m%d-%H%M
 | --- | --- |
 | 拉取映像失敗 | 確認 NAS 能連線到 `ghcr.io` 和 Docker Hub，並使用 amd64 或 arm64。`no matching manifest` 通常表示架構不符。 |
 | 無法存取網頁 | 確認 `db` 通過健康檢查、`nekod` 正在執行，且 NAS 防火牆允許區網流量進入指定的主機連接埠。 |
+| `service "ml" refers to undefined volume mlmodels` | 在專案的 YAML 設定中，將 `mlmodels:` 加到最外層的 `volumes:` 下，與 `pgdata:`、`nekodata:` 對齊。最外層的 `volumes:` 要與 `services:` 對齊。儲存後重新部署原有專案。[完整 YAML](#圖形介面用的-compose-yaml) |
 | `nekod` 啟動時回報資料庫登入失敗 | 查看兩個服務的日誌，核對 PostgreSQL 帳號密碼與 `nekod` 的連線設定。已初始化的 `pgdata` 會沿用既有密碼。 |
 | 資料夾為空或無法寫入 | 確認掛載來源為 NAS 上已存在的資料夾，並檢查資料夾或資料集的權限，以及是否使用唯讀掛載。 |
 
@@ -250,38 +271,9 @@ docker compose exec -T db pg_dump -U neko -d neko > "neko-db-$(date +%Y%m%d-%H%M
 
 ML 服務提供相片內容搜尋與人物辨識，以 NAS 的 CPU 執行。首次啟動需連網下載約 1 GB 的模型，並將模型快取儲存在 `mlmodels` 資料卷。
 
-**Synology 與其他單檔部署**
+單檔部署範例已啟用 ML。健康檢查在 `ml` 容器內執行，使用該容器的回送位址 `http://127.0.0.1:3003/health`。`nekod` 則以服務名稱 `ml` 透過 Compose 內部網路連線，使用 `http://ml:3003`。NAS 的網頁入口使用 `nekod`，無須公開 ML 的 `3003` 連接埠。[完整 Compose YAML](#圖形介面用的-compose-yaml)
 
-1. 編輯既有的 `docker-compose.yml`。在 `services` 下，與 `db`、`nekod` 同一層加入以下服務。映像標籤請與 `nekod` 的版本一致。
-
-   ```yaml
-     ml:
-       image: ghcr.io/koukeneko/neko-cloud-ml:0.0.1
-       restart: unless-stopped
-       volumes:
-         - mlmodels:/models
-       healthcheck:
-         test:
-           - CMD
-           - python
-           - -c
-           - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:3003/health', timeout=3).close()"
-         interval: 10s
-         timeout: 5s
-         retries: 6
-         start_period: 30m
-   ```
-
-2. 在 `services.nekod.environment` 增加 `NEKO_ML_URL: "http://ml:3003"`。在既有的 `services.nekod.depends_on` 下，保留 `db`，並加入以下依賴，讓 `nekod` 在 ML 模型載入後啟動。
-
-   ```yaml
-         ml:
-           condition: service_healthy
-   ```
-
-3. 在檔案最下方的 `volumes` 加入 `mlmodels:`，與 `pgdata:`、`nekodata:` 同一層。儲存後重新部署原有專案。Synology 的 **網頁入口設定** 使用 `nekod`。ML 由 `nekod` 透過 Compose 內部網路存取，無須公開 `3003` 連接埠。
-
-首次部署時可在 Container Manager 查看 `ml` 容器日誌。模型載入完成後會顯示 `neko-ml listening`。
+在 Container Manager 查看 `ml` 容器日誌。模型載入完成後，日誌會顯示 `neko-ml listening`。
 
 **透過環境變數部署**
 

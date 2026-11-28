@@ -596,10 +596,18 @@ struct PlaceCluster: Identifiable, Hashable {
         CLLocationCoordinate2D(latitude: items.compactMap(\.lat).reduce(0, +) / Double(items.count),
                                longitude: items.compactMap(\.lon).reduce(0, +) / Double(items.count))
     }
+    /** The most common place name, else the most common folder name. Split up so the type checker keeps up. */
     var title: String {
-        let name = Dictionary(grouping: items.compactMap(\.place), by: { $0 }).max { $0.value.count < $1.value.count }?.key
-            ?? Dictionary(grouping: items.map { $0.folder.split(separator: "/").last.map(String.init) ?? "" }, by: { $0 }).max { $0.value.count < $1.value.count }?.key
-        return name?.isEmpty == false ? name! : "地點相片"
+        let places: [String] = items.compactMap(\.place)
+        let folders: [String] = items.map { a in a.folder.split(separator: "/").last.map(String.init) ?? "" }
+        let name = Self.mostCommon(places) ?? Self.mostCommon(folders) ?? ""
+        return name.isEmpty ? "地點相片" : name
+    }
+
+    private static func mostCommon(_ xs: [String]) -> String? {
+        var counts: [String: Int] = [:]
+        for x in xs { counts[x, default: 0] += 1 }
+        return counts.max { $0.value < $1.value }?.key
     }
 }
 

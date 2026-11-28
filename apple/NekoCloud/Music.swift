@@ -24,6 +24,8 @@ struct Track: Codable, Sendable, Hashable, Identifiable {
     let hasCover: Bool
     let addedAt: String
     let fav: Bool
+    /** The file's name on the NAS ("01 Rain.flac"); older servers omit it. */
+    var file: String? = nil
     /** Only in a playlist: this entry's id there (the same track may be in it twice). */
     var itemId: Int? = nil
 
@@ -69,6 +71,9 @@ struct MusicSummary: Codable, Sendable, Hashable {
     var source: String? = nil
     /** Every library holding music, whatever the source choice. */
     var libraries: [MusicLibrary]? = nil
+    /** Where uploads go: the library and folder holding most of the music, if the user may write there. */
+    var uploadLib: String? = nil
+    var uploadDir: String? = nil
 }
 
 struct MusicLibrary: Codable, Sendable, Hashable { let id: String; let name: String; let tracks: Int }
@@ -89,6 +94,12 @@ extension Api {
         try await get(ApiPaths.musicTracks, ["fav": fav ? "1" : nil, "artist": artist, "q": q], libs: LibScope.music.libs)
     }
     static func coverURL(_ id: String?) -> URL? { id.flatMap { try? url(ApiPaths.musicCover($0)) } }
+    /** The track's original file in a temporary folder, under its name on the NAS (or its title with the codec's extension). */
+    static func downloadTrack(_ t: Track) async throws -> URL {
+        let ext = ["FLAC": "flac", "ALAC": "m4a", "AAC": "m4a", "MP3": "mp3", "OPUS": "opus", "VORBIS": "ogg", "WAV": "wav", "AIFF": "aiff", "DSD": "dsf"][t.codec.uppercased()] ?? "audio"
+        let name = (t.file ?? "").isEmpty ? "\(t.title.replacingOccurrences(of: "/", with: "-")).\(ext)" : t.file!
+        return try await download(try url(ApiPaths.musicStream(t.id)), name: name)
+    }
     static func setTrackFavorite(_ id: String, _ on: Bool) async throws {
         try await send(on ? "PUT" : "DELETE", on ? ApiPaths.musicFavoritePut(id) : ApiPaths.musicFavoriteDelete(id))
     }

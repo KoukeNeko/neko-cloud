@@ -68,7 +68,7 @@ enum Route: Hashable {
     case place(String)
     case folder(lib: String, dir: String, title: String)
     case drive(lib: String, dir: String)
-    case filesRecent, filesShared, filesTrash
+    case filesHome, filesRecent, filesShared, filesTrash
     case search, backup, backupTarget, backupItems, allAlbums, memories
     case musicAlbum(String), musicAlbums, musicArtist(String), musicArtists, musicTracks(TrackListKind), playlists, playlist(String)
 }
@@ -192,13 +192,14 @@ struct Root: View {
         case .deleted: DeletedScreen()
         case .album(let id): AlbumScreen(id: id)
         case .person(let p): PersonScreen(person: p)
-        case .shares: SharesScreen()
+        case .shares: LinksScreen()
         case .duplicates: DuplicatesScreen()
         case .place(let name):
             FeedScreen(title: name, empty: EmptyState(icon: "mappin", title: "沒有相片", message: ""),
                        feed: Feed { try await Api.timeline(cursor: $0, place: name) })
         case .folder(let lib, let dir, let title): FolderScreen(lib: lib, dir: dir, title: title)
         case .drive(let lib, let dir): DriveScreen(lib: lib, dir: dir, path: path)
+        case .filesHome: FilesHomeScreen(path: path)
         case .filesRecent: RecentFilesScreen(path: path)
         case .filesShared: SharedFilesScreen()
         case .filesTrash: FileTrashScreen()
@@ -397,12 +398,13 @@ struct LoginScreen: View {
     }
 }
 
-/** The system share sheet for downloaded files or a link. */
-func presentShare(_ items: [Any]) {
+/** The system share sheet for downloaded files or a link; on iOS [done] runs once the sheet closes. */
+func presentShare(_ items: [Any], done: (() -> Void)? = nil) {
     #if os(iOS)
-    guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first, var top = scene.keyWindow?.rootViewController else { return }
+    guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first, var top = scene.keyWindow?.rootViewController else { done?(); return }
     while let p = top.presentedViewController { top = p }
     let vc = UIActivityViewController(activityItems: items, applicationActivities: nil)
+    vc.completionWithItemsHandler = { _, _, _, _ in done?() }
     vc.popoverPresentationController?.sourceView = top.view
     vc.popoverPresentationController?.sourceRect = CGRect(x: top.view.bounds.midX, y: top.view.bounds.maxY - 80, width: 1, height: 1)
     top.present(vc, animated: true)

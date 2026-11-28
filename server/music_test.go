@@ -101,7 +101,7 @@ func TestMusicEndToEnd(t *testing.T) {
 	}
 	detail := c.do("GET", "/api/music/albums/"+al["id"].(string), nil, 200)["tracks"].([]any)
 	first := detail[0].(map[string]any)
-	if len(detail) != 2 || first["title"] != "First" || detail[1].(map[string]any)["title"] != "Second" {
+	if len(detail) != 2 || first["title"] != "First" || first["file"] != "01 A.flac" || detail[1].(map[string]any)["title"] != "Second" {
 		t.Fatalf("album tracks out of order: %v", detail)
 	}
 	id, second := first["id"].(string), detail[1].(map[string]any)["id"].(string)

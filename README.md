@@ -270,7 +270,16 @@ docker compose -f docker-compose.yml up -d
 
 確認 `db` 與 `nekod` 已啟動後，從同一區網開啟 `http://NAS-IP:8080`。請使用 NAS 的區網 IP 和部署時指定的主機連接埠。
 
-1. **建立管理員帳號。** 若頁面要求設定安全碼，請查看 `nekod` 的啟動日誌，或執行 `docker compose logs nekod` 查詢 `first-run WAN setup token`。
+1. **建立管理員帳號。**
+   - 從同區網直連（例如 `http://NAS-IP:8080`）開啟時，**不需要設定安全碼**；只有透過 Cloudflare Tunnel、反向代理或公網網址進行首次初始化時，頁面才會要求輸入安全碼。
+   - **在日誌查看安全碼**：在資料庫尚未建立任何帳號、且未設定 `NEKO_SETUP_TOKEN` 時，`nekod` 會在啟動日誌印出一行 `first-run WAN setup token: <安全碼>`。可在 NAS 管理介面點開 `nekod` 容器的**日誌**查看，或在 SSH 執行：
+     ```sh
+     docker logs <nekod容器名稱> 2>&1 | grep "setup token"
+     # 若使用 Compose 目錄部署，也可用：
+     docker compose logs nekod 2>&1 | grep "setup token"
+     ```
+     若還沒建立帳號但日誌裡找不到這行，重啟一次 `nekod` 容器就會重新產生並印出。
+   - **自訂安全碼**：也可預先在 `nekod` 的 `environment` 加上 `NEKO_SETUP_TOKEN` 指定固定安全碼（設定後就不會再於日誌產生亂數碼）。
 2. **選擇要索引的資料夾。** 在 `/media` 下勾選資料夾並按下加入。可進入子目錄繼續選取，切換目錄時會保留已勾選的項目。建立索引後，原始檔案仍保留在 NAS 上的原有位置。
 3. **連線至 Neko Cloud。** 使用設定精靈中的 QR Code 配對手機，或在客戶端輸入伺服器位址。亦可直接透過網頁瀏覽檔案及相片。
 

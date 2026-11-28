@@ -2,6 +2,10 @@
 
 [![CI](https://github.com/KoukeNeko/neko-cloud/actions/workflows/ci.yml/badge.svg)](https://github.com/KoukeNeko/neko-cloud/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/KoukeNeko/neko-cloud)](https://github.com/KoukeNeko/neko-cloud/releases)
+![Status: WIP](https://img.shields.io/badge/status-WIP-orange)
+
+> [!WARNING]
+> **WIP（開發進行中）**：本專案目前仍處於早期積極開發階段，設定格式、資料庫結構與各平台客戶端仍可能調整。部署或升級前請先備份重要資料及 PostgreSQL 資料庫（`pgdata`）。
 
 Neko Cloud 是部署於 NAS 的檔案、相片與裝置備份服務。伺服器從 NAS 上的既有資料夾建立索引，保留原始檔案與目錄結構。使用者可透過內建網頁管理檔案、編輯相簿及建立分享連結，也可從手機或 Windows 電腦備份檔案至 NAS。
 

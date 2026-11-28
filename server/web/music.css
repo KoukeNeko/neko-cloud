@@ -174,6 +174,8 @@ table.trk { width: 100%; border-collapse: separate; border-spacing: 0; table-lay
 .lyr.synced p.cur { color: var(--ink); opacity: 1; }
 /* Word-by-word: on the sung line each word goes from dim to full as --p runs 0 → 1. */
 .lyr.synced p.cur .w { opacity: calc(.4 + .6 * var(--p, 0)); }
+.lyr > p.duet { text-align: right; } /* a duet's second singer */
+.lyr .w.bg { font-size: .8em; } /* background vocals */
 .lyr > p small { display: block; margin-top: 2px; font-size: 14px; font-weight: 500; color: var(--muted); }
 .lyr .credit { padding: 16px 0 8px; font-size: 12px; }
 .lyr .empty { padding: 48px 0; }

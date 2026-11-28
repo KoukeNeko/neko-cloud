@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/zlib"
 	"encoding/base64"
+	"math"
 	"testing"
 )
 
@@ -61,6 +62,46 @@ func TestParseKRC(t *testing.T) {
 	}
 	if _, err := decodeKRC(base64.StdEncoding.EncodeToString([]byte("nope"))); err == nil {
 		t.Fatal("bad header accepted")
+	}
+}
+
+func TestParseTTML(t *testing.T) {
+	// Apple Music style: word spans with spaces between them, background vocals, a duet partner, and
+	// translation and transliteration in the head keyed by itunes:key.
+	ttml := `<?xml version="1.0" encoding="UTF-8"?>
+<tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata" xmlns:itunes="http://music.apple.com/lyric-ttml-internal" itunes:timing="Word">
+<head><metadata><ttm:agent type="person" xml:id="v1"/><ttm:agent type="person" xml:id="v2"/>
+<iTunesMetadata xmlns="http://music.apple.com/lyric-ttml-internal">
+<translations><translation lang="zh-Hant"><text for="L1">你好世界</text></translation></translations>
+<transliterations><transliteration lang="ja-Latn"><text for="L2">ai</text></transliteration></transliterations>
+</iTunesMetadata></metadata></head>
+<body><div begin="1.0" end="9.0">
+<p begin="1.000" end="3.000" ttm:agent="v1" itunes:key="L1"><span begin="1.000" end="1.500">Hello</span> <span begin="1.500" end="2.200">world</span><span ttm:role="x-bg"><span begin="2.200" end="3.000">(yeah)</span></span></p>
+<p begin="00:04.000" end="00:05.500" ttm:agent="v2" itunes:key="L2"><span begin="00:04.000" end="00:05.500">愛</span></p>
+<p begin="6s" end="7s" ttm:agent="v1000">Everyone sings</p>
+</div></body></tt>`
+	d := parseLocal(ttml)
+	if !d.Words || len(d.Lines) != 3 {
+		t.Fatalf("doc: %+v", d)
+	}
+	l := d.Lines[0]
+	if l.Text != "Hello world" || l.Tr != "你好世界" || l.Duet || len(l.Words) != 3 || l.Words[0].Text != "Hello " || !l.Words[2].Bg || math.Abs(l.Words[1].D-0.7) > 1e-9 {
+		t.Fatalf("line 1: %+v", l)
+	}
+	if l := d.Lines[1]; !l.Duet || l.Roma != "ai" || l.T != 4 || l.Words[0].D != 1.5 {
+		t.Fatalf("duet line: %+v", l)
+	}
+	if l := d.Lines[2]; l.Duet || l.Text != "Everyone sings" || l.T != 6 || len(l.Words) != 0 {
+		t.Fatalf("group line: %+v", l)
+	}
+	if d.text() != "[00:01.00]Hello world\n[00:04.00]愛\n[00:06.00]Everyone sings\n" {
+		t.Fatalf("lrc for old clients: %q", d.text())
+	}
+}
+
+func TestToTraditional(t *testing.T) {
+	if got := toTraditional("这样的人生 为什么 Hello"); got != "這樣的人生 為什麼 Hello" {
+		t.Fatalf("got %q", got)
 	}
 }
 

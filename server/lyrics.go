@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/zlib"
 	"context"
+	_ "embed"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -32,6 +33,7 @@ type lyricWord struct {
 	T    float64 `json:"t"` // seconds from the start of the song
 	D    float64 `json:"d"`
 	Text string  `json:"text"`
+	Bg   bool    `json:"bg,omitempty"` // background vocals
 }
 
 type lyricLine struct {
@@ -41,6 +43,7 @@ type lyricLine struct {
 	Words []lyricWord `json:"words,omitempty"`
 	Tr    string      `json:"tr,omitempty"`   // translation
 	Roma  string      `json:"roma,omitempty"` // romanization
+	Duet  bool        `json:"duet,omitempty"` // sung by the second singer of a duet
 }
 
 type lyricsDoc struct {
@@ -551,6 +554,33 @@ var lyricProviders = []struct {
 	fetch func(context.Context, lyricQuery) (lyricsDoc, error)
 }{{"kugou", fetchKugou}, {"netease", fetchNetease}, {"lrclib", fetchLrclib}}
 
+//go:embed s2t.txt
+var s2tTable string
+
+var s2t = sync.OnceValue(func() map[rune]rune {
+	m := map[rune]rune{}
+	for _, line := range strings.Split(s2tTable, "\n") {
+		k, v, ok := strings.Cut(strings.TrimSpace(line), "\t")
+		if ok && !strings.HasPrefix(k, "#") {
+			m[[]rune(k)[0]] = []rune(v)[0]
+		}
+	}
+	return m
+})
+
+// toTraditional writes KuGou's and NetEase's Simplified Chinese translations in Traditional characters.
+// shortcut: one character at a time, so a simplified character with two traditional forms (发: 發/髮)
+// always takes the common one; use OpenCC's phrase tables if a wrong form shows up often.
+func toTraditional(s string) string {
+	m := s2t()
+	return strings.Map(func(r rune) rune {
+		if t, ok := m[r]; ok {
+			return t
+		}
+		return r
+	}, s)
+}
+
 // fetchOnline asks every provider at once and keeps the best match. failed reports that a provider
 // could not be reached, so an empty answer is not remembered as "no lyrics".
 func fetchOnline(ctx context.Context, q lyricQuery) (best lyricsDoc, failed bool) {
@@ -573,6 +603,9 @@ func fetchOnline(ctx context.Context, q lyricQuery) (best lyricsDoc, failed bool
 		if d.rank() > best.rank() {
 			best = d
 		}
+	}
+	for i := range best.Lines {
+		best.Lines[i].Tr = toTraditional(best.Lines[i].Tr)
 	}
 	return best, failed
 }

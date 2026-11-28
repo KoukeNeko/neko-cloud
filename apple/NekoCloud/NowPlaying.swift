@@ -1269,7 +1269,7 @@ private struct LyricsPane: View {
                         ForEach(l.lines) { line in
                             let active = !l.synced || line.id == cur
                             let font: Font = l.synced ? .system(size: 28, weight: .bold) : .title3.weight(.semibold)
-                            VStack(alignment: .leading, spacing: 6) {
+                            VStack(alignment: line.duet ? .trailing : .leading, spacing: 6) {
                                 if l.synced && line.id == cur && !line.words.isEmpty {
                                     // Word by word: each word brightens as it is sung, read from the player 30 times a second.
                                     TimelineView(.animation(minimumInterval: 1 / 30, paused: !music.playing)) { _ in
@@ -1286,8 +1286,9 @@ private struct LyricsPane: View {
                                         .foregroundStyle(.white.opacity(active ? 0.7 : 0.25))
                                 }
                             }
-                            .scaleEffect(active ? 1.0 : 0.97, anchor: .leading)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .multilineTextAlignment(line.duet ? .trailing : .leading)
+                            .scaleEffect(active ? 1.0 : 0.97, anchor: line.duet ? .trailing : .leading)
+                            .frame(maxWidth: .infinity, alignment: line.duet ? .trailing : .leading)
                             .contentShape(.rect)
                             .onTapGesture { if let t = line.time { music.seek(to: t) } }
                             .animation(.easeInOut(duration: 0.3), value: active)
@@ -1339,7 +1340,8 @@ private struct LyricsPane: View {
     private func sung(_ line: Lyrics.Line, at t: Double) -> Text {
         line.words.reduce(Text("")) { text, w in
             let p = w.duration > 0 ? min(max((t - w.time) / w.duration, 0), 1) : (t >= w.time ? 1 : 0)
-            return text + Text(w.text).foregroundStyle(.white.opacity(0.32 + 0.68 * p))
+            let word = Text(w.text).foregroundStyle(.white.opacity(0.32 + 0.68 * p))
+            return text + (w.background ? word.font(.system(size: 20, weight: .semibold)) : word)
         }
     }
 }

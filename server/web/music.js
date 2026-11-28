@@ -574,7 +574,7 @@ async function drawPanel() {
         lyr.synced = r.synced;
         lyr.source = r.source || "";
         lyr.lines = r.synced && r.lines?.length
-          ? r.lines.map((l) => ({ t: l.t, words: l.text, parts: l.words || [], tr: l.tr || l.roma || "" }))
+          ? r.lines.map((l) => ({ t: l.t, words: l.text, parts: l.words || [], tr: l.tr || l.roma || "", duet: !!l.duet }))
           : r.synced ? parseLRC(r.lyrics) : r.lyrics.split(/\r?\n/).map((words) => ({ t: -1, words }));
         lyr.parts = lyr.lines.some((l) => l.parts?.length);
       } catch {}
@@ -582,7 +582,7 @@ async function drawPanel() {
     if (P.panel !== "lyrics" || cur()?.id !== t.id) return;
     const body = $("#lyrBody", panel);
     body.classList.toggle("synced", lyr.synced);
-    const line = (l, i) => `<p data-l="${i}">${l.parts?.length ? l.parts.map((w) => `<span class="w">${esc(w.text)}</span>`).join("") : esc(l.words) || "&nbsp;"}${l.tr && l.words ? `<small>${esc(l.tr)}</small>` : ""}</p>`;
+    const line = (l, i) => `<p data-l="${i}"${l.duet ? ' class="duet"' : ""}>${l.parts?.length ? l.parts.map((w) => `<span class="w${w.bg ? " bg" : ""}">${esc(w.text)}</span>`).join("") : esc(l.words) || "&nbsp;"}${l.tr && l.words ? `<small>${esc(l.tr)}</small>` : ""}</p>`;
     body.innerHTML = lyr.lines.some((l) => l.words.trim())
       ? lyr.lines.map(line).join("") + (lyricSources[lyr.source] ? `<div class="credit dim">歌詞來源：${lyricSources[lyr.source]}</div>` : "")
       : `<div class="empty">${icon("lyrics")}<h3>沒有歌詞</h3><p>網路上也找不到這首歌的歌詞。可以在歌曲旁放一個同名的 .lrc 檔。</p></div>`;

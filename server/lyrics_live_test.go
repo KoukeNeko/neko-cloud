@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"os"
+	"strings"
 	"testing"
 )
 
@@ -22,7 +23,16 @@ func TestLyricsLive(t *testing.T) {
 			t.Errorf("%s found no synced lyrics", p.name)
 		}
 	}
-	if d, _ := fetchOnline(context.Background(), q); d.Source != "kugou" || !d.Words {
+	d, _ := fetchOnline(context.Background(), q)
+	if d.Source != "kugou" || !d.Words {
 		t.Fatalf("best: %s words=%v", d.Source, d.Words)
+	}
+	tr := ""
+	for _, l := range d.Lines {
+		tr += l.Tr
+	}
+	t.Logf("translation sample: %.60s", tr)
+	if tr == "" || strings.ContainsAny(tr, "这为样响着纸") {
+		t.Fatal("translation missing or still in Simplified Chinese")
 	}
 }

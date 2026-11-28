@@ -668,7 +668,7 @@ func (s *Server) musicStream(w http.ResponseWriter, r *http.Request) error {
 	return serveFile(w, r, root, rel, false) // ServeContent answers Range requests, so seeking works
 }
 
-// musicLyrics answers with the song's own lyrics (a sidecar .lrc next to the track, then its tags) or,
+// musicLyrics answers with the song's own lyrics (a sidecar .ttml or .lrc next to the track, then its tags) or,
 // when those are missing or less detailed, the best match found online (lyrics.go). lyrics and synced
 // stay for older clients; lines carries word timing, translation and romanization. refresh=1 asks the
 // providers again.
@@ -678,9 +678,9 @@ func (s *Server) musicLyrics(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	text = s.localLyrics(r.Context(), libID, rel, text)
-	d := parseLRC(text)
-	if strings.TrimSpace(text) == "" {
-		d = lyricsDoc{}
+	d := parseLocal(text)
+	if d.Synced && strings.Contains(text, "<tt") {
+		text = d.text() // older clients read LRC, not TTML
 	}
 	if s.cfg.LyricsOnline && d.rank() < 3 {
 		var q lyricQuery
@@ -696,14 +696,14 @@ func (s *Server) musicLyrics(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-// localLyrics prefers a sidecar .lrc next to the track over the lyrics in its tags.
+// localLyrics prefers a sidecar .ttml, then .lrc, next to the track over the lyrics in its tags.
 func (s *Server) localLyrics(ctx context.Context, libID, rel, text string) string {
 	if l, err := s.library(ctx, libID); err == nil {
 		if root, err := os.OpenRoot(l.Path); err == nil {
 			stem := strings.TrimSuffix(rel, path.Ext(rel))
-			for _, ext := range []string{".lrc", ".LRC"} {
+			for _, ext := range []string{".ttml", ".TTML", ".lrc", ".LRC"} {
 				if f, err := root.Open(stem + ext); err == nil {
-					b, _ := io.ReadAll(io.LimitReader(f, 512<<10))
+					b, _ := io.ReadAll(io.LimitReader(f, 2<<20)) // TTML with word spans runs larger than LRC
 					f.Close()
 					if utf8.Valid(b) && len(strings.TrimSpace(string(b))) > 0 {
 						text = strings.TrimPrefix(string(b), string(rune(0xFEFF))) // BOM from Windows editors

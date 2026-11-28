@@ -86,8 +86,16 @@ struct MusicAlbumDetail: Codable, Sendable, Hashable { let album: MusicAlbum; le
 struct MusicArtistDetail: Codable, Sendable, Hashable { let artist: MusicArtist; let albums: [MusicAlbum] }
 struct PlaylistDetail: Codable, Sendable, Hashable { let playlist: Playlist; let tracks: [Track] }
 private struct LyricsReply: Codable {
-    struct Word: Codable { let t: Double; let d: Double; let text: String }
-    struct Line: Codable { let t: Double; var end: Double? = nil; let text: String; var words: [Word]? = nil; var tr: String? = nil; var roma: String? = nil }
+    struct Word: Codable { let t: Double; let d: Double; let text: String; var bg: Bool? = nil }
+    struct Line: Codable {
+        let t: Double
+        var end: Double? = nil
+        let text: String
+        var words: [Word]? = nil
+        var tr: String? = nil
+        var roma: String? = nil
+        var duet: Bool? = nil
+    }
     let lyrics: String
     let synced: Bool
     /** Newer servers: where the lyrics came from and timed lines with words, translation and romanization. */
@@ -120,8 +128,8 @@ extension Api {
         guard r.synced, let lines = r.lines, !lines.isEmpty else { return Lyrics(text: r.lyrics, synced: r.synced) }
         return Lyrics(source: r.source, lines: lines.enumerated().map { i, l in
             Lyrics.Line(id: i, time: l.t, text: l.text, end: l.end,
-                        words: (l.words ?? []).map { Lyrics.Word(time: $0.t, duration: $0.d, text: $0.text) },
-                        translation: l.tr, romanization: l.roma)
+                        words: (l.words ?? []).map { Lyrics.Word(time: $0.t, duration: $0.d, text: $0.text, background: $0.bg == true) },
+                        translation: l.tr, romanization: l.roma, duet: l.duet == true)
         })
     }
     static func playlists() async throws -> [Playlist] { try await get(ApiPaths.playlists) }
@@ -303,7 +311,13 @@ nonisolated func dominantColor(from cg: CGImage) -> Color {
 // MARK: - Lyrics
 
 struct Lyrics: Sendable {
-    struct Word: Sendable, Hashable { let time: Double; let duration: Double; let text: String }
+    struct Word: Sendable, Hashable {
+        let time: Double
+        let duration: Double
+        let text: String
+        /** Background vocals, drawn smaller. */
+        var background = false
+    }
     struct Line: Identifiable, Sendable {
         let id: Int
         let time: Double?
@@ -313,6 +327,8 @@ struct Lyrics: Sendable {
         var words: [Word] = []
         var translation: String? = nil
         var romanization: String? = nil
+        /** Sung by a duet's second singer: drawn on the right. */
+        var duet = false
     }
     let lines: [Line]
     let synced: Bool

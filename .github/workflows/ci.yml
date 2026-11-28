@@ -86,9 +86,9 @@ jobs:
           sudo xcode-select -s "$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"
           xcodebuild -version
       - name: Build for iOS Simulator
-        run: xcodebuild -project apple/NekoCloud.xcodeproj -target NekoCloud -sdk iphonesimulator -configuration Debug CODE_SIGNING_ALLOWED=NO build | tail -n 40; exit ${PIPESTATUS[0]}
+        run: xcodebuild -quiet -project apple/NekoCloud.xcodeproj -target NekoCloud -sdk iphonesimulator -configuration Debug CODE_SIGNING_ALLOWED=NO build
       - name: Build for macOS
-        run: xcodebuild -project apple/NekoCloud.xcodeproj -target NekoCloud -sdk macosx -configuration Debug CODE_SIGNING_ALLOWED=NO build | tail -n 40; exit ${PIPESTATUS[0]}
+        run: xcodebuild -quiet -project apple/NekoCloud.xcodeproj -target NekoCloud -sdk macosx -configuration Debug CODE_SIGNING_ALLOWED=NO build
 
   windows:
     name: Windows

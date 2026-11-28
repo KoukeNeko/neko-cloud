@@ -3,7 +3,7 @@
 [![CI](https://github.com/KoukeNeko/neko-cloud/actions/workflows/ci.yml/badge.svg)](https://github.com/KoukeNeko/neko-cloud/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/KoukeNeko/neko-cloud)](https://github.com/KoukeNeko/neko-cloud/releases)
 
-在自己的 NAS 上管理檔案、相片和裝置備份。Neko Cloud 索引既有資料夾，保留原本的目錄結構。可以用瀏覽器管理檔案與相簿，也能建立分享連結，或從手機和 Windows 備份到 NAS。
+Neko Cloud 是部署於 NAS 的檔案、相片與裝置備份服務。伺服器從 NAS 上的既有資料夾建立索引，保留原始檔案與目錄結構。使用者可透過內建網頁管理檔案、編輯相簿及建立分享連結，也可從手機或 Windows 電腦備份檔案至 NAS。
 
 [NAS 安裝](#nas-安裝) · [首次設定](#首次設定) · [掛載多個資料夾](#掛載多個資料夾) · [更新與維護](#更新與維護) · [客戶端](#客戶端) · [開發](#開發)
 
@@ -11,11 +11,11 @@
 
 ## NAS 安裝
 
-準備支援 Docker Compose 的 NAS，以及至少一個已存在的媒體資料夾。本指南使用 [v0.0.1](https://github.com/KoukeNeko/neko-cloud/releases/tag/v0.0.1)。GitHub Actions 發佈的公開映像支援 `linux/amd64`（x86-64）與 `linux/arm64`（AArch64）。請先確認 NAS 型號可以安裝表中的容器工具。
+部署前，請確認 NAS 支援下表所列的 Docker Compose 工具，並準備要掛載的共享資料夾。本指南使用 GitHub Actions 發布至 GHCR 的公開映像，支援 `linux/amd64`（x86-64）及 `linux/arm64`（AArch64）。[v0.0.1 發布資訊](https://github.com/KoukeNeko/neko-cloud/releases/tag/v0.0.1)
 
 | 平台 | 安裝入口 | NAS 媒體路徑範例 |
 | --- | --- | --- |
-| [Synology 群暉](#synology) | DSM Container Manager → 專案 | `/volume1/photo` |
+| [Synology 群暉](#synology) | DSM Container Manager → 專案 | `/volume1/homes`、`/volume1/music` |
 | [QNAP 威聯通](#qnap) | Container Station 3 → Applications | `/share/Multimedia` |
 | [ASUSTOR 華芸](#asustor) | Portainer CE → Stacks | `/volume1/Media` |
 | [TerraMaster 鐵威馬](#terramaster) | Docker Manager / Container Manager → Projects | `/Volume1/Media` |
@@ -25,15 +25,15 @@
 | [OpenMediaVault](#openmediavault) | Services → Compose → Files | `/srv/dev-disk-by-uuid-…/Media` |
 | [其他 NAS 或 Linux](#指令列安裝) | Docker Compose v2 | `/srv/media` |
 
-路徑請換成 NAS 本機實際存在的絕對路徑。使用專門存放檔案的共享資料夾可縮小容器可以存取的範圍。上傳、裝置備份、移動和刪除都需要對相應資料夾有寫入權限。
+請使用 NAS 上已存在的絕對路徑，並將掛載範圍限定在需要存取的共享資料夾。上傳、裝置備份、移動及刪除操作需要對應資料夾的寫入權限。
 
 ### 圖形介面用的 Compose YAML
 
-這是一份完整的 `docker-compose.yml`，可貼進 NAS 的 Compose 專案編輯器，也可[在終端機直接啟動](#指令列安裝)。範例會同時掛載 Synology 的 `/volume1/homes` 和 `/volume1/music`，這兩個掛載與資料庫設定都在同一個檔案。
+下方的 `docker-compose.yml` 包含 PostgreSQL、Neko Cloud 及兩個 Synology 共享資料夾的掛載。可將同一份檔案用於 NAS 的 Compose 專案編輯器或[指令列部署](#指令列安裝)。
 
-1. 把兩處 `REPLACE_WITH_HEX_PASSWORD` 換成同一組隨機資料庫密碼。可在有 OpenSSL 的電腦執行 `openssl rand -hex 24`。用十六進位可直接放進資料庫連線網址。
-2. 若你的 NAS 路徑不同，修改 `services.nekod.volumes` 裡冒號左邊的路徑。右邊是容器內的路徑，每個共享資料夾各占一行，掛到 `/media` 下不同的名稱。保留 `nekodata:/data`。
-3. 如果 NAS 的 `8080` 已被占用，把 `8080:8080` 改成 `9080:8080`，之後用 `9080` 開啟網頁。
+1. 將兩處 `REPLACE_WITH_HEX_PASSWORD` 替換為同一組隨機資料庫密碼。可執行 `openssl rand -hex 24` 產生十六進位字串，直接用於資料庫連線網址。
+2. 在 `services.nekod.volumes` 中設定共享資料夾。冒號左側填入 NAS 的絕對路徑，右側填入容器內的掛載路徑。每個資料夾使用一行，並指定不同的 `/media` 子路徑。保留 `nekodata:/data`，以保存縮圖和地名資料。
+3. 若 NAS 的 `8080` 連接埠已被占用，將 `8080:8080` 調整為 `9080:8080`，並使用 `9080` 存取網頁。
 
 ```yaml
 services:
@@ -73,51 +73,52 @@ volumes:
 
 ### Synology
 
-1. 在 DSM 的 **套件中心**安裝並開啟 **Container Manager**。在 File Station 準備一個專案目錄，例如 `docker/neko-cloud`。
-2. 到 **專案 → 新增**，名稱填 `neko-cloud`，路徑選專案目錄。來源選擇建立 Compose 檔案，把[上面的 YAML](#圖形介面用的-compose-yaml)貼進編輯器。
-3. 完成精靈並啟動專案。從區網[開啟網頁](#首次設定)，在設定精靈勾選 `homes` 和 `music` 即可加入這兩個資料夾。
+1. 在 DSM 的 **套件中心**安裝並開啟 **Container Manager**。在 File Station 建立專案目錄，例如 `docker/neko-cloud`。
+2. 選擇 **專案 → 新增**，將專案命名為 `neko-cloud`，並指定專案目錄。選擇建立 Compose 檔案，貼上[完整 YAML](#圖形介面用的-compose-yaml)。
+3. 在 **網頁入口設定** 頁面，若使用 Compose 的連接埠對應直接從區網存取，保留 **透過 Web Station 建立網頁入口** 未勾選，然後選擇 **下一步**。若要由 Web Station 提供網頁入口，則勾選該選項，後端選擇 `nekod`、`8080`、`HTTP`。此處的 `8080` 是容器連接埠。
+4. 完成精靈並啟動專案。區網直連的預設網址為 `http://NAS-IP:8080`。若已變更主機連接埠，請使用調整後的連接埠。完成[首次設定](#首次設定)時勾選 `homes` 與 `music`，將兩個資料夾加入索引。
 
-`homes` 包含 NAS 上各帳號的家目錄。若只要加入某個人的檔案，把主機路徑改成 `/volume1/homes/帳號名稱` 即可。
+`/volume1/homes` 包含各 DSM 帳號的家目錄。若只需索引單一帳號的檔案，請將掛載的主機路徑指定為 `/volume1/homes/帳號名稱`。
 
 操作介面見 [Synology Container Manager 專案文件](https://kb.synology.com/en-global/DSM/help/ContainerManager/docker_project)。
 
 ### QNAP
 
 1. 在 QTS 或 QuTS hero 的 **App Center** 安裝並開啟 **Container Station 3**。
-2. 到 **Applications → Create**，命名為 `neko-cloud`，貼上[上面的 YAML](#圖形介面用的-compose-yaml)。媒體可用 `/share/Multimedia` 這類共享路徑。若下方檔案在容器內看不到，請改用該共享資料夾在 NAS 上的實際路徑，可用 `readlink -f /share/Multimedia` 查詢。
-3. 按 **Validate** 驗證後建立專案，等 `db` 和 `nekod` 啟動。QTS 常用 `8080` 作為管理埠，若有衝突就用前述 `9080:8080`。
+2. 選擇 **Applications → Create**，將專案命名為 `neko-cloud`，貼上[完整 YAML](#圖形介面用的-compose-yaml)。將掛載來源指定為 `/share/Multimedia` 等本機共享路徑。若容器無法讀取檔案，可在 NAS 終端機執行 `readlink -f /share/Multimedia`，再使用該指令回傳的實際路徑。
+3. 選擇 **Validate** 驗證設定。建立專案後，確認 `db` 與 `nekod` 均已啟動。若 QTS 管理介面已使用 `8080`，部署前請將連接埠對應調整為 `9080:8080`。
 
 操作介面見 [QNAP Container Station 3 指南](https://www.qnap.com/en-us/how-to/tutorial/article/how-to-use-container-station-3)。
 
 ### ASUSTOR
 
 1. 在 ADM 的 **App Central** 安裝 **Docker Engine** 和 **Portainer CE**，開啟 Portainer 並完成初始登入。
-2. 選擇 NAS 的本機 Docker 環境，到 **Stacks → Add stack → Web editor**。
-3. 名稱填 `neko-cloud`，貼上[上面的 YAML](#圖形介面用的-compose-yaml)，確認共享資料夾所在的磁碟區後按 **Deploy the stack**。
+2. 選擇 NAS 的本機 Docker 環境，開啟 **Stacks → Add stack → Web editor**。
+3. 將 Stack 命名為 `neko-cloud`，貼上[完整 YAML](#圖形介面用的-compose-yaml)，確認共享資料夾的掛載路徑後選擇 **Deploy the stack**。
 
 套件與操作介面見 [ASUSTOR Portainer CE](https://www.asustor.com/en/app_central/app_detail?id=1188)及 [Portainer Stack 文件](https://docs.portainer.io/user/docker/stacks/add)。
 
 ### TerraMaster
 
 1. 在 TOS **App Center** 安裝容器工具。TOS 6 使用 **Docker Manager**，TOS 7 使用 **Container Manager**。
-2. 到 **Projects → Add**，名稱填 `neko-cloud`，選擇存放專案的資料夾，然後選 **Create YAML File**。
-3. 貼上[上面的 YAML](#圖形介面用的-compose-yaml)，填入媒體資料夾的實際路徑，注意 `/Volume1` 的大小寫。驗證後按 **Apply**，再確認專案已啟動。
+2. 選擇 **Projects → Add**，將專案命名為 `neko-cloud`，指定專案目錄後選擇 **Create YAML File**。
+3. 貼上[完整 YAML](#圖形介面用的-compose-yaml)，並填入媒體資料夾的實際路徑。路徑區分大小寫，例如 `/Volume1`。驗證設定後選擇 **Apply**，並確認專案已啟動。
 
 操作介面見 [TOS 6 Docker Manager](https://help.terra-master.com/docs/TOS6/application/docker-manager/)及 [TOS 7 Container Manager](https://help.terra-master.com/docs/TOS7/application/container-manager)。
 
 ### UGREEN
 
-1. 在 UGOS Pro 的 **App Center** 安裝 **Docker**。在 **Files** 找到要掛載的共享資料夾，用 **Copy storage path** 取得本機路徑。
-2. 開啟 **Docker → Project → Create**，命名為 `neko-cloud`。
-3. 把[上面的 YAML](#圖形介面用的-compose-yaml)貼到 **Compose configuration**，填入複製的路徑後按 **Deploy**。在 **Container** 頁確認兩個服務都已啟動。
+1. 在 UGOS Pro 的 **App Center** 安裝 **Docker**。在 **Files** 選取要掛載的共享資料夾，使用 **Copy storage path** 取得本機路徑。
+2. 開啟 **Docker → Project → Create**，將專案命名為 `neko-cloud`。
+3. 將[完整 YAML](#圖形介面用的-compose-yaml)貼到 **Compose configuration**，填入共享資料夾的路徑後選擇 **Deploy**。在 **Container** 頁面確認 `db` 與 `nekod` 均已啟動。
 
 操作介面見 [UGOS Pro Compose 專案指南](https://support.ugnas.com/detail/article/en-US/411)及 [掛載路徑說明](https://support.ugnas.com/detail/article/en-US/487)。
 
 ### TrueNAS
 
-1. 使用採用 Docker Apps 的 TrueNAS SCALE 24.10 或更新版本。在 **Apps** 選擇 Apps pool，並在 **Datasets** 確認媒體的實際路徑，例如 `/mnt/tank/media`。
-2. 到 **Apps → Discover Apps**，從右上的更多選單開啟 **Install via YAML**。名稱填 `neko-cloud`，把[上面的 YAML](#圖形介面用的-compose-yaml)貼到 **Custom Config**，按 **Save**。
-3. 確認應用程式狀態為 **Running**。若檔案看不到或上傳失敗，在 **Datasets** 檢查該媒體資料集的權限與 ACL，確認容器能讀取或寫入所需目錄。
+1. 使用 TrueNAS SCALE 24.10 或更新版本。在 **Apps** 選擇應用程式儲存池，再於 **Datasets** 確認媒體資料集的路徑，例如 `/mnt/tank/media`。
+2. 開啟 **Apps → Discover Apps**，從右上方選單選擇 **Install via YAML**。將應用程式命名為 `neko-cloud`，貼上[完整 YAML](#圖形介面用的-compose-yaml)至 **Custom Config**，然後選擇 **Save**。
+3. 確認應用程式狀態為 **Running**。若無法讀取或上傳檔案，請在 **Datasets** 檢查對應資料集的權限及 ACL。
 
 操作介面見 [TrueNAS Custom App 文件](https://www.truenas.com/docs/scale/apps/installcustomappscreens/)。
 
@@ -125,29 +126,29 @@ volumes:
 
 1. 啟動陣列，並在 **Settings → Docker** 開啟 Docker。
 2. 透過 **Apps**（Community Applications）安裝社群外掛 **Compose Manager Plus**，取得 Compose 和專案管理介面。
-3. 到 **Docker → Compose → Add Stack**（也可能在頂部獨立的 **Compose** 頁籤），名稱填 `neko-cloud`。在編輯器貼上[上面的 YAML](#圖形介面用的-compose-yaml)，媒體路徑填 `/mnt/user/` 底下的實際共享資料夾，儲存後按 **Compose Up**。
+3. 開啟 **Docker → Compose → Add Stack**。若外掛設定為顯示獨立頁籤，請從頂部的 **Compose** 進入。將 Stack 命名為 `neko-cloud`，貼上[完整 YAML](#圖形介面用的-compose-yaml)，並指定 `/mnt/user/` 下的共享資料夾。儲存後選擇 **Compose Up**。
 
 操作介面見 [Unraid Compose Manager Plus](https://ca.unraid.net/apps/compose-manager-plus-0wft8je0ra0zhy)。
 
 ### OpenMediaVault
 
-1. 安裝 [OMV-Extras](https://wiki.omv-extras.org/)，到 **System → OMV-Extras** 啟用 **Docker Repo**，再到 **System → Plugins** 安裝 `openmediavault-compose`。本流程以 OMV 7／8 的 Compose 外掛為準。
-2. 在 **Services → Compose → Settings** 指定存放 Compose 專案檔的共享資料夾並套用。到 **Storage → Shared Folders** 確認媒體共享資料夾的絕對路徑。
-3. 到 **Services → Compose → Files** 新增項目，名稱填 `neko-cloud`，貼上[上面的 YAML](#圖形介面用的-compose-yaml)並儲存。選取該項目，按 **Up** 啟動專案。
+1. 以下步驟適用於 OMV 7 與 8。在系統中安裝 [OMV-Extras](https://wiki.omv-extras.org/)，於 **System → OMV-Extras** 啟用 **Docker Repo**，再從 **System → Plugins** 安裝 `openmediavault-compose`。
+2. 在 **Services → Compose → Settings** 指定存放 Compose 專案檔的共享資料夾，並套用設定。接著在 **Storage → Shared Folders** 確認媒體共享資料夾的絕對路徑。
+3. 在 **Services → Compose → Files** 新增 `neko-cloud`，貼上[完整 YAML](#圖形介面用的-compose-yaml)並儲存。選取該項目，選擇 **Up** 啟動專案。
 
 安裝與操作見 OMV-Extras 的 [OMV 7](https://wiki.omv-extras.org/doku.php?id=omv7:docker_in_omv)及 [OMV 8](https://wiki.omv-extras.org/doku.php?id=omv8:docker_in_omv)指南。
 
 ### 指令列安裝
 
-在 NAS 的 SSH 終端機或 Linux 主機上操作。請在有 Docker 使用權限的帳號下執行，並先用 `docker compose version` 確認已安裝 Compose v2。
+請使用具備 Docker 操作權限的帳號，在 NAS 的 SSH 終端機或 Linux 主機上執行下列指令。部署前先執行 `docker compose version`，確認已安裝 Docker Compose v2。
 
-**單檔安裝**。將[完整 YAML](#圖形介面用的-compose-yaml)存成 `docker-compose.yml`，修改密碼和掛載路徑，在同一目錄執行以下指令。這個範例只需要這一個設定檔。
+**單檔部署**。將[完整 YAML](#圖形介面用的-compose-yaml)儲存為 `docker-compose.yml`，設定資料庫密碼及掛載路徑，再於檔案所在目錄執行以下指令。
 
 ```sh
 docker compose -f docker-compose.yml up -d
 ```
 
-**使用專案的環境變數範本**。需要選用的服務 profiles 時，可使用含 `.env` 的標準設定。
+**透過環境變數部署**。若要啟用選用服務，可使用專案提供的 Compose 檔案與 `.env` 範本。
 
 1. 在 NAS 的持久儲存空間建立專案目錄，下載與伺服器版本相符的設定檔。
 
@@ -159,7 +160,7 @@ docker compose -f docker-compose.yml up -d
    curl -fsSL "$release_url/.env.example" -o .env
    ```
 
-2. 編輯同目錄的 `.env`。換掉下列範例中的資料庫密碼與媒體路徑，保留 `NEKO_VERSION=0.0.1` 以安裝本指南對應的版本。
+2. 編輯同目錄的 `.env`，設定資料庫密碼及媒體路徑。保留 `NEKO_VERSION=0.0.1` 以使用本指南指定的版本。
 
    ```dotenv
    NEKO_DB_PASSWORD=REPLACE_WITH_HEX_PASSWORD
@@ -168,9 +169,9 @@ docker compose -f docker-compose.yml up -d
    NEKO_VERSION=0.0.1
    ```
 
-   `NEKO_MEDIA` 會掛到容器的 `/media`。設定精靈可選取其中的子資料夾，例如 `/srv/media/Photos` 會顯示為 `/media/Photos`。若要加入整個獨立共享資料夾，可把 `NEKO_MEDIA` 設成 `./media`、建立空的 `media` 目錄，再在同一份 YAML [新增一行掛載](#掛載多個資料夾)，把共享資料夾掛到 `/media/library`。
+   `NEKO_MEDIA` 指定掛載到容器 `/media` 的主機資料夾。設定精靈可以選取其中的子資料夾，例如主機上的 `/srv/media/Photos` 會顯示為 `/media/Photos`。若要索引某個共享資料夾的全部內容，請將 `NEKO_MEDIA` 設為 `./media`，建立空的 `media` 目錄，再將共享資料夾掛載至 `/media/library`。[新增掛載的方式](#掛載多個資料夾)
 
-   `NEKO_BIND` 可改成 `0.0.0.0:9080` 以避開主機連接埠衝突，也可以指定 NAS 的區網 IP，例如 `192.168.1.10:8080`。
+   `NEKO_BIND` 指定主機監聽的 IP 位址與連接埠。若 `8080` 已被占用，可改用 `0.0.0.0:9080`。若要限定在特定區網 IP 監聽，可指定 `192.168.1.10:8080` 等實際位址。
 
 3. 驗證設定、拉取映像並啟動。
 
@@ -183,48 +184,48 @@ docker compose -f docker-compose.yml up -d
 
 ## 首次設定
 
-等 `db` 和 `nekod` 啟動後，在同一個區網用瀏覽器開啟 `http://NAS-IP:8080`。把 `NAS-IP` 換成 NAS 的區網 IP，若有變更主機連接埠也一起替換。
+確認 `db` 與 `nekod` 已啟動後，從同一區網開啟 `http://NAS-IP:8080`。請使用 NAS 的區網 IP 和部署時指定的主機連接埠。
 
-1. **建立管理員帳號。** 若頁面要求設定安全碼，到 Docker 專案中查看 `nekod` 的啟動日誌，或執行 `docker compose logs nekod`，找 `first-run WAN setup token`。
-2. **選擇要索引的資料夾。** 在 `/media` 下點名稱進入資料夾，用勾選框選取，再按加入。切換目錄時會保留選取項目。加入後，原檔仍在 NAS 原來的位置。
-3. **連接客戶端。** 可以掃設定精靈提供的 QR Code 配對手機，或把瀏覽器的 NAS 位址填進客戶端。也可以直接用網頁瀏覽檔案與相片。
+1. **建立管理員帳號。** 若頁面要求設定安全碼，請查看 `nekod` 的啟動日誌，或執行 `docker compose logs nekod` 查詢 `first-run WAN setup token`。
+2. **選擇要索引的資料夾。** 在 `/media` 下勾選資料夾並按下加入。可進入子目錄繼續選取，切換目錄時會保留已勾選的項目。建立索引後，原始檔案仍保留在 NAS 上的原有位置。
+3. **連線至 Neko Cloud。** 使用設定精靈中的 QR Code 配對手機，或在客戶端輸入伺服器位址。亦可直接透過網頁瀏覽檔案及相片。
 
-日後可用管理員帳號開啟 `/#/welcome`，回到設定精靈。
+管理員可透過 `/#/welcome` 重新開啟設定精靈。
 
 ## 掛載多個資料夾
 
-在[同一份 Compose YAML](#圖形介面用的-compose-yaml)的 `services.nekod.volumes` 底下，每個 NAS 資料夾各加一行。以 Synology 為例，`/volume1/homes:/media/homes` 和 `/volume1/music:/media/music` 分別對應設定精靈裡的 `homes` 和 `music`。若已有索引，新增掛載時請保留原有的容器路徑。
+在原有 Compose 檔案的 `services.nekod.volumes` 中，每個 NAS 資料夾使用一行設定。Synology 範例中的 `/volume1/homes:/media/homes` 與 `/volume1/music:/media/music` 分別對應設定精靈中的 `homes` 與 `music`。新增掛載時，請保留已建立索引的容器路徑。[完整 YAML](#圖形介面用的-compose-yaml)
 
-另一顆硬碟上的資料夾也能用同樣的方式掛載，例如 `"/mnt/disk2/photos:/media/disk2-photos:ro"`。最後的 `:ro` 代表唯讀，適合只索引的資料夾。
+可用相同方式掛載其他磁碟上的資料夾。僅供索引的資料夾可加上 `:ro` 設為唯讀，例如 `"/mnt/disk2/photos:/media/disk2-photos:ro"`。
 
-若有啟用 `worker`，也把相同的媒體掛載加到 `services.worker.volumes`。存檔並重新部署後，回到[設定精靈](#首次設定)加入新掛載的資料夾。
+若已啟用 `worker`，請將相同的媒體掛載加入 `services.worker.volumes`。儲存並重新部署後，透過設定精靈加入新掛載的資料夾。[首次設定](#首次設定)
 
 ## 更新與維護
 
 ### 更新映像
 
-先查看 [GitHub Releases](https://github.com/KoukeNeko/neko-cloud/releases)並備份資料，然後更新原本的 Compose 專案。沿用專案名稱及 `pgdata`、`nekodata` 資料卷，避免讓服務接到新的空資料庫。
+更新前請查閱目標版本的發布說明並備份資料。在原有 Compose 專案中執行更新，保留專案名稱及 `pgdata`、`nekodata` 資料卷，以沿用既有資料庫與快取。[GitHub Releases](https://github.com/KoukeNeko/neko-cloud/releases)
 
-- **單檔設定**：改 YAML 中 `nekod` 映像的版本標籤，例如從 `ghcr.io/koukeneko/neko-cloud:0.0.1` 換成發佈頁指定的版本。在 NAS 管理介面儲存並重新部署，或再執行一次單檔安裝的啟動指令。
-- **使用 `.env` 的設定**：更新 `NEKO_VERSION`，執行 `docker compose pull && docker compose up -d --no-build`。若發佈說明要求更新 Compose 檔，沿用原專案目錄的環境設定與自訂掛載。
+- **單檔部署**。在 YAML 中更新 `nekod` 映像的版本標籤。在 NAS 管理介面儲存並重新部署，或於專案目錄執行 `docker compose -f docker-compose.yml up -d`。
+- **透過環境變數部署**。更新 `.env` 的 `NEKO_VERSION`，執行 `docker compose pull && docker compose up -d --no-build`。若發布說明要求更新 Compose 檔案，請保留原專案的環境設定及自訂掛載。
 
 | GHCR 映像 | 用途 |
 | --- | --- |
 | `ghcr.io/koukeneko/neko-cloud:0.0.1` | 伺服器與內建網頁 |
 | `ghcr.io/koukeneko/neko-cloud-ml:0.0.1` | 選用的內容搜尋與人物辨識 |
 
-`latest` 由預設分支建置更新。若要在自己選定的時間升級，請固定使用發佈版本標籤。
+`latest` 隨預設分支的建置更新。指定發布版本標籤可固定部署版本。
 
 ### 備份
 
 | 資料 | 內容與備份方式 |
 | --- | --- |
-| 掛載到 `/media` 的 NAS 資料夾 | 原檔、裝置備份和 `.neko-trash/`。用 NAS 原有的快照或備份流程保存。 |
-| `pgdata` | 管理員與帳號、相簿、分享、人物及索引。定期匯出 PostgreSQL。 |
-| 專案設定 | 保存 Compose YAML。若使用 `.env`，一併備份。設定含有資料庫密碼，請存放在只有管理員可存取的位置。 |
+| 掛載到 `/media` 的 NAS 資料夾 | 包含原始檔案、裝置備份及 `.neko-trash/`。使用 NAS 的快照或備份功能保存。 |
+| `pgdata` | 包含帳號、相簿、分享、人物及索引。定期匯出 PostgreSQL 資料庫。 |
+| 專案設定 | 備份 Compose 檔案及使用中的 `.env`。這些檔案包含資料庫密碼，請存放於僅限管理員存取的位置。 |
 | `nekodata` 與 `mlmodels` | 縮圖、地名資料及選用的 ML 模型，可重新產生或下載。 |
 
-在指令列專案目錄執行以下指令，將資料庫備份寫到 NAS 本機，再複製到備份位置。用圖形介面部署時，可在 NAS 的 SSH 終端機以 `docker exec <db 容器名稱> pg_dump -U neko -d neko` 匯出，將容器名稱換成管理介面中該專案的 `db` 容器名稱，同樣把輸出導向備份檔。
+在 Compose 專案目錄執行以下指令，將 PostgreSQL 匯出為 SQL 檔案，再將檔案複製至備份位置。若專案由圖形介面管理，可從該介面取得 `db` 容器名稱，在 NAS 的 SSH 終端機執行 `docker exec <db 容器名稱> pg_dump -U neko -d neko`，並將輸出重新導向至備份檔。
 
 ```sh
 docker compose exec -T db pg_dump -U neko -d neko > "neko-db-$(date +%Y%m%d-%H%M%S).sql"
@@ -235,29 +236,31 @@ docker compose exec -T db pg_dump -U neko -d neko > "neko-db-$(date +%Y%m%d-%H%M
 | 症狀 | 檢查方式 |
 | --- | --- |
 | 拉取映像失敗 | 確認 NAS 能連線到 `ghcr.io` 和 Docker Hub，並使用 amd64 或 arm64。`no matching manifest` 通常表示架構不符。 |
-| 網頁連不上 | 檢查 `db` 是否健康、`nekod` 是否在執行、NAS 防火牆是否允許區網連入，以及瀏覽器用的連接埠是否和主機側的映射一致。 |
-| `nekod` 啟動時回報資料庫登入失敗 | 查看兩個服務的日誌並核對資料庫密碼。已初始化的 `pgdata` 會沿用原先的密碼，單改 Compose 設定不會更新 PostgreSQL 帳號。 |
-| 資料夾是空的或無法寫入 | 確認 bind mount 左側指向 NAS 上實際存在的路徑，再檢查共享資料夾或資料集的權限，以及掛載是否設為唯讀。 |
+| 無法存取網頁 | 確認 `db` 通過健康檢查、`nekod` 正在執行，且 NAS 防火牆允許區網流量進入指定的主機連接埠。 |
+| `nekod` 啟動時回報資料庫登入失敗 | 查看兩個服務的日誌，核對 PostgreSQL 帳號密碼與 `nekod` 的連線設定。已初始化的 `pgdata` 會沿用既有密碼。 |
+| 資料夾為空或無法寫入 | 確認掛載來源為 NAS 上已存在的資料夾，並檢查資料夾或資料集的權限，以及是否使用唯讀掛載。 |
 
-指令列可用 `docker compose ps` 和 `docker compose logs --tail=100 db nekod` 查看狀態。圖形介面可在原本的專案裡查看兩個容器的日誌。
+可在 Compose 專案中查看兩個容器的狀態及日誌。指令列分別使用 `docker compose ps` 與 `docker compose logs --tail=100 db nekod`。
 
 ### 選用服務
 
-標準 [Compose 檔](docker-compose.yml)提供 `ml`（內容搜尋和人物辨識）、`worker`（同一專案的額外背景處理服務）及 `caddy`、`tailscale` 配置。ML 服務需要在 `.env` 加上 `NEKO_ML_URL=http://ml:3003`，再執行 `docker compose --profile ml up -d --no-build`。首次啟動會下載約 1 GB 的模型。
+專案的 Compose 檔案提供 `ml`、`worker`、`caddy` 與 `tailscale` profiles。`worker` 提供額外的背景處理服務。若要啟用內容搜尋及人物辨識，請在 `.env` 設定 `NEKO_ML_URL=http://ml:3003`，再執行 `docker compose --profile ml up -d --no-build`。ML 服務首次啟動時會下載約 1 GB 的模型。[Compose 檔案](docker-compose.yml)
 
-若要從外網使用，請透過 HTTPS 反向代理或 VPN 存取。使用 `caddy` 或 `tailscale` profile 時，從對應版本的完整原始碼套件取得 [deploy/](deploy/) 下的設定檔，並依 [Compose 檔的 profile 說明](docker-compose.yml)設定。
+外部網路可透過 HTTPS 反向代理或 VPN 存取。若使用 `caddy` 或 `tailscale` profile，請從對應版本的原始碼套件取得設定檔，並依 Compose 檔案中的說明完成設定。[部署設定檔](deploy/) · [Compose 檔案](docker-compose.yml)
 
 ## 客戶端
 
 | 平台 | 使用方式 |
 | --- | --- |
-| Web | 開啟 NAS 網址，即可使用內建網頁。 |
-| Windows | 從 [GitHub Releases](https://github.com/KoukeNeko/neko-cloud/releases)下載並解壓 Windows ZIP，啟動 `neko-cloud.exe` 或 `neko-photos.exe`。 |
-| Android | 從通過的 [CI](https://github.com/KoukeNeko/neko-cloud/actions/workflows/ci.yml)下載 `neko-cloud-android-debug` 產物，或[自行建置](docs/reference.md#android-app)。 |
-| iOS、iPadOS、macOS | 目前由 Xcode [自行建置](docs/reference.md#apple-app-ios-ipados-macos)。 |
+| Web | 在瀏覽器開啟 Neko Cloud 伺服器位址。 |
+| Windows | 下載並解壓縮 Windows ZIP，執行 `neko-cloud.exe` 或 `neko-photos.exe`。[GitHub Releases](https://github.com/KoukeNeko/neko-cloud/releases) |
+| Android | 從成功的 CI 執行紀錄下載 `neko-cloud-android-debug`，或從原始碼建置。[CI 執行紀錄](https://github.com/KoukeNeko/neko-cloud/actions/workflows/ci.yml) · [建置說明](docs/reference.md#android-app) |
+| iOS、iPadOS、macOS | 使用 Xcode 從原始碼建置。[建置說明](docs/reference.md#apple-app-ios-ipados-macos) |
 
-[裝置備份規則](docs/reference.md#backup-rules)說明備份路徑、日期分類、檔案命名及重複檔案的處理方式。
+備份路徑、日期分類、檔案命名與重複檔案的處理方式，請參閱[裝置備份規則](docs/reference.md#backup-rules)。
 
 ## 開發
 
-伺服器使用 Go 和 PostgreSQL 17，網頁隨伺服器提供。API 契約與跨平台測試規則在 [shared/](shared/)。[專案參考文件](docs/reference.md)收錄目錄結構、各平台建置方式、客戶端功能、API 與 CI 測試。
+伺服器使用 Go 和 PostgreSQL 17，並提供內建網頁。API 契約與跨平台測試規則收錄於 [shared/](shared/)。
+
+目錄結構、各平台建置方式、客戶端功能及 CI 測試，請參閱[專案參考文件](docs/reference.md)。

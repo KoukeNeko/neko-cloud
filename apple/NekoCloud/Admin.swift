@@ -618,6 +618,7 @@ private struct AddStoreSheet: View {
                             .autocorrectionDisabled()
                         if error != nil { Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.red) }
                     }
+                    NavigationLink { ServerFolderPicker(chosen: $path, at: path) } label: { Label("選擇資料夾", systemImage: "folder") }
                 } footer: {
                     if let error { Text(error).foregroundStyle(.red) }
                 }
@@ -643,6 +644,7 @@ private struct AddStoreSheet: View {
             }
             .interactiveDismissDisabled(busy)
             .task { if m.users == nil { await m.loadUsers() } }
+            .onChange(of: path) { if name.trimmingCharacters(in: .whitespaces).isEmpty { name = (path as NSString).lastPathComponent } }
         }
         .presentationDetents([.medium, .large])
     }
@@ -656,6 +658,64 @@ private struct AddStoreSheet: View {
             Toast.shared.show(photos ? "已新增儲存空間，開始掃描" : "已新增儲存空間")
             dismiss()
         } catch is CancellationError {} catch { self.error = error.localizedDescription }
+    }
+}
+
+/** Browses folders on the server (the setup wizard's /admin/folders) to fill in a library path. */
+private struct ServerFolderPicker: View {
+    private struct Listing: Decodable {
+        struct Dir: Decodable { let name: String; let path: String; var library: String? }
+        let path: String
+        let parent: String
+        var library: String?
+        let dirs: [Dir]
+    }
+    @Binding var chosen: String
+    @State var at: String
+    @Environment(\.dismiss) private var dismiss
+    @State private var here: Listing?
+    @State private var error: String?
+
+    var body: some View {
+        List {
+            if let error { Text(error).foregroundStyle(.red) }
+            if let h = here {
+                if !h.parent.isEmpty {
+                    Button { at = h.parent } label: { Label("上一層", systemImage: "arrow.turn.left.up") }
+                }
+                ForEach(h.dirs, id: \.path) { d in
+                    Button { at = d.path } label: {
+                        HStack {
+                            Label(d.name, systemImage: "folder")
+                            Spacer()
+                            if let l = d.library { Text("已是「\(l)」").font(.footnote).foregroundStyle(.secondary) }
+                        }
+                    }
+                }
+                if h.dirs.isEmpty { Text("沒有子資料夾").foregroundStyle(.secondary) }
+            } else if error == nil {
+                ProgressView().frame(maxWidth: .infinity)
+            }
+        }
+        .navigationTitle(here.map { ($0.path as NSString).lastPathComponent } ?? "選擇資料夾")
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+        .safeAreaInset(edge: .bottom) {
+            if let p = here?.path { Text(p).font(.footnote.monospaced()).foregroundStyle(.secondary).padding(8) }
+        }
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+                Button("選擇") { if let p = here?.path { chosen = p; dismiss() } }
+                    .disabled(here == nil || here?.library != nil) // already a library
+            }
+        }
+        .task(id: at) {
+            do {
+                here = try await Api.get("/admin/folders", ["path": at.trimmingCharacters(in: .whitespaces).isEmpty ? nil : at])
+                error = nil
+            } catch is CancellationError {} catch { self.error = error.localizedDescription }
+        }
     }
 }
 

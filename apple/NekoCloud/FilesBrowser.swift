@@ -934,7 +934,7 @@ struct RecentFilesScreen: View {
     private var libMap: [String: Library] { Dictionary(uniqueKeysWithValues: libs.map { ($0.id, $0) }) }
 
     private var filtered: [RecentItem] {
-        let base = items ?? []
+        let base = collapseUploads(items ?? []) { libMap[$0]?.name ?? "" }
         let q = query.trimmingCharacters(in: .whitespaces).lowercased()
         return q.isEmpty ? base : base.filter { $0.name.lowercased().contains(q) }
     }

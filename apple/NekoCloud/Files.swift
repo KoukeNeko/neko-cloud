@@ -111,8 +111,8 @@ import UniformTypeIdentifiers
 
 /** A 最近 row: the item as it is now, with its latest action (the server's recentItem). */
 struct RecentItem: Codable, Sendable, Hashable, Identifiable {
-    let name: String
-    let path: String
+    var name: String
+    var path: String
     var dir: Bool = false
     var size: Int64 = 0
     var mtime: String = ""
@@ -128,6 +128,8 @@ struct RecentItem: Codable, Sendable, Hashable, Identifiable {
     let at: String
     /** The user's opens of it in the last 7 days. */
     var opens: Int = 0
+    /** Set by collapseUploads: this row stands for [n] files someone else uploaded into this folder. */
+    var n: Int? = nil
 
     var entry: Entry { Entry(name: name, path: path, dir: dir, size: size, mtime: mtime, lib: lib, asset: asset, starred: starred, owner: owner, items: items, shared: shared) }
     var id: String { "\(lib ?? ""):\(path)" }
@@ -137,8 +139,34 @@ struct RecentListing: Codable, Sendable, Hashable {
     var entries: [RecentItem]? = nil
 }
 
+/**
+ * The web's collapseUploads (recent.js): someone else's uploads of two or more files into one folder become
+ * one folder row, at the newest upload's place; a lone upload stays a file row, and the folder's own row folds in.
+ */
+func collapseUploads(_ list: [RecentItem], libName: (String) -> String) -> [RecentItem] {
+    func burst(_ r: RecentItem) -> String? { !r.mine && r.action == "upload" && !r.dir ? "\(r.lib ?? "")\n\(r.by)\n\(parentPath(of: r.path))" : nil }
+    var count: [String: Int] = [:]
+    for r in list { if let k = burst(r) { count[k, default: 0] += 1 } }
+    var seen = Set<String>(), rows = Set<String>(), out: [RecentItem] = []
+    for r in list {
+        var row = r
+        if let k = burst(r), let c = count[k], c > 1 {
+            guard seen.insert(k).inserted else { continue }
+            let dir = parentPath(of: r.path)
+            row.path = dir
+            row.name = dir.isEmpty ? libName(r.lib ?? "") : (dir as NSString).lastPathComponent
+            row.dir = true
+            row.size = 0
+            row.n = c
+        }
+        if rows.insert(row.id).inserted { out.append(row) }
+    }
+    return out
+}
+
 /** Why a file is suggested, as the web says it: "你 3 小時前開啟", "mom 昨天修改", "你這週常開啟". */
 func whyLine(_ r: RecentItem) -> String {
+    if let n = r.n, n > 1 { return "\(r.by) 新增了 \(n) 個項目" }
     if r.mine && r.action == "open" && r.opens >= 3 { return "你這週常開啟" }
     let verbs = ["open": "開啟", "upload": "上傳", "modify": "修改", "mkdir": "建立", "copy": "複製", "move": "搬移", "rename": "重新命名", "restore": "復原"]
     let when = parseDate(r.at)?.formatted(.relative(presentation: .named)) ?? ""

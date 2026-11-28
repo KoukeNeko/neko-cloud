@@ -1,5 +1,8 @@
 import SwiftUI
 import UniformTypeIdentifiers
+#if os(macOS)
+import AppKit
+#endif
 
 enum TrackListKind: Hashable { case all, recent, favorites, lossless }
 
@@ -916,11 +919,25 @@ struct TrackRow: View {
         .sheet(isPresented: $adding) { PlaylistPicker(trackIds: [track.id]) }
     }
 
-    /** The original file, handed to the share sheet so it can be saved to Files or sent on. */
+    /** The original file, under its own name: the share sheet on iOS (save to Files or send), a save panel on the Mac. */
     private func download() {
         Task {
             Toast.shared.show("正在下載…")
-            await attempt { presentShare([try await Api.downloadTrack(track.id)]) }
+            await attempt {
+                let f = try await Api.downloadTrack(track)
+                let tmp = f.deletingLastPathComponent() // Api.download's own folder for this file
+                #if os(iOS)
+                presentShare([f]) { try? FileManager.default.removeItem(at: tmp) }
+                #else
+                defer { try? FileManager.default.removeItem(at: tmp) }
+                let panel = NSSavePanel()
+                panel.nameFieldStringValue = f.lastPathComponent
+                guard panel.runModal() == .OK, let dest = panel.url else { return }
+                try? FileManager.default.removeItem(at: dest) // the panel already asked about replacing it
+                try FileManager.default.moveItem(at: f, to: dest)
+                Toast.shared.show("已下載「\(dest.lastPathComponent)」")
+                #endif
+            }
         }
     }
 }

@@ -2825,6 +2825,18 @@ struct FeedGrid: View {
                     viewScale: viewScale,
                     footer: footer
                 )
+                // This device's own photos fill the grid even when the NAS fails, so say so instead of looking empty of NAS photos.
+                .overlay(alignment: .bottom) {
+                    if let e = feed.error {
+                        Button { Task { await feed.reload() } } label: {
+                            Label("無法載入 NAS 相片：\(e)　點一下重試", systemImage: "exclamationmark.triangle")
+                                .font(.footnote).lineLimit(2).padding(.horizontal, 14).padding(.vertical, 10)
+                        }
+                        .buttonStyle(.plain)
+                        .background(.regularMaterial, in: .capsule)
+                        .padding(.horizontal, 16).padding(.bottom, 96) // above the tab bar
+                    }
+                }
             }
         }
         .refreshable {

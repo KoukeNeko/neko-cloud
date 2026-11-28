@@ -207,7 +207,8 @@ func (s *Server) jobScan(ctx context.Context, libID string) error {
 				if p == l.Path {
 					return err
 				}
-				return nil // unreadable subfolder: skip, keep scanning
+				log.Printf("scan %s: skipped %s: %v", l.Name, p, err) // unreadable subfolder (often NAS permissions): keep scanning
+				return nil
 			}
 			if d.IsDir() {
 				if p != l.Path && skipDir(d.Name()) {

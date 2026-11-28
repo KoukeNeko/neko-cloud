@@ -5,35 +5,37 @@
 
 Neko Cloud 是部署於 NAS 的檔案、相片與裝置備份服務。伺服器從 NAS 上的既有資料夾建立索引，保留原始檔案與目錄結構。使用者可透過內建網頁管理檔案、編輯相簿及建立分享連結，也可從手機或 Windows 電腦備份檔案至 NAS。
 
-[NAS 安裝](#nas-安裝) · [首次設定](#首次設定) · [掛載多個資料夾](#掛載多個資料夾) · [更新與維護](#更新與維護) · [客戶端](#客戶端) · [開發](#開發)
+[NAS 安裝](#nas-安裝) · [首次設定](#首次設定) · [掛載多個資料夾](#掛載多個資料夾) · [更新與維護](#更新與維護) · [疑難排解](#疑難排解) · [客戶端](#客戶端) · [開發](#開發)
 
 <a name="install-docker"></a>
 
 ## NAS 安裝
 
-部署前，請確認 NAS 支援下表所列的 Docker Compose 工具，並準備要掛載的共享資料夾。本指南使用 GitHub Actions 發布至 GHCR 的公開映像，支援 `linux/amd64`（x86-64）及 `linux/arm64`（AArch64）。[v0.0.1 發布資訊](https://github.com/KoukeNeko/neko-cloud/releases/tag/v0.0.1)
+部署前，請確認 NAS 支援下表所列的 Docker Compose 工具，並準備要掛載的共享資料夾。本指南使用 GitHub Actions 發布至 GHCR 的公開映像，支援 `linux/amd64`（x86-64）及 `linux/arm64`（AArch64）。[v0.0.2 發布資訊](https://github.com/KoukeNeko/neko-cloud/releases/tag/v0.0.2)
 
 | 平台 | 安裝入口 | NAS 媒體路徑範例 |
 | --- | --- | --- |
-| [Synology 群暉](#synology) | DSM Container Manager → 專案 | `/volume1/homes`、`/volume1/music` |
-| [QNAP 威聯通](#qnap) | Container Station 3 → Applications | `/share/Multimedia` |
-| [ASUSTOR 華芸](#asustor) | Portainer CE → Stacks | `/volume1/Media` |
-| [TerraMaster 鐵威馬](#terramaster) | Docker Manager / Container Manager → Projects | `/Volume1/Media` |
-| [UGREEN 綠聯](#ugreen) | UGOS Pro Docker → Project | `/volume1/Media` |
-| [TrueNAS](#truenas) | Apps → Install via YAML | `/mnt/tank/media` |
-| [Unraid](#unraid) | Compose Manager Plus → Compose | `/mnt/user/Media` |
-| [OpenMediaVault](#openmediavault) | Services → Compose → Files | `/srv/dev-disk-by-uuid-…/Media` |
+| Synology 群暉 | DSM Container Manager → 專案 | `/volume1/homes`、`/volume1/music` |
+| QNAP 威聯通 | Container Station 3 → Applications | `/share/Multimedia` |
+| ASUSTOR 華芸 | Portainer CE → Stacks | `/volume1/Media` |
+| TerraMaster 鐵威馬 | Docker Manager / Container Manager → Projects | `/Volume1/Media` |
+| UGREEN 綠聯 | UGOS Pro Docker → Project | `/volume1/Media` |
+| TrueNAS | Apps → Install via YAML | `/mnt/tank/media` |
+| Unraid | Compose Manager Plus → Compose | `/mnt/user/Media` |
+| OpenMediaVault | Services → Compose → Files | `/srv/dev-disk-by-uuid-…/Media` |
 | [其他 NAS 或 Linux](#指令列安裝) | Docker Compose v2 | `/srv/media` |
 
 請使用 NAS 上已存在的絕對路徑，並將掛載範圍限定在需要存取的共享資料夾。上傳、裝置備份、移動及刪除操作需要對應資料夾的寫入權限。
 
 ### 圖形介面用的 Compose YAML
 
-下方的 `docker-compose.yml` 包含 PostgreSQL、Neko Cloud、ML 服務及兩個 Synology 共享資料夾的掛載。可將同一份檔案用於 NAS 的 Compose 專案編輯器或[指令列部署](#指令列安裝)。
+下方的 `docker-compose.yml` 包含 PostgreSQL、Neko Cloud、ML 服務、一鍵更新服務（`updater`）及兩個 Synology 共享資料夾掛載。可將同一份檔案用於 NAS 的 Compose 專案編輯器或[指令列部署](#指令列安裝)。
 
-1. 將兩處 `REPLACE_WITH_HEX_PASSWORD` 替換為同一組隨機資料庫密碼。可執行 `openssl rand -hex 24` 產生十六進位字串，直接用於資料庫連線網址。
-2. 在 `services.nekod.volumes` 中設定共享資料夾。冒號左側填入 NAS 的絕對路徑，右側填入容器內的掛載路徑。每個資料夾使用一行，並指定不同的 `/media` 子路徑。保留 `nekodata:/data`，以保存縮圖和地名資料。
-3. 若 NAS 的 `8080` 連接埠已被占用，將 `8080:8080` 調整為 `9080:8080`，並使用 `9080` 存取網頁。
+1. 映像標籤已固定在支援一鍵更新的版本 `${NEKO_VERSION:-0.0.2}`（若要部署其他版本，可在 [GitHub Releases](https://github.com/KoukeNeko/neko-cloud/releases) 查看版號並替換三處 `0.0.2`）。日後從 Web／App 點擊「更新伺服器」時，系統會把新版寫入同目錄 `.env` 內的 `NEKO_VERSION`。
+2. 將兩處 `REPLACE_WITH_HEX_PASSWORD` 替換為同一組隨機資料庫密碼。可執行 `openssl rand -hex 24` 產生十六進位字串，直接用於資料庫連線網址。
+3. 將 `updater` 中的 `/volume1/docker/neko-cloud`（環境變數與掛載兩端）、`NEKO_UPDATE_PROJECT_NAME`（專案名稱）及 `NEKO_UPDATE_COMPOSE_FILE`（檔案名稱，通常為 `docker-compose.yml` 或 `compose.yaml`）改成 NAS 上的實際值。若不需從網頁／App 一鍵更新，可省略 `updater` 服務、`NEKO_UPDATE_DIR` 及 `updatedata`。
+4. 在 `services.nekod.volumes` 中設定共享資料夾。冒號左側填入 NAS 的絕對路徑，右側填入容器內的掛載路徑，每個資料夾一行並指定不同的 `/media` 子路徑；保留 `nekodata:/data` 以保存縮圖和地名資料。
+5. 若 NAS 的 `8080` 連接埠已被占用，將 `8080:8080` 調整為 `9080:8080`，並使用 `9080` 存取網頁。
 
 ```yaml
 services:
@@ -52,7 +54,7 @@ services:
       retries: 10
 
   nekod:
-    image: ghcr.io/koukeneko/neko-cloud:0.0.1
+    image: ghcr.io/koukeneko/neko-cloud:${NEKO_VERSION:-0.0.2}
     restart: unless-stopped
     depends_on:
       db:
@@ -62,15 +64,17 @@ services:
     environment:
       NEKO_DATABASE_URL: "postgres://neko:REPLACE_WITH_HEX_PASSWORD@db:5432/neko"
       NEKO_ML_URL: "http://ml:3003"
+      NEKO_UPDATE_DIR: /updates
     ports:
       - "8080:8080"
     volumes:
       - nekodata:/data
+      - updatedata:/updates
       - "/volume1/homes:/media/homes"
       - "/volume1/music:/media/music"
 
   ml:
-    image: ghcr.io/koukeneko/neko-cloud-ml:0.0.1
+    image: ghcr.io/koukeneko/neko-cloud-ml:${NEKO_VERSION:-0.0.2}
     restart: unless-stopped
     volumes:
       - mlmodels:/models
@@ -85,13 +89,31 @@ services:
       retries: 6
       start_period: 30m
 
+  updater:
+    image: ghcr.io/koukeneko/neko-cloud:updater-${NEKO_VERSION:-0.0.2}
+    restart: unless-stopped
+    environment:
+      NEKO_UPDATE_PROJECT_DIR: /volume1/docker/neko-cloud
+      NEKO_UPDATE_PROJECT_NAME: neko-cloud
+      NEKO_UPDATE_COMPOSE_FILE: docker-compose.yml
+    volumes:
+      - updatedata:/updates
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /volume1/docker/neko-cloud:/volume1/docker/neko-cloud
+
 volumes:
   pgdata:
   nekodata:
   mlmodels:
+  updatedata:
 ```
 
-### Synology
+### 各品牌 NAS 安裝步驟
+
+依你使用的 NAS 品牌展開對應說明：
+
+<details>
+<summary><strong>Synology 群暉</strong> — DSM Container Manager（含 Cloudflare Tunnel 設定）</summary>
 
 1. 在 DSM 的 **套件中心**安裝並開啟 **Container Manager**。在 File Station 建立專案目錄，例如 `docker/neko-cloud`。
 2. 選擇 **專案 → 新增**，將專案命名為 `neko-cloud`，並指定專案目錄。選擇建立 Compose 檔案，貼上[完整 YAML](#圖形介面用的-compose-yaml)。
@@ -115,11 +137,12 @@ ports:
 
 重新部署後，在 NAS 上執行 `curl -fsS http://127.0.0.1:8890/api/health`，確認回傳 Neko Cloud 的 JSON。接著將 Cloudflare Published application 的 Service URL 設為 `http://127.0.0.1:8890`。若也需要讓區網裝置直連，可將主機側改綁 NAS 的區網 IP，再讓 Tunnel 使用同一個 IP。
 
-若本機連線失敗，先在 Container Manager 確認 `nekod` 的連接埠對應與健康狀態。現有專案若仍對映 `8080:8080`，可先測試 `http://127.0.0.1:8080/api/health`。若容器內的 `8080` 也拒絕連線，請檢查 `nekod`、`db` 的日誌與啟動狀態。
+若本機連線失敗或被 DSM 防火牆攔截容器內網，請參考[疑難排解](#疑難排解)。若 Tunnel 指向 Web Station 的入口連接埠（例如 `8889`）卻收到 404 或自訂錯誤頁，請先確認該入口有對應至 `nekod`，或改用上述 Compose 連接埠對應。
 
-若 Tunnel 指向 Web Station 的入口連接埠，例如 `8889`，收到 404 或被轉送到自訂錯誤頁，請先確認該入口有對應至 `nekod`。也可直接使用上述 Compose 對應，並以公開網域的 `/api/health` 驗證來源服務。
+</details>
 
-### QNAP
+<details>
+<summary><strong>QNAP 威聯通</strong> — Container Station 3</summary>
 
 1. 在 QTS 或 QuTS hero 的 **App Center** 安裝並開啟 **Container Station 3**。
 2. 選擇 **Applications → Create**，將專案命名為 `neko-cloud`，貼上[完整 YAML](#圖形介面用的-compose-yaml)。將掛載來源指定為 `/share/Multimedia` 等本機共享路徑。若容器無法讀取檔案，可在 NAS 終端機執行 `readlink -f /share/Multimedia`，再使用該指令回傳的實際路徑。
@@ -127,7 +150,10 @@ ports:
 
 操作介面見 [QNAP Container Station 3 指南](https://www.qnap.com/en-us/how-to/tutorial/article/how-to-use-container-station-3)。
 
-### ASUSTOR
+</details>
+
+<details>
+<summary><strong>ASUSTOR 華芸</strong> — Portainer CE</summary>
 
 1. 在 ADM 的 **App Central** 安裝 **Docker Engine** 和 **Portainer CE**，開啟 Portainer 並完成初始登入。
 2. 選擇 NAS 的本機 Docker 環境，開啟 **Stacks → Add stack → Web editor**。
@@ -135,7 +161,10 @@ ports:
 
 套件與操作介面見 [ASUSTOR Portainer CE](https://www.asustor.com/en/app_central/app_detail?id=1188)及 [Portainer Stack 文件](https://docs.portainer.io/user/docker/stacks/add)。
 
-### TerraMaster
+</details>
+
+<details>
+<summary><strong>TerraMaster 鐵威馬</strong> — TOS Docker / Container Manager</summary>
 
 1. 在 TOS **App Center** 安裝容器工具。TOS 6 使用 **Docker Manager**，TOS 7 使用 **Container Manager**。
 2. 選擇 **Projects → Add**，將專案命名為 `neko-cloud`，指定專案目錄後選擇 **Create YAML File**。
@@ -143,7 +172,10 @@ ports:
 
 操作介面見 [TOS 6 Docker Manager](https://help.terra-master.com/docs/TOS6/application/docker-manager/)及 [TOS 7 Container Manager](https://help.terra-master.com/docs/TOS7/application/container-manager)。
 
-### UGREEN
+</details>
+
+<details>
+<summary><strong>UGREEN 綠聯</strong> — UGOS Pro Docker</summary>
 
 1. 在 UGOS Pro 的 **App Center** 安裝 **Docker**。在 **Files** 選取要掛載的共享資料夾，使用 **Copy storage path** 取得本機路徑。
 2. 開啟 **Docker → Project → Create**，將專案命名為 `neko-cloud`。
@@ -151,7 +183,10 @@ ports:
 
 操作介面見 [UGOS Pro Compose 專案指南](https://support.ugnas.com/detail/article/en-US/411)及 [掛載路徑說明](https://support.ugnas.com/detail/article/en-US/487)。
 
-### TrueNAS
+</details>
+
+<details>
+<summary><strong>TrueNAS</strong> — Apps (Install via YAML)</summary>
 
 1. 使用 TrueNAS SCALE 24.10 或更新版本。在 **Apps** 選擇應用程式儲存池，再於 **Datasets** 確認媒體資料集的路徑，例如 `/mnt/tank/media`。
 2. 開啟 **Apps → Discover Apps**，從右上方選單選擇 **Install via YAML**。將應用程式命名為 `neko-cloud`，貼上[完整 YAML](#圖形介面用的-compose-yaml)至 **Custom Config**，然後選擇 **Save**。
@@ -159,7 +194,10 @@ ports:
 
 操作介面見 [TrueNAS Custom App 文件](https://www.truenas.com/docs/scale/apps/installcustomappscreens/)。
 
-### Unraid
+</details>
+
+<details>
+<summary><strong>Unraid</strong> — Compose Manager Plus</summary>
 
 1. 啟動陣列，並在 **Settings → Docker** 開啟 Docker。
 2. 透過 **Apps**（Community Applications）安裝社群外掛 **Compose Manager Plus**，取得 Compose 和專案管理介面。
@@ -167,13 +205,18 @@ ports:
 
 操作介面見 [Unraid Compose Manager Plus](https://ca.unraid.net/apps/compose-manager-plus-0wft8je0ra0zhy)。
 
-### OpenMediaVault
+</details>
+
+<details>
+<summary><strong>OpenMediaVault</strong> — openmediavault-compose</summary>
 
 1. 以下步驟適用於 OMV 7 與 8。在系統中安裝 [OMV-Extras](https://wiki.omv-extras.org/)，於 **System → OMV-Extras** 啟用 **Docker Repo**，再從 **System → Plugins** 安裝 `openmediavault-compose`。
 2. 在 **Services → Compose → Settings** 指定存放 Compose 專案檔的共享資料夾，並套用設定。接著在 **Storage → Shared Folders** 確認媒體共享資料夾的絕對路徑。
 3. 在 **Services → Compose → Files** 新增 `neko-cloud`，貼上[完整 YAML](#圖形介面用的-compose-yaml)並儲存。選取該項目，選擇 **Up** 啟動專案。
 
 安裝與操作見 OMV-Extras 的 [OMV 7](https://wiki.omv-extras.org/doku.php?id=omv7:docker_in_omv)及 [OMV 8](https://wiki.omv-extras.org/doku.php?id=omv8:docker_in_omv)指南。
+
+</details>
 
 ### 指令列安裝
 
@@ -192,18 +235,18 @@ docker compose -f docker-compose.yml up -d
    ```sh
    mkdir -p neko-cloud
    cd neko-cloud
-   release_url=https://raw.githubusercontent.com/KoukeNeko/neko-cloud/v0.0.1
+   release_url=https://raw.githubusercontent.com/KoukeNeko/neko-cloud/v0.0.2
    curl -fsSL "$release_url/docker-compose.yml" -o docker-compose.yml
    curl -fsSL "$release_url/.env.example" -o .env
    ```
 
-2. 編輯同目錄的 `.env`，設定資料庫密碼及媒體路徑。保留 `NEKO_VERSION=0.0.1` 以使用本指南指定的版本。
+2. 編輯同目錄的 `.env`，設定資料庫密碼及媒體路徑。保留 `NEKO_VERSION=0.0.2` 以使用本指南指定的版本。
 
    ```dotenv
    NEKO_DB_PASSWORD=REPLACE_WITH_HEX_PASSWORD
    NEKO_MEDIA=/srv/media
    NEKO_BIND=0.0.0.0:8080
-   NEKO_VERSION=0.0.1
+   NEKO_VERSION=0.0.2
    ```
 
    `NEKO_MEDIA` 指定掛載到容器 `/media` 的主機資料夾。設定精靈可以選取其中的子資料夾，例如主機上的 `/srv/media/Photos` 會顯示為 `/media/Photos`。若要索引某個共享資料夾的全部內容，請將 `NEKO_MEDIA` 設為 `./media`，建立空的 `media` 目錄，再將共享資料夾掛載至 `/media/library`。[新增掛載的方式](#掛載多個資料夾)
@@ -248,8 +291,9 @@ docker compose -f docker-compose.yml up -d
 
 | GHCR 映像 | 用途 |
 | --- | --- |
-| `ghcr.io/koukeneko/neko-cloud:0.0.1` | 伺服器與內建網頁 |
-| `ghcr.io/koukeneko/neko-cloud-ml:0.0.1` | 選用的內容搜尋與人物辨識 |
+| `ghcr.io/koukeneko/neko-cloud:0.0.2` | 伺服器與內建網頁 |
+| `ghcr.io/koukeneko/neko-cloud-ml:0.0.2` | 選用的內容搜尋與人物辨識 |
+| `ghcr.io/koukeneko/neko-cloud:updater-0.0.2` | 選用的 Compose 一鍵更新代理 |
 
 `latest` 隨預設分支的建置更新。指定發布版本標籤可固定部署版本。
 
@@ -268,33 +312,12 @@ docker compose -f docker-compose.yml up -d
 
 #### 啟用 Compose 更新服務
 
-既有的 `0.0.1` 部署須先手動升級至包含本功能的版本。更新服務使用單一 Compose 檔案，並要求已部署的 Neko 映像固定在可比較的版本。NAS 必須能連線到 GitHub 及 GHCR。
+既有的 `0.0.1` 部署須先手動升級至包含本功能的版本（`0.0.2` 或更新版本）。更新服務使用單一 Compose 檔案，並要求已部署的 Neko 映像固定在可比較的版本（不可為 `latest`）。NAS 必須能連線到 GitHub 及 GHCR。
 
-**使用專案的 Compose 檔案**。在 `.env` 將 `NEKO_VERSION` 設為已部署的版本號，並填入 Docker 主機上的絕對專案路徑。例如 `NEKO_UPDATE_PROJECT_DIR=/volume1/docker/neko-cloud`。在原專案目錄執行 `docker compose --profile update up -d --no-build`，並帶入原本已啟用的 profiles。[Compose 檔案](docker-compose.yml)
+- **使用專案的 Compose 檔案**：在 `.env` 將 `NEKO_VERSION` 設為已部署的版本號，並填入 Docker 主機上的絕對專案路徑，例如 `NEKO_UPDATE_PROJECT_DIR=/volume1/docker/neko-cloud`。在原專案目錄執行 `docker compose --profile update up -d --no-build`，並帶入原本已啟用的 profiles。[Compose 檔案](docker-compose.yml)
+- **使用 NAS 單檔範例**：新部署可直接使用上方的[完整 YAML](#圖形介面用的-compose-yaml)（已內建 `updater` 與 `${NEKO_VERSION:-0.0.2}`）。既有的 `0.0.1` 專案則比對該範例，補上 `${NEKO_VERSION:-0.0.2}` 映像標籤、`NEKO_UPDATE_DIR: /updates`、`updatedata` 資料卷及 `updater` 服務（確認專案路徑、專案名稱與檔名一致），儲存並重新部署即可。
 
-**使用 Synology 單檔範例**。在原有 `docker-compose.yml` 做以下調整。
-
-1. 將 `nekod` 和 `ml` 的 `image` 改成使用同一個版本變數。以下的 `X.Y.Z` 請填入支援此功能的已部署版本。
-   - `nekod` 使用 `ghcr.io/koukeneko/neko-cloud:${NEKO_VERSION:-X.Y.Z}`。
-   - 已啟用的 `ml` 使用 `ghcr.io/koukeneko/neko-cloud-ml:${NEKO_VERSION:-X.Y.Z}`。
-2. 在 `nekod.environment` 加上 `NEKO_UPDATE_DIR: /updates`，並在 `nekod.volumes` 加上 `updatedata:/updates`。在最外層的 `volumes` 宣告 `updatedata:`。
-3. 在 `services` 下加入以下服務。將環境變數及掛載兩端都設為 Container Manager 顯示的專案路徑，並確認專案名稱和 Compose 檔名一致。
-
-   ```yaml
-   updater:
-     image: ghcr.io/koukeneko/neko-cloud:updater-X.Y.Z
-     restart: unless-stopped
-     environment:
-       NEKO_UPDATE_PROJECT_DIR: /volume1/docker/neko-cloud
-       NEKO_UPDATE_PROJECT_NAME: neko-cloud
-       NEKO_UPDATE_COMPOSE_FILE: docker-compose.yml
-     volumes:
-       - updatedata:/updates
-       - /var/run/docker.sock:/var/run/docker.sock
-       - /volume1/docker/neko-cloud:/volume1/docker/neko-cloud
-   ```
-
-4. 將更新服務的映像標籤 `X.Y.Z` 改成對應版本，儲存並重新部署原有專案。更新服務會把選定版本寫入專案目錄的 `.env`，以便下次重新部署沿用。Docker socket 授予 Docker 主機管理權限，僅掛載至 `updater`。若更新失敗，請查看 `updater` 日誌，再從任一管理入口重新檢查並重試。新版發布說明若要求修改 Compose 結構，請在 NAS 手動套用該變更。
+更新服務會把選定版本寫入專案目錄的 `.env`，以便下次重新部署沿用。Docker socket 授予 Docker 主機管理權限，僅掛載至 `updater`。若更新失敗，請查看 `updater` 日誌，再從任一管理入口重新檢查並重試。新版發布說明若要求修改 Compose 結構，請在 NAS 手動套用該變更。
 
 ### 備份
 
@@ -310,20 +333,6 @@ docker compose -f docker-compose.yml up -d
 ```sh
 docker compose exec -T db pg_dump -U neko -d neko > "neko-db-$(date +%Y%m%d-%H%M%S).sql"
 ```
-
-### 排錯
-
-| 症狀 | 檢查方式 |
-| --- | --- |
-| 拉取映像失敗 | 確認 NAS 能連線到 `ghcr.io` 和 Docker Hub，並使用 amd64 或 arm64。`no matching manifest` 通常表示架構不符。 |
-| 無法存取網頁 | 確認 `db` 通過健康檢查、`nekod` 正在執行，且 NAS 防火牆允許區網流量進入指定的主機連接埠。 |
-| `service "ml" refers to undefined volume mlmodels` | 在專案的 YAML 設定中，將 `mlmodels:` 加到最外層的 `volumes:` 下，與 `pgdata:`、`nekodata:` 對齊。最外層的 `volumes:` 要與 `services:` 對齊。儲存後重新部署原有專案。[完整 YAML](#圖形介面用的-compose-yaml) |
-| `nekod` 啟動時回報資料庫登入失敗 | 查看兩個服務的日誌，核對 PostgreSQL 帳號密碼與 `nekod` 的連線設定。已初始化的 `pgdata` 會沿用既有密碼。 |
-| 資料夾為空或無法寫入 | 確認掛載來源為 NAS 上已存在的資料夾，並檢查資料夾或資料集的權限，以及是否使用唯讀掛載。 |
-
-可在 Compose 專案中查看兩個容器的狀態及日誌。指令列分別使用 `docker compose ps` 與 `docker compose logs --tail=100 db nekod`。
-
-若既有 PostgreSQL 回報 `password authentication failed for user "neko"`，請保留 `pgdata`，並讓 `POSTGRES_PASSWORD` 與 `NEKO_DATABASE_URL` 使用資料庫現有的密碼。若需重設，可從資料庫容器以本機 socket 登入，例如 `docker compose exec db psql -U neko -d neko`，執行 `\password neko` 後，再更新 Compose 的兩處密碼設定並重新部署。
 
 ### 選用服務
 
@@ -344,6 +353,41 @@ ML 服務提供相片內容搜尋與人物辨識，以 NAS 的 CPU 執行。首�
 專案的 Compose 檔案提供 `worker` profile，可啟動額外的背景處理服務。[Compose 檔案](docker-compose.yml)
 
 外部網路可透過 HTTPS 反向代理或 VPN 存取。若使用 `caddy` 或 `tailscale` profile，請從對應版本的原始碼套件取得設定檔，並依 Compose 檔案中的說明完成設定。[部署設定檔](deploy/) · [Compose 檔案](docker-compose.yml)
+
+## 疑難排解
+
+先從 NAS 的容器狀態、日誌與本機健康檢查開始定位問題：
+
+```sh
+docker compose ps
+docker compose logs --tail=100 db nekod
+curl -fsS http://127.0.0.1:8080/api/health
+```
+
+若專案是透過圖形介面部署，可改用 `docker ps --filter name=neko-cloud` 與 `docker logs --tail=100 <容器名稱>`；若主機連接埠已改為其他埠（如 `8890`），請一併替換檢查網址。
+
+| 症狀 | 可能原因與處理方式 |
+| --- | --- |
+| `db` 已顯示 `healthy`，但 `nekod` 久為 `starting` / `unhealthy`、無日誌或 `:8080` 回傳 `Connection reset by peer` | 1. **NAS 防火牆攔截容器內網**：在 Synology DSM 若有啟用防火牆且預設為拒絕，Docker bridge 網段（如 `172.18.0.0/16`）之間的連線（`db:5432`、`ml:3003`）會被擋掉。請到 **控制台 → 安全性 → 防火牆 → 編輯規則**（排在最底下的拒絕規則之上），新增**允許**來源子網路 `172.16.0.0` / `255.240.0.0`（涵蓋 Docker 預設私有網段），套用後重啟 `nekod`。<br>2. **首次啟動仍在下載 ML 模型**：若已啟用 `ml`，`nekod` 會等 `ml` 通過健康檢查才開啟 `:8080`。可先檢查 `ml` 日誌是否已顯示 `neko-ml listening`。 |
+| `nekod` 日誌顯示 `password authentication failed for user "neko"`（`SQLSTATE 28P01`） | 已初始化過的 `pgdata` 會沿用建置當時的舊密碼；PostgreSQL 在容器內 `127.0.0.1` 預設為 `trust` 免密，從 `nekod` 走容器網路才會觸發 `scram-sha-256` 密碼驗證。請**保留 `pgdata`**，依下方步驟同步資料庫密碼，不要刪除資料庫資料卷。 |
+| Cloudflare Tunnel 或反向代理出現 502、404 或 `Connection reset by peer` | 先在 NAS 本機執行 `curl -fsS http://127.0.0.1:<主機埠>/api/health`。若本機正常回傳 `{"status":"ok",...}`，代表問題在代理設定：確認 Tunnel 的 Service URL 指向同一組 IP 與連接埠，且未誤指到未設定對應後端的 Web Station 入口連接埠。 |
+| 拉取映像失敗（`no matching manifest` 等） | 確認 NAS 能連線到 `ghcr.io` 與 Docker Hub，並確認主機架構為 `amd64` 或 `arm64`。 |
+| `service "ml" refers to undefined volume mlmodels` | 在專案 YAML 中，將 `mlmodels:` 加到最外層 `volumes:` 下，與 `pgdata:`、`nekodata:` 及 `services:` 對齊後重新部署。[完整 YAML](#圖形介面用的-compose-yaml) |
+| 資料夾顯示為空或無法上傳／刪除 | 確認主機掛載路徑存在、NAS 權限（或 ACL）正確，且未加上 `:ro` 唯讀掛載。 |
+
+### 同步既有資料庫密碼（保留 `pgdata`）
+
+若修改過 Compose 或 `.env` 中的 `POSTGRES_PASSWORD`／`NEKO_DATABASE_URL` 而觸發 `password authentication failed for user "neko"`：
+
+1. 先確認 Compose 內 `db` 的 `POSTGRES_PASSWORD` 與 `nekod` 的 `NEKO_DATABASE_URL` 密碼一致（且若密碼含有 `@`、`%`、`#` 等字元，建議改用 `openssl rand -hex 24` 產生的純十六進位字串）。
+2. 在資料庫容器內把 `neko` 的密碼同步成目前環境變數設定的值，再重啟 `nekod`：
+
+```sh
+docker exec <db容器名稱> sh -c 'printf "ALTER USER neko WITH PASSWORD :\047pw\047;\n" | psql -v ON_ERROR_STOP=1 -v pw="$POSTGRES_PASSWORD" -U neko -d neko'
+docker restart <nekod容器名稱>
+```
+
+也可以透過 `docker compose exec db psql -U neko -d neko` 進入互動介面後執行 `\password neko` 手動設定。
 
 ## 客戶端
 

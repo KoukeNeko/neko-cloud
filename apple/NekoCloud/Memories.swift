@@ -5,8 +5,20 @@ import SwiftUI
     static let shared = Memories()
     var list: [Memory] = []
     /** The memory the story player shows, nil while it is closed. */
-    var open: Int?
+    var open: Int? { didSet { if open == nil { playing = nil } } }
+    /** A one-off story (an album's slideshow, a person's photos) played instead of [list]. */
+    private(set) var playing: [Memory]?
     private var loadedDay: Date?
+
+    /** What the story player steps through. */
+    var stories: [Memory] { playing ?? list }
+
+    /** Plays [assets] as a full-screen story, as the web's 播放. */
+    func play(title: String, subtitle: String, _ assets: [Asset]) {
+        guard !assets.isEmpty else { return }
+        playing = [Memory(kind: "play", title: title, subtitle: subtitle, assets: assets)]
+        open = 0
+    }
 
     func load() async {
         let today = Calendar.current.startOfDay(for: .now)
@@ -85,12 +97,16 @@ struct StoryScreen: View {
     @State private var progress = 0.0
     @State private var paused = false
     @State private var sharing = false
+    /** Kept from when the story opened, so it doesn't switch while the cover slides away. */
+    @State private var list: [Memory]
     @Environment(\.dismiss) private var dismiss
 
-    init(start: Int) { _mi = State(initialValue: start) }
+    init(start: Int) {
+        _mi = State(initialValue: start)
+        _list = State(initialValue: Memories.shared.stories)
+    }
 
     var body: some View {
-        let list = memories.list
         if let m = list[safe: mi] {
             let photos = Array(((m.assets ?? []).filter { !$0.isVideo }.isEmpty ? m.assets ?? [] : (m.assets ?? []).filter { !$0.isVideo }).prefix(30))
             let a = photos[min(pi, photos.count - 1)]
@@ -184,7 +200,7 @@ struct StoryScreen: View {
 
     private func next(_ count: Int) {
         if pi < count - 1 { go(mi, pi + 1) }
-        else if mi < memories.list.count - 1 { go(mi + 1, 0) }
+        else if mi < list.count - 1 { go(mi + 1, 0) }
         else { dismiss() }
     }
 

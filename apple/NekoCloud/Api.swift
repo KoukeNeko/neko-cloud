@@ -78,6 +78,47 @@ struct ItemMembersReply: Codable, Sendable, Hashable {
     var members: [ItemShareMember]? = nil
 }
 
+/** An album with who added each photo (asset id → username), which the contract's AlbumDetail leaves out. */
+struct AlbumPage: Decodable, Sendable, Hashable {
+    let detail: AlbumDetail
+    let addedBy: [String: String]
+    private enum Keys: String, CodingKey { case addedBy }
+    init(from d: Decoder) throws {
+        detail = try AlbumDetail(from: d)
+        addedBy = (try d.container(keyedBy: Keys.self).decodeIfPresent([String: String].self, forKey: .addedBy)) ?? [:]
+    }
+}
+
+/** A face found in a photo; box is x, y, w, h as fractions of the image. */
+struct PhotoFace: Codable, Sendable, Hashable, Identifiable {
+    let id: String
+    var person: String? = nil
+    var name: String? = nil
+    var box: [Double]? = nil
+}
+
+/** The viewer's info: the faces in a photo and the albums (of this user) it is in. */
+struct PhotoInfo: Codable, Sendable, Hashable {
+    var faces: [PhotoFace]? = nil
+    var albums: [IdReply]? = nil
+    var folder: String? = nil
+}
+
+/** One person's page: since when, and who they appear with most (count = photos together). */
+struct PersonDetail: Codable, Sendable, Hashable {
+    let id: String
+    var name: String? = nil
+    var count: Int? = nil
+    var since: String? = nil
+    var with: [Person]? = nil
+}
+
+/** Duplicate groups and, per group, "same" (identical files) or "similar". */
+struct DuplicateReply: Codable, Sendable, Hashable {
+    var groups: [[Asset]]? = nil
+    var kinds: [String]? = nil
+}
+
 /** The signed-in session. The token lives in the Keychain; the server and name in UserDefaults. */
 @Observable final class Auth {
     static let shared = Auth()
@@ -360,8 +401,11 @@ enum Api {
 
     // ---- photos ----
     /** [lib] with [dir] is one folder; [libs] narrows the whole timeline to several libraries. */
-    static func timeline(cursor: String?, kind: String? = nil, fav: Bool = false, q: String? = nil, lib: String? = nil, dir: String? = nil, person: String? = nil, place: String? = nil, libs: [String] = [], limit: Int = NekoRules.defaultTimelineLimit) async throws -> Timeline {
-        try await get(ApiPaths.photosTimeline, ["cursor": cursor, "kind": kind, "fav": fav ? "1" : nil, "q": q, "lib": lib, "dir": dir, "person": person, "place": place, "limit": String(limit)], libs: libs)
+    /** [with] narrows a [person] to photos with that other person too; [only] to photos of them alone. */
+    static func timeline(cursor: String?, kind: String? = nil, fav: Bool = false, q: String? = nil, lib: String? = nil, dir: String? = nil, person: String? = nil, with: String? = nil, only: Bool = false, place: String? = nil, libs: [String] = [], limit: Int = NekoRules.defaultTimelineLimit) async throws -> Timeline {
+        let query: [String: String?] = ["cursor": cursor, "kind": kind, "fav": fav ? "1" : nil, "q": q, "lib": lib, "dir": dir, "person": person,
+                                        "with": with, "only": only ? "1" : nil, "place": place, "limit": String(limit)]
+        return try await get(ApiPaths.photosTimeline, query, libs: libs)
     }
     static func months(libs: [String] = []) async throws -> [Month] { try await get(ApiPaths.photosMonths, libs: libs) }
     /** Pull-to-refresh: the NAS looks again for files added outside Neko; it skips a library it scanned in the last minute. */
@@ -375,7 +419,17 @@ enum Api {
     static func setFavorite(_ id: String, _ on: Bool) async throws { try await send(on ? "PUT" : "DELETE", on ? ApiPaths.photoFavoritePut(id) : ApiPaths.photoFavoriteDelete(id)) }
     static func deletePhoto(_ id: String, permanent: Bool = false) async throws { try await send("DELETE", ApiPaths.photoDelete(id), nil, ["permanent": permanent ? "1" : nil]) }
     static func restorePhoto(_ id: String) async throws { try await send("POST", ApiPaths.photoRestore(id)) }
-    static func duplicates() async throws -> [[Asset]] { try await (get(ApiPaths.photosDuplicates) as Duplicates).groups ?? [] }
+    /** [threshold] is how alike two photos must look to count (the web's 0.97 / 0.95 / 0.92). */
+    static func duplicates(threshold: String) async throws -> DuplicateReply { try await get(ApiPaths.photosDuplicates, ["threshold": threshold]) }
+    /** "Not duplicates": the NAS stops grouping these photos together. */
+    static func dismissDuplicates(_ ids: [String]) async throws { try await send("POST", ApiPaths.photosDuplicatesDismiss, ["ids": ids]) }
+    static func photoInfo(_ id: String) async throws -> PhotoInfo { try await get(ApiPaths.photoInfo(id)) }
+    static func person(_ id: String) async throws -> PersonDetail { try await get(ApiPaths.person(id)) }
+    /** Tags a face as an existing [person], or as a new person called [name]. */
+    static func assignFace(_ id: String, person: String? = nil, name: String? = nil) async throws {
+        let body: [String: Any] = person.map { ["person": $0] } ?? ["name": name ?? ""]
+        try await send("PUT", ApiPaths.faceAssign(id), body)
+    }
     static func renamePerson(_ id: String, _ name: String) async throws { try await send("PUT", ApiPaths.personUpdate(id), ["name": name]) }
     static func hidePerson(_ id: String, _ hidden: Bool) async throws { try await send("PUT", ApiPaths.personUpdate(id), ["hidden": hidden]) }
     static func mergePerson(_ id: String, into: String) async throws { try await send("POST", ApiPaths.personMerge(id), ["into": into]) }
@@ -405,7 +459,7 @@ enum Api {
     }
     static func albums() async throws -> [Album] { try await get(ApiPaths.albums) }
     static func collections() async throws -> Collections { try await get(ApiPaths.photosCollections) }
-    static func album(_ id: String) async throws -> AlbumDetail { try await get(ApiPaths.album(id)) }
+    static func album(_ id: String) async throws -> AlbumPage { try await get(ApiPaths.album(id)) }
     static func createAlbum(_ name: String) async throws -> String {
         let data = try await sendData("POST", ApiPaths.albumCreate, ["name": name])
         return try JSONDecoder().decode(IdReply.self, from: data).id

@@ -372,50 +372,231 @@ struct SpotMap: View {
     }
 }
 
-/** An album: its photos, with delete for the owner. */
+/**
+ * An album: its photos, filtered by who added them or to videos, oldest or newest first, played as a slideshow;
+ * the owner renames, shares with other accounts and deletes it, a member can leave it.
+ */
 struct AlbumScreen: View {
     let id: String
     @Environment(\.dismiss) private var dismiss
-    @State private var album: AlbumDetail?
+    @State private var page: AlbumPage?
     @State private var confirm = false
     @State private var selection: Set<String>?
     @State private var removed: Set<String> = []
+    @State private var filter = "all" // "all", "video", or "u:<username>"
+    @State private var naming = false
+    @State private var draft = ""
+    @State private var members = false
+    @AppStorage("albumOrder") private var order = "desc"
+
+    private var album: AlbumDetail? { page?.detail }
+    private var me: String { Auth.shared.session?.username ?? "" }
+
+    /** Everyone but me who added photos, with how many, most first. */
+    private var adders: [(String, Int)] {
+        var n: [String: Int] = [:]
+        for who in (page?.addedBy ?? [:]).values where who != me { n[who, default: 0] += 1 }
+        return n.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }.map { ($0.key, $0.value) }
+    }
+
+    private var list: [Asset] {
+        let all = (album?.assets ?? []).filter { !Marks.shared.deleted.contains($0.id) && !removed.contains($0.id) }
+        let by = page?.addedBy ?? [:]
+        let shown = all.filter { a in
+            filter == "all" || (filter == "video" ? a.isVideo : by[a.id] == String(filter.dropFirst(2)))
+        }
+        return order == "asc" ? Array(shown.reversed()) : shown
+    }
+
+    private var caption: String {
+        guard let a = album else { return "" }
+        let others = ([a.owner] + (a.members ?? [])).filter { $0 != me }
+        var parts = ["\(list.count) 項"]
+        if !a.mine { parts.append("\(a.owner) 與你共用") } else if !others.isEmpty { parts.append("與 \(others.joined(separator: "、")) 共用") }
+        return parts.joined(separator: " · ")
+    }
+
+    private var filterMenu: some View {
+        Menu {
+            Picker("顯示", selection: $filter) {
+                Text("全部").tag("all")
+                ForEach(adders, id: \.0) { p in Text("\(p.0) 加入的（\(p.1)）").tag("u:" + p.0) }
+                if (album?.assets ?? []).contains(where: \.isVideo) { Text("影片").tag("video") }
+            }
+            Picker("排序", selection: $order) {
+                Text("依拍攝時間（新到舊）").tag("desc")
+                Text("依拍攝時間（舊到新）").tag("asc")
+            }
+        } label: {
+            Image(systemName: filter == "all" ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill")
+        }
+        .accessibilityLabel("篩選")
+    }
+
+    private var moreMenu: some View {
+        Menu {
+            Button("播放", systemImage: "play.rectangle") {
+                Memories.shared.play(title: album?.name ?? "", subtitle: dateRange(list), list)
+            }
+            .disabled(list.isEmpty)
+            Menu("建立分享連結", systemImage: "link") {
+                Button("永久") { Task { await link(0) } }
+                Button("7 天") { Task { await link(7) } }
+                Button("30 天") { Task { await link(30) } }
+            }
+            Button(album?.mine == true ? "共用成員" : "成員", systemImage: "person.2") { members = true }
+            if album?.mine == true {
+                Button("重新命名", systemImage: "pencil") { draft = album?.name ?? ""; naming = true }
+                Button("刪除相簿", systemImage: "trash", role: .destructive) { confirm = true }
+            } else if album != nil {
+                Button("離開共用相簿", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) { confirm = true }
+            }
+        } label: { Image(systemName: "ellipsis") }.accessibilityLabel("更多")
+    }
 
     var body: some View {
-        let list = (album?.assets ?? []).filter { !Marks.shared.deleted.contains($0.id) && !removed.contains($0.id) }
+        let shown = list
         Group {
-            if album != nil && list.isEmpty {
+            if album != nil && shown.isEmpty && filter == "all" {
                 EmptyState(icon: "photo.on.rectangle", title: "這本相簿還沒有相片", message: "檢視相片時，點一下「加入相簿」即可加入這本相簿。")
             } else {
-                PhotoGrid(list: list, onRemove: { removed.insert($0.id) }, selection: $selection) {
-                    if let a = album {
-                        Text("\(list.count) 項" + (a.mine ? "" : " · \(a.owner) 與你共用")).font(.footnote).foregroundStyle(.secondary)
+                PhotoGrid(list: shown, onRemove: { removed.insert($0.id) }, selection: $selection) {
+                    if album != nil {
+                        Text(caption).font(.footnote).foregroundStyle(.secondary)
                             .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16).padding(.bottom, 8)
                     }
                 }
             }
         }
         .navigationTitle(album?.name ?? "")
-        .task { await attempt { album = try await Api.album(id) } }
+        .task { await load() }
         .selectable($selection, albumId: album?.mine == true ? id : nil, onRemoved: { removed.formUnion($0) })
         .toolbar {
-            Menu {
-                Menu("建立分享連結", systemImage: "link") {
-                    Button("永久") { Task { await link(0) } }
-                    Button("7 天") { Task { await link(7) } }
-                    Button("30 天") { Task { await link(30) } }
-                }
-                if album?.mine == true { Button("刪除相簿", systemImage: "trash", role: .destructive) { confirm = true } }
-            } label: { Image(systemName: "ellipsis") }.accessibilityLabel("更多")
+            ToolbarItem(placement: .primaryAction) { filterMenu }
+            ToolbarItem(placement: .primaryAction) { moreMenu }
         }
-        .confirmationDialog("要刪除「\(album?.name ?? "")」嗎？", isPresented: $confirm, titleVisibility: .visible) {
-            Button("刪除", role: .destructive) { Task { await attempt { try await Api.deleteAlbum(id); dismiss() } } }
+        .alert("重新命名相簿", isPresented: $naming) {
+            TextField("相簿名稱", text: $draft)
+            Button("儲存") { Task { await rename() } }
             Button("取消", role: .cancel) {}
-        } message: { Text("只會刪除相簿，相片仍會留在 NAS 上。成員將無法再查看這本相簿。") }
+        }
+        .sheet(isPresented: $members, onDismiss: { Task { await load() } }) {
+            if let a = album { AlbumMembersSheet(album: a) }
+        }
+        .confirmationDialog(album?.mine == false ? "要離開「\(album?.name ?? "")」嗎？" : "要刪除「\(album?.name ?? "")」嗎？", isPresented: $confirm, titleVisibility: .visible) {
+            Button(album?.mine == false ? "離開" : "刪除", role: .destructive) { Task { await remove() } }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text(album?.mine == false ? "這本相簿會從你的相簿中移除。之後除非擁有者再次與你共用，否則無法查看。" : "只會刪除相簿，相片仍會留在 NAS 上。成員將無法再查看這本相簿。")
+        }
+    }
+
+    private func load() async { await attempt { page = try await Api.album(id) } }
+
+    private func rename() async {
+        let n = draft.trimmingCharacters(in: .whitespaces)
+        guard !n.isEmpty, n != album?.name else { return }
+        await attempt {
+            try await Api.renameAlbum(id, n)
+            await load()
+            Toast.shared.show("已更新名稱")
+        }
+    }
+
+    /** The owner deletes the album; a member leaving uses the same call. */
+    private func remove() async {
+        let mine = album?.mine != false
+        await attempt {
+            try await Api.deleteAlbum(id)
+            Toast.shared.show(mine ? "已刪除相簿" : "已離開相簿")
+            dismiss()
+        }
     }
 
     private func link(_ days: Int) async {
         await attempt { if let u = try await Api.createShare(albumId: id, days: days) { presentShare([u]) } }
+    }
+}
+
+/** Who an album is shared with; its owner adds other accounts or removes them. */
+private struct AlbumMembersSheet: View {
+    let album: AlbumDetail
+    @Environment(\.dismiss) private var dismiss
+    @State private var members: [String]
+    @State private var users: [String] = []
+    @State private var adding = ""
+    @State private var busy = false
+
+    init(album: AlbumDetail) {
+        self.album = album
+        _members = State(initialValue: album.members ?? [])
+    }
+
+    private var candidates: [String] { users.filter { $0 != album.owner && !members.contains($0) } }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    HStack(spacing: 12) {
+                        Avatar(name: album.owner)
+                        Text(album.owner)
+                        Spacer()
+                        Text("擁有者").foregroundStyle(.secondary)
+                    }
+                    ForEach(members, id: \.self) { u in
+                        HStack(spacing: 12) { Avatar(name: u); Text(u) }
+                            .swipeActions {
+                                if album.mine { Button("移除", systemImage: "person.badge.minus", role: .destructive) { Task { await remove(u) } } }
+                            }
+                            .contextMenu {
+                                if album.mine { Button("移除", systemImage: "person.badge.minus", role: .destructive) { Task { await remove(u) } } }
+                            }
+                    }
+                } footer: {
+                    Text(members.isEmpty ? "還沒有與任何人共用。" : "成員可以查看這本相簿，也能加入相片。")
+                }
+                if album.mine {
+                    Section("加入成員") {
+                        Picker("使用者", selection: $adding) {
+                            if candidates.isEmpty { Text("沒有其他使用者").tag("") }
+                            ForEach(candidates, id: \.self) { Text($0).tag($0) }
+                        }
+                        Button("加入") { Task { await add(adding) } }.disabled(adding.isEmpty || busy)
+                    }
+                    .disabled(candidates.isEmpty)
+                }
+            }
+            .navigationTitle("共用「\(album.name)」")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
+            .task {
+                guard album.mine else { return }
+                await attempt { users = try await Api.users() }
+                adding = candidates.first ?? ""
+            }
+        }
+    }
+
+    private func add(_ u: String) async {
+        busy = true; defer { busy = false }
+        await attempt {
+            try await Api.addMember(album.id, u)
+            members = (members + [u]).sorted()
+            adding = candidates.first ?? ""
+            Toast.shared.show("已與 \(u) 共用")
+        }
+    }
+
+    private func remove(_ u: String) async {
+        await attempt {
+            try await Api.removeMember(album.id, u)
+            members.removeAll { $0 == u }
+            if adding.isEmpty { adding = candidates.first ?? "" }
+            Toast.shared.show("已移除 \(u)")
+        }
     }
 }
 
@@ -458,8 +639,17 @@ struct PlacesScreen: View {
     @State private var didFrame = false
     @AppStorage("placesSatellite") private var satellite = false
     @AppStorage("placesSource") private var source = 0 // 0 all, 1 NAS only, 2 this device only
+    @AppStorage("placesList") private var showList = true
+    @State private var year = "" // "" every year
+    @State private var kind = "" // "", "image" or "video"
+    @State private var favOnly = false
+    @State private var focus: String?
+    @State private var locating = false
+    @State private var showMe = false
 
     @Environment(\.dismiss) private var dismiss
+
+    private var filtered: Bool { source != 0 || !year.isEmpty || !kind.isEmpty || favOnly }
 
     private var filterMenu: some View {
         Menu {
@@ -468,8 +658,19 @@ struct PlacesScreen: View {
                 Text("僅 NAS").tag(1)
                 Text("僅離線").tag(2)
             }
+            Picker("類型", selection: $kind) {
+                Text("相片和影片").tag("")
+                Text("只看相片").tag("image")
+                Text("只看影片").tag("video")
+            }
+            Toggle("只看我的最愛", systemImage: "heart", isOn: $favOnly)
+            Picker("年份", selection: $year) {
+                Text("全部年份").tag("")
+                ForEach(years, id: \.self) { Text($0).tag($0) }
+            }
+            .pickerStyle(.menu)
         } label: {
-            Image(systemName: source == 0 ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill")
+            Image(systemName: filtered ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease")
         }
         .accessibilityLabel("篩選")
     }
@@ -479,16 +680,43 @@ struct PlacesScreen: View {
             .accessibilityLabel(satellite ? "標準地圖" : "衛星地圖")
     }
 
-    private var points: [Asset] {
+    private var listButton: some View {
+        Button { withAnimation(.snappy) { showList.toggle() } } label: { Image(systemName: showList ? "list.bullet.circle.fill" : "list.bullet") }
+            .accessibilityLabel(showList ? "隱藏畫面中的地點" : "顯示畫面中的地點")
+    }
+
+    #if os(iOS)
+    private var locateButton: some View {
+        Button { Task { await locate() } } label: { Image(systemName: showMe ? "location.fill" : "location") }
+            .accessibilityLabel("我的位置")
+            .disabled(locating)
+    }
+    #endif
+
+    /** Photos with a position from the chosen source, before the year, type and favourite filters. */
+    private var located: [Asset] {
         let nas = source == 2 ? [] : all ?? []
         let device = source == 1 ? [] : Backup.shared.localAssets
         return (nas + device).filter { $0.lat != nil && $0.lon != nil && !Marks.shared.deleted.contains($0.id) }
     }
 
+    private var years: [String] {
+        Set(located.compactMap { a in a.takenAt.map { String($0.prefix(4)) } }).filter { $0.count == 4 }.sorted(by: >)
+    }
+
+    private var points: [Asset] {
+        let favs = Marks.shared.favs
+        return located.filter { a in
+            (year.isEmpty || (a.takenAt ?? "").hasPrefix(year)) && (kind.isEmpty || a.kind == kind) && (!favOnly || favs.contains(a.id))
+        }
+    }
+
     var body: some View {
         let pts = points
         let clusters = cluster(pts)
+        let inView = showList ? placesInView(pts) : []
         Map(position: $camera, interactionModes: .all) {
+            if showMe { UserAnnotation() }
             ForEach(clusters) { c in
                 Annotation("", coordinate: c.center, anchor: .bottom) {
                     Button {
@@ -510,7 +738,14 @@ struct PlacesScreen: View {
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .ignoresSafeArea()
-        .overlay { if all != nil && pts.isEmpty { EmptyState(icon: "map", title: "沒有含位置資訊的相片", message: "含有 GPS 位置資訊的相片會出現在地圖上。").background(.regularMaterial, in: .rect(cornerRadius: 20)).padding(32) } }
+        .overlay {
+            if all != nil && pts.isEmpty {
+                EmptyState(icon: "map", title: filtered ? "沒有符合篩選條件的相片" : "沒有含位置資訊的相片",
+                           message: filtered ? "請變更篩選條件後再試一次。" : "含有 GPS 位置資訊的相片會出現在地圖上。")
+                    .background(.regularMaterial, in: .rect(cornerRadius: 20)).padding(32)
+            }
+        }
+        .overlay(alignment: .bottom) { if !inView.isEmpty { placeStrip(inView) } }
         #if os(iOS)
         // With any nav bar over it, MapKit draws a frosted strip it offers no switch for. As in Photos: no bar, only
         // floating glass buttons where the bar's would be.
@@ -519,6 +754,8 @@ struct PlacesScreen: View {
             HStack(spacing: TitleRow.gap) {
                 Button { dismiss() } label: { Image(systemName: "chevron.backward") }.barCircle().accessibilityLabel("返回")
                 Spacer()
+                locateButton.barCircle()
+                listButton.barCircle()
                 filterMenu.barCircle()
                 satelliteButton.barCircle()
             }
@@ -531,6 +768,7 @@ struct PlacesScreen: View {
         #else
         .navigationTitle("地點")
         .toolbar {
+            ToolbarItem(placement: .primaryAction) { listButton }
             ToolbarItem(placement: .primaryAction) { filterMenu }
             ToolbarItem(placement: .primaryAction) { satelliteButton }
         }
@@ -539,6 +777,7 @@ struct PlacesScreen: View {
             PlaceClusterScreen(cluster: cluster)
         }
         .task {
+            await Marks.shared.loadFavs()
             await attempt { all = try await Api.places() }
             frame(points) // after the NAS answers or fails, so device-only photos still get a view
             // The NAS has no push, so while the map is open, ask again: newly indexed or backed-up photos appear.
@@ -556,7 +795,87 @@ struct PlacesScreen: View {
         }
         .onChange(of: pts.count) { frame(points) }
         .onChange(of: source) { didFrame = false; frame(points) } // device photos can be far from the NAS ones
+        .onChange(of: "\(year)|\(kind)|\(favOnly)") { didFrame = false; frame(points) } // as on the web, a filter refits the map
     }
+
+    /** Places by name (or by a ~1 km cell when unnamed) whose centre is on screen, most photos first. */
+    private func placesInView(_ pts: [Asset]) -> [PlaceCluster] {
+        guard let region else { return [] }
+        var groups: [String: [Asset]] = [:]
+        for a in pts {
+            let key = a.place ?? String(format: "%.2f,%.2f", a.lat ?? 0, a.lon ?? 0)
+            groups[key, default: []].append(a)
+        }
+        let halfLat = region.span.latitudeDelta / 2, halfLon = region.span.longitudeDelta / 2
+        let shown = groups.values.map { PlaceCluster(items: $0.sorted { ($0.takenAt ?? "") > ($1.takenAt ?? "") }) }.filter { c in
+            let p = c.center
+            return abs(p.latitude - region.center.latitude) <= halfLat && abs(p.longitude - region.center.longitude) <= halfLon
+        }
+        return Array(shown.sorted { $0.items.count > $1.items.count }.prefix(60))
+    }
+
+    /** As on the web: the first tap moves the map to a place, the second opens its photos. */
+    private func placeStrip(_ places: [PlaceCluster]) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            LazyHStack(spacing: 10) {
+                ForEach(places) { c in
+                    Button { tapPlace(c) } label: {
+                        HStack(spacing: 10) {
+                            Thumb(asset: c.items[0], compact: true).frame(width: 44, height: 44).clipShape(.rect(cornerRadius: 9))
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(c.title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                                Text("\(c.items.count) 項").font(.caption).foregroundStyle(.secondary)
+                            }
+                            .frame(maxWidth: 160, alignment: .leading)
+                        }
+                        .padding(8).padding(.trailing, 6)
+                        .overlay { if focus == c.id { RoundedRectangle(cornerRadius: 16).stroke(Color.accent, lineWidth: 2) } }
+                        .glass(.rect(cornerRadius: 16))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("\(c.title)，\(c.items.count) 項")
+                    .accessibilityHint(focus == c.id ? "查看相片" : "移到這個地點")
+                }
+            }
+        }
+        .contentMargins(.horizontal, 16, for: .scrollContent)
+        .frame(height: 64)
+        .padding(.bottom, 12)
+        .accessibilityLabel("畫面中的地點")
+    }
+
+    private func tapPlace(_ c: PlaceCluster) {
+        if focus == c.id { picked = c; return }
+        focus = c.id
+        let lats = c.items.compactMap(\.lat), lons = c.items.compactMap(\.lon)
+        guard let a = lats.min(), let b = lats.max(), let x = lons.min(), let y = lons.max() else { return }
+        let span = MKCoordinateSpan(latitudeDelta: max((b - a) * 1.6, 0.02), longitudeDelta: max((y - x) * 1.6, 0.02))
+        withAnimation { camera = .region(MKCoordinateRegion(center: c.center, span: span)) }
+    }
+
+    #if os(iOS)
+    /** Asks for the position once (when-in-use) and centres the map on it. */
+    private func locate() async {
+        locating = true
+        defer { locating = false }
+        let session = CLServiceSession(authorization: .whenInUse)
+        defer { session.invalidate() }
+        do {
+            for try await u in CLLocationUpdate.liveUpdates() {
+                if u.authorizationDenied || u.authorizationDeniedGlobally {
+                    Toast.shared.show("無法取得你的位置。請在「設定」中允許 Neko Cloud 使用定位服務後再試一次。")
+                    return
+                }
+                guard let loc = u.location else { continue }
+                showMe = true
+                withAnimation { camera = .region(MKCoordinateRegion(center: loc.coordinate, latitudinalMeters: 20_000, longitudinalMeters: 20_000)) }
+                return
+            }
+        } catch {
+            Toast.shared.show("無法取得你的位置。請稍後再試一次。")
+        }
+    }
+    #endif
 
     private func frame(_ pts: [Asset]) {
         guard !didFrame, let initial = Self.initialRegion(for: pts) else { return }

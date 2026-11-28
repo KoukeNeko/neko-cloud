@@ -1290,6 +1290,11 @@ func authorizedPlayer(_ url: URL) -> AVPlayer { AVPlayer(playerItem: authorizedI
 
 private struct InfoSheet: View {
     let asset: Asset
+    @State private var info: PhotoInfo?
+    @State private var people: [Person] = []
+    @State private var naming: PhotoFace?
+    @State private var draft = ""
+
     var body: some View {
         NavigationStack {
             List {
@@ -1310,13 +1315,101 @@ private struct InfoSheet: View {
                         if let p = asset.place { Text(p) }
                     }
                 }
+                if let faces = info?.faces, !faces.isEmpty {
+                    Section {
+                        ForEach(faces) { f in faceRow(f) }
+                    } header: { Text("人物") } footer: { Text("點一下人臉，選擇已命名的人物或輸入新名字。") }
+                }
+                if let albums = info?.albums, !albums.isEmpty {
+                    Section("相簿") {
+                        ForEach(albums, id: \.id) { a in Label(a.name ?? "", systemImage: "rectangle.stack") }
+                    }
+                }
             }
             .navigationTitle("資訊")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
+            .task(id: asset.id) { await load() }
+            .alert("新名字", isPresented: Binding(get: { naming != nil }, set: { if !$0 { naming = nil } })) {
+                TextField("名字", text: $draft)
+                Button("儲存") { if let f = naming { Task { await tag(f, name: draft) } } }
+                Button("取消", role: .cancel) {}
+            }
         }
         .presentationDetents([.medium, .large])
+    }
+
+    /** A face, cropped from this photo, with who it is; its menu tags it. */
+    private func faceRow(_ f: PhotoFace) -> some View {
+        Menu {
+            ForEach(people.filter { $0.id != f.person }) { p in
+                Button(p.name) { Task { await tag(f, person: p) } }
+            }
+            Divider()
+            Button("新名字…", systemImage: "plus") { draft = ""; naming = f }
+        } label: {
+            HStack(spacing: 12) {
+                FaceCrop(asset: asset, face: f).frame(width: 40, height: 40).clipShape(.circle)
+                Text((f.name ?? "").isEmpty ? "未命名" : f.name ?? "").foregroundStyle((f.name ?? "").isEmpty ? .secondary : .primary)
+                Spacer()
+                Image(systemName: "chevron.up.chevron.down").font(.footnote).foregroundStyle(.tertiary)
+            }
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func load() async {
+        guard !asset.isLocal else { return }
+        info = try? await Api.photoInfo(asset.id)
+        if !(info?.faces ?? []).isEmpty {
+            people = ((try? await Api.people())?.people ?? []).filter { !$0.name.isEmpty && !$0.hidden }.sorted { $0.name < $1.name }
+        }
+    }
+
+    /**
+     * As on the web: a known person takes the face; a new name renames the face's still-unnamed group,
+     * or starts a new person for a face that belonged to someone named.
+     */
+    private func tag(_ f: PhotoFace, person: Person? = nil, name: String = "") async {
+        let n = name.trimmingCharacters(in: .whitespaces)
+        let known = person ?? people.first { $0.name == n }
+        guard known != nil || !n.isEmpty else { return }
+        await attempt {
+            if let known { try await Api.assignFace(f.id, person: known.id) }
+            else if let p = f.person, (f.name ?? "").isEmpty { try await Api.renamePerson(p, n) }
+            else { try await Api.assignFace(f.id, name: n) }
+            info = try await Api.photoInfo(asset.id)
+            Toast.shared.show("已更新人物")
+        }
+    }
+}
+
+/** One face cut out of a photo's thumbnail by its box (x, y, w, h as fractions), with some room around it. */
+private struct FaceCrop: View {
+    let asset: Asset
+    let face: PhotoFace
+    var body: some View {
+        GeometryReader { g in
+            if let b = face.box, b.count == 4, b[2] > 0, b[3] > 0 {
+                let side = g.size.width
+                let aspect = max(asset.aspect, 0.01)
+                let w = side / (max(b[2], b[3] / aspect) * 1.6) // the image's shown width
+                let h = w / aspect
+                let dx = w / 2 - (b[0] + b[2] / 2) * w
+                let dy = h / 2 - (b[1] + b[3] / 2) * h
+                RemoteImage(url: Api.thumbURL(asset.id))
+                    .frame(width: w, height: h)
+                    .offset(x: dx, y: dy)
+                    .frame(width: side, height: side)
+            } else if let p = face.person {
+                RemoteImage(url: Api.faceURL(p), maxPixel: 128)
+            } else {
+                Image(systemName: "person.crop.circle.fill").resizable().foregroundStyle(.secondary)
+            }
+        }
+        .clipped()
     }
 }
 

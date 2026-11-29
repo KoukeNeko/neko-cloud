@@ -19,6 +19,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -877,6 +878,21 @@ func testDrive(t *testing.T, s *Server, c *client, lib, dir string) {
 	for _, junk := range []string{"@eaDir", "#recycle", ".git"} {
 		os.RemoveAll(filepath.Join(dir, junk))
 	}
+	// Names that sort around "/" merge with the stored rows without spurious changes.
+	for _, name := range []string{"order/a/x.txt", "order/a-b.txt", "order/a.txt", "order/a0/y.txt"} {
+		os.MkdirAll(filepath.Join(dir, filepath.Dir(name)), 0o755)
+		os.WriteFile(filepath.Join(dir, name), []byte("x"), 0o644)
+	}
+	if err := s.reindex(context.Background(), l); err != nil {
+		t.Fatal(err)
+	}
+	if changed, err := s.reindexChanged(context.Background(), l); err != nil || changed {
+		t.Fatalf("unchanged library rewritten: %v %v", changed, err)
+	}
+	if n := len(entries("/api/files/search?q=order")); n != 1 {
+		t.Fatalf("order folder: %d rows", n)
+	}
+	os.RemoveAll(filepath.Join(dir, "order"))
 	// New rows bigger than one batch land whole, each batch committed on its own.
 	defer func(n int) { indexBatch = n }(indexBatch)
 	indexBatch = 2
@@ -1111,5 +1127,29 @@ func TestWebServiceProxy(t *testing.T) {
 	res.Body.Close()
 	if res.StatusCode != 404 {
 		t.Fatalf("API route went to the web service: %d", res.StatusCode)
+	}
+}
+
+func TestWalkIndexOrder(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"a/x", "a/y/z", "a-b", "a.txt", "a0/q", "b", ".neko/t", "@eaDir/s", ".nekoignore"} {
+		os.MkdirAll(filepath.Join(dir, filepath.Dir(name)), 0o755)
+		os.WriteFile(filepath.Join(dir, name), []byte("x"), 0o644)
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	var got []string
+	walkIndex(root, ".", func(r fileRow) error { got = append(got, r.rel); return nil })
+	want := []string{"a", "a-b", "a.txt", "a/x", "a/y", "a/y/z", "a0", "a0/q", "b"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("walk order %v, want %v", got, want)
+	}
+	got = nil
+	walkIndex(root, "a", func(r fileRow) error { got = append(got, r.rel); return nil })
+	if !slices.Equal(got, []string{"a", "a/x", "a/y", "a/y/z"}) {
+		t.Fatalf("subtree walk %v", got)
 	}
 }

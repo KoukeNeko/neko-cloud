@@ -1465,7 +1465,8 @@ private struct RubyRenderer: TextRenderer {
     let kanaSize: CGFloat
     let opacity: Double
 
-    var displayPadding: EdgeInsets { EdgeInsets(top: kanaSize + 4, leading: kanaSize, bottom: 0, trailing: kanaSize) }
+    // No side padding: SwiftUI widens the layout by it, so the last kanji of a row would spill past the frame.
+    var displayPadding: EdgeInsets { EdgeInsets(top: kanaSize + 4, leading: 0, bottom: 0, trailing: 0) }
 
     func draw(layout: Text.Layout, in ctx: inout GraphicsContext) {
         // The lyrics scroll view clips at the text's edges, so a reading wider than the first or last kanji is pushed inside.

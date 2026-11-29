@@ -23,12 +23,13 @@ services:
     image: ghcr.io/koukeneko/neko-cloud:${NEKO_VERSION:-latest}
     build: ./server # `docker compose up -d --build` builds from this checkout instead
     restart: unless-stopped
+    stop_grace_period: 30s
     depends_on:
       db:
         condition: service_healthy
     environment:
       NEKO_DATABASE_URL: postgres://neko:${NEKO_DB_PASSWORD:-change-me}@db:5432/neko
-      NEKO_ROLE: all
+      NEKO_ROLE: api # the worker service below scans and indexes
       NEKO_ML_URL: ${NEKO_ML_URL:-}
       NEKO_TRUST_PROXY: ${NEKO_TRUST_PROXY:-0}
       NEKO_TRUSTED_PROXIES: ${NEKO_TRUSTED_PROXIES:-127.0.0.1/32,::1/128,172.29.197.3/32,172.29.197.4/32}
@@ -47,13 +48,12 @@ services:
       - ${NEKO_MEDIA:-./media}:/media
       - updatedata:/updates
 
-  # Optional: a separate worker box for thumbnails/indexing. Start with
-  #   docker compose --profile worker up -d
-  # It needs the same /media and /data mounts as nekod.
+  # Scans, thumbnails and indexing, in its own container so updating the API does not cut off a
+  # scan. It needs the same /media and /data mounts as nekod.
   worker:
     image: ghcr.io/koukeneko/neko-cloud:${NEKO_VERSION:-latest}
-    profiles: [worker]
     restart: unless-stopped
+    stop_grace_period: 30s # lets a running job finish its step and return to the queue
     healthcheck:
       disable: true
     depends_on:

@@ -10,7 +10,7 @@ services:
       - /mnt/disk2/photos:/media/disk2-photos
       - /mnt/usb/music:/media/usb-music:ro
 
-  # Only used with `--profile worker`; it needs the same folders at the same paths as nekod.
+  # The worker needs the same folders at the same paths as nekod.
   worker:
     volumes:
       - /mnt/disk2/photos:/media/disk2-photos

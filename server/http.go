@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"log"
 	"net/http"
+	"net/http/httputil"
 	"strings"
 	"time"
 
@@ -235,9 +236,20 @@ func (s *Server) routes() http.Handler {
 	admin("DELETE /api/admin/sessions/{id}", s.deleteAdminSession)
 
 	mux.Handle("/api/", handler(func(w http.ResponseWriter, r *http.Request) error { return errNotFound("沒有這個 API") }))
+	if s.cfg.WebURL != nil {
+		mux.Handle("/", &httputil.ReverseProxy{Rewrite: func(pr *httputil.ProxyRequest) { pr.SetURL(s.cfg.WebURL) }})
+	} else {
+		mux.Handle("/", webFiles())
+	}
+	return s.securityMiddleware(mux)
+}
+
+// webFiles serves the embedded web app: from nekod itself, or from a NEKO_ROLE=web service that
+// nekod forwards everything outside the API to.
+func webFiles() http.Handler {
 	web, _ := fs.Sub(webFS, "web")
 	static := http.FileServerFS(web)
-	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if (strings.HasPrefix(r.URL.Path, "/fonts/") && strings.HasSuffix(r.URL.Path, ".woff2")) || strings.HasPrefix(r.URL.Path, "/vendor/") {
 			w.Header().Set("Cache-Control", "public, max-age=2592000") // MB-sized, versioned third-party files: no-cache would refetch them on every load
 		} else {
@@ -245,7 +257,6 @@ func (s *Server) routes() http.Handler {
 		}
 		static.ServeHTTP(w, r)
 	})
-	return s.securityMiddleware(mux)
 }
 
 // ---- auth ----

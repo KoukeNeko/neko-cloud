@@ -190,7 +190,7 @@ func TestComposeWaitForService(t *testing.T) {
 	}
 }
 
-// Updating the API alone leaves the worker and ML running; a background update then brings them
+// Updating the API (and its web service) alone leaves the worker and ML running; a background update then brings them
 // to the API's version without touching nekod.
 func TestComposeRedeployScopes(t *testing.T) {
 	dir := t.TempDir()
@@ -209,11 +209,12 @@ func TestComposeRedeployScopes(t *testing.T) {
 			}
 			return json.Marshal(map[string]any{"services": map[string]composeService{
 				"nekod":  {Image: serverRepository + ":" + target},
+				"web":    {Image: serverRepository + ":" + target},
 				"ml":     {Image: serverRepository + "-ml:" + target},
 				"worker": {Image: serverRepository + ":" + target},
 			}})
 		case slices.Contains(args, "--services"):
-			return []byte("db\nnekod\nworker\nml\n"), nil
+			return []byte("db\nnekod\nweb\nworker\nml\n"), nil
 		case slices.Contains(args, "ps"):
 			return []byte("id neko-cloud-" + args[len(args)-1] + "-1 running\n"), nil
 		case args[0] == "up":
@@ -227,7 +228,7 @@ func TestComposeRedeployScopes(t *testing.T) {
 	if err := a.redeploy(t.Context(), &api, compose, rename); err != nil {
 		t.Fatal(err)
 	}
-	if env, _ := os.ReadFile(envPath); !slices.Equal(up, []string{"nekod"}) || !strings.HasSuffix(string(env), "NEKO_VERSION=0.0.2\n") {
+	if env, _ := os.ReadFile(envPath); !slices.Equal(up, []string{"nekod", "web"}) || !strings.HasSuffix(string(env), "NEKO_VERSION=0.0.2\n") {
 		t.Fatalf("API update restarted %v, .env %q", up, env)
 	}
 

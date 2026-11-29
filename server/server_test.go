@@ -1046,3 +1046,35 @@ func testDrive(t *testing.T, s *Server, c *client, lib, dir string) {
 		t.Fatalf("trash after empty: %d", n)
 	}
 }
+
+// With NEKO_WEB_URL the API forwards the web app to the web service and keeps the API itself.
+func TestWebServiceProxy(t *testing.T) {
+	files := webFiles()
+	web := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Served-By", "web")
+		files.ServeHTTP(w, r)
+	}))
+	defer web.Close()
+	target, _ := url.Parse(web.URL)
+	api := httptest.NewServer((&Server{cfg: Config{WebURL: target}}).routes())
+	defer api.Close()
+
+	res, err := http.Get(api.URL + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	if res.StatusCode != 200 || !strings.Contains(string(page), "<html") || res.Header.Get("X-Served-By") != "web" || res.Header.Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatalf("web app through the API: %d %q", res.StatusCode, page[:min(len(page), 80)])
+	}
+	web.Close() // the API must not depend on the web service
+	res, err = http.Get(api.URL + "/api/nothing")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != 404 {
+		t.Fatalf("API route went to the web service: %d", res.StatusCode)
+	}
+}

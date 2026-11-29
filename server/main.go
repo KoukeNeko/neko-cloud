@@ -9,6 +9,7 @@ import (
 	"log"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"os"
 	"os/signal"
 	"runtime"
@@ -34,9 +35,10 @@ type Config struct {
 	Workers        int
 	FFmpeg         string
 	FFprobe        string
-	MLURL          string // optional machine-learning service (CLIP search, faces); empty = off
-	GeoNamesURL    string // city table for place names; "off" disables
-	TrustProxy     bool   // trust X-Forwarded-Proto / X-Forwarded-For from a local reverse proxy
+	MLURL          string   // optional machine-learning service (CLIP search, faces); empty = off
+	GeoNamesURL    string   // city table for place names; "off" disables
+	WebURL         *url.URL // a NEKO_ROLE=web service that serves the web app; nil serves it in-process
+	TrustProxy     bool     // trust X-Forwarded-Proto / X-Forwarded-For from a local reverse proxy
 	TrustedProxies []netip.Prefix
 	PublicURL      string // optional default WAN HTTPS URL
 	LanURL         string // optional default LAN URL
@@ -167,7 +169,21 @@ func main() {
 	}
 	cfg := loadConfig()
 	if !roles[cfg.Role] {
-		log.Fatalf("NEKO_ROLE=%q: use all, api or worker", cfg.Role)
+		log.Fatalf("NEKO_ROLE=%q: use all, api, worker or web", cfg.Role)
+	}
+	if raw := os.Getenv("NEKO_WEB_URL"); raw != "" {
+		u, err := url.Parse(raw)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			log.Fatalf("NEKO_WEB_URL=%q: use the web service's address, like http://web:8080", raw)
+		}
+		cfg.WebURL = u
+	}
+	if cfg.Role == "web" {
+		web := http.NewServeMux()
+		web.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok")) }) // the image's HEALTHCHECK
+		web.Handle("/", webFiles())
+		serve(ctx, cfg, web)
+		return
 	}
 
 	s, err := openServer(ctx, cfg)
@@ -206,6 +222,10 @@ func main() {
 		})
 		handler = health
 	}
+	serve(ctx, cfg, handler)
+}
+
+func serve(ctx context.Context, cfg Config, handler http.Handler) {
 	srv := &http.Server{Addr: cfg.Listen, Handler: handler, ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		<-ctx.Done()

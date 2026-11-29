@@ -8,9 +8,9 @@ import (
 )
 
 // Roles: "api" serves HTTP, "worker" runs the background work (jobs, the file index and the disk
-// watch), "all" does both in one process. Splitting them lets an API update restart without
-// cutting off a scan.
-var roles = map[string]bool{"all": true, "api": true, "worker": true}
+// watch), "all" does both in one process, and "web" serves only the web app for an api process
+// with NEKO_WEB_URL. Splitting them lets an API update restart without cutting off a scan.
+var roles = map[string]bool{"all": true, "api": true, "worker": true, "web": true}
 
 func (c Config) runsJobs() bool { return c.Role == "all" || c.Role == "worker" }
 

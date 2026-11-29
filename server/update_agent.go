@@ -148,17 +148,20 @@ func (a composeUpdate) redeploy(ctx context.Context, job *backendUpdate, compose
 		}
 		list := strings.Fields(string(active))
 		job.Services = []string{"nekod"}
-		if slices.Contains(list, "worker") {
-			job.Services = append(job.Services, "worker")
+		for _, name := range []string{"web", "worker"} {
+			if slices.Contains(list, name) {
+				job.Services = append(job.Services, name)
+			}
 		}
 		if slices.Contains(list, "ml") || strings.TrimSuffix(current["nekod"].Environment["NEKO_ML_URL"], "/") == "http://ml:3003" {
 			job.Services = append(job.Services, "ml")
 		}
+		front := func(name string) bool { return name == "nekod" || name == "web" }
 		switch job.Scope {
 		case "api":
-			job.Services = []string{"nekod"}
+			job.Services = slices.DeleteFunc(job.Services, func(name string) bool { return !front(name) })
 		case "background":
-			job.Services = slices.DeleteFunc(job.Services, func(name string) bool { return name == "nekod" })
+			job.Services = slices.DeleteFunc(job.Services, front)
 		}
 		if err := a.saveStatus(*job); err != nil {
 			return err
@@ -171,7 +174,7 @@ func (a composeUpdate) redeploy(ctx context.Context, job *backendUpdate, compose
 	for _, name := range job.Services {
 		image := serverRepository
 		switch name {
-		case "nekod", "worker":
+		case "nekod", "web", "worker":
 		case "ml":
 			image += "-ml"
 		default:
@@ -191,7 +194,7 @@ func (a composeUpdate) redeploy(ctx context.Context, job *backendUpdate, compose
 	if _, err := compose(ctx, target, append([]string{"pull", "--policy", "always"}, job.Services...)...); err != nil {
 		return err
 	}
-	for _, service := range []string{"ml", "nekod", "worker"} {
+	for _, service := range []string{"ml", "nekod", "web", "worker"} {
 		if !slices.Contains(job.Services, service) {
 			continue
 		}

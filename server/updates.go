@@ -98,7 +98,7 @@ type backendUpdate struct {
 	Target   string   `json:"target"`
 	State    string   `json:"state,omitempty"`
 	Services []string `json:"services,omitempty"`
-	// Scope narrows which services an update restarts: "api" only nekod, "background" everything
+	// Scope narrows which services an update restarts: "api" nekod and web, "background" everything
 	// else (worker, ml) catching up to the version nekod already runs; empty means all of them.
 	Scope string `json:"scope,omitempty"`
 }

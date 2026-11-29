@@ -841,6 +841,7 @@ struct PlacesScreen: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("\(c.title)，\(c.items.count) 項")
+                    .task(id: c.id) { if c.name == nil { await PlaceNames.shared.look(at: c.center) } }
                     .accessibilityHint(focus == c.id ? "查看相片" : "移到這個地點")
                 }
             }
@@ -957,6 +958,36 @@ struct HeatSpot: Identifiable {
 /** The web's warm heat colour. */
 private let heatColor = Color(red: 0.93, green: 0.55, blue: 0.49)
 
+/** Town names from the system geocoder for map spots the NAS has not named (photos still only on this device). */
+@Observable final class PlaceNames {
+    static let shared = PlaceNames()
+    private var names: [String: String] = [:]
+    private var asked: Set<String> = []
+
+    /** About 1 km, so nearby cluster centres share one lookup. */
+    private static func key(_ c: CLLocationCoordinate2D) -> String { String(format: "%.2f,%.2f", c.latitude, c.longitude) }
+
+    func name(at c: CLLocationCoordinate2D) -> String? { names[Self.key(c)] }
+
+    func look(at c: CLLocationCoordinate2D) async {
+        let key = Self.key(c)
+        guard asked.insert(key).inserted else { return }
+        let location = CLLocation(latitude: c.latitude, longitude: c.longitude)
+        var found: String?
+        if #available(iOS 26, macOS 26, *) {
+            found = (try? await MKReverseGeocodingRequest(location: location)?.mapItems.first)?.addressRepresentations?.cityName
+        } else {
+            let p = try? await CLGeocoder().reverseGeocodeLocation(location).first
+            found = p?.locality ?? p?.subAdministrativeArea ?? p?.administrativeArea
+        }
+        if let found, !found.isEmpty {
+            names[key] = found
+        } else {
+            asked.remove(key) // offline or throttled: ask again when the card shows next time
+        }
+    }
+}
+
 struct PlaceCluster: Identifiable, Hashable {
     let items: [Asset]
     var id: String { items[0].id }
@@ -964,12 +995,13 @@ struct PlaceCluster: Identifiable, Hashable {
         CLLocationCoordinate2D(latitude: items.compactMap(\.lat).reduce(0, +) / Double(items.count),
                                longitude: items.compactMap(\.lon).reduce(0, +) / Double(items.count))
     }
-    /** The most common place name, else the most common folder name. Split up so the type checker keeps up. */
-    var title: String {
-        let places: [String] = items.compactMap(\.place)
-        let folders: [String] = items.map { a in a.folder.split(separator: "/").last.map(String.init) ?? "" }
-        let name = Self.mostCommon(places) ?? Self.mostCommon(folders) ?? ""
-        return name.isEmpty ? "地點相片" : name
+    var title: String { name ?? PlaceNames.shared.name(at: center) ?? "地點相片" }
+
+    /** The most common place name, else the most common folder name; nil for photos only on this device, which have neither. */
+    var name: String? {
+        let places: [String] = items.compactMap(\.place).filter { !$0.isEmpty }
+        let folders: [String] = items.compactMap { a in a.folder.split(separator: "/").last.map(String.init) }
+        return Self.mostCommon(places) ?? Self.mostCommon(folders)
     }
 
     private static func mostCommon(_ xs: [String]) -> String? {

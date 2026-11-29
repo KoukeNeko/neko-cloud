@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	_ "embed"
 	"errors"
 	"fmt"
@@ -140,9 +141,18 @@ func openServer(ctx context.Context, cfg Config) (*Server, error) {
 	}
 	// A query left running by a stopped nekod can hold a table lock for a long time; fail loudly instead of
 	// hanging before the port opens (the whole script is one implicit transaction, so SET LOCAL covers it).
-	log.Printf("nekod %s preparing the database", version)
-	if _, err := db.Exec(ctx, "SET LOCAL lock_timeout = '2min';\n"+schemaSQL); err != nil {
-		return nil, fmt.Errorf("database schema: %w (a query from before the restart may still hold a lock; restarting the db container ends it)", err)
+	// The script takes exclusive table locks even when it changes nothing, which a busy separate worker
+	// turns into lock timeouts and deadlocks, so run it only when it differs from the applied one.
+	schemaHash := fmt.Sprintf("%x", sha256.Sum256([]byte(schemaSQL)))
+	var applied string
+	db.QueryRow(ctx, `SELECT value FROM server_meta WHERE key = 'schema_hash'`).Scan(&applied) // none yet: apply
+	if applied != schemaHash {
+		log.Printf("nekod %s preparing the database", version)
+		script := "SET LOCAL lock_timeout = '2min';\n" + schemaSQL +
+			"\nINSERT INTO server_meta (key, value) VALUES ('schema_hash', '" + schemaHash + "') ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value;"
+		if _, err := db.Exec(ctx, script); err != nil {
+			return nil, fmt.Errorf("database schema: %w (a query from before the restart may still hold a lock; restarting the db container ends it)", err)
+		}
 	}
 	s := &Server{
 		cfg:       cfg,

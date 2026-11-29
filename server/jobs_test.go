@@ -232,3 +232,25 @@ func TestFileLoopsRunOnce(t *testing.T) {
 	cancel()
 	<-held
 }
+
+// A restart with an unchanged schema must not wait for the table locks a busy worker holds, like a
+// long file index transaction.
+func TestRestartSkipsAppliedSchema(t *testing.T) {
+	s := testServer(t, "api")
+	ctx := context.Background()
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `LOCK TABLE libraries, file_index IN ROW EXCLUSIVE MODE`); err != nil {
+		t.Fatal(err)
+	}
+	start, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	again, err := openServer(start, s.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again.db.Close()
+}

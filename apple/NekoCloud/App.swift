@@ -19,8 +19,54 @@ struct NekoCloudApp: App {
                 // The system Camera opens nekocloud://pair links from the web's QR code here.
                 .onOpenURL { url in if Auth.shared.session == nil { PairFlow.shared.start(url.absoluteString) } }
         }
+        #if os(macOS)
+        .defaultSize(width: 1200, height: 800)
+        .commands { MacCommands() }
+        #endif
+        // A separate #if: a postfix #if above may hold modifiers only.
+        #if os(macOS)
+        Window("相片", id: Viewer.windowId) {
+            ViewerScreen()
+                .frame(minWidth: 640, minHeight: 480)
+                .onDisappear { Viewer.shared.open = false } // closed with the window's own button
+        }
+        .defaultSize(width: 1100, height: 760)
+        .restorationBehavior(.disabled)
+        .commandsRemoved() // opened from a photo only, not from the Window menu
+        #endif
     }
 }
+
+#if os(macOS)
+extension Viewer { static let windowId = "viewer" }
+
+/** What the menu bar acts on in the focused main window. */
+struct RootNav {
+    let select: (Int) -> Void
+    let open: (Route) -> Void
+}
+
+extension FocusedValues { @Entry var rootNav: RootNav? }
+
+struct MacCommands: Commands {
+    @FocusedValue(\.rootNav) private var nav
+    private let tabs = ["相片", "相簿", "音樂", "檔案", "搜尋"]
+
+    var body: some Commands {
+        CommandGroup(replacing: .appSettings) {
+            Button("我的帳號") { nav?.open(.account) }.keyboardShortcut(",").disabled(nav == nil)
+        }
+        CommandGroup(before: .sidebar) {
+            ForEach(tabs.indices, id: \.self) { i in
+                Button(tabs[i]) { nav?.select(i) }
+                    .keyboardShortcut(KeyEquivalent(Character(String(i + 1))))
+                    .disabled(nav == nil)
+            }
+            Divider()
+        }
+    }
+}
+#endif
 
 /**
  * QR pairing, kept outside the views: the one-time code is spent on claim, so leaving the
@@ -114,6 +160,13 @@ struct Root: View {
                 .storyCover()
             }
         }
+        #if os(macOS)
+        .frame(minWidth: 760, minHeight: 520)
+        .focusedSceneValue(\.rootNav, auth.session == nil ? nil : RootNav(
+            select: { tab = $0 },
+            open: { r in if paths[tab].last != r { paths[tab].append(r) } }
+        ))
+        #endif
         .overlay(alignment: .bottom) {
             if let m = toast.message {
                 Text(m).font(.subheadline).padding(.horizontal, 18).padding(.vertical, 12)
@@ -268,7 +321,7 @@ private extension View {
     /**
      * Full-screen photo viewer: on iOS, ViewerScreen mounts in a root overlay only AFTER HeroFlightCoordinator's
      * 120Hz UIKit GPU lift finishes (and tears down only AFTER the close flight lands!), keeping tap latency at 0ms
-     * without ever invalidating Root or TabView. On macOS, opens as a large sheet.
+     * without ever invalidating Root or TabView. On macOS, opens in its own window.
      */
     @ViewBuilder func viewerCover() -> some View {
         #if os(iOS)
@@ -296,13 +349,16 @@ private struct ViewerOverlayHost: View {
     }
 }
 #else
+/** The viewer gets its own window, so it can be resized or go full screen next to the library. */
 private struct MacViewerHost<Content: View>: View {
     @State private var v = Viewer.shared
+    @Environment(\.openWindow) private var openWindow
+    @Environment(\.dismissWindow) private var dismissWindow
     @ViewBuilder let content: () -> Content
 
     var body: some View {
-        content().sheet(isPresented: $v.open) {
-            ViewerScreen().frame(minWidth: 900, minHeight: 640)
+        content().onChange(of: v.open) {
+            if v.open { openWindow(id: Viewer.windowId) } else { dismissWindow(id: Viewer.windowId) }
         }
     }
 }

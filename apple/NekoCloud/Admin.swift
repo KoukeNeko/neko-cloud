@@ -442,7 +442,7 @@ private struct OverviewPage: View {
         .grouped()
         .overlay { if m.system == nil { ProgressView() } }
         .adminPage("總覽", subtitle: sys.map { "\($0.database) · \($0.os)\(uptime($0))" })
-        .refreshable { await m.loadSystem(); await m.loadJobs() }
+        .reloadable { await m.loadSystem(); await m.loadJobs() }
     }
 
     private func readout(_ title: String, _ n: Int) -> some View {
@@ -643,7 +643,7 @@ private struct StoragePage: View {
         .overlay { if m.system == nil { ProgressView() } else if m.system?.storage.isEmpty == true { EmptyState(icon: "externaldrive", title: "還沒有儲存空間", message: "按右上角的 + 加入伺服器上的資料夾。") } }
         .adminPage("儲存空間")
         .toolbar { ToolbarItem(placement: .primaryAction) { Button("新增儲存空間", systemImage: "plus") { adding = true } } }
-        .refreshable { await m.loadSystem() }
+        .reloadable { await m.loadSystem() }
         .sheet(isPresented: $adding) { AddStoreSheet(m: m) }
         .sheet(item: $choosingPhotoFolder) { s in
             LibraryFolderPickerSheet(
@@ -916,7 +916,7 @@ private struct ConnectPage: View {
             return (c.mode == "funnel" ? "Tailscale Funnel" : "標準連線") + (host.isEmpty ? "" : "（\(host)）")
         })
         .toolbar { ToolbarItem(placement: .primaryAction) { Button("掃碼配對新裝置", systemImage: "qrcode") { pairing = true } } }
-        .refreshable {
+        .reloadable {
             await m.loadConnect()
             await m.loadSessions()
             if !hasChanges, let current = m.connect { edited = current }
@@ -1174,7 +1174,7 @@ private struct UsersPage: View {
         .overlay { if m.users == nil { ProgressView() } }
         .adminPage("使用者", subtitle: m.users.map { "\($0.count) 個帳號" })
         .toolbar { ToolbarItem(placement: .primaryAction) { Button("新增使用者", systemImage: "person.badge.plus") { adding = true } } }
-        .refreshable { await m.loadUsers() }
+        .reloadable { await m.loadUsers() }
         .sheet(isPresented: $adding) { AddUserSheet(m: m) }
         .alert("重設「\(resetting?.username ?? "")」的密碼", isPresented: Binding(get: { resetting != nil }, set: { if !$0 { resetting = nil } })) {
             SecureField("新密碼", text: $password)
@@ -1289,7 +1289,7 @@ private struct JobsPage: View {
         #endif
         .overlay { if m.jobs == nil { ProgressView() } else if shown.isEmpty { EmptyState(icon: "checkmark.circle", title: "沒有工作", message: "目前沒有符合這個篩選條件的工作。") } }
         .adminPage("工作佇列", subtitle: "掃描與縮圖在背景執行")
-        .refreshable { await m.loadJobs(); await m.loadSystem() }
+        .reloadable { await m.loadJobs(); await m.loadSystem() }
     }
 
     private func row(_ j: AdminJob) -> some View {

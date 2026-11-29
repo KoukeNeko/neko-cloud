@@ -66,6 +66,19 @@ extension View {
     /** A bar button in a hand-drawn title row: a 44pt glass circle, as the system bar draws it. */
     func barCircle() -> some View { frame(width: TitleRow.button, height: TitleRow.button).glass(.circle) }
 
+    /** Pull to refresh; the Mac has no pull, so there it also adds a 重新整理 toolbar button (⌘R). */
+    @ViewBuilder func reloadable(_ action: @escaping @MainActor @Sendable () async -> Void) -> some View {
+        #if os(macOS)
+        refreshable(action: action).toolbar {
+            ToolbarItem {
+                Button("重新整理", systemImage: "arrow.clockwise") { Task { await action() } }.keyboardShortcut("r")
+            }
+        }
+        #else
+        refreshable(action: action)
+        #endif
+    }
+
     /** A hand-drawn title row's margins, matching the system bar. */
     func titleRowPadding() -> some View { padding(.horizontal, TitleRow.margin).padding(.bottom, 12) }
 

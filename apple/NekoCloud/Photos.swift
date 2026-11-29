@@ -795,7 +795,7 @@ struct PhotoGrid<Header: View>: View {
     var onRange: ((String) -> Void)? = nil
     /** Called when pinching out past the widest column density (e.g. 7 -> Months). */
     var onZoomOut: (() -> Void)? = nil
-    /** Pull-to-refresh handler for the UIKit iOS grid (SwiftUI fallback uses .refreshable). */
+    /** Pull-to-refresh handler for the UIKit iOS grid (SwiftUI fallback uses .reloadable). */
     var onRefresh: (() async -> Void)? = nil
     /** External zoom scale for 年/月/全部 transitions, applied inside the ScrollView so bottom-bar bleed never clips. */
     var viewScale: CGFloat = 1.0
@@ -2837,7 +2837,7 @@ struct FeedGrid: View {
                 }
             }
         }
-        .refreshable {
+        .reloadable {
             await feed.refresh()
             await Backup.shared.look(force: true)
         }

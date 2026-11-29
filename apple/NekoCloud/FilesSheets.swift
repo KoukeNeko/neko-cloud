@@ -793,7 +793,7 @@ struct LinksScreen: View {
         }
         .navigationTitle("我的連結")
         .task { await load() }
-        .refreshable { await load() }
+        .reloadable { await load() }
         .sheet(item: $tuning, onDismiss: { Task { await load() } }) { s in
             if let lib = s.lib, let file = s.file {
                 ItemShareSheet(lib: lib, path: file, name: s.title, dir: fileExtension(file).isEmpty, canWrite: true)

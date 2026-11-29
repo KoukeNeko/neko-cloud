@@ -115,8 +115,15 @@ struct DriveScreen: View {
             }
             .task(id: lib) { await load() }
             .task(id: "\(searchQuery)#\(searchScope)") { await runLibrarySearch() }
-            .refreshable { await load() }
+            .reloadable { await load() }
             .quickLookPreview($preview)
+            #if os(macOS)
+            .dropDestination(for: URL.self) { urls, _ in
+                guard canWrite else { return false }
+                Task { await uploadPicked(urls) }
+                return true
+            }
+            #endif
             // One importer for files and folders: a second .fileImporter on the same view never presents.
             .fileImporter(isPresented: $importing, allowedContentTypes: importFolders ? [.folder] : [.item], allowsMultipleSelection: true) { r in
                 if case .success(let urls) = r { Task { await uploadPicked(urls) } }
@@ -1042,7 +1049,7 @@ struct RecentFilesScreen: View {
             }
         }
         .task(id: kind) { await load() }
-        .refreshable { await load() }
+        .reloadable { await load() }
         .quickLookPreview($preview)
         .sheet(isPresented: Binding(get: { infoTarget != nil }, set: { if !$0 { infoTarget = nil } })) {
             if let t = infoTarget {
@@ -1162,7 +1169,7 @@ struct SharedFilesScreen: View {
             }
         }
         .task { await load() }
-        .refreshable { await load() }
+        .reloadable { await load() }
         .quickLookPreview($preview)
     }
 
@@ -1293,7 +1300,7 @@ struct FileTrashScreen: View {
         .navigationBarBackButtonHidden(selecting)
         #endif
         .task { await load() }
-        .refreshable { await load() }
+        .reloadable { await load() }
         .confirmationDialog(
             confirmDestroy?.count == 1 ? "要永久刪除「\(confirmDestroy?.first?.name ?? "")」嗎？" : "要永久刪除 \(confirmDestroy?.count ?? 0) 個項目嗎？",
             isPresented: Binding(get: { confirmDestroy != nil }, set: { if !$0 { confirmDestroy = nil } }),

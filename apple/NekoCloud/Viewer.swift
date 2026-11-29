@@ -158,6 +158,8 @@ struct ViewerScreen: View {
                 playingMotion = false
                 v.current = position
             }
+            // The viewer window stays open, so a photo opened from the grid arrives here.
+            .onChange(of: v.current) { if v.current != position { position = v.current } }
             .safeAreaInset(edge: .bottom) {
                 if v.list.count > 1 {
                     Filmstrip(list: v.list, position: $position, scrubbing: $scrubbing, visible: chrome)
@@ -172,6 +174,7 @@ struct ViewerScreen: View {
         .task { await marks.loadRoles() }
         .onKeyPress(.leftArrow) { step(-1); return .handled }
         .onKeyPress(.rightArrow) { step(1); return .handled }
+        .onExitCommand { close() }
         .sheet(isPresented: $info) { if let a = current { InfoSheet(asset: a) } }
         .sheet(isPresented: $picking) { if let a = current { AlbumPicker(ids: [a.id]) } }
         .editorCover($editing)

@@ -240,7 +240,7 @@ struct AccountScreen: View {
             }
         }
         .task(id: s?.token) { await loadAll() }
-        .refreshable { await loadAll() }
+        .reloadable { await loadAll() }
         .onChange(of: admin.open) {
             if !admin.open { Task { await admin.refreshFailed() } }
         }
@@ -635,7 +635,7 @@ private struct MyDevicesScreen: View {
             if !loaded && sessions.isEmpty { ProgressView() }
         }
         .navigationTitle("我的裝置")
-        .refreshable { await reload() }
+        .reloadable { await reload() }
         .task { await reload() }
         .confirmationDialog(
             "要登出「\(revoking?.deviceName ?? "這台裝置")」嗎？",
@@ -967,7 +967,7 @@ private struct MyLibrariesScreen: View {
         }
         .navigationTitle("我的儲存空間")
         .task { await attempt { loaded = try await Api.libraries() } }
-        .refreshable { await attempt { loaded = try await Api.libraries() } }
+        .reloadable { await attempt { loaded = try await Api.libraries() } }
     }
 
     private func roleTitle(_ role: String?) -> String {

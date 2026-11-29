@@ -888,7 +888,7 @@ struct FilesScreen: View {
         #endif
         .toolbar { browseToolbar }
         .task { await loadAll() }
-        .refreshable { await loadAll() }
+        .reloadable { await loadAll() }
         .task(id: query) { await runSearch() }
         .quickLookPreview($preview)
         .sheet(isPresented: Binding(get: { shareTarget != nil }, set: { if !$0 { shareTarget = nil } })) {
@@ -1273,7 +1273,7 @@ struct FilesHomeScreen: View {
         #endif
         .navigationTitle("首頁")
         .task { await load() }
-        .refreshable { await load() }
+        .reloadable { await load() }
         .quickLookPreview($preview)
     }
 

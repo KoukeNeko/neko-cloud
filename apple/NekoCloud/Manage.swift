@@ -184,7 +184,7 @@ struct SharesScreen: View {
         .overlay { if shares?.isEmpty == true { EmptyState(icon: "link", title: "沒有分享連結", message: "選取相片，或從相簿的選單建立分享連結。") } }
         .navigationTitle("分享連結")
         .task { await attempt { shares = try await Api.shares() } }
-        .refreshable { await attempt { shares = try await Api.shares() } }
+        .reloadable { await attempt { shares = try await Api.shares() } }
     }
 
     private func stop(_ s: Share) async {

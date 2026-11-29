@@ -124,7 +124,7 @@ struct AlbumsScreen: View {
         }
         #endif
         .task { await load() }
-        .refreshable {
+        .reloadable {
             refreshing = true
             defer { refreshing = false }
             try? await Api.rescan(libs: LibScope.photos.libs) // new files on the NAS show up once indexed

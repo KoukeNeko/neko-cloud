@@ -129,7 +129,7 @@ struct MusicScreen: View {
         .searchable(text: $q, prompt: LibScope.music.isAll ? "搜尋歌曲、專輯和演出者" : "在 \(LibScope.music.libs.count) 個儲存空間中搜尋")
         .toolbar { musicToolbar }
         #endif
-        .refreshable { await rescanAndLoad() }
+        .reloadable { await rescanAndLoad() }
         .onChange(of: LibScope.music.libs) {
             cache.albumDetails = [:]; cache.artistDetails = [:]
             Task { await rescanAndLoad(); await runSearch() }
@@ -895,7 +895,7 @@ struct MusicAlbumsScreen: View {
                 await attempt { cache.albums = try await Api.musicAlbums() }
             }
         }
-        .refreshable {
+        .reloadable {
             await attempt { cache.albums = try await Api.musicAlbums() }
         }
     }
@@ -1549,7 +1549,7 @@ struct TrackListScreen: View {
             if [.all, .favorites, .lossless].contains(kind) { ToolbarItem(placement: .primaryAction) { SortMenu(sort: $sort) } }
         }
         .searchable(text: $q, prompt: "在\(titleText)中搜尋")
-        .refreshable { await load() }
+        .reloadable { await load() }
         .task {
             if [.all, .recent, .lossless].contains(kind) && !MusicCache.shared.tracks.isEmpty {
                 tracks = kind == .recent ? MusicCache.shared.tracks : MusicCache.shared.tracks.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
@@ -1658,7 +1658,7 @@ struct PlaylistsScreen: View {
             }
             ToolbarItem(placement: .primaryAction) { SortMenu(sort: $sort) }
         }
-        .refreshable { await load() }
+        .reloadable { await load() }
         .task { await load() }
         .alert("新播放清單", isPresented: $naming) {
             TextField("名稱", text: $name)

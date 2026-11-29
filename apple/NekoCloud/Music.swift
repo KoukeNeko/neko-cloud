@@ -78,6 +78,8 @@ struct MusicSummary: Codable, Sendable, Hashable {
     /** Where uploads go: the library and folder holding most of the music, if the user may write there. */
     var uploadLib: String? = nil
     var uploadDir: String? = nil
+    /** The server keeps listening history (最近播放, 最常播放); older ones do not. */
+    var plays: Bool? = nil
 }
 
 struct MusicLibrary: Codable, Sendable, Hashable { let id: String; let name: String; let tracks: Int }
@@ -123,9 +125,11 @@ extension Api {
     static func musicAlbum(_ id: String) async throws -> MusicAlbumDetail { try await get(ApiPaths.musicAlbum(id), libs: LibScope.music.libs) }
     static func musicArtists() async throws -> [MusicArtist] { try await get(ApiPaths.musicArtists, libs: LibScope.music.libs) }
     static func musicArtist(_ id: String) async throws -> MusicArtistDetail { try await get(ApiPaths.musicArtist(id), libs: LibScope.music.libs) }
-    static func tracks(fav: Bool = false, artist: String? = nil, q: String? = nil) async throws -> [Track] {
-        try await get(ApiPaths.musicTracks, ["fav": fav ? "1" : nil, "artist": artist, "q": q], libs: LibScope.music.libs)
+    /** [played] is "recent" (last played first) or "top" (most played this month). */
+    static func tracks(fav: Bool = false, artist: String? = nil, q: String? = nil, played: String? = nil) async throws -> [Track] {
+        try await get(ApiPaths.musicTracks, ["fav": fav ? "1" : nil, "artist": artist, "q": q, "played": played], libs: LibScope.music.libs)
     }
+    static func recordPlay(_ id: String) async throws { try await send("POST", ApiPaths.musicPlay(id)) }
     static func coverURL(_ id: String?) -> URL? { id.flatMap { try? url(ApiPaths.musicCover($0)) } }
     /** The track's original file in a temporary folder, under its name on the NAS (or its title with the codec's extension). */
     static func downloadTrack(_ t: Track) async throws -> URL {
@@ -291,6 +295,9 @@ nonisolated func dominantColor(from cg: CGImage) -> Color {
     var artists: [MusicArtist] = []
     var tracks: [Track] = []
     var playlists: [Playlist] = []
+    /** The signed-in user's listening: last played first, and most played this month. */
+    var recentPlays: [Track] = []
+    var topPlays: [Track] = []
     var albumDetails: [String: MusicAlbumDetail] = [:]
     var artistDetails: [String: MusicArtistDetail] = [:]
     var coverColors: [String: Color] = [:]
@@ -422,6 +429,8 @@ nonisolated func parseLRC(_ s: String) -> [Lyrics.Line] {
     private(set) var index = 0
     private(set) var playing = false
     private(set) var elapsed = 0.0
+    /** The track whose listen was already reported, so one play counts once. */
+    private var countedPlay: String?
     private(set) var duration = 0.0
     private(set) var shuffle = false
     var repeatMode = Repeat.off { didSet { syncGaplessQueue() } }
@@ -486,6 +495,7 @@ nonisolated func parseLRC(_ s: String) -> [Lyrics.Line] {
                 guard let self else { return }
                 let sec = t.seconds.isFinite ? t.seconds : 0
                 self.elapsed = sec
+                self.countPlayIfListened(sec)
                 if let a = self.abStart, let b = self.abEnd, b > a + 0.4, sec >= b {
                     self.seek(to: a)
                 }
@@ -531,6 +541,14 @@ nonisolated func parseLRC(_ s: String) -> [Lyrics.Line] {
     }
 
     // ---- favourites ----
+
+    /** A listen counts after 30 seconds, or halfway through a shorter track, as Spotify counts them. */
+    private func countPlayIfListened(_ sec: Double) {
+        guard let t = current, countedPlay != t.id, duration > 0, sec >= min(30, duration / 2) else { return }
+        countedPlay = t.id
+        // A lost count only thins 最近播放; it is not worth interrupting the music for.
+        Task { try? await Api.recordPlay(t.id) }
+    }
 
     func loadFavs() async {
         if let list = try? await Api.tracks(fav: true), Set(list.map(\.id)) != favs { favs = Set(list.map(\.id)) }
@@ -837,6 +855,7 @@ nonisolated func parseLRC(_ s: String) -> [Lyrics.Line] {
         }
         guard let t = current else { return }
         elapsed = 0
+        countedPlay = nil
         duration = Double(t.durationMs) / 1000
         resetLyrics()
         prefetchLyrics(t.id)
@@ -876,6 +895,7 @@ nonisolated func parseLRC(_ s: String) -> [Lyrics.Line] {
         item.audioTimePitchAlgorithm = playbackRate == 1.0 ? .timeDomain : .spectral
         player.insert(item, after: nil)
         elapsed = 0
+        countedPlay = nil
         duration = Double(t.durationMs) / 1000
         resetLyrics()
         prefetchLyrics(t.id)

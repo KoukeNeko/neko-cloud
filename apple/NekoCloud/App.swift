@@ -104,7 +104,6 @@ struct Root: View {
                 .tabViewStyle(.sidebarAdaptable)
                 .detachedSearchTab()
                 .minimizeTabBarOnScroll()
-                .tint(tab == 2 ? Color.musicAccent : nil)
                 .bottomBarAccessory(
                     showPhotosPill: tab == 0 && paths[0].isEmpty && !home.selecting,
                     showMiniPlayer: music.current != nil

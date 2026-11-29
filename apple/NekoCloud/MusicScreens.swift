@@ -4,7 +4,7 @@ import UniformTypeIdentifiers
 import AppKit
 #endif
 
-enum TrackListKind: Hashable { case all, recent, favorites, lossless }
+enum TrackListKind: Hashable { case all, recent, favorites, lossless, played, top }
 
 private enum AudioFormatFilter: String, CaseIterable, Identifiable {
     case all = "全部"
@@ -31,9 +31,11 @@ private enum AudioFormatFilter: String, CaseIterable, Identifiable {
     }
 }
 
-private enum MusicTabMode: String, CaseIterable {
-    case library = "資料庫"
-    case home = "首頁"
+private enum MusicFilter: String, CaseIterable {
+    case all = "全部"
+    case albums = "專輯"
+    case artists = "演出者"
+    case playlists = "播放清單"
 }
 
 /** A track's or album's cover, with a note when there is none. */
@@ -56,10 +58,10 @@ struct CoverArt: View {
     }
 }
 
-// MARK: - Main Music Screen (Apple Music iOS 26 資料庫 & 首頁)
+// MARK: - Main Music Screen
 
 struct MusicScreen: View {
-    @AppStorage("music.tabMode") private var modeRaw = MusicTabMode.library.rawValue
+    @AppStorage("music.filter") private var filterRaw = MusicFilter.all.rawValue
     @State private var music = Music.shared
     @State private var cache = MusicCache.shared
     @State private var error: String?
@@ -69,7 +71,7 @@ struct MusicScreen: View {
     @State private var newPlaylistName = ""
     @State private var importingMusic = false
 
-    private var mode: MusicTabMode { MusicTabMode(rawValue: modeRaw) ?? .library }
+    private var filter: MusicFilter { MusicFilter(rawValue: filterRaw) ?? .all }
     private var indexing: Bool { (cache.summary?.pending ?? 0) > 0 || cache.summary?.scanning == true }
     private var albums: [MusicAlbum] { cache.albums }
     private var artists: [MusicArtist] { cache.artists }
@@ -80,7 +82,7 @@ struct MusicScreen: View {
             if let results = trackResults {
                 searchResultsView(results)
             } else {
-                // One scroll view under one title row for 首頁 and 資料庫: switching only swaps what is below it,
+                // One scroll view under one title row for every filter: switching only swaps what is below it,
                 // so the title and buttons stay put.
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
@@ -101,16 +103,22 @@ struct MusicScreen: View {
                         } else if cache.summary?.tracks == 0 {
                             EmptyState(icon: "music.note", title: "沒有音樂", message: "從右上角選擇音樂所在的儲存空間，裡面的音檔會自動索引。")
                                 .containerRelativeFrame(.vertical) { h, _ in h * 0.7 }
-                        } else if mode == .home {
-                            homeView
                         } else {
-                            libraryView
+                            switch filter {
+                            case .all: homeView
+                            case .albums:
+                                AlbumTwoColumnGrid(albums: albums.sorted { $0.addedAt > $1.addedAt })
+                                    .padding(.horizontal, 16)
+                                    .padding(.bottom, 32)
+                            case .artists: artistGrid
+                            case .playlists: playlistList
+                            }
                         }
                     }
                 }
             }
         }
-        .navigationTitle(mode.rawValue)
+        .navigationTitle("音樂")
         #if os(iOS)
         // As in Apple Music: a real bar with the large title inline beside the buttons. Keeping the system bar
         // (not a hand-drawn row) is what lets a pushed page's back button appear in place and the buttons
@@ -129,6 +137,8 @@ struct MusicScreen: View {
         .task {
             if cache.summary == nil || albums.isEmpty { await rescanAndLoad() }
         }
+        // Listening changes while the app runs, so 最近播放 and 最常播放 are fetched each time the page shows.
+        .task { await loadPlays() }
         // While songs are being indexed, keep refreshing so they appear as they are read.
         // shortcut: a track whose index job failed stays pending, so this keeps polling while the page is open; count only queued jobs if that bites.
         .task(id: indexing) {
@@ -166,21 +176,37 @@ struct MusicScreen: View {
     }
 
     private var modePicker: some View {
-        Picker("檢視", selection: $modeRaw) {
-            ForEach(MusicTabMode.allCases, id: \.rawValue) { m in
-                Text(m.rawValue).tag(m.rawValue)
+        Picker("檢視", selection: $filterRaw) {
+            ForEach(MusicFilter.allCases, id: \.rawValue) { f in
+                Text(f.rawValue).tag(f.rawValue)
             }
         }
         .pickerStyle(.segmented)
     }
 
-    /** iOS: the 首頁／資料庫 switch at the top of the page, under the bar (the title and buttons are in the bar). */
-    @ViewBuilder private var musicHeader: some View {
-        #if os(iOS)
-        modePicker
-            .padding(.horizontal, TitleRow.margin)
-            .padding(.bottom, 8)
-        #endif
+    /** The filter chips (iOS) and the chosen music source, at the top of the page under the bar. */
+    private var musicHeader: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            #if os(iOS)
+            ScrollView(.horizontal) {
+                HStack(spacing: 8) {
+                    ForEach(MusicFilter.allCases, id: \.self) { f in filterChip(f) }
+                }
+                .buttonBorderShape(.capsule)
+                .padding(.horizontal, TitleRow.margin)
+            }
+            .scrollIndicators(.hidden)
+            #endif
+        }
+        .padding(.bottom, 16)
+    }
+
+    @ViewBuilder private func filterChip(_ f: MusicFilter) -> some View {
+        if f == filter {
+            Button(f.rawValue) { filterRaw = f.rawValue }.buttonStyle(.borderedProminent)
+        } else {
+            Button(f.rawValue) { filterRaw = f.rawValue }.buttonStyle(.bordered).tint(.secondary)
+        }
     }
 
     #if os(iOS)
@@ -225,212 +251,229 @@ struct MusicScreen: View {
         }
     }
 
-    // MARK: - 資料庫 View (matches Apple Music Library IMG_2880 / IMG_2881)
+    // MARK: - Filtered views
 
-    private var libraryView: some View {
-            VStack(alignment: .leading, spacing: 0) {
-                if let label = LibScope.music.label {
-                    Menu { LibScopeSection(scope: LibScope.music, unit: "首") } label: {
-                        Label("來源：\(label)", systemImage: "externaldrive")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.top, 8)
-                }
-                VStack(spacing: 0) {
-                    libraryRow(icon: "music.note.list", title: "播放清單", route: .playlists)
-                    libraryDivider
-                    libraryRow(icon: "music.microphone", title: "演出者", route: .musicArtists)
-                    libraryDivider
-                    libraryRow(icon: "square.stack", title: "專輯", route: .musicAlbums)
-                    libraryDivider
-                    libraryRow(icon: "music.note", title: "歌曲", route: .musicTracks(.all))
-                    libraryDivider
-                    libraryRow(icon: "star", title: "喜好項目", route: .musicTracks(.favorites))
-                    libraryDivider
-                    libraryRow(icon: "waveform", title: "高解析度與無損", route: .musicTracks(.lossless))
-                    libraryDivider
-                }
-                .padding(.top, 4)
-
-                if !albums.isEmpty {
-                    Text("最近加入的項目")
-                        .font(.title2.bold())
-                        .padding(.horizontal, 16)
-                        .padding(.top, 24)
-                        .padding(.bottom, 12)
-
-                    let recentAlbums = albums.sorted { $0.addedAt > $1.addedAt }
-                    AlbumTwoColumnGrid(albums: recentAlbums)
-                        .padding(.horizontal, 16)
-                }
+    private var artistGrid: some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 158), spacing: 14)], spacing: 20) {
+            ForEach(artists) { a in
+                NavigationLink(value: Route.musicArtist(a.id)) { ArtistPortraitCard(artist: a) }
+                    .buttonStyle(.plain)
             }
-            .padding(.bottom, 32)
+        }
+        .padding(.horizontal, 16)
+        .padding(.bottom, 32)
     }
 
-    private func libraryRow(icon: String, title: String, route: Route) -> some View {
-        NavigationLink(value: route) {
-            HStack(spacing: 14) {
-                Image(systemName: icon)
-                    .font(.title3)
-                    .foregroundStyle(.primary)
-                    .frame(width: 28)
-                Text(title)
-                    .font(.title3)
-                    .foregroundStyle(.primary)
-                Spacer()
-                Image(systemName: "chevron.right")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.tertiary)
+    @ViewBuilder private var playlistList: some View {
+        if cache.playlists.isEmpty {
+            EmptyState(icon: "music.note.list", title: "沒有播放清單", message: "")
+                .containerRelativeFrame(.vertical) { h, _ in h * 0.6 }
+        } else {
+            LazyVStack(alignment: .leading, spacing: 12) {
+                ForEach(cache.playlists.sorted { $0.updatedAt > $1.updatedAt }) { p in
+                    NavigationLink(value: Route.playlist(p.id)) {
+                        PlaylistRow(p: p).frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                }
             }
             .padding(.horizontal, 16)
-            .padding(.vertical, 13)
+            .padding(.bottom, 32)
+        }
+    }
+
+    /** A two-column shortcut tile: artwork on the left, the name beside it. */
+    private func shortcut(_ title: String, route: Route, @ViewBuilder art: () -> some View) -> some View {
+        NavigationLink(value: route) {
+            HStack(spacing: 10) {
+                art().frame(width: 52, height: 52).clipped()
+                Text(title)
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .multilineTextAlignment(.leading)
+                    .lineLimit(2)
+                Spacer(minLength: 0)
+            }
+            .background(.fill.tertiary)
+            .clipShape(.rect(cornerRadius: 6))
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
     }
 
-    private var libraryDivider: some View {
-        Divider().padding(.leading, 58)
+    private func symbolTile(_ symbol: String) -> some View {
+        Rectangle().fill(Color.accent.gradient)
+            .overlay { Image(systemName: symbol).font(.title3.weight(.semibold)).foregroundStyle(.white) }
     }
 
-    // MARK: - 首頁 View (matches Apple Music Home IMG_2873 – IMG_2879)
+    // MARK: - 全部 View
 
     private var homeView: some View {
+        let byId = Dictionary(albums.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         let recentAlbums = albums.sorted { $0.addedAt > $1.addedAt }
-        let heroAlbums = Array(recentAlbums.prefix(6))
-        let topArtist = artists.max { $0.albums < $1.albums }
-        let topArtistAlbums = topArtist.map { a in albums.filter { $0.artistId == a.id } } ?? []
-        let losslessTracks = allTracks.filter { isLosslessCodec($0.codec) }
-        let favTracks = allTracks.filter { music.favs.contains($0.id) }
+        let playedAlbums = albumsOf(cache.recentPlays, byId)
+        let shortcutAlbums = Array((playedAlbums + recentAlbums.filter { a in !playedAlbums.contains { $0.id == a.id } }).prefix(5))
+        let mixes = dailyMixes()
+        let radios = artistRadios()
 
-        return VStack(alignment: .leading, spacing: 28) {
-                if !heroAlbums.isEmpty {
-                    VStack(alignment: .leading, spacing: 12) {
-                        Text("為你精選")
-                            .font(.title2.bold())
-                            .padding(.horizontal, 16)
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            LazyHStack(spacing: 14) {
-                                ForEach(heroAlbums) { a in
-                                    NavigationLink(value: Route.musicAlbum(a.id)) {
-                                        HeroAlbumCard(album: a)
-                                    }
-                                    .buttonStyle(.plain)
-                                }
-                            }
-                            .padding(.horizontal, 16)
+        return VStack(alignment: .leading, spacing: 30) {
+                LazyVGrid(columns: [GridItem(spacing: 8), GridItem(spacing: 8)], spacing: 8) {
+                    shortcut("喜好項目", route: .musicTracks(.favorites)) { symbolTile("star.fill") }
+                    shortcut("高解析度與無損", route: .musicTracks(.lossless)) { symbolTile("waveform") }
+                    shortcut("歌曲", route: .musicTracks(.all)) { symbolTile("music.note") }
+                    ForEach(shortcutAlbums) { a in
+                        shortcut(a.title, route: .musicAlbum(a.id)) { CoverArt(id: a.coverId, radius: 0, maxPixel: 160) }
+                    }
+                }
+                .padding(.horizontal, 16)
+
+                if !mixes.isEmpty {
+                    homeShelf("為你精選") {
+                        ForEach(Array(mixes.enumerated()), id: \.offset) { i, mix in
+                            MixCard(number: i + 1, tracks: mix) { playStation(mix) }
                         }
+                    }
+                }
+
+                if !radios.isEmpty {
+                    homeShelf("演出者電台") {
+                        ForEach(radios, id: \.artist.id) { radio in
+                            ArtistRadioCard(artist: radio.artist, related: radio.related) { playStation(radio.tracks) }
+                        }
+                    }
+                }
+
+                if !playedAlbums.isEmpty {
+                    homeShelf("最近播放", route: .musicTracks(.played)) {
+                        ForEach(playedAlbums.prefix(12)) { a in AlbumTile(album: a, size: 120, kind: true) }
+                    }
+                }
+
+                if !cache.topPlays.isEmpty {
+                    homeShelf("最常播放") {
+                        NavigationLink(value: Route.musicTracks(.top)) {
+                            VStack(alignment: .leading, spacing: 6) {
+                                RoundedRectangle(cornerRadius: 12).fill(Color.accent.gradient)
+                                    .frame(width: 158, height: 158)
+                                    .overlay {
+                                        VStack(spacing: 6) {
+                                            Text("前 50").font(.title.bold())
+                                            Rectangle().fill(.white.opacity(0.6)).frame(width: 90, height: 1)
+                                            Text("本月").font(.caption.bold())
+                                        }
+                                        .foregroundStyle(.white)
+                                    }
+                                Text("本月播放次數最多的歌曲").font(.footnote).foregroundStyle(.secondary).lineLimit(2)
+                            }
+                            .frame(width: 158, alignment: .leading)
+                            .contentShape(.rect)
+                        }
+                        .buttonStyle(.plain)
+                        ForEach(albumsOf(cache.topPlays, byId).prefix(8)) { a in AlbumTile(album: a, size: 158, kind: false) }
                     }
                 }
 
                 if !recentAlbums.isEmpty {
-                    VStack(alignment: .leading, spacing: 12) {
-                        NavigationLink(value: Route.musicAlbums) {
-                            MusicSectionHeading(title: "最近加入", chevron: true)
-                        }
-                        .buttonStyle(.plain)
-                        AlbumShelf(albums: Array(recentAlbums.prefix(12)))
-                    }
-                }
-
-                if let artist = topArtist, !topArtistAlbums.isEmpty {
-                    VStack(alignment: .leading, spacing: 12) {
-                        NavigationLink(value: Route.musicArtist(artist.id)) {
-                            HStack(spacing: 12) {
-                                CoverArt(id: artist.coverId, radius: 22, maxPixel: 200)
-                                    .frame(width: 44, height: 44)
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text("更多作品")
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                    HStack(spacing: 4) {
-                                        Text(artist.name)
-                                            .font(.title2.bold())
-                                            .foregroundStyle(.primary)
-                                            .lineLimit(1)
-                                        Image(systemName: "chevron.right")
-                                            .font(.subheadline.weight(.bold))
-                                            .foregroundStyle(.secondary)
-                                    }
-                                }
-                                Spacer()
-                            }
-                            .padding(.horizontal, 16)
-                            .contentShape(.rect)
-                        }
-                        .buttonStyle(.plain)
-                        AlbumShelf(albums: topArtistAlbums)
-                    }
-                }
-
-                if !allTracks.isEmpty {
-                    VStack(alignment: .leading, spacing: 12) {
-                        Text("為你推薦的電台")
-                            .font(.title2.bold())
-                            .padding(.horizontal, 16)
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 14) {
-                                StationCard(
-                                    title: "專屬隨機電台",
-                                    subtitle: "\(allTracks.count) 首歌曲",
-                                    icon: "dot.radiowaves.left.and.right",
-                                    colors: [Color(red: 0.96, green: 0.30, blue: 0.36), Color(red: 0.98, green: 0.56, blue: 0.24)]
-                                ) {
-                                    music.play(allTracks, shuffled: true)
-                                    music.showNowPlaying = true
-                                }
-                                if !favTracks.isEmpty {
-                                    StationCard(
-                                        title: "最愛精選混音",
-                                        subtitle: "\(favTracks.count) 首喜好的歌曲",
-                                        icon: "star.fill",
-                                        colors: [Color(red: 0.95, green: 0.26, blue: 0.45), Color(red: 0.62, green: 0.22, blue: 0.85)]
-                                    ) {
-                                        music.play(favTracks, shuffled: true)
-                                        music.showNowPlaying = true
-                                    }
-                                }
-                                if !losslessTracks.isEmpty {
-                                    StationCard(
-                                        title: "無損音質電台",
-                                        subtitle: "\(losslessTracks.count) 首無損歌曲",
-                                        icon: "waveform",
-                                        colors: [Color(red: 0.20, green: 0.44, blue: 0.96), Color(red: 0.16, green: 0.72, blue: 0.86)]
-                                    ) {
-                                        music.play(losslessTracks, shuffled: true)
-                                        music.showNowPlaying = true
-                                    }
-                                }
-                            }
-                            .padding(.horizontal, 16)
-                        }
+                    homeShelf("最近加入", route: .musicAlbums) {
+                        ForEach(recentAlbums.prefix(12)) { a in AlbumTile(album: a, size: 158, kind: true) }
                     }
                 }
 
                 if !artists.isEmpty {
-                    VStack(alignment: .leading, spacing: 12) {
-                        NavigationLink(value: Route.musicArtists) {
-                            MusicSectionHeading(title: "喜愛的演出者", chevron: true)
-                        }
-                        .buttonStyle(.plain)
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            LazyHStack(spacing: 14) {
-                                ForEach(artists.prefix(12)) { artist in
-                                    NavigationLink(value: Route.musicArtist(artist.id)) {
-                                        ArtistPortraitCard(artist: artist)
-                                    }
-                                    .buttonStyle(.plain)
+                    homeShelf("演出者", route: .musicArtists) {
+                        ForEach(artists.sorted { $0.tracks > $1.tracks }.prefix(12)) { artist in
+                            NavigationLink(value: Route.musicArtist(artist.id)) {
+                                VStack(spacing: 8) {
+                                    CoverArt(id: artist.coverId, radius: 70, maxPixel: 300)
+                                        .frame(width: 140, height: 140)
+                                        .clipShape(.circle)
+                                    Text(artist.name).font(.subheadline.weight(.semibold)).foregroundStyle(.primary).lineLimit(1)
                                 }
+                                .frame(width: 140)
+                                .contentShape(.rect)
                             }
-                            .padding(.horizontal, 16)
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+
+                if !cache.playlists.isEmpty {
+                    homeShelf("播放清單", route: .playlists) {
+                        ForEach(cache.playlists.sorted { $0.updatedAt > $1.updatedAt }.prefix(12)) { p in
+                            NavigationLink(value: Route.playlist(p.id)) {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    CoverArt(id: p.coverId, radius: 12, maxPixel: 400)
+                                        .frame(width: 158, height: 158)
+                                        .overlay(alignment: .bottomLeading) {
+                                            Text(p.name).font(.title3.bold()).foregroundStyle(.white).lineLimit(2)
+                                                .shadow(color: .black.opacity(0.5), radius: 4).padding(10)
+                                        }
+                                    Text("\(p.tracks) 首").font(.footnote).foregroundStyle(.secondary)
+                                }
+                                .frame(width: 158, alignment: .leading)
+                                .contentShape(.rect)
+                            }
+                            .buttonStyle(.plain)
                         }
                     }
                 }
             }
-            .padding(.top, 8)
             .padding(.bottom, 32)
+    }
+
+    private func homeShelf(_ title: String, route: Route? = nil, @ViewBuilder content: () -> some View) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if let route {
+                NavigationLink(value: route) { MusicSectionHeading(title: title, chevron: true) }.buttonStyle(.plain)
+            } else {
+                MusicSectionHeading(title: title)
+            }
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(alignment: .top, spacing: 14) { content() }.padding(.horizontal, 16)
+            }
+        }
+    }
+
+    private func playStation(_ tracks: [Track]) {
+        music.play(tracks, shuffled: true)
+        music.showNowPlaying = true
+    }
+
+    /** The albums of these tracks, once each, in the tracks' order. */
+    private func albumsOf(_ tracks: [Track], _ byId: [String: MusicAlbum]) -> [MusicAlbum] {
+        var seen = Set<String>()
+        return tracks.compactMap { t in seen.insert(t.albumId).inserted ? byId[t.albumId] : nil }
+    }
+
+    /** A track's genre as a mix groups it ("" when untagged). */
+    private func genreKey(_ t: Track) -> String { t.genre.trimmingCharacters(in: .whitespaces).lowercased() }
+
+    /**
+     * 每日精選: the library's genres, most listened first (then largest), three at most.
+     * A mix needs a dozen songs so it plays a while.
+     */
+    private func dailyMixes() -> [[Track]] {
+        let groups = Dictionary(grouping: allTracks.filter { !genreKey($0).isEmpty }, by: genreKey).filter { $0.value.count >= 12 }
+        let listens = Dictionary(cache.topPlays.map { (genreKey($0), 1) }, uniquingKeysWith: +)
+        return groups.sorted { (listens[$0.key, default: 0], $0.value.count) > (listens[$1.key, default: 0], $1.value.count) }
+            .prefix(3).map(\.value)
+    }
+
+    /** 演出者電台: the most played artists (then those with most songs), each with artists of the same genre. */
+    private func artistRadios() -> [(artist: MusicArtist, related: [MusicArtist], tracks: [Track])] {
+        let byArtist = Dictionary(grouping: allTracks, by: \.artistId)
+        let mainGenre = byArtist.mapValues { tracks in
+            Dictionary(tracks.map { (genreKey($0), 1) }, uniquingKeysWith: +).filter { !$0.key.isEmpty }.max { $0.value < $1.value }?.key
+        }
+        let plays = Dictionary(cache.topPlays.map { ($0.artistId, 1) }, uniquingKeysWith: +)
+        let ranked = artists.filter { byArtist[$0.id] != nil }
+            .sorted { (plays[$0.id, default: 0], $0.tracks) > (plays[$1.id, default: 0], $1.tracks) }
+        return ranked.prefix(6).map { artist in
+            let genre = mainGenre[artist.id] ?? nil
+            let related = genre == nil ? [] : ranked.filter { $0.id != artist.id && mainGenre[$0.id] == genre }.prefix(4).map { $0 }
+            let tracks = (byArtist[artist.id] ?? []) + related.flatMap { byArtist[$0.id] ?? [] }
+            return (artist, Array(related), tracks)
+        }
     }
 
     // MARK: - Search Results
@@ -492,6 +535,12 @@ struct MusicScreen: View {
         await attempt { trackResults = try await Api.tracks(q: t) }
     }
 
+    private func loadPlays() async {
+        guard cache.summary?.plays == true else { return }
+        if let recent = try? await Api.tracks(played: "recent"), recent != cache.recentPlays { cache.recentPlays = recent }
+        if let top = try? await Api.tracks(played: "top"), top != cache.topPlays { cache.topPlays = top }
+    }
+
     /** Look again for audio files on the NAS first; the server skips libraries scanned in the last minute. */
     private func rescanAndLoad() async {
         try? await Api.rescan(libs: LibScope.music.libs)
@@ -515,6 +564,8 @@ struct MusicScreen: View {
             if cache.artists != arts { cache.artists = arts }
             if cache.tracks != sorted { cache.tracks = sorted }
             if error != nil { error = nil }
+            await loadPlays()
+            if let lists = try? await Api.playlists(), cache.playlists != lists { cache.playlists = lists }
         } catch is CancellationError {
         } catch {
             self.error = error.localizedDescription
@@ -571,57 +622,6 @@ private struct MusicSectionHeading: View {
         }
         .padding(.horizontal, 16)
         .contentShape(.rect)
-    }
-}
-
-/** Apple Music Home "為你精選" large vertical editorial card (IMG_2873). */
-private struct HeroAlbumCard: View {
-    let album: MusicAlbum
-    @State private var tint = Color(white: 0.16)
-
-    var body: some View {
-        ZStack(alignment: .bottomLeading) {
-            tint
-            CoverArt(id: album.coverId, radius: 0, maxPixel: 800)
-                .frame(width: 256, height: 256)
-                .frame(maxHeight: .infinity, alignment: .top)
-
-            LinearGradient(
-                stops: [
-                    .init(color: .clear, location: 0.42),
-                    .init(color: tint.opacity(0.92), location: 0.68),
-                    .init(color: tint, location: 1.0)
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            LinearGradient(
-                colors: [.clear, .black.opacity(0.55)],
-                startPoint: .center,
-                endPoint: .bottom
-            )
-
-            VStack(alignment: .leading, spacing: 3) {
-                Text(album.year > 0 ? "\(album.year) 年專輯" : "最近加入")
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(.white.opacity(0.75))
-                Text(album.title)
-                    .font(.headline.bold())
-                    .foregroundStyle(.white)
-                    .lineLimit(2)
-                Text(album.artist)
-                    .font(.subheadline)
-                    .foregroundStyle(.white.opacity(0.8))
-                    .lineLimit(1)
-            }
-            .padding(16)
-        }
-        .frame(width: 256, height: 336)
-        .clipShape(.rect(cornerRadius: 16))
-        .shadow(color: .black.opacity(0.22), radius: 10, y: 4)
-        .task(id: album.coverId) {
-            tint = await MusicCache.shared.ambientColor(for: album.coverId)
-        }
     }
 }
 
@@ -689,38 +689,113 @@ private struct AlbumTwoColumnGrid: View {
     }
 }
 
-/** Apple Music "為你推薦的電台" vibrant gradient card (IMG_2875 / IMG_2876). */
-private struct StationCard: View {
-    let title: String
-    let subtitle: String
-    let icon: String
-    let colors: [Color]
+/** "A、B 等" from the first artists of these tracks, most frequent first. */
+private func artistsLine(_ tracks: [Track]) -> String {
+    let names = Dictionary(tracks.filter { !$0.artist.isEmpty }.map { ($0.artist, 1) }, uniquingKeysWith: +)
+        .sorted { $0.value > $1.value }.map(\.key)
+    return names.count <= 2 ? names.joined(separator: "、") : names.prefix(2).joined(separator: "、") + " 等"
+}
+
+/** 每日精選 NN: one of the mix's covers, a different one each day. */
+private struct MixCard: View {
+    let number: Int
+    let tracks: [Track]
+    let action: () -> Void
+
+    private var cover: String? {
+        let covered = tracks.filter(\.hasCover)
+        guard !covered.isEmpty else { return nil }
+        let day = Calendar.current.ordinality(of: .day, in: .era, for: Date()) ?? 0
+        return covered[(day + number) % covered.count].coverId
+    }
+
+    var body: some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 6) {
+                CoverArt(id: cover, radius: 12, maxPixel: 400)
+                    .frame(width: 158, height: 158)
+                    .overlay(alignment: .bottomLeading) {
+                        HStack(spacing: 6) {
+                            Text("每日精選")
+                            Text(String(format: "%02d", number)).monospacedDigit()
+                        }
+                        .font(.subheadline.bold())
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(.regularMaterial, in: .capsule)
+                        .padding(8)
+                    }
+                Text(artistsLine(tracks)).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
+            }
+            .frame(width: 158, alignment: .leading)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/** An artist's radio: the artist's portrait between two related artists, named at the bottom. */
+private struct ArtistRadioCard: View {
+    let artist: MusicArtist
+    let related: [MusicArtist]
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: 6) {
                 ZStack {
-                    LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing)
-                    Image(systemName: icon)
-                        .font(.system(size: 54, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.9))
+                    Rectangle().fill(.fill.tertiary)
+                    HStack(spacing: -22) {
+                        if let left = related.first { portrait(left.coverId, size: 54) }
+                        portrait(artist.coverId, size: 84).zIndex(1)
+                        if related.count > 1 { portrait(related[1].coverId, size: 54) }
+                    }
+                    .offset(y: -12)
+                    VStack(alignment: .leading) {
+                        Text("電台").font(.caption2.bold()).foregroundStyle(.secondary)
+                        Spacer()
+                        Text(artist.name).font(.headline).foregroundStyle(.primary).lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(10)
                 }
                 .frame(width: 158, height: 158)
                 .clipShape(.rect(cornerRadius: 12))
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                    Text(subtitle)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                if !related.isEmpty {
+                    Text(related.prefix(3).map(\.name).joined(separator: "、")).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
                 }
             }
             .frame(width: 158, alignment: .leading)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func portrait(_ cover: String?, size: CGFloat) -> some View {
+        CoverArt(id: cover, radius: size / 2, maxPixel: 200)
+            .frame(width: size, height: size)
+            .clipShape(.circle)
+            .overlay(Circle().stroke(.background, lineWidth: 2))
+    }
+}
+
+/** An album in a home shelf; [kind] puts 專輯 above the title, as a shelf mixing kinds would. */
+private struct AlbumTile: View {
+    let album: MusicAlbum
+    let size: CGFloat
+    let kind: Bool
+
+    var body: some View {
+        NavigationLink(value: Route.musicAlbum(album.id)) {
+            VStack(alignment: .leading, spacing: 6) {
+                CoverArt(id: album.coverId, radius: 10, maxPixel: 400).frame(width: size, height: size)
+                VStack(alignment: .leading, spacing: 2) {
+                    if kind { Text("專輯").font(.caption).foregroundStyle(.secondary) }
+                    Text(album.title).font(.subheadline.weight(.medium)).foregroundStyle(.primary).lineLimit(1)
+                    Text(album.artist).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
+            .frame(width: size, alignment: .leading)
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
@@ -1381,6 +1456,7 @@ struct TrackListScreen: View {
 
     private func sorted(_ list: [Track]) -> [Track] {
         let by: (KeyPath<Track, String>) -> [Track] = { k in list.sorted { $0[keyPath: k].localizedStandardCompare($1[keyPath: k]) == .orderedAscending } }
+        if kind == .played || kind == .top { return list } // the server's order is the point
         switch kind == .recent ? Sort.recent : sort {
         case .title: return by(\.title)
         case .artist: return by(\.artist)
@@ -1395,6 +1471,8 @@ struct TrackListScreen: View {
         case .recent: "最近加入"
         case .favorites: "喜好項目"
         case .lossless: "高解析度與無損"
+        case .played: "最近播放"
+        case .top: "最常播放"
         }
     }
 
@@ -1456,6 +1534,8 @@ struct TrackListScreen: View {
                     ContentUnavailableView.search(text: q)
                 } else if kind == .favorites {
                     EmptyState(icon: "star", title: "沒有喜好項目", message: "將歌曲加入喜好項目，就會出現在這裡。")
+                } else if kind == .played || kind == .top {
+                    EmptyState(icon: "clock", title: "沒有播放紀錄", message: "")
                 } else if kind == .lossless {
                     EmptyState(icon: "waveform", title: "沒有無損音檔", message: "將 FLAC、ALAC、WAV、AIFF 或 DSD 音樂檔案放進 NAS，就會出現在這裡。")
                 } else {
@@ -1465,13 +1545,13 @@ struct TrackListScreen: View {
         }
         .navigationTitle(titleText)
         .toolbar {
-            // 最近加入 is itself an order.
-            if kind != .recent { ToolbarItem(placement: .primaryAction) { SortMenu(sort: $sort) } }
+            // 最近加入, 最近播放 and 最常播放 are orders in themselves.
+            if [.all, .favorites, .lossless].contains(kind) { ToolbarItem(placement: .primaryAction) { SortMenu(sort: $sort) } }
         }
         .searchable(text: $q, prompt: "在\(titleText)中搜尋")
         .refreshable { await load() }
         .task {
-            if kind != .favorites && !MusicCache.shared.tracks.isEmpty {
+            if [.all, .recent, .lossless].contains(kind) && !MusicCache.shared.tracks.isEmpty {
                 tracks = kind == .recent ? MusicCache.shared.tracks : MusicCache.shared.tracks.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
             }
             await load()
@@ -1483,6 +1563,10 @@ struct TrackListScreen: View {
             switch kind {
             case .favorites:
                 tracks = try await Api.tracks(fav: true)
+            case .played:
+                tracks = try await Api.tracks(played: "recent")
+            case .top:
+                tracks = try await Api.tracks(played: "top")
             case .recent:
                 let all = try await Api.tracks().sorted { $0.addedAt > $1.addedAt }
                 MusicCache.shared.tracks = all

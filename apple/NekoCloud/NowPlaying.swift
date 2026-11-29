@@ -1,7 +1,6 @@
 import SwiftUI
 import AVFoundation
 import AVKit
-import MediaPlayer
 
 // MARK: - Mini Player (matches Apple Music floating bar)
 
@@ -303,7 +302,6 @@ struct NowPlayingScreen: View {
 
                             scrubberSection(t)
                             transportControls
-                            volumeBar
                             bottomModeBar
                         }
                         .padding(.top, 10)
@@ -666,8 +664,9 @@ struct NowPlayingScreen: View {
         let primaryLabel = lossless ?? (t.codec.isEmpty ? "音質資訊" : t.codec)
 
         return VStack(spacing: 8) {
-            AppleMusicBar(
+            WavyScrubber(
                 value: Binding(get: { at / dur }, set: { scrub = $0 * dur }),
+                moving: music.playing && scrub == nil,
                 loopStart: music.abStart.map { min(max($0 / dur, 0), 1) },
                 loopEnd: music.abEnd.map { min(max($0 / dur, 0), 1) },
                 onEnd: {
@@ -798,20 +797,7 @@ struct NowPlayingScreen: View {
         .padding(.vertical, 4)
     }
 
-    // MARK: - Volume Bar & Bottom 3-Button Bar (Lyrics / AirPlay / Queue)
-
-    private var volumeBar: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "speaker.fill")
-                .font(.caption2)
-                .foregroundStyle(.white.opacity(0.55))
-            SystemVolumeBar()
-                .frame(height: 22)
-            Image(systemName: "speaker.wave.3.fill")
-                .font(.caption2)
-                .foregroundStyle(.white.opacity(0.55))
-        }
-    }
+    // MARK: - Bottom 3-Button Bar (Lyrics / AirPlay / Queue)
 
     private var bottomModeBar: some View {
         HStack {
@@ -844,37 +830,30 @@ struct NowPlayingScreen: View {
     }
 }
 
-// MARK: - Sleek Capsule Scrubber Bar
+// MARK: - Wavy Scrubber (Material 3 Expressive)
 
-private struct AppleMusicBar: View {
+/**
+ * The playback position as Material 3 Expressive draws it: the played part is a sine wave that flows while
+ * music plays, a vertical bar is the thumb, and the rest is a flat track ending in a stop dot.
+ * The wave flattens while dragging so the exact spot is easy to read.
+ */
+private struct WavyScrubber: View {
     @Binding var value: Double
+    var moving: Bool
     var loopStart: Double? = nil
     var loopEnd: Double? = nil
     var onEnd: () -> Void = {}
     @State private var dragging = false
 
+    private let wavelength: CGFloat = 28, stroke: CGFloat = 4, gap: CGFloat = 5
+
     var body: some View {
         GeometryReader { g in
-            let clamped = min(max(value, 0), 1)
-            let h: CGFloat = dragging ? 11 : 7
-            ZStack(alignment: .leading) {
-                Capsule()
-                    .fill(.white.opacity(0.22))
-                    .frame(height: h)
-                if let a = loopStart {
-                    let b = loopEnd ?? max(a, clamped)
-                    let x = g.size.width * min(a, b)
-                    let w = max(4, g.size.width * abs(b - a))
-                    Capsule()
-                        .fill(Color(red: 0.20, green: 0.84, blue: 0.45).opacity(0.55))
-                        .frame(width: w, height: h)
-                        .offset(x: x)
+            TimelineView(.animation(paused: !moving)) { timeline in
+                Canvas { context, size in
+                    draw(in: &context, size: size, seconds: timeline.date.timeIntervalSinceReferenceDate)
                 }
-                Capsule()
-                    .fill(.white.opacity(dragging ? 0.95 : 0.78))
-                    .frame(width: max(h, g.size.width * clamped), height: h)
             }
-            .frame(maxHeight: .infinity)
             .contentShape(.rect)
             .gesture(
                 DragGesture(minimumDistance: 0)
@@ -888,7 +867,52 @@ private struct AppleMusicBar: View {
                     }
             )
         }
-        .frame(height: 18)
+        .frame(height: 26)
+        // A tick on grab, every 2% of the track while dragging, and on release.
+        .sensoryFeedback(.selection, trigger: dragging ? Int(min(max(value, 0), 1) * 50) : -1)
+        .accessibilityElement()
+        .accessibilityLabel("播放進度")
+        .accessibilityValue("\(Int(min(max(value, 0), 1) * 100))%")
+        .accessibilityAdjustableAction { direction in
+            value = min(max(value + (direction == .increment ? 0.05 : -0.05), 0), 1)
+            onEnd()
+        }
+    }
+
+    private func draw(in context: inout GraphicsContext, size: CGSize, seconds: Double) {
+        let width = size.width, mid = size.height / 2
+        let x = width * CGFloat(min(max(value, 0), 1))
+        let amplitude: CGFloat = dragging || !moving ? 0 : 3
+        let phase = CGFloat(seconds) * 1.2 * .pi
+        let line = StrokeStyle(lineWidth: stroke, lineCap: .round)
+
+        var rest = Path()
+        rest.move(to: CGPoint(x: min(width, x + gap + stroke / 2), y: mid))
+        rest.addLine(to: CGPoint(x: width - stroke, y: mid))
+        context.stroke(rest, with: .color(.white.opacity(0.22)), style: line)
+        context.fill(Path(ellipseIn: CGRect(x: width - stroke, y: mid - stroke / 2, width: stroke, height: stroke)), with: .color(.white.opacity(0.78)))
+
+        if let a = loopStart {
+            let b = loopEnd ?? max(a, Double(x / max(width, 1)))
+            var loop = Path()
+            loop.move(to: CGPoint(x: width * min(a, b), y: mid))
+            loop.addLine(to: CGPoint(x: width * max(a, b), y: mid))
+            context.stroke(loop, with: .color(Color(red: 0.20, green: 0.84, blue: 0.45).opacity(0.55)), style: line)
+        }
+
+        if x - gap > stroke / 2 {
+            var wave = Path()
+            wave.move(to: CGPoint(x: stroke / 2, y: mid + amplitude * sin(stroke / 2 / wavelength * 2 * .pi - phase)))
+            var px = stroke / 2 + 1
+            while px <= x - gap - stroke / 2 {
+                let angle = px / wavelength * 2 * .pi - phase
+                wave.addLine(to: CGPoint(x: px, y: mid + amplitude * sin(angle)))
+                px += 1
+            }
+            context.stroke(wave, with: .color(.white.opacity(0.9)), style: line)
+        }
+        let thumbHeight: CGFloat = dragging ? 28 : 22
+        context.fill(Path(roundedRect: CGRect(x: x - 2, y: mid - thumbHeight / 2, width: 4, height: thumbHeight), cornerRadius: 2), with: .color(.white))
     }
 }
 
@@ -1250,55 +1274,6 @@ private struct IOSAirPlayPicker: UIViewRepresentable {
 }
 #endif
 
-// MARK: - System Volume Bar (controls iPhone hardware volume cleanly on iOS)
-
-private struct SystemVolumeBar: View {
-    #if os(iOS)
-    @State private var volume: Double = Double(AVAudioSession.sharedInstance().outputVolume)
-    @State private var volumeSlider: UISlider?
-
-    var body: some View {
-        ZStack {
-            HiddenVolumeBridge { slider in volumeSlider = slider }
-                .frame(width: 1, height: 1)
-                .opacity(0.001)
-            AppleMusicBar(
-                value: Binding(
-                    get: { volume },
-                    set: { next in
-                        volume = next
-                        volumeSlider?.value = Float(next)
-                    }
-                )
-            )
-        }
-        .onAppear {
-            volume = Double(AVAudioSession.sharedInstance().outputVolume)
-        }
-    }
-    #else
-    @State private var volume = 0.75
-    var body: some View {
-        AppleMusicBar(value: $volume)
-    }
-    #endif
-}
-
-#if os(iOS)
-private struct HiddenVolumeBridge: UIViewRepresentable {
-    let onSlider: (UISlider) -> Void
-    func makeUIView(context: Context) -> MPVolumeView {
-        let v = MPVolumeView(frame: .zero)
-        v.alpha = 0.01
-        if let s = v.subviews.compactMap({ $0 as? UISlider }).first {
-            Task { @MainActor in onSlider(s) }
-        }
-        return v
-    }
-    func updateUIView(_ uiView: MPVolumeView, context: Context) {}
-}
-#endif
-
 // MARK: - Synced Lyrics Pane (matches Apple Music IMG_2884)
 
 private struct LyricsPane: View {
@@ -1485,7 +1460,7 @@ private struct RubyLayout: ViewModifier {
     }
 }
 
-/** Draws the line, then each marked piece's reading centred over it, squeezed when wider than its kanji. */
+/** Draws the line, then each marked piece's reading centred over it, squeezed when wider than its kanji and kept inside the line. */
 private struct RubyRenderer: TextRenderer {
     let kanaSize: CGFloat
     let opacity: Double
@@ -1493,6 +1468,8 @@ private struct RubyRenderer: TextRenderer {
     var displayPadding: EdgeInsets { EdgeInsets(top: kanaSize + 4, leading: kanaSize, bottom: 0, trailing: kanaSize) }
 
     func draw(layout: Text.Layout, in ctx: inout GraphicsContext) {
+        // The lyrics scroll view clips at the text's edges, so a reading wider than the first or last kanji is pushed inside.
+        let bounds = layout.reduce(CGRect.null) { $0.union($1.typographicBounds.rect) }
         for row in layout {
             ctx.draw(row)
             var order: [Int] = []
@@ -1511,9 +1488,11 @@ private struct RubyRenderer: TextRenderer {
                 guard let (kana, rect) = pieces[id] else { continue }
                 let reading = ctx.resolve(Text(kana).font(.system(size: kanaSize, weight: .semibold)).foregroundStyle(.white.opacity(opacity)))
                 let width = reading.measure(in: CGSize(width: CGFloat.infinity, height: .infinity)).width
+                let drawn = min(width, rect.width + kanaSize / 2)
+                let x = min(max(rect.midX, bounds.minX + drawn / 2), bounds.maxX - drawn / 2)
                 var kanaCtx = ctx
-                kanaCtx.translateBy(x: rect.midX, y: rect.minY)
-                if width > rect.width + kanaSize / 2 { kanaCtx.scaleBy(x: (rect.width + kanaSize / 2) / width, y: 1) }
+                kanaCtx.translateBy(x: x, y: rect.minY)
+                if width > drawn { kanaCtx.scaleBy(x: drawn / width, y: 1) }
                 kanaCtx.draw(reading, at: .zero, anchor: .bottom)
             }
         }

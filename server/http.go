@@ -159,6 +159,7 @@ func (s *Server) routes() http.Handler {
 
 	auth("GET /api/photos/timeline", s.timeline)
 	auth("GET /api/photos/months", s.months)
+	auth("GET /api/photos/status", s.photosStatus)
 	auth("GET /api/photos/favorites", s.listFavorites)
 	auth("GET /api/photos/deleted", s.listDeleted)
 	auth("GET /api/photos/places", s.places)

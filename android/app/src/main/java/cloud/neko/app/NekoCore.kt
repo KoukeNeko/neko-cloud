@@ -83,6 +83,7 @@ object ApiPaths {
     fun backupUpload(id: String): String = "/backup/devices/$id/upload"
     const val PHOTOS_TIMELINE = "/photos/timeline"
     const val PHOTOS_MONTHS = "/photos/months"
+    const val PHOTOS_STATUS = "/photos/status"
     const val PHOTOS_FAVORITES = "/photos/favorites"
     const val PHOTOS_DELETED = "/photos/deleted"
     const val PHOTOS_PLACES = "/photos/places"
@@ -277,6 +278,13 @@ data class Library(
     val total: Long = 0L,
     val free: Long = 0L,
     val role: String = "",
+)
+
+@Serializable
+data class PhotoIndexStatus(
+    val indexed: Int,
+    val total: Int? = null,
+    val scanning: Boolean = false,
 )
 
 @Serializable

@@ -6,8 +6,10 @@ import (
 	"log"
 	"os"
 	"path"
+	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -110,6 +112,11 @@ func (s *Server) reindexChanged(ctx context.Context, l Library) (bool, error) {
 		// library emptied behind Neko's back: keep the old rows rather than blank out search.
 		return false, nil
 	}
+	photos, music := scanCounts(rows, l.PhotoFolder)
+	if _, err := tx.Exec(ctx, `UPDATE libraries SET music_files = $2,
+		photo_files = CASE WHEN photos AND photo_folder = $4 THEN $3::int END WHERE id = $1`, l.ID, music, photos, l.PhotoFolder); err != nil {
+		return false, err
+	}
 	// Write only what differs: rewriting every row of a big library each pass bloats the table
 	// and keeps a slow disk busy for longer than the pass interval.
 	var stale []string
@@ -200,11 +207,11 @@ func ancestors(rel string) []string {
 // pass (a library was just added).
 func (s *Server) indexLoop(ctx context.Context) {
 	for {
-		rows, err := s.db.Query(ctx, `SELECT id, name, path, photos FROM libraries`)
+		rows, err := s.db.Query(ctx, `SELECT id, name, path, photos, photo_folder FROM libraries`)
 		if err == nil {
 			libs, _ := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Library, error) {
 				var l Library
-				return l, row.Scan(&l.ID, &l.Name, &l.Path, &l.Photos)
+				return l, row.Scan(&l.ID, &l.Name, &l.Path, &l.Photos, &l.PhotoFolder)
 			})
 			for _, l := range libs {
 				changed, err := s.reindexChanged(ctx, l)
@@ -234,4 +241,26 @@ func (s *Server) requestReindex() {
 	case s.kick <- struct{}{}:
 	default:
 	}
+}
+
+// scanCounts counts the files the scans track, outside skipped folders: photos and videos under the
+// photo folder (jobScan) and audio anywhere (scanMusic).
+func scanCounts(rows []fileRow, photoFolder string) (photos, music int) {
+	skipped := func(rel string) bool { return slices.ContainsFunc(strings.Split(path.Dir(rel), "/"), skipDir) }
+	for _, r := range rows {
+		if r.dir {
+			continue
+		}
+		if isAudio(r.name) && !skipped(r.rel) {
+			music++
+		}
+		rel, ok := r.rel, true
+		if photoFolder != "" {
+			rel, ok = strings.CutPrefix(rel, photoFolder+"/")
+		}
+		if ok && mediaKind(r.name) != "" && utf8.ValidString(r.rel) && !skipped(rel) {
+			photos++
+		}
+	}
+	return photos, music
 }

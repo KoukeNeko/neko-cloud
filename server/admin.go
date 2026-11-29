@@ -284,7 +284,7 @@ func (s *Server) setLibraryPhotos(w http.ResponseWriter, r *http.Request) error 
 		if err := checkNested(ctx, tx, id, filepath.Join(path, filepath.FromSlash(folder)), in.Photos); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `UPDATE libraries SET photos = $2, photo_folder = $3 WHERE id::text = $1`, id, in.Photos, folder); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE libraries SET photos = $2, photo_folder = $3, photo_files = NULL WHERE id::text = $1`, id, in.Photos, folder); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `UPDATE assets SET missing = true WHERE library_id::text = $1 AND NOT missing
@@ -306,6 +306,7 @@ func (s *Server) setLibraryPhotos(w http.ResponseWriter, r *http.Request) error 
 		return err
 	}
 	s.wakeWorkers()
+	s.requestReindex() // recounts photo_files for the new folder
 	w.WriteHeader(204)
 	return nil
 }

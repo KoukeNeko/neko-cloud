@@ -88,6 +88,7 @@ pub mod paths {
     pub fn backup_upload(id: &str) -> String { format!("/backup/devices/{id}/upload") }
     pub const PHOTOS_TIMELINE: &str = "/photos/timeline";
     pub const PHOTOS_MONTHS: &str = "/photos/months";
+    pub const PHOTOS_STATUS: &str = "/photos/status";
     pub const PHOTOS_FAVORITES: &str = "/photos/favorites";
     pub const PHOTOS_DELETED: &str = "/photos/deleted";
     pub const PHOTOS_PLACES: &str = "/photos/places";
@@ -343,6 +344,16 @@ pub struct Library {
     pub free: u64,
     #[serde(default, deserialize_with = "null_as_default")]
     pub role: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PhotoIndexStatus {
+    pub indexed: u32,
+    #[serde(default)]
+    pub total: Option<u32>,
+    #[serde(default)]
+    pub scanning: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

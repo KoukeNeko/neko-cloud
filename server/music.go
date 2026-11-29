@@ -451,6 +451,13 @@ func (s *Server) musicSummary(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	out["pending"], out["scanning"] = pending, scanning
+	// Audio files on disk as of the last file-index pass; null until every library has had one.
+	var files *int
+	if err := s.db.QueryRow(r.Context(), `SELECT CASE WHEN bool_and(l.music_files IS NOT NULL) THEN sum(l.music_files)::int END
+		FROM libraries l WHERE `+canSee(r, "l.id")+libsOnly(r, "l.id")).Scan(&files); err != nil {
+		return err
+	}
+	out["files"] = files
 	// Every library the user can see, ignoring lib=, so clients can offer any of them as a music source.
 	type libCount struct {
 		ID      string `json:"id"`

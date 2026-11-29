@@ -75,6 +75,7 @@ export declare const ApiPaths: Readonly<{
   backupUpload: (id: string) => string;
   photosTimeline: string;
   photosMonths: string;
+  photosStatus: string;
   photosFavorites: string;
   photosDeleted: string;
   photosPlaces: string;
@@ -257,6 +258,12 @@ export interface Library {
   total?: number;
   free?: number;
   role?: string;
+}
+
+export interface PhotoIndexStatus {
+  indexed: number;
+  total?: number | null;
+  scanning: boolean;
 }
 
 export interface LibraryMember {

@@ -75,6 +75,7 @@ export const ApiPaths = Object.freeze({
   backupUpload: (id) => `/backup/devices/${encodeURIComponent(id)}/upload`,
   photosTimeline: "/photos/timeline",
   photosMonths: "/photos/months",
+  photosStatus: "/photos/status",
   photosFavorites: "/photos/favorites",
   photosDeleted: "/photos/deleted",
   photosPlaces: "/photos/places",

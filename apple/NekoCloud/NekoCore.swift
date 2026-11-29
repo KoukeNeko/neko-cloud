@@ -76,6 +76,7 @@ enum ApiPaths {
     nonisolated static func backupUpload(_ id: String) -> String { "/backup/devices/\(id)/upload" }
     nonisolated static let photosTimeline = "/photos/timeline"
     nonisolated static let photosMonths = "/photos/months"
+    nonisolated static let photosStatus = "/photos/status"
     nonisolated static let photosFavorites = "/photos/favorites"
     nonisolated static let photosDeleted = "/photos/deleted"
     nonisolated static let photosPlaces = "/photos/places"
@@ -258,6 +259,12 @@ struct Library: Codable, Sendable, Hashable, Identifiable {
     var total: Int64? = nil
     var free: Int64? = nil
     var role: String? = nil
+}
+
+struct PhotoIndexStatus: Codable, Sendable, Hashable {
+    let indexed: Int
+    var total: Int? = nil
+    var scanning: Bool = false
 }
 
 struct LibraryMember: Codable, Sendable, Hashable, Identifiable {

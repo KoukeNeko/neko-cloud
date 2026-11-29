@@ -103,13 +103,13 @@ func (s *Server) watchLoop(ctx context.Context) {
 	}
 
 	syncLibraries := func() {
-		rows, err := s.db.Query(ctx, `SELECT id, name, path, photos FROM libraries`)
+		rows, err := s.db.Query(ctx, `SELECT id, name, path, photos, photo_folder FROM libraries`)
 		if err != nil {
 			return
 		}
 		libs, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Library, error) {
 			var l Library
-			return l, row.Scan(&l.ID, &l.Name, &l.Path, &l.Photos)
+			return l, row.Scan(&l.ID, &l.Name, &l.Path, &l.Photos, &l.PhotoFolder)
 		})
 		if err != nil {
 			return

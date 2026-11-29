@@ -633,3 +633,24 @@ func (s *Server) restorePhoto(w http.ResponseWriter, r *http.Request) error {
 	w.WriteHeader(204)
 	return nil
 }
+
+// photosStatus compares the photos indexed so far (with a thumbnail) with the photo files on disk.
+func (s *Server) photosStatus(w http.ResponseWriter, r *http.Request) error {
+	var st struct {
+		Indexed  int  `json:"indexed"`
+		Total    *int `json:"total"` // null until every photo library has had a file-index pass
+		Scanning bool `json:"scanning"`
+	}
+	if err := s.db.QueryRow(r.Context(), `SELECT
+		(SELECT count(*) FROM assets a JOIN libraries l ON l.id = a.library_id
+			WHERE l.photos AND a.thumb_ready AND NOT a.missing AND a.deleted_at IS NULL AND `+canSee(r, "l.id")+`),
+		(SELECT CASE WHEN bool_and(l.photo_files IS NOT NULL) THEN sum(l.photo_files)::int END FROM libraries l
+			WHERE l.photos AND `+canSee(r, "l.id")+`),
+		EXISTS (SELECT 1 FROM jobs j JOIN libraries l ON l.id::text = j.payload->>'library'
+			WHERE j.kind = 'scan_library' AND j.status IN ('queued', 'running') AND l.photos AND `+canSee(r, "l.id")+`)`).
+		Scan(&st.Indexed, &st.Total, &st.Scanning); err != nil {
+		return err
+	}
+	writeJSON(w, 200, st)
+	return nil
+}

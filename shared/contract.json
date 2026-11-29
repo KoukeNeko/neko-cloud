@@ -166,6 +166,14 @@
       ]
     },
     {
+      "name": "PhotoIndexStatus",
+      "fields": [
+        { "name": "indexed", "type": "int" },
+        { "name": "total", "type": "int", "nullable": true },
+        { "name": "scanning", "type": "bool", "default": false }
+      ]
+    },
+    {
       "name": "LibraryMember",
       "identifiable": "id",
       "fields": [
@@ -488,6 +496,7 @@
 
     { "id": "photosTimeline", "method": "GET", "path": "/photos/timeline", "auth": "user", "query": ["cursor", "kind", "fav", "q", "lib", "dir", "person", "with", "only", "place", "limit"] },
     { "id": "photosMonths", "method": "GET", "path": "/photos/months", "auth": "user", "query": ["by", "kind", "fav", "q", "person", "with", "only", "place"] },
+    { "id": "photosStatus", "method": "GET", "path": "/photos/status", "auth": "user" },
     { "id": "photosFavorites", "method": "GET", "path": "/photos/favorites", "auth": "user" },
     { "id": "photosDeleted", "method": "GET", "path": "/photos/deleted", "auth": "user" },
     { "id": "photosPlaces", "method": "GET", "path": "/photos/places", "auth": "user" },

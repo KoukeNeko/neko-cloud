@@ -42,6 +42,9 @@ CREATE TABLE IF NOT EXISTS assets (
     UNIQUE (library_id, rel_path)
 );
 ALTER TABLE libraries ADD COLUMN IF NOT EXISTS photo_folder text NOT NULL DEFAULT '';
+-- Files on disk the photo and music scans track, as of the last file-index pass; NULL until counted.
+ALTER TABLE libraries ADD COLUMN IF NOT EXISTS photo_files int;
+ALTER TABLE libraries ADD COLUMN IF NOT EXISTS music_files int;
 
 -- Photo scope follows the existing library and asset IDs, including when files are moved or restored.
 CREATE OR REPLACE FUNCTION guard_photo_folder() RETURNS trigger LANGUAGE plpgsql AS $$

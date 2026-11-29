@@ -78,6 +78,27 @@ func TestNestedPhotoLibrary(t *testing.T) {
 	if err := s.db.QueryRow(ctx, `SELECT missing FROM assets WHERE library_id=$1 AND rel_path='texture.png'`, lib).Scan(&outsideMissing); err != nil || !outsideMissing {
 		t.Fatalf("out-of-scope photo was visible: missing=%v err=%v", outsideMissing, err)
 	}
+	// Index status counts what the scans would track: photos under the folder outside @eaDir, audio anywhere.
+	os.MkdirAll(filepath.Join(photos, "@eaDir"), 0o755)
+	os.WriteFile(filepath.Join(photos, "@eaDir", "SYNOPHOTO_THUMB_M.jpg"), []byte("x"), 0o644)
+	os.WriteFile(filepath.Join(photos, "song.mp3"), []byte("x"), 0o644)
+	os.WriteFile(filepath.Join(home, "root.mp3"), []byte("x"), 0o644)
+	if st := c.do("GET", "/api/photos/status", nil, 200); st["total"] != nil {
+		t.Fatalf("total before the folder was counted: %v", st)
+	}
+	l, err := s.library(ctx, lib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.reindex(ctx, l); err != nil {
+		t.Fatal(err)
+	}
+	if st := c.do("GET", "/api/photos/status", nil, 200); st["total"] != float64(1) || st["indexed"] != float64(0) {
+		t.Fatalf("photo status: %v", st)
+	}
+	if files := c.do("GET", "/api/music", nil, 200)["files"]; files != float64(2) {
+		t.Fatalf("music files: %v", files)
+	}
 	c.do("PUT", "/api/admin/libraries/"+lib+"/photos", map[string]any{"photos": true, "folder": ""}, 204)
 	if err := s.jobScan(ctx, lib); err != nil {
 		t.Fatal(err)

@@ -15,7 +15,7 @@ Neko Cloud 是部署於 NAS 的檔案、相片與裝置備份服務。伺服器�
 
 ## NAS 安裝
 
-部署前，請確認 NAS 支援下表所列的 Docker Compose 工具，並準備要掛載的共享資料夾。本指南使用 GitHub Actions 發布至 GHCR 的公開映像，支援 `linux/amd64`（x86-64）及 `linux/arm64`（AArch64）。[v0.0.21 發布資訊](https://github.com/KoukeNeko/neko-cloud/releases/tag/v0.0.21)
+部署前，請確認 NAS 支援下表所列的 Docker Compose 工具，並準備要掛載的共享資料夾。本指南使用 GitHub Actions 發布至 GHCR 的公開映像，支援 `linux/amd64`（x86-64）及 `linux/arm64`（AArch64）。[v0.0.22 發布資訊](https://github.com/KoukeNeko/neko-cloud/releases/tag/v0.0.22)
 
 | 平台 | 安裝入口 | NAS 媒體路徑範例 |
 | --- | --- | --- |
@@ -35,7 +35,7 @@ Neko Cloud 是部署於 NAS 的檔案、相片與裝置備份服務。伺服器�
 
 下方的 `docker-compose.yml` 包含 PostgreSQL、Neko Cloud（`nekod` 提供 API，`web` 提供網頁，`worker` 負責掃描、縮圖與索引）、ML 服務、一鍵更新服務（`updater`）及兩個 Synology 共享資料夾掛載。可將同一份檔案用於 NAS 的 Compose 專案編輯器或[指令列部署](#指令列安裝)。
 
-1. 映像標籤已固定在支援一鍵更新的版本 `${NEKO_VERSION:-0.0.21}`（若要部署其他版本，可在 [GitHub Releases](https://github.com/KoukeNeko/neko-cloud/releases) 查看版號並調整 `NEKO_VERSION` 和 `NEKO_UPDATER_VERSION`）。日後從 Web／App 點擊「更新伺服器」時，系統會把新版寫入同目錄 `.env` 內的 `NEKO_VERSION`。
+1. 映像標籤已固定在支援一鍵更新的版本 `${NEKO_VERSION:-0.0.22}`（若要部署其他版本，可在 [GitHub Releases](https://github.com/KoukeNeko/neko-cloud/releases) 查看版號並調整 `NEKO_VERSION` 和 `NEKO_UPDATER_VERSION`）。日後從 Web／App 點擊「更新伺服器」時，系統會把新版寫入同目錄 `.env` 內的 `NEKO_VERSION`。
 2. 將兩處 `REPLACE_WITH_HEX_PASSWORD` 替換為同一組隨機資料庫密碼。可執行 `openssl rand -hex 24` 產生十六進位字串，直接用於資料庫連線網址。
 3. 調整 `updater` 的專案路徑、名稱與掛載（若不需從網頁／App 一鍵更新，可整個省略 `updater`、`NEKO_UPDATE_DIR` 及 `updatedata`）：
    - `NEKO_UPDATE_PROJECT_DIR` 與掛載 `/volume1/docker/neko-cloud:/volume1/docker/neko-cloud` 的**左右兩端**都必須填入 NAS 上實際的專案資料夾絕對路徑（容器內的 Compose 須透過相同路徑交由主機 Docker 執行並寫入 `.env`）。
@@ -61,7 +61,7 @@ services:
       retries: 10
 
   nekod:
-    image: ghcr.io/koukeneko/neko-cloud:${NEKO_VERSION:-0.0.21}
+    image: ghcr.io/koukeneko/neko-cloud:${NEKO_VERSION:-0.0.22}
     restart: unless-stopped
     stop_grace_period: 30s
     depends_on:
@@ -84,13 +84,13 @@ services:
       - "/volume1/music:/media/music"
 
   web:
-    image: ghcr.io/koukeneko/neko-cloud:${NEKO_VERSION:-0.0.21}
+    image: ghcr.io/koukeneko/neko-cloud:${NEKO_VERSION:-0.0.22}
     restart: unless-stopped
     environment:
       NEKO_ROLE: web
 
   worker:
-    image: ghcr.io/koukeneko/neko-cloud:${NEKO_VERSION:-0.0.21}
+    image: ghcr.io/koukeneko/neko-cloud:${NEKO_VERSION:-0.0.22}
     restart: unless-stopped
     stop_grace_period: 30s
     depends_on:
@@ -108,7 +108,7 @@ services:
       - "/volume1/music:/media/music"
 
   ml:
-    image: ghcr.io/koukeneko/neko-cloud-ml:${NEKO_VERSION:-0.0.21}
+    image: ghcr.io/koukeneko/neko-cloud-ml:${NEKO_VERSION:-0.0.22}
     restart: unless-stopped
     volumes:
       - mlmodels:/models
@@ -124,7 +124,7 @@ services:
       start_period: 30m
 
   updater:
-    image: ghcr.io/koukeneko/neko-cloud:updater-${NEKO_UPDATER_VERSION:-0.0.21}
+    image: ghcr.io/koukeneko/neko-cloud:updater-${NEKO_UPDATER_VERSION:-0.0.22}
     restart: unless-stopped
     environment:
       NEKO_UPDATE_PROJECT_DIR: /volume1/docker/neko-cloud
@@ -271,19 +271,19 @@ docker compose -f docker-compose.yml up -d
    ```sh
    mkdir -p neko-cloud
    cd neko-cloud
-   release_url=https://raw.githubusercontent.com/KoukeNeko/neko-cloud/v0.0.21
+   release_url=https://raw.githubusercontent.com/KoukeNeko/neko-cloud/v0.0.22
    curl -fsSL "$release_url/docker-compose.yml" -o docker-compose.yml
    curl -fsSL "$release_url/.env.example" -o .env
    ```
 
-2. 編輯同目錄的 `.env`，設定資料庫密碼及媒體路徑。保留 `NEKO_VERSION=0.0.21` 以使用本指南指定的版本。
+2. 編輯同目錄的 `.env`，設定資料庫密碼及媒體路徑。保留 `NEKO_VERSION=0.0.22` 以使用本指南指定的版本。
 
    ```dotenv
    NEKO_DB_PASSWORD=REPLACE_WITH_HEX_PASSWORD
    NEKO_MEDIA=/srv/media
    NEKO_BIND=0.0.0.0:8080
-   NEKO_VERSION=0.0.21
-   NEKO_UPDATER_VERSION=0.0.21
+   NEKO_VERSION=0.0.22
+   NEKO_UPDATER_VERSION=0.0.22
    ```
 
    `NEKO_MEDIA` 指定掛載到容器 `/media` 的主機資料夾。設定精靈可以選取其中的子資料夾，例如主機上的 `/srv/media/Photos` 會顯示為 `/media/Photos`。若要索引某個共享資料夾的全部內容，請將 `NEKO_MEDIA` 設為 `./media`，建立空的 `media` 目錄，再將共享資料夾掛載至 `/media/library`。[新增掛載的方式](#掛載多個資料夾)
@@ -337,9 +337,9 @@ docker compose -f docker-compose.yml up -d
 
 | GHCR 映像 | 用途 |
 | --- | --- |
-| `ghcr.io/koukeneko/neko-cloud:0.0.21` | 伺服器與內建網頁 |
-| `ghcr.io/koukeneko/neko-cloud-ml:0.0.21` | 選用的內容搜尋與人物辨識 |
-| `ghcr.io/koukeneko/neko-cloud:updater-0.0.21` | 選用的 Compose 一鍵更新代理 |
+| `ghcr.io/koukeneko/neko-cloud:0.0.22` | 伺服器與內建網頁 |
+| `ghcr.io/koukeneko/neko-cloud-ml:0.0.22` | 選用的內容搜尋與人物辨識 |
+| `ghcr.io/koukeneko/neko-cloud:updater-0.0.22` | 選用的 Compose 一鍵更新代理 |
 
 `latest` 隨預設分支的建置更新。指定發布版本標籤可固定部署版本。
 
@@ -363,9 +363,9 @@ docker compose -f docker-compose.yml up -d
 既有的 `0.0.1` 部署須先手動升級至包含本功能的版本（`0.0.2` 或更新版本）。更新服務使用單一 Compose 檔案，並要求已部署的 Neko 映像固定在可比較的版本（不可為 `latest`）。NAS 必須能連線到 GitHub 及 GHCR。
 
 - **使用專案的 Compose 檔案**：在 `.env` 將 `NEKO_VERSION` 設為已部署的版本號，並填入 Docker 主機上的絕對專案路徑，例如 `NEKO_UPDATE_PROJECT_DIR=/volume1/docker/neko-cloud`。在原專案目錄執行 `docker compose --profile update up -d --no-build`，並帶入原本已啟用的 profiles。[Compose 檔案](docker-compose.yml)
-- **使用 NAS 單檔範例**：新部署可直接使用上方的[完整 YAML](#圖形介面用的-compose-yaml)（已內建 `updater` 與 `${NEKO_VERSION:-0.0.21}`）。既有的 `0.0.1` 專案則比對該範例，補上 `${NEKO_VERSION:-0.0.21}` 映像標籤、`NEKO_UPDATE_DIR: /updates`、`updatedata` 資料卷及 `updater` 服務（確認專案路徑、專案名稱與檔名一致），儲存並重新部署即可。
+- **使用 NAS 單檔範例**：新部署可直接使用上方的[完整 YAML](#圖形介面用的-compose-yaml)（已內建 `updater` 與 `${NEKO_VERSION:-0.0.22}`）。既有的 `0.0.1` 專案則比對該範例，補上 `${NEKO_VERSION:-0.0.22}` 映像標籤、`NEKO_UPDATE_DIR: /updates`、`updatedata` 資料卷及 `updater` 服務（確認專案路徑、專案名稱與檔名一致），儲存並重新部署即可。
 
-既有專案要使用 0.0.21 的分開更新，請先更新 `updater` 容器。在原專案的 `.env` 設定 `NEKO_UPDATER_VERSION=0.0.21`。若舊的 NAS YAML 還沒使用 `NEKO_UPDATER_VERSION`，只需把 `services.updater.image` 改為 `ghcr.io/koukeneko/neko-cloud:updater-0.0.21`。在原專案目錄執行 `docker compose pull updater`，再執行 `docker compose up -d --no-deps updater`。之後便可從 Web／App 更新伺服器。
+既有專案要使用 0.0.22 的分開更新，請先更新 `updater` 容器。在原專案的 `.env` 設定 `NEKO_UPDATER_VERSION=0.0.22`。若舊的 NAS YAML 還沒使用 `NEKO_UPDATER_VERSION`，只需把 `services.updater.image` 改為 `ghcr.io/koukeneko/neko-cloud:updater-0.0.22`。在原專案目錄執行 `docker compose pull updater`，再執行 `docker compose up -d --no-deps updater`。之後便可從 Web／App 更新伺服器。
 
 更新服務會在確認服務啟動後把選定版本寫入專案目錄的 `.env`，以便下次重新部署沿用。`updater` 需要三個掛載：`updatedata:/updates` 與 `nekod` 共用狀態（不須備份）、專案目錄雙向同路徑掛載供讀寫 Compose 與 `.env`，以及 `/var/run/docker.sock`（授予 Docker 主機管理權限，僅掛載至 `updater`）。若更新失敗，請查看 `updater` 日誌，再從任一管理入口重新檢查並重試。新版發布說明若要求修改 Compose 結構，請在 NAS 手動套用該變更。
 

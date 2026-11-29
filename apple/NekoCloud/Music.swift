@@ -979,5 +979,9 @@ nonisolated func parseLRC(_ s: String) -> [Lyrics.Line] {
 /** An item from the NAS, sent with the account's token. */
 func authorizedItem(_ url: URL) -> AVPlayerItem {
     // AVFoundation has no public API for request headers; this options key is the widely used one.
-    AVPlayerItem(asset: AVURLAsset(url: Api.routed(url), options: ["AVURLAssetHTTPHeaderFieldsKey": Api.authHeaders]))
+    // Precise timing: without it a seek in a VBR or seektable-less stream lands elsewhere than currentTime says, and lyrics drift.
+    AVPlayerItem(asset: AVURLAsset(url: Api.routed(url), options: [
+        "AVURLAssetHTTPHeaderFieldsKey": Api.authHeaders,
+        AVURLAssetPreferPreciseDurationAndTimingKey: true,
+    ]))
 }

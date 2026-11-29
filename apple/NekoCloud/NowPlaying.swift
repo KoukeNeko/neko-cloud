@@ -576,8 +576,9 @@ struct NowPlayingScreen: View {
                     @Bindable var music = music
                     Menu("歌詞來源", systemImage: "text.quote") {
                         Picker("歌詞來源", selection: $music.selectedLyrics) {
-                            ForEach(music.lyricVersions.indices, id: \.self) { index in
-                                Text(music.lyricVersions[index].sourceName ?? "歌詞版本 \(index + 1)").tag(index)
+                            // Carry each version into its row: a stale row re-read by index crashes once the next track empties the list.
+                            ForEach(Array(music.lyricVersions.enumerated()), id: \.offset) { index, version in
+                                Text(version.sourceName ?? "歌詞版本 \(index + 1)").tag(index)
                             }
                         }
                     }

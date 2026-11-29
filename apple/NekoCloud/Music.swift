@@ -399,8 +399,8 @@ enum TrackCache {
 
 // MARK: - Lyrics
 
-struct Lyrics: Sendable {
-    struct Word: Sendable, Hashable {
+struct Lyrics: Codable, Sendable {
+    struct Word: Codable, Sendable, Hashable {
         let time: Double
         let duration: Double
         let text: String
@@ -412,7 +412,7 @@ struct Lyrics: Sendable {
         let text: String
         var kana: String? = nil
     }
-    struct Line: Identifiable, Sendable {
+    struct Line: Identifiable, Codable, Sendable {
         let id: Int
         let time: Double?
         let text: String
@@ -471,6 +471,25 @@ struct Lyrics: Sendable {
     func current(at t: Double) -> Int? { synced ? lines.last { ($0.time ?? 0) <= t }?.id : nil }
 }
 
+/** The lyrics version chosen for each song, kept on the device so it shows at once and offline. */
+enum LyricsCache {
+    nonisolated static let dir: URL = {
+        let d = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appending(path: "lyrics")
+        try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+        return d
+    }()
+
+    static func read(_ track: String) -> Lyrics? {
+        (try? Data(contentsOf: dir.appending(path: track))).flatMap { try? JSONDecoder().decode(Lyrics.self, from: $0) }
+    }
+
+    static func write(_ track: String, _ l: Lyrics) {
+        let file = dir.appending(path: track)
+        guard let data = try? JSONEncoder().encode(l) else { return }
+        Task.detached(priority: .utility) { try? data.write(to: file, options: .atomic) }
+    }
+}
+
 /** "[mm:ss.xx]text" lines, a line may carry several stamps; anything else ([ar:], blank) is dropped. */
 nonisolated func parseLRC(_ s: String) -> [Lyrics.Line] {
     var out: [(Double, String)] = []
@@ -511,7 +530,10 @@ nonisolated func parseLRC(_ s: String) -> [Lyrics.Line] {
     private(set) var lyricRevision = 0
     @ObservationIgnored private var lyricPreview: Task<Bool, Never>?
     @ObservationIgnored private var lyricSourcesLoaded = false
-    var selectedLyrics = 0
+    /** Changing it from the source picker keeps that version on the device for the song. */
+    var selectedLyrics = 0 {
+        didSet { if lyricSourcesLoaded, selectedLyrics != oldValue { saveLyrics() } }
+    }
     var lyrics: Lyrics? { lyricVersions[safe: selectedLyrics] }
     var showNowPlaying = false
 
@@ -996,6 +1018,10 @@ nonisolated func parseLRC(_ s: String) -> [Lyrics.Line] {
     }
 
     private func prefetchLyrics(_ id: String) {
+        if let saved = LyricsCache.read(id) {
+            lyricVersions = [saved]
+            return
+        }
         let revision = lyricRevision
         lyricPreview = Task { [weak self] in
             let reply = try? await Api.lyricVersions(id, quick: true)
@@ -1017,12 +1043,21 @@ nonisolated func parseLRC(_ s: String) -> [Lyrics.Line] {
         guard !Task.isCancelled, lyricRevision == revision else { return }
         lyricSourcesLoaded = reply != nil
         if let reply {
-            let selectedSource = lyrics?.source
+            // The version kept for this song stays; otherwise word-by-word timing wins over line timing.
+            let saved = LyricsCache.read(track.id)
             lyricVersions = reply.versions
-            selectedLyrics = lyricVersions.firstIndex { $0.source == selectedSource } ?? 0
+            if let saved, !lyricVersions.contains(where: { $0.source == saved.source }) { lyricVersions.insert(saved, at: 0) }
+            let pick = saved.flatMap { s in lyricVersions.firstIndex { $0.source == s.source } }
+                ?? lyricVersions.firstIndex(where: \.wordSynced) ?? 0
+            if pick == selectedLyrics { saveLyrics() } else { selectedLyrics = pick }
         } else if lyricVersions.isEmpty {
             lyricVersions = [Lyrics(text: "", synced: false)]
         }
+    }
+
+    private func saveLyrics() {
+        guard let id = current?.id, let l = lyrics, !l.lines.isEmpty else { return }
+        LyricsCache.write(id, l)
     }
 
     private func activateSession() {

@@ -20,6 +20,8 @@ struct AccountScreen: View {
     @State private var libraries: [Library] = []
     @State private var shareCount: Int?
     @State private var cacheBytes: Int64?
+    @State private var songCacheBytes: Int64?
+    @AppStorage(TrackCache.limitKey) private var songCacheGB = TrackCache.defaultGB
 
     @State private var loading = false
     @State private var probingLan = false
@@ -156,6 +158,38 @@ struct AccountScreen: View {
                     .buttonStyle(.bordered)
                     .controlSize(.small)
                     .disabled((cacheBytes ?? 0) == 0)
+                }
+                HStack(spacing: 12) {
+                    AccountTile(icon: "music.note", color: .secondary)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("音樂快取")
+                        Text(songCacheBytes.map { fmtBytes($0) } ?? "正在計算…")
+                            .font(.footnote.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button("清除") {
+                        TrackCache.clear()
+                        songCacheBytes = 0
+                        Toast.shared.show("已清除音樂快取")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled((songCacheBytes ?? 0) == 0)
+                }
+                Picker("音樂快取上限", selection: $songCacheGB) {
+                    ForEach(TrackCache.choices, id: \.self) { gb in
+                        Text(gb == 0 ? "關閉" : "\(gb) GB").tag(gb)
+                    }
+                }
+                .onChange(of: songCacheGB) {
+                    let limit = TrackCache.limit
+                    Task {
+                        songCacheBytes = await Task.detached(priority: .utility) {
+                            TrackCache.trim(to: limit)
+                            return TrackCache.bytes()
+                        }.value
+                    }
                 }
             } header: {
                 Text("裝置快取")
@@ -384,6 +418,7 @@ struct AccountScreen: View {
         if let libs { libraries = libs }
         if let sh { shareCount = sh.count }
         cacheBytes = bytes
+        songCacheBytes = await Task.detached(priority: .utility) { TrackCache.bytes() }.value
     }
 
     private func reloadSessions() async {

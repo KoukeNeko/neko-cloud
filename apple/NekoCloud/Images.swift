@@ -106,7 +106,7 @@ nonisolated final class ImageStore: @unchecked Sendable {
         Self.computeDiskBytes(dir: dir)
     }
 
-    private static func computeDiskBytes(dir: URL) -> Int64 {
+    static func computeDiskBytes(dir: URL) -> Int64 {
         guard let e = FileManager.default.enumerator(at: dir, includingPropertiesForKeys: [.fileSizeKey], options: [.skipsHiddenFiles]) else { return 0 }
         var total: Int64 = 0
         for case let u as URL in e {

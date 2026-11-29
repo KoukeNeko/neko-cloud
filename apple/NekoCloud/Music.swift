@@ -133,9 +133,13 @@ extension Api {
     static func coverURL(_ id: String?) -> URL? { id.flatMap { try? url(ApiPaths.musicCover($0)) } }
     /** The track's original file in a temporary folder, under its name on the NAS (or its title with the codec's extension). */
     static func downloadTrack(_ t: Track) async throws -> URL {
-        let ext = ["FLAC": "flac", "ALAC": "m4a", "AAC": "m4a", "MP3": "mp3", "OPUS": "opus", "VORBIS": "ogg", "WAV": "wav", "AIFF": "aiff", "DSD": "dsf"][t.codec.uppercased()] ?? "audio"
-        let name = (t.file ?? "").isEmpty ? "\(t.title.replacingOccurrences(of: "/", with: "-")).\(ext)" : t.file!
+        let name = (t.file ?? "").isEmpty ? "\(t.title.replacingOccurrences(of: "/", with: "-")).\(audioExtension(t))" : t.file!
         return try await download(try url(ApiPaths.musicStream(t.id)), name: name)
+    }
+    /** The extension AVFoundation needs to recognise the track's file on disk. */
+    nonisolated static func audioExtension(_ t: Track) -> String {
+        if let f = t.file, !(f as NSString).pathExtension.isEmpty { return (f as NSString).pathExtension }
+        return ["FLAC": "flac", "ALAC": "m4a", "AAC": "m4a", "MP3": "mp3", "OPUS": "opus", "VORBIS": "ogg", "WAV": "wav", "AIFF": "aiff", "DSD": "dsf"][t.codec.uppercased()] ?? "audio"
     }
     static func setTrackFavorite(_ id: String, _ on: Bool) async throws {
         try await send(on ? "PUT" : "DELETE", on ? ApiPaths.musicFavoritePut(id) : ApiPaths.musicFavoriteDelete(id))
@@ -322,6 +326,72 @@ nonisolated func dominantColor(from cg: CGImage) -> Color {
         albumDetails = [:]
         artistDetails = [:]
         coverColors = [:]
+    }
+}
+
+// MARK: - Song Cache
+
+/**
+ * Songs listened to on this device, kept like DS audio's cache so they play again from disk.
+ * The least recently played go first once the user's limit is passed.
+ */
+enum TrackCache {
+    static let limitKey = "music.cacheGB"
+    static let defaultGB = 5
+    static let choices = [0, 1, 5, 10, 20]
+    nonisolated static let dir: URL = {
+        let d = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appending(path: "music")
+        try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+        return d
+    }()
+
+    static var limit: Int64 { Int64(UserDefaults.standard.object(forKey: limitKey) as? Int ?? defaultGB) << 30 }
+
+    nonisolated static func file(_ t: Track) -> URL { dir.appending(path: "\(t.id).\(Api.audioExtension(t))") }
+
+    /** The cached copy of [t], marked as just played. */
+    static func local(_ t: Track) -> URL? {
+        let f = file(t)
+        guard FileManager.default.fileExists(atPath: f.path) else { return nil }
+        try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: f.path)
+        return f
+    }
+
+    /** Fetches [t] in the background; not over cellular, where the song has just been streamed once already. */
+    static func store(_ t: Track) {
+        let limit = limit
+        guard limit > 0, local(t) == nil, let url = try? Api.url(ApiPaths.musicStream(t.id)) else { return }
+        var req = Api.request(url)
+        req.allowsExpensiveNetworkAccess = false
+        let dest = file(t)
+        Task.detached(priority: .utility) {
+            // A failed fetch only means the song streams again next time.
+            guard let (tmp, resp) = try? await Api.http.download(for: req),
+                  (resp as? HTTPURLResponse)?.statusCode == 200 else { return }
+            try? FileManager.default.moveItem(at: tmp, to: dest)
+            trim(to: limit)
+        }
+    }
+
+    nonisolated static func trim(to limit: Int64) {
+        let keys: [URLResourceKey] = [.fileSizeKey, .contentModificationDateKey]
+        let files = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: keys)) ?? []
+        var entries = files.compactMap { u -> (url: URL, size: Int64, used: Date)? in
+            guard let v = try? u.resourceValues(forKeys: Set(keys)), let size = v.fileSize, let used = v.contentModificationDate else { return nil }
+            return (u, Int64(size), used)
+        }.sorted { $0.used < $1.used }
+        var total = entries.reduce(0) { $0 + $1.size }
+        while total > limit, !entries.isEmpty {
+            let oldest = entries.removeFirst()
+            try? FileManager.default.removeItem(at: oldest.url)
+            total -= oldest.size
+        }
+    }
+
+    nonisolated static func bytes() -> Int64 { ImageStore.computeDiskBytes(dir: dir) }
+
+    static func clear() {
+        Task.detached(priority: .utility) { trim(to: 0) }
     }
 }
 
@@ -543,11 +613,20 @@ nonisolated func parseLRC(_ s: String) -> [Lyrics.Line] {
     // ---- favourites ----
 
     /** A listen counts after 30 seconds, or halfway through a shorter track, as Spotify counts them. */
+    /** The cached copy when there is one, otherwise the stream from the NAS. */
+    private func playerItem(_ t: Track) -> AVPlayerItem? {
+        if let file = TrackCache.local(t) {
+            return AVPlayerItem(asset: AVURLAsset(url: file, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true]))
+        }
+        return (try? Api.url(ApiPaths.musicStream(t.id))).map(authorizedItem)
+    }
+
     private func countPlayIfListened(_ sec: Double) {
         guard let t = current, countedPlay != t.id, duration > 0, sec >= min(30, duration / 2) else { return }
         countedPlay = t.id
         // A lost count only thins 最近播放; it is not worth interrupting the music for.
         Task { try? await Api.recordPlay(t.id) }
+        TrackCache.store(t)
     }
 
     func loadFavs() async {
@@ -827,9 +906,7 @@ nonisolated func parseLRC(_ s: String) -> [Lyrics.Line] {
         preloadedItem = nil
         gaplessPreloaded = false
 
-        guard let nextTrack = nextTrackForGapless(),
-              let url = try? Api.url(ApiPaths.musicStream(nextTrack.id)) else { return }
-        let nextItem = authorizedItem(url)
+        guard let nextTrack = nextTrackForGapless(), let nextItem = playerItem(nextTrack) else { return }
         nextItem.audioTimePitchAlgorithm = playbackRate == 1.0 ? .timeDomain : .spectral
         if player.canInsert(nextItem, after: curItem) {
             player.insert(nextItem, after: curItem)
@@ -886,12 +963,11 @@ nonisolated func parseLRC(_ s: String) -> [Lyrics.Line] {
     }
 
     private func load() {
-        guard let t = current, let url = try? Api.url(ApiPaths.musicStream(t.id)) else { return }
+        guard let t = current, let item = playerItem(t) else { return }
         clearLoop()
         preloadedItem = nil
         gaplessPreloaded = false
         player.removeAllItems()
-        let item = authorizedItem(url)
         item.audioTimePitchAlgorithm = playbackRate == 1.0 ? .timeDomain : .spectral
         player.insert(item, after: nil)
         elapsed = 0

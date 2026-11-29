@@ -752,12 +752,18 @@ func TestEndToEnd(t *testing.T) {
 		t.Fatalf("check: %v", chk)
 	}
 	c.do("PUT", dev, map[string]any{"name": "小明的 Pixel", "platform": "android", "library": lib, "folder": "/Phones/Ming/", "byMonth": false, "rename": false}, 200)
-	if r := up("ms:3", "PXL_3.jpg", jpegBytes(t, color.RGBA{9, 9, 9, 255}), 201); r["path"] != "Phones/Ming/PXL_3.jpg" {
+	if r := up("ms:3", "PXL_3.jpg", jpegBytes(t, color.RGBA{9, 8, 7, 255}), 201); r["path"] != "Phones/Ming/PXL_3.jpg" {
 		t.Fatalf("custom folder: %v", r)
 	}
 	if l := c.do("GET", "/api/backup/devices", nil, 200)["list"].([]any); len(l) != 1 || l[0].(map[string]any)["items"].(float64) != 6 {
 		t.Fatalf("devices: %v", l)
 	}
+	// The same bytes already in the library under another name and folder (another app's backup) are not kept twice.
+	drain(t, s)
+	if r := up("ms:7", "copy-of-1.jpg", p1, 200); r["skipped"] != true || r["path"] != "手機備份/小明的 Pixel/2026/11/IMG_20261126_095412.jpg" {
+		t.Fatalf("same photo under another name: %v", r)
+	}
+	c.do("GET", "/api/files/stat?lib="+lib+"&path=Phones/Ming/copy-of-1.jpg", nil, 404)
 	digest := func(content string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(content))) }
 	checkRevision := func(verify bool, sha, want string) {
 		t.Helper()

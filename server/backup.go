@@ -344,11 +344,21 @@ func (s *Server) backupUpload(w http.ResponseWriter, r *http.Request) error {
 	}
 
 	want := backupPath(d, name, taken)
-	if err := root.MkdirAll(path.Dir(want), 0o755); err != nil {
+	rel, skipped := want, false
+	// The same bytes anywhere in this library (another app's backup, a copy made by hand) count as sent,
+	// whatever their name or folder. Photos not hashed yet fall through to the same-name check below.
+	var same string
+	err = s.db.QueryRow(r.Context(), `SELECT rel_path FROM assets WHERE library_id=$1 AND sha256=$2 AND NOT missing AND deleted_at IS NULL
+		ORDER BY rel_path LIMIT 1`, lib.ID, digest).Scan(&same)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return err
 	}
-	rel, skipped := want, false
-	for i := 1; ; i++ {
+	if info, err := root.Stat(same); same != "" && err == nil && info.Mode().IsRegular() && info.Size() == n {
+		rel, skipped = same, true
+	} else if err := root.MkdirAll(path.Dir(want), 0o755); err != nil {
+		return err
+	}
+	for i := 1; !skipped; i++ {
 		if err := root.Link(tmp, rel); err == nil {
 			break
 		} else if !errors.Is(err, os.ErrExist) {

@@ -27,17 +27,19 @@ type fileRow struct {
 	mtime     time.Time
 }
 
-// walkIndex lists start (a file or folder) and everything under it, skipping Neko's own folders.
+// walkIndex lists start (a file or folder) and everything under it, skipping the folders the scans
+// skip: Neko's own, the NAS's thumbnails, recycle bin and snapshots, and .git. Those can hold more
+// files than the library itself, and every row stays in memory until the pass is written.
 func walkIndex(root *os.Root, start string) []fileRow {
 	var out []fileRow
 	fs.WalkDir(root.FS(), start, func(p string, d fs.DirEntry, err error) error {
 		if err != nil || p == "." {
 			return nil // unreadable entries are skipped, not fatal
 		}
+		if d.IsDir() && skipDir(d.Name()) {
+			return fs.SkipDir
+		}
 		if strings.HasPrefix(d.Name(), ".neko") {
-			if d.IsDir() {
-				return fs.SkipDir
-			}
 			return nil
 		}
 		if info, err := d.Info(); err == nil && (d.IsDir() || d.Type().IsRegular()) {

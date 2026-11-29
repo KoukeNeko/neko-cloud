@@ -861,6 +861,22 @@ func testDrive(t *testing.T, s *Server, c *client, lib, dir string) {
 	if es := entries("/api/files/search?q=50%25"); len(es) != 0 {
 		t.Fatalf("removed file still indexed: %v", es)
 	}
+	// The NAS's own folders stay out of the index, like the scans leave them out.
+	for _, junk := range []string{"@eaDir/plan.txt/SYNOFILE_THUMB_M.jpg", "#recycle/old plan.txt", ".git/plan.pack"} {
+		os.MkdirAll(filepath.Join(dir, filepath.Dir(junk)), 0o755)
+		os.WriteFile(filepath.Join(dir, junk), []byte("x"), 0o644)
+	}
+	if err := s.reindex(context.Background(), l); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{"SYNOFILE", "old+plan", "plan.pack", "eaDir", "recycle"} {
+		if es := entries("/api/files/search?q=" + q); len(es) != 0 {
+			t.Fatalf("NAS folder indexed (%s): %v", q, es)
+		}
+	}
+	for _, junk := range []string{"@eaDir", "#recycle", ".git"} {
+		os.RemoveAll(filepath.Join(dir, junk))
+	}
 	// New rows bigger than one batch land whole, each batch committed on its own.
 	defer func(n int) { indexBatch = n }(indexBatch)
 	indexBatch = 2

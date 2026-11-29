@@ -473,18 +473,34 @@ private struct ServerUpdatesPage: View {
     @State private var info: ServerUpdateStatus?
     @State private var error: String?
     @State private var busy = false
-    @State private var confirming = false
+    @State private var confirming: UpdateScope?
     private var active: Bool { info?.state == "queued" || info?.state == "running" }
+    // A separate worker process lets the API update alone and the background work follow later.
+    private var background: String { info?.background ?? "" }
+    private var split: Bool { !background.isEmpty }
 
     var body: some View {
         List {
             Section {
                 LabeledContent("目前版本", value: info?.current ?? "—")
                 LabeledContent("最新穩定版", value: info?.latest.isEmpty == false ? info?.latest ?? "—" : "—")
+                if split {
+                    LabeledContent("背景工作版本", value: background)
+                }
                 Button("檢查更新") { Task { await refresh(check: true) } }
                     .disabled(busy || active)
-                if let info, info.available && info.ready && !active {
-                    Button("更新伺服器") { confirming = true }.disabled(busy)
+                if let info, info.ready && !active {
+                    if info.available {
+                        if split {
+                            Button("全部更新") { confirming = .all }.disabled(busy)
+                            Button("只更新 API 與網頁") { confirming = .api }.disabled(busy)
+                        } else {
+                            Button("更新伺服器") { confirming = .all }.disabled(busy)
+                        }
+                    }
+                    if split && background != info.current {
+                        Button("更新背景工作") { confirming = .background }.disabled(busy)
+                    }
                 }
             } footer: {
                 if let error { Text(error) }
@@ -500,14 +516,37 @@ private struct ServerUpdatesPage: View {
                 if active { await refresh() }
             }
         }
-        .confirmationDialog("更新至 v\(info?.latest ?? "")？", isPresented: $confirming, titleVisibility: .visible) {
-            Button("更新伺服器") {
-                if let target = info?.latest { Task { await apply(target) } }
+        .confirmationDialog(confirming.map { title($0) } ?? "", isPresented: Binding(
+            get: { confirming != nil }, set: { if !$0 { confirming = nil } }
+        ), titleVisibility: .visible, presenting: confirming) { scope in
+            Button(label(scope)) {
+                if let target = scope == .background ? info?.current : info?.latest {
+                    Task { await apply(target, scope) }
+                }
             }
             Button("取消", role: .cancel) {}
-        } message: {
-            Text("更新期間，Neko Cloud 與 ML 服務可能暫時無法連線。")
+        } message: { scope in
+            switch scope {
+            case .all: Text(split ? "會重新啟動 API、背景工作與 ML 服務，進行中的掃描會從頭開始。" : "更新期間，Neko Cloud 與 ML 服務可能暫時無法連線。")
+            case .api: Text("背景工作繼續執行舊版本，之後可在這裡更新。")
+            case .background: Text("進行中的掃描與索引會中斷，之後從頭開始。")
+            }
         }
+    }
+
+    private enum UpdateScope: String { case all = "", api, background }
+
+    private func label(_ scope: UpdateScope) -> String {
+        switch scope {
+        case .all: split ? "全部更新" : "更新伺服器"
+        case .api: "只更新 API 與網頁"
+        case .background: "更新背景工作"
+        }
+    }
+
+    private func title(_ scope: UpdateScope) -> String {
+        let target = scope == .background ? info?.current ?? "" : info?.latest ?? ""
+        return "\(label(scope))至 v\(target)？"
     }
 
     private func refresh(check: Bool = false) async {
@@ -525,12 +564,12 @@ private struct ServerUpdatesPage: View {
         }
     }
 
-    private func apply(_ target: String) async {
+    private func apply(_ target: String, _ scope: UpdateScope) async {
         guard !busy else { return }
         busy = true
         defer { busy = false }
         do {
-            let data = try await Api.sendData("POST", ApiPaths.serverUpdateApply, ["target": target])
+            let data = try await Api.sendData("POST", ApiPaths.serverUpdateApply, ["target": target, "scope": scope.rawValue])
             info = try JSONDecoder().decode(ServerUpdateStatus.self, from: data)
             error = nil
         } catch {
@@ -551,6 +590,7 @@ private struct ServerUpdatesPage: View {
         default:
             if !info.ready { return "Compose 更新服務尚未啟用。" }
             if info.available { return "有可用更新 v\(info.latest)。" }
+            if split && background != info.current { return "背景工作仍是 v\(background)" }
             return info.latest.isEmpty ? "" : "沒有可直接套用的穩定版更新。"
         }
     }

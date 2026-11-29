@@ -206,8 +206,11 @@ function updates(view) {
   const body = page(view, "版本更新", "", `
     <p>目前伺服器版本 <strong id="updateVersion">讀取中…</strong></p>
     <p>最新穩定版 <strong id="updateLatest">—</strong></p>
+    <p id="updateBackgroundRow" hidden>背景工作版本 <strong id="updateBackground"></strong></p>
     <p><button class="btn out" type="button" id="checkUpdate">檢查更新</button>
-      <button class="btn pri" type="button" id="applyUpdate" hidden>更新伺服器</button></p>
+      <button class="btn pri" type="button" id="applyUpdate" hidden>更新伺服器</button>
+      <button class="btn out" type="button" id="applyApi" hidden>只更新 API 與網頁</button>
+      <button class="btn out" type="button" id="applyBackground" hidden>更新背景工作</button></p>
     <p id="updateStatus" role="status"></p>
     <p><a href="https://github.com/KoukeNeko/neko-cloud/releases" target="_blank" rel="noopener noreferrer">查看 GitHub Releases</a></p>`);
   mountUpdates(body);

@@ -6,7 +6,8 @@ pub struct UpdateButton {
     session: Session,
     admin: bool,
     open: bool,
-    confirming: bool,
+    // Update scope awaiting confirmation: "" for everything, "api" or "background".
+    confirming: Option<&'static str>,
     busy: bool,
     generation: u64,
     info: Option<ServerUpdateStatus>,
@@ -18,7 +19,7 @@ pub enum Message {
     Access(bool),
     Open,
     Check,
-    Confirm,
+    Confirm(&'static str),
     Apply,
     Result(u64, api::R<ServerUpdateStatus>),
     Close,
@@ -41,7 +42,7 @@ impl Component for UpdateButton {
             session: session.clone(),
             admin: false,
             open: false,
-            confirming: false,
+            confirming: None,
             busy: false,
             generation: 0,
             info: None,
@@ -57,13 +58,25 @@ impl Component for UpdateButton {
                 self.refresh(cx, false, false);
             }
             Message::Check => self.refresh(cx, true, false),
-            Message::Confirm => self.confirming = true,
+            Message::Confirm(scope) => self.confirming = Some(scope),
             Message::Apply => {
-                self.confirming = false;
+                let Some(scope) = self.confirming.take() else {
+                    return;
+                };
                 let Some(mut info) = self.info.clone() else {
                     return;
                 };
-                if self.busy || info.latest.is_empty() || !info.ready || !info.available {
+                let target = if scope == "background" {
+                    info.current.clone()
+                } else {
+                    info.latest.clone()
+                };
+                let allowed = if scope == "background" {
+                    self.behind()
+                } else {
+                    info.available
+                };
+                if self.busy || target.is_empty() || !info.ready || !allowed {
                     return;
                 }
                 self.busy = true;
@@ -71,12 +84,11 @@ impl Component for UpdateButton {
                 let generation = self.generation;
                 let session = self.session.clone();
                 cx.spawn_background(move |_| {
-                    let target = info.latest.clone();
                     let reply = session.send(
                         "POST",
                         api::paths::SERVER_UPDATE_APPLY,
                         &[],
-                        Some(serde_json::json!({ "target": target })),
+                        Some(serde_json::json!({ "target": target, "scope": scope })),
                     );
                     info.state = "queued".into();
                     info.target = target;
@@ -100,7 +112,7 @@ impl Component for UpdateButton {
             Message::Result(..) => {}
             Message::Close => {
                 self.open = false;
-                self.confirming = false;
+                self.confirming = None;
                 self.busy = false;
                 self.generation += 1;
             }
@@ -116,24 +128,46 @@ impl Component for UpdateButton {
         let latest = info
             .filter(|value| !value.latest.is_empty())
             .map_or("—", |value| value.latest.as_str());
-        let action: View = if self.confirming {
+        let split = self.split();
+        let background = info.map_or("", |value| value.background.as_str());
+        let can_apply =
+            info.is_some_and(|value| value.ready) && self.error.is_none() && !self.active();
+        let available = can_apply && info.is_some_and(|value| value.available);
+        let choice = |scope: &'static str, label: &str, accent: bool, shown: bool| -> View {
+            if !shown {
+                return View::empty();
+            }
+            Button::new()
+                .style(if accent {
+                    ButtonStyle::Accent
+                } else {
+                    ButtonStyle::Default
+                })
+                .is_enabled(!self.busy)
+                .on_click(cx.message(Message::Confirm(scope)))
+                .content(label)
+                .into()
+        };
+        let action: View = if let Some(scope) = self.confirming {
             Button::new()
                 .style(ButtonStyle::Accent)
                 .on_click(cx.message(Message::Apply))
-                .content("確認更新")
-                .into()
-        } else if info.is_some_and(|value| value.ready && value.available)
-            && self.error.is_none()
-            && !self.active()
-        {
-            Button::new()
-                .style(ButtonStyle::Accent)
-                .is_enabled(!self.busy)
-                .on_click(cx.message(Message::Confirm))
-                .content("更新伺服器")
+                .content(Self::label(scope, split))
                 .into()
         } else {
-            View::empty()
+            StackPanel::new()
+                .spacing(8.0)
+                .children((
+                    choice("", Self::label("", split), true, available),
+                    choice("api", Self::label("api", split), false, available && split),
+                    choice(
+                        "background",
+                        Self::label("background", split),
+                        false,
+                        can_apply && self.behind(),
+                    ),
+                ))
+                .into()
         };
         StackPanel::new()
             .children((
@@ -150,11 +184,18 @@ impl Component for UpdateButton {
                         StackPanel::new().spacing(8.0).children((
                             TextBlock::new().text(format!("目前版本 {current}")),
                             TextBlock::new().text(format!("最新穩定版 {latest}")),
+                            if split {
+                                TextBlock::new()
+                                    .text(format!("背景工作版本 {background}"))
+                                    .into()
+                            } else {
+                                View::empty()
+                            },
                             TextBlock::new()
                                 .text(self.message())
                                 .text_wrapping(TextWrapping::Wrap),
                             Button::new()
-                                .is_enabled(!self.busy && !self.confirming)
+                                .is_enabled(!self.busy && self.confirming.is_none())
                                 .on_click(cx.message(Message::Check))
                                 .content("檢查更新"),
                             action,
@@ -166,6 +207,28 @@ impl Component for UpdateButton {
 }
 
 impl UpdateButton {
+    // A separate worker process lets the API update alone and the background work follow later.
+    fn split(&self) -> bool {
+        self.info
+            .as_ref()
+            .is_some_and(|value| !value.background.is_empty())
+    }
+
+    fn behind(&self) -> bool {
+        self.info
+            .as_ref()
+            .is_some_and(|value| !value.background.is_empty() && value.background != value.current)
+    }
+
+    fn label(scope: &str, split: bool) -> &'static str {
+        match scope {
+            "api" => "只更新 API 與網頁",
+            "background" => "更新背景工作",
+            _ if split => "全部更新",
+            _ => "更新伺服器",
+        }
+    }
+
     fn active(&self) -> bool {
         self.info
             .as_ref()
@@ -190,8 +253,14 @@ impl UpdateButton {
     }
 
     fn message(&self) -> String {
-        if self.confirming {
-            return "更新期間，Neko Cloud 與 ML 服務可能暫時無法連線。".into();
+        match self.confirming {
+            Some("api") => return "背景工作繼續執行舊版本，之後可在這裡更新。".into(),
+            Some("background") => return "進行中的掃描與索引會中斷，之後從頭開始。".into(),
+            Some(_) if self.split() => {
+                return "會重新啟動 API、背景工作與 ML 服務，進行中的掃描會從頭開始。".into();
+            }
+            Some(_) => return "更新期間，Neko Cloud 與 ML 服務可能暫時無法連線。".into(),
+            None => {}
         }
         if let Some(error) = &self.error {
             return if self.active() {
@@ -210,6 +279,7 @@ impl UpdateButton {
             "failed" => format!("更新至 v{} 失敗，請查看 updater 日誌。", info.target),
             _ if !info.ready => "Compose 更新服務尚未啟用。".into(),
             _ if info.available => format!("有可用更新 v{}", info.latest),
+            _ if self.behind() => format!("背景工作仍是 v{}", info.background),
             _ if !info.latest.is_empty() => "沒有可直接套用的穩定版更新。".into(),
             _ => String::new(),
         }

@@ -191,6 +191,7 @@ data class ServerUpdateStatus(
     val ready: Boolean,
     val state: String,
     val target: String,
+    val background: String = "",
 )
 
 @Serializable

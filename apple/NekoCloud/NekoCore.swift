@@ -180,6 +180,7 @@ struct ServerUpdateStatus: Codable, Sendable, Hashable {
     let ready: Bool
     let state: String
     let target: String
+    var background: String? = nil
 }
 
 struct SetupStatus: Codable, Sendable, Hashable {

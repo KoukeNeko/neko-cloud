@@ -44,6 +44,8 @@ func TestUpdateQueue(t *testing.T) {
 	}
 	_, err = post("latest")
 	assertStatus(err, http.StatusConflict)
+	bg := httptest.NewRequest(http.MethodPost, "/api/admin/updates", strings.NewReader(`{"target":"0.1.0","scope":"background"}`))
+	assertStatus(s.requestUpdate(httptest.NewRecorder(), bg), http.StatusConflict) // no separate worker to update
 	rec, err = post(target)
 	if err != nil || rec.Code != http.StatusAccepted {
 		t.Fatalf("queue update: %d %v", rec.Code, err)
@@ -185,5 +187,61 @@ func TestComposeWaitForService(t *testing.T) {
 	}
 	if err := a.waitForService(t.Context(), compose, rename, "0.0.8", "nekod", "", 15*time.Second); err != nil || checks != 2 {
 		t.Fatalf("expected to accept a late healthy status, checks=%d err=%v", checks, err)
+	}
+}
+
+// Updating the API alone leaves the worker and ML running; a background update then brings them
+// to the API's version without touching nekod.
+func TestComposeRedeployScopes(t *testing.T) {
+	dir := t.TempDir()
+	a := composeUpdate{dir: dir, stateDir: dir, project: "neko-cloud"}
+	envPath := filepath.Join(dir, ".env")
+	if err := os.WriteFile(envPath, []byte("NEKO_VERSION=0.0.1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var up []string
+	compose := func(_ context.Context, target string, args ...string) ([]byte, error) {
+		switch {
+		case slices.Contains(args, "config"):
+			if target == "" {
+				env, _ := os.ReadFile(envPath) // the agent appends its pin; the last one wins
+				target = strings.TrimSpace(string(env[strings.LastIndex(string(env), "NEKO_VERSION=")+len("NEKO_VERSION="):]))
+			}
+			return json.Marshal(map[string]any{"services": map[string]composeService{
+				"nekod":  {Image: serverRepository + ":" + target},
+				"ml":     {Image: serverRepository + "-ml:" + target},
+				"worker": {Image: serverRepository + ":" + target},
+			}})
+		case slices.Contains(args, "--services"):
+			return []byte("db\nnekod\nworker\nml\n"), nil
+		case slices.Contains(args, "ps"):
+			return []byte("id neko-cloud-" + args[len(args)-1] + "-1 running\n"), nil
+		case args[0] == "up":
+			up = append(up, args[len(args)-1])
+		}
+		return nil, nil
+	}
+	rename := func(context.Context, string, string) error { return nil }
+
+	api := backendUpdate{Target: "0.0.2", Scope: "api"}
+	if err := a.redeploy(t.Context(), &api, compose, rename); err != nil {
+		t.Fatal(err)
+	}
+	if env, _ := os.ReadFile(envPath); !slices.Equal(up, []string{"nekod"}) || !strings.HasSuffix(string(env), "NEKO_VERSION=0.0.2\n") {
+		t.Fatalf("API update restarted %v, .env %q", up, env)
+	}
+
+	ahead := backendUpdate{Target: "0.0.3", Scope: "background"}
+	if err := a.redeploy(t.Context(), &ahead, compose, rename); err == nil {
+		t.Fatal("background services moved past the API's version")
+	}
+
+	up = nil
+	bg := backendUpdate{Target: "0.0.2", Scope: "background"}
+	if err := a.redeploy(t.Context(), &bg, compose, rename); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(up, []string{"ml", "worker"}) {
+		t.Fatalf("background update restarted %v", up)
 	}
 }

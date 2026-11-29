@@ -208,6 +208,8 @@ pub struct ServerUpdateStatus {
     pub ready: bool,
     pub state: String,
     pub target: String,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub background: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

@@ -71,7 +71,7 @@ func runUpdateAgent(ctx context.Context) error {
 }
 
 func (a composeUpdate) handle(ctx context.Context, job backendUpdate) {
-	if old, err := readUpdate(a.stateDir, updateStatus); err == nil && old.Target == job.Target && (old.ID == job.ID || old.State == "failed") {
+	if old, err := readUpdate(a.stateDir, updateStatus); err == nil && old.Target == job.Target && old.Scope == job.Scope && (old.ID == job.ID || old.State == "failed") {
 		job.Services = old.Services
 	}
 	job.State = "running"
@@ -108,10 +108,14 @@ func (a composeUpdate) saveStatus(job backendUpdate) error {
 }
 
 func (a composeUpdate) apply(ctx context.Context, job *backendUpdate) error {
-	var release releaseCache
-	latest, err := release.latest(ctx)
-	if err != nil || latest != job.Target {
-		return errors.New("requested version is no longer the latest stable release")
+	// A background update follows the version nekod already runs (redeploy checks the pin), even
+	// when a newer release has come out since.
+	if job.Scope != "background" {
+		var release releaseCache
+		latest, err := release.latest(ctx)
+		if err != nil || latest != job.Target {
+			return errors.New("requested version is no longer the latest stable release")
+		}
 	}
 	if err := a.verifyProject(ctx); err != nil {
 		return err
@@ -150,6 +154,12 @@ func (a composeUpdate) redeploy(ctx context.Context, job *backendUpdate, compose
 		if slices.Contains(list, "ml") || strings.TrimSuffix(current["nekod"].Environment["NEKO_ML_URL"], "/") == "http://ml:3003" {
 			job.Services = append(job.Services, "ml")
 		}
+		switch job.Scope {
+		case "api":
+			job.Services = []string{"nekod"}
+		case "background":
+			job.Services = slices.DeleteFunc(job.Services, func(name string) bool { return name == "nekod" })
+		}
 		if err := a.saveStatus(*job); err != nil {
 			return err
 		}
@@ -172,8 +182,11 @@ func (a composeUpdate) redeploy(ctx context.Context, job *backendUpdate, compose
 			return fmt.Errorf("%s must use the official image with its tag controlled by NEKO_VERSION", name)
 		}
 	}
-	if !slices.Contains(job.Services, "nekod") {
-		return errors.New("missing nekod update service")
+	if len(job.Services) == 0 {
+		return errors.New("no services to update")
+	}
+	if !slices.Contains(job.Services, "nekod") && pin != target {
+		return errors.New("background services follow the API: update nekod to this version first")
 	}
 	if _, err := compose(ctx, target, append([]string{"pull", "--policy", "always"}, job.Services...)...); err != nil {
 		return err

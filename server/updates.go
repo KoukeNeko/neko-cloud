@@ -98,6 +98,9 @@ type backendUpdate struct {
 	Target   string   `json:"target"`
 	State    string   `json:"state,omitempty"`
 	Services []string `json:"services,omitempty"`
+	// Scope narrows which services an update restarts: "api" only nekod, "background" everything
+	// else (worker, ml) catching up to the version nekod already runs; empty means all of them.
+	Scope string `json:"scope,omitempty"`
 }
 
 type updateInfo struct {
@@ -107,6 +110,20 @@ type updateInfo struct {
 	Ready     bool   `json:"ready"`
 	State     string `json:"state"`
 	Target    string `json:"target"`
+	// Version of the separate worker processes ("" without any), so admins can update the API
+	// alone and the background work later.
+	Background string `json:"background,omitempty"`
+}
+
+// backgroundVersion reports a version a live separate worker runs, one behind the API first.
+func (s *Server) backgroundVersion(ctx context.Context) string {
+	if s.db == nil {
+		return ""
+	}
+	var v string
+	s.db.QueryRow(ctx, `SELECT version FROM workers WHERE role = 'worker' AND last_seen > now() - interval '1 minute'
+		ORDER BY version = $1, version LIMIT 1`, version).Scan(&v)
+	return v
 }
 
 func agentReady(dir string) bool {
@@ -144,7 +161,9 @@ func (s *Server) getUpdateStatus(w http.ResponseWriter, r *http.Request) error {
 		}
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, http.StatusOK, s.updateInfo(latest))
+	info := s.updateInfo(latest)
+	info.Background = s.backgroundVersion(r.Context())
+	writeJSON(w, http.StatusOK, info)
 	return nil
 }
 
@@ -161,10 +180,21 @@ func (s *Server) requestUpdate(w http.ResponseWriter, r *http.Request) error {
 		return httpError{503, "無法確認最新穩定版"}
 	}
 	info := s.updateInfo(latest)
-	if request.Target != latest || !info.Available {
-		return httpError{409, "更新版本已變更，請重新檢查"}
+	info.Background = s.backgroundVersion(r.Context())
+	switch request.Scope {
+	case "", "api":
+		if request.Target != latest || !info.Available {
+			return httpError{409, "更新版本已變更，請重新檢查"}
+		}
+	case "background":
+		current := strings.TrimPrefix(version, "v")
+		if request.Target != current || info.Background == "" || strings.TrimPrefix(info.Background, "v") == current {
+			return httpError{409, "背景工作已是目前版本"}
+		}
+	default:
+		return errBad("未知的更新範圍")
 	}
-	request = backendUpdate{ID: rand.Text(), Target: latest}
+	request = backendUpdate{ID: rand.Text(), Target: request.Target, Scope: request.Scope}
 	raw, err := json.Marshal(request)
 	if err != nil {
 		return err
@@ -176,7 +206,9 @@ func (s *Server) requestUpdate(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	writeJSON(w, http.StatusAccepted, s.updateInfo(latest))
+	info = s.updateInfo(latest)
+	info.Background = s.backgroundVersion(r.Context())
+	writeJSON(w, http.StatusAccepted, info)
 	return nil
 }
 

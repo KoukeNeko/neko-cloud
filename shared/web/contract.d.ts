@@ -179,6 +179,7 @@ export interface ServerUpdateStatus {
   ready: boolean;
   state: string;
   target: string;
+  background?: string;
 }
 
 export interface SetupStatus {

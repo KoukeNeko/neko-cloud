@@ -28,6 +28,7 @@ fun ServerUpdateAction() {
     var info by remember { mutableStateOf<ServerUpdateStatus?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
+    // Update scope awaiting confirmation: "" for everything, "api" or "background".
     var confirmation by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val active = info?.state in listOf("queued", "running")
@@ -58,6 +59,10 @@ fun ServerUpdateAction() {
 
     if (!visible) return
     val update = info
+    // A separate worker process lets the API update alone and the background work follow later.
+    val split = update?.background?.isNotEmpty() == true
+    val behind = split && update?.background != update?.current
+    val canApply = update?.ready == true && !active && error == null
     val state = error ?: when (update?.state) {
         "queued" -> "已排程更新至 v${update.target}"
         "running" -> "正在更新至 v${update.target}"
@@ -67,6 +72,7 @@ fun ServerUpdateAction() {
             update == null -> "正在讀取…"
             !update.ready -> "Compose 更新服務尚未啟用"
             update.available -> "有可用更新 v${update.latest}"
+            behind -> "背景工作仍是 v${update.background}"
             update.latest.isNotEmpty() -> "沒有可直接套用的穩定版更新"
             else -> ""
         }
@@ -78,31 +84,52 @@ fun ServerUpdateAction() {
             Column {
                 Text("目前版本 ${update?.current ?: "—"}")
                 Text("最新穩定版 ${update?.latest?.ifEmpty { "—" } ?: "—"}")
+                if (split) Text("背景工作版本 ${update?.background}")
                 if (state.isNotEmpty()) Text(state)
                 TextButton(enabled = !busy && !active, onClick = {
                     scope.launch { busy = true; try { refresh(true) } finally { busy = false } }
                 }) { Text("檢查更新") }
+                if (canApply && split && update?.available == true) {
+                    TextButton(enabled = !busy, onClick = { confirmation = "api" }) { Text("只更新 API 與網頁") }
+                }
+                if (canApply && behind) {
+                    TextButton(enabled = !busy, onClick = { confirmation = "background" }) { Text("更新背景工作") }
+                }
             }
         },
         confirmButton = {
-            if (update?.ready == true && update.available && !active && error == null) {
-                TextButton(enabled = !busy, onClick = { confirmation = update.latest }) { Text("更新伺服器") }
+            if (canApply && update?.available == true) {
+                TextButton(enabled = !busy, onClick = { confirmation = "" }) { Text(if (split) "全部更新" else "更新伺服器") }
             }
         },
         dismissButton = { TextButton(onClick = { visible = false }) { Text("關閉") } },
     )
-    confirmation?.let { target ->
+    confirmation?.let { updateScope ->
+        val target = (if (updateScope == "background") update?.current else update?.latest).orEmpty()
+        val label = when (updateScope) {
+            "api" -> "只更新 API 與網頁"
+            "background" -> "更新背景工作"
+            else -> if (split) "全部更新" else "更新伺服器"
+        }
         AlertDialog(
             onDismissRequest = { confirmation = null },
-            title = { Text("更新伺服器至 v$target？") },
-            text = { Text("更新期間，Neko Cloud 與 ML 服務可能暫時無法連線。") },
+            title = { Text("${label}至 v$target？") },
+            text = {
+                Text(
+                    when (updateScope) {
+                        "api" -> "背景工作繼續執行舊版本，之後可在這裡更新。"
+                        "background" -> "進行中的掃描與索引會中斷，之後從頭開始。"
+                        else -> if (split) "會重新啟動 API、背景工作與 ML 服務，進行中的掃描會從頭開始。" else "更新期間，Neko Cloud 與 ML 服務可能暫時無法連線。"
+                    },
+                )
+            },
             confirmButton = {
                 TextButton(onClick = {
                     confirmation = null
                     scope.launch {
                         busy = true
                         try {
-                            Api.send("POST", ApiPaths.SERVER_UPDATE_APPLY, buildJsonObject { put("target", target) })
+                            Api.send("POST", ApiPaths.SERVER_UPDATE_APPLY, buildJsonObject { put("target", target); put("scope", updateScope) })
                             info = update?.copy(available = false, state = "queued", target = target)
                             refresh()
                         } catch (e: CancellationException) {
@@ -113,7 +140,7 @@ fun ServerUpdateAction() {
                             busy = false
                         }
                     }
-                }) { Text("更新伺服器") }
+                }) { Text(label) }
             },
             dismissButton = { TextButton(onClick = { confirmation = null }) { Text("取消") } },
         )

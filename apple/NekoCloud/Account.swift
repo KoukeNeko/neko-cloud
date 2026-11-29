@@ -21,6 +21,8 @@ struct AccountScreen: View {
     @State private var shareCount: Int?
     @State private var cacheBytes: Int64?
     @State private var songCacheBytes: Int64?
+    @State private var photoIndex: PhotoIndexStatus?
+    @State private var musicIndex: MusicSummary?
     @AppStorage(TrackCache.limitKey) private var songCacheGB = TrackCache.defaultGB
 
     @State private var loading = false
@@ -111,6 +113,25 @@ struct AccountScreen: View {
                 }
             } header: {
                 Text("資料與儲存空間")
+            }
+
+            Section {
+                accountRow(
+                    icon: "photo.on.rectangle",
+                    color: .orange,
+                    title: "相片",
+                    subtitle: photoIndex?.scanning == true ? "掃描中" : nil,
+                    trailing: indexCount(photoIndex?.indexed, photoIndex?.total)
+                )
+                accountRow(
+                    icon: "music.note",
+                    color: .pink,
+                    title: "音樂",
+                    subtitle: musicIndex?.scanning == true ? "掃描中" : nil,
+                    trailing: indexCount(musicIndex?.tracks, musicIndex?.files)
+                )
+            } header: {
+                Text("索引狀態")
             }
 
             Section {
@@ -345,6 +366,12 @@ struct AccountScreen: View {
         .contentShape(.rect)
     }
 
+    /** Indexed / files on disk; the total is "—" until the NAS has counted them. */
+    private func indexCount(_ indexed: Int?, _ total: Int?) -> String? {
+        guard let indexed else { return nil }
+        return "\(indexed.formatted()) / \(total.map { $0.formatted() } ?? "—")"
+    }
+
     private var currentDeviceSubtitle: String {
         if let cur = sessions.first(where: { $0.current == true }) {
             let viaText = cur.via == "lan" ? "區網" : cur.via == "wan" ? "外網" : nil
@@ -411,8 +438,12 @@ struct AccountScreen: View {
         async let sharesTask: [Share]? = try? await Api.shares()
         async let bytesTask: Int64 = await ImageStore.shared.diskBytes()
         async let adminTask: Void = await admin.refresh()
+        async let photoIndexTask: PhotoIndexStatus? = try? await Api.get(ApiPaths.photosStatus)
+        async let musicIndexTask: MusicSummary? = try? await Api.musicSummary()
 
         let (m, h, ses, libs, sh, bytes, _) = await (meTask, healthTask, sessionsTask, libsTask, sharesTask, bytesTask, adminTask)
+        photoIndex = await photoIndexTask
+        musicIndex = await musicIndexTask
         me = m
         health = h
         if let ses { sessions = ses }

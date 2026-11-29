@@ -73,6 +73,8 @@ struct MusicSummary: Codable, Sendable, Hashable {
     var pending: Int? = nil
     /** A scan of a chosen source is still looking for files. */
     var scanning: Bool? = nil
+    /** Audio files on disk in the chosen sources, as of the NAS's last file-index pass; nil until counted. */
+    var files: Int? = nil
     /** Every library the user can see (with or without music), whatever the source choice. */
     var libraries: [MusicLibrary]? = nil
     /** Where uploads go: the library and folder holding most of the music, if the user may write there. */

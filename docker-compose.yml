@@ -54,8 +54,6 @@ services:
     image: ghcr.io/koukeneko/neko-cloud:${NEKO_VERSION:-latest}
     restart: unless-stopped
     stop_grace_period: 30s # lets a running job finish its step and return to the queue
-    healthcheck:
-      disable: true
     depends_on:
       db:
         condition: service_healthy

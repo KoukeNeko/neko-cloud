@@ -86,8 +86,6 @@ services:
     image: ghcr.io/koukeneko/neko-cloud:${NEKO_VERSION:-0.0.17}
     restart: unless-stopped
     stop_grace_period: 30s
-    healthcheck:
-      disable: true
     depends_on:
       db:
         condition: service_healthy

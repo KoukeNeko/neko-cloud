@@ -192,13 +192,21 @@ func main() {
 		}()
 		go s.runFileLoops(ctx)
 	}
+	handler := s.routes()
 	if cfg.Role == "worker" {
 		go s.listenSignals(ctx)
-		log.Printf("nekod %s running background work (role=worker, workers=%d)", version, cfg.Workers)
-		<-ctx.Done()
-		return
+		// Only the image's HEALTHCHECK probe: a worker is healthy while it reaches Postgres.
+		health := http.NewServeMux()
+		health.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
+			if err := s.db.Ping(r.Context()); err != nil {
+				http.Error(w, "database unavailable", http.StatusServiceUnavailable)
+				return
+			}
+			w.Write([]byte("ok"))
+		})
+		handler = health
 	}
-	srv := &http.Server{Addr: cfg.Listen, Handler: s.routes(), ReadHeaderTimeout: 10 * time.Second}
+	srv := &http.Server{Addr: cfg.Listen, Handler: handler, ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		<-ctx.Done()
 		sctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

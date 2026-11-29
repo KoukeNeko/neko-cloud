@@ -295,6 +295,8 @@ enum Api {
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
         if (200..<300).contains(code) { return data }
         if code == 401 { Auth.shared.set(nil) }
+        // A proxy in front of a NAS that is down or restarting answers for it: treat that as no connection.
+        if (502...504).contains(code) { throw ApiError(message: "無法連線到 NAS：伺服器沒有回應（\(code)）") }
         let msg = (try? JSONDecoder().decode(ApiErrorBody.self, from: data))?.error
         throw ApiError(message: msg ?? "伺服器傳回錯誤（\(code)）。請稍後再試一次。", code: code)
     }
@@ -315,6 +317,11 @@ enum Api {
         return d
     }()
 
+    /** Set while answers come from the disk copy; a toast says so once when the NAS stops answering. */
+    static var offline = false {
+        didSet { if offline && !oldValue { Toast.shared.show("無法連線到 NAS，顯示上次載入的內容") } }
+    }
+
     /** Every answer is kept on disk (per sign-in), and shown again when the NAS cannot be reached. */
     static func get<T: Decodable>(_ path: String, _ q: [String: String?] = [:], libs: [String] = []) async throws -> T {
         let u = try url(path, q, libs: libs)
@@ -324,9 +331,11 @@ enum Api {
             let data = try await call(request(u))
             let value = try JSONDecoder().decode(T.self, from: data)
             Task.detached(priority: .utility) { try? data.write(to: file) }
+            offline = false
             return value
         } catch let e as ApiError where e.code == 0 { // no connection; server errors keep their code
             guard let data = try? Data(contentsOf: file), let value = try? JSONDecoder().decode(T.self, from: data) else { throw e }
+            offline = true
             return value
         }
     }

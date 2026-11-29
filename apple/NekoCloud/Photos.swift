@@ -81,8 +81,6 @@ extension EnvironmentValues {
         return chosen.isEmpty ? [] : chosen
     }
 
-    /** "2／3 個儲存空間" while some are left out. */
-    var label: String? { isAll || offered.count < 2 ? nil : "\(chosen.count)／\(offered.count) 個儲存空間" }
 
     func toggle(_ id: String) {
         var s = isAll ? Set(offered.map(\.id)) : Set(chosen)
@@ -2934,7 +2932,6 @@ struct PhotosScreen: View {
             PhotosTopHeader(
                 filter: home.filter,
                 refreshing: home.feed.refreshing,
-                scopeLabel: LibScope.photos.label,
                 showRange: home.view == .all && columns <= 5,
                 range: range,
                 selection: $selection,
@@ -2945,7 +2942,7 @@ struct PhotosScreen: View {
         .selectable($selection, toggle: false)
         #else
         .navigationTitle("相片")
-        .subtitle([home.filter == 0 ? nil : filters[home.filter], LibScope.photos.label, home.view == .all && columns <= 5 && !range.text.isEmpty ? range.text : nil].compactMap { $0 }.joined(separator: " · "))
+        .subtitle([home.filter == 0 ? nil : filters[home.filter], home.view == .all && columns <= 5 && !range.text.isEmpty ? range.text : nil].compactMap { $0 }.joined(separator: " · "))
         .toolbar {
             ToolbarItem(placement: .primaryAction) { filterMenu }
             ToolbarItem(placement: .primaryAction) { AccountButton() }
@@ -2975,14 +2972,13 @@ struct PhotosScreen: View {
 private struct PhotosTopHeader<FilterMenu: View>: View {
     let filter: Int
     var refreshing = false
-    let scopeLabel: String?
     let showRange: Bool
     let range: VisibleDateRange
     @Binding var selection: Set<String>?
     let filterMenu: FilterMenu
 
     var body: some View {
-        let subtitle = [filter == 0 ? nil : filters[filter], scopeLabel, showRange && !range.text.isEmpty ? range.text : nil]
+        let subtitle = [filter == 0 ? nil : filters[filter], showRange && !range.text.isEmpty ? range.text : nil]
             .compactMap { $0 }.joined(separator: " · ")
         // The title shares one centred row with the buttons, as in Albums and Music; the subtitle goes underneath.
         VStack(alignment: .leading, spacing: 2) {

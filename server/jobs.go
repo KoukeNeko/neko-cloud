@@ -112,7 +112,9 @@ func (s *Server) runOneJob(ctx context.Context) (bool, error) {
 	var attempts int
 	err := s.db.QueryRow(ctx, `
 		UPDATE jobs SET status='running', attempts=attempts+1, updated_at=now(), lease_id=gen_random_uuid()
-		WHERE id = (SELECT id FROM jobs WHERE status='queued' AND run_after <= now()
+		WHERE id = (SELECT id FROM jobs j WHERE status='queued' AND run_after <= now()
+		            -- A copy of a running job waits: two scans of one library at once double the disk load.
+		            AND NOT EXISTS (SELECT 1 FROM jobs r WHERE r.status='running' AND r.kind=j.kind AND r.payload=j.payload)
 		            ORDER BY id FOR UPDATE SKIP LOCKED LIMIT 1)
 		RETURNING id, kind, payload, attempts, lease_id::text`).Scan(&id, &kind, &payload, &attempts, &lease)
 	if errors.Is(err, pgx.ErrNoRows) {

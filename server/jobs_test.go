@@ -52,3 +52,44 @@ func TestExpiredJobIsRecoveredAfterStartup(t *testing.T) {
 	drain(t, s)
 	check("done", false)
 }
+
+func TestDuplicateJobWaitsForRunningOne(t *testing.T) {
+	dsn := os.Getenv("NEKO_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("set NEKO_TEST_DATABASE_URL to a scratch database to run")
+	}
+	ctx := context.Background()
+	cfg := loadConfig()
+	cfg.DatabaseURL, cfg.DataDir = dsn, t.TempDir()
+	s, err := openServer(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.db.Close()
+	payload := `{"library":"00000000-0000-0000-0000-00000000dup1"}`
+	var running, queued int64
+	if err := s.db.QueryRow(ctx, `INSERT INTO jobs (kind, payload, status, attempts, lease_id)
+		VALUES ('scan_library', $1, 'running', 1, gen_random_uuid()) RETURNING id`, payload).Scan(&running); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.db.QueryRow(ctx, `INSERT INTO jobs (kind, payload) VALUES ('scan_library', $1) RETURNING id`, payload).Scan(&queued); err != nil {
+		t.Fatal(err)
+	}
+	defer s.db.Exec(ctx, `DELETE FROM jobs WHERE id = ANY($1)`, []int64{running, queued})
+	for {
+		worked, err := s.runOneJob(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !worked {
+			break
+		}
+	}
+	var status string
+	if err := s.db.QueryRow(ctx, `SELECT status FROM jobs WHERE id=$1`, queued).Scan(&status); err != nil {
+		t.Fatal(err)
+	}
+	if status != "queued" {
+		t.Fatalf("duplicate of a running job was claimed: status %s", status)
+	}
+}

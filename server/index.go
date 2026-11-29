@@ -236,12 +236,7 @@ func (s *Server) indexLoop(ctx context.Context) {
 }
 
 // requestReindex wakes indexLoop without blocking; one pending wake is enough.
-func (s *Server) requestReindex() {
-	select {
-	case s.kick <- struct{}{}:
-	default:
-	}
-}
+func (s *Server) requestReindex() { s.signal(s.kick, sigReindex) }
 
 // scanCounts counts the files the scans track, outside skipped folders: photos and videos under the
 // photo folder (jobScan) and audio anywhere (scanMusic).

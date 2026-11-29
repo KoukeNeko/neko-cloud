@@ -252,6 +252,8 @@ CREATE TABLE IF NOT EXISTS workers (
     name      text PRIMARY KEY,
     last_seen timestamptz NOT NULL
 );
+ALTER TABLE workers ADD COLUMN IF NOT EXISTS role text NOT NULL DEFAULT '';
+ALTER TABLE workers ADD COLUMN IF NOT EXISTS version text NOT NULL DEFAULT '';
 
 -- Persistent server identity and remote-access settings.
 CREATE TABLE IF NOT EXISTS server_meta (

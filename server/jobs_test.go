@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strconv"
 	"testing"
+	"time"
 )
 
 func TestExpiredJobIsRecoveredAfterStartup(t *testing.T) {
@@ -136,3 +137,98 @@ func TestHEICGridThumb(t *testing.T) {
 }
 
 func atoi(b []byte) int { n, _ := strconv.Atoi(string(b)); return n }
+
+func testServer(t *testing.T, role string) *Server {
+	t.Helper()
+	dsn := os.Getenv("NEKO_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("set NEKO_TEST_DATABASE_URL to a scratch database to run")
+	}
+	cfg := loadConfig()
+	cfg.DatabaseURL, cfg.DataDir, cfg.Role = dsn, t.TempDir(), role
+	s, err := openServer(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.db.Close)
+	return s
+}
+
+// A worker older than the API leaves a job kind it cannot run queued for an updated worker.
+func TestUnknownJobKindStaysQueued(t *testing.T) {
+	s := testServer(t, "worker")
+	ctx := context.Background()
+	var id int64
+	if err := s.db.QueryRow(ctx, `INSERT INTO jobs (kind, payload) VALUES ('from_the_future', '{}') RETURNING id`).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	defer s.db.Exec(ctx, `DELETE FROM jobs WHERE id=$1`, id)
+	for {
+		worked, err := s.runOneJob(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !worked {
+			break
+		}
+	}
+	var status string
+	var attempts int
+	if err := s.db.QueryRow(ctx, `SELECT status, attempts FROM jobs WHERE id=$1`, id).Scan(&status, &attempts); err != nil {
+		t.Fatal(err)
+	}
+	if status != "queued" || attempts != 0 {
+		t.Fatalf("unknown kind was claimed: %s after %d attempts", status, attempts)
+	}
+}
+
+// An API process wakes a separate worker through Postgres.
+func TestAPIWakesWorkerProcess(t *testing.T) {
+	worker, api := testServer(t, "worker"), testServer(t, "api")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go worker.listenSignals(ctx)
+	deadline := time.After(10 * time.Second)
+	for {
+		api.requestReindex() // repeated: the listener may not be subscribed yet
+		select {
+		case <-worker.kick:
+			return
+		case <-time.After(200 * time.Millisecond):
+		case <-deadline:
+			t.Fatal("worker was not woken")
+		}
+	}
+}
+
+// Only one process runs the file index and disk watch; another waits for the lock.
+func TestFileLoopsRunOnce(t *testing.T) {
+	a, b := testServer(t, "worker"), testServer(t, "worker")
+	ctx, cancel := context.WithCancel(context.Background())
+	held := make(chan error, 1)
+	go func() { held <- a.holdFileLoops(ctx) }()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		var locked bool
+		a.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype='advisory' AND objid::int = hashtext('neko_file_loops') AND granted)`).Scan(&locked)
+		if locked {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("first worker never took the lock")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	done := make(chan error, 1)
+	go func() { done <- b.holdFileLoops(ctx) }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("second worker ran the loops while the first held them")
+	}
+	cancel()
+	<-held
+}

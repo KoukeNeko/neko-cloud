@@ -166,6 +166,9 @@ func main() {
 		return
 	}
 	cfg := loadConfig()
+	if !roles[cfg.Role] {
+		log.Fatalf("NEKO_ROLE=%q: use all, api or worker", cfg.Role)
+	}
 
 	s, err := openServer(ctx, cfg)
 	if err != nil {
@@ -173,7 +176,7 @@ func main() {
 	}
 	defer s.db.Close()
 
-	if cfg.Role == "all" || cfg.Role == "worker" {
+	if cfg.runsJobs() {
 		workersDone := make(chan struct{})
 		go func() {
 			defer close(workersDone)
@@ -181,18 +184,20 @@ func main() {
 		}()
 		defer func() {
 			stop()
+			// Running jobs go back to the queue as they stop; Compose waits 30 s (stop_grace_period).
 			select {
 			case <-workersDone:
-			case <-time.After(5 * time.Second):
+			case <-time.After(25 * time.Second):
 			}
 		}()
+		go s.runFileLoops(ctx)
 	}
 	if cfg.Role == "worker" {
+		go s.listenSignals(ctx)
+		log.Printf("nekod %s running background work (role=worker, workers=%d)", version, cfg.Workers)
 		<-ctx.Done()
 		return
 	}
-	go s.indexLoop(ctx)
-	go s.watchLoop(ctx)
 	srv := &http.Server{Addr: cfg.Listen, Handler: s.routes(), ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		<-ctx.Done()

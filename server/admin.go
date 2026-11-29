@@ -38,16 +38,17 @@ func (s *Server) system(w http.ResponseWriter, r *http.Request) error {
 		Name     string    `json:"name"`
 		LastSeen time.Time `json:"lastSeen"`
 		Online   bool      `json:"online"`
+		Version  string    `json:"version"`
 	}
 	workers := []worker{}
-	rows, err = s.db.Query(ctx, `SELECT name, last_seen, last_seen > now() - interval '30 seconds' FROM workers
+	rows, err = s.db.Query(ctx, `SELECT name, last_seen, last_seen > now() - interval '30 seconds', version FROM workers
 		WHERE last_seen > now() - interval '1 hour' ORDER BY last_seen DESC`)
 	if err != nil {
 		return err
 	}
 	for rows.Next() {
 		var wk worker
-		rows.Scan(&wk.Name, &wk.LastSeen, &wk.Online)
+		rows.Scan(&wk.Name, &wk.LastSeen, &wk.Online, &wk.Version)
 		workers = append(workers, wk)
 	}
 	rows.Close()

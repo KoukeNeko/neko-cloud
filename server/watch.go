@@ -23,15 +23,7 @@ const (
 )
 
 // requestWatchRefresh wakes watchLoop to add/remove library roots immediately.
-func (s *Server) requestWatchRefresh() {
-	if s.watchKick == nil {
-		return
-	}
-	select {
-	case s.watchKick <- struct{}{}:
-	default:
-	}
-}
+func (s *Server) requestWatchRefresh() { s.signal(s.watchKick, sigWatch) }
 
 type watchedLib struct {
 	lib  Library

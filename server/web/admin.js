@@ -71,7 +71,7 @@ async function overview(view) {
         <div><div class="label">使用者</div><div class="value">${sys.counts.users}</div></div>
       </div>
       <h2>背景程式</h2>
-      <div class="lights">${sys.workers.length ? sys.workers.map((w) => `<span><i class="led ${w.online ? "ok" : "bad"}"></i>${esc(w.name)} <span class="dim">${w.online ? "運作中" : "最後回報 " + fmtTime(w.lastSeen)}</span></span>`).join("")
+      <div class="lights">${sys.workers.length ? sys.workers.map((w) => `<span><i class="led ${w.online ? "ok" : "bad"}"></i>${esc(w.name)}${w.version ? ` <span class="dim">v${esc(w.version)}</span>` : ""} <span class="dim">${w.online ? "運作中" : "最後回報 " + fmtTime(w.lastSeen)}</span></span>`).join("")
         : `<span><i class="led bad"></i>沒有背景程式在運作，縮圖與掃描不會進行。請啟動 NEKO_ROLE=worker 或 all。</span>`}</div>
       ${failed.length ? `<h2>需要處理</h2>${jobsTable(failed.slice(0, 5))}<p><a href="#/admin/jobs">查看全部工作</a></p>` : ""}`);
     wireBays(view, draw);

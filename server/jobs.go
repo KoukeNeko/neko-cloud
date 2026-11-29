@@ -12,9 +12,11 @@ import (
 	"io"
 	"io/fs"
 	"log"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -26,15 +28,7 @@ import (
 	"github.com/rwcarlsen/goexif/exif"
 )
 
-func (s *Server) wakeWorkers() {
-	if s.jobWake == nil {
-		return
-	}
-	select {
-	case s.jobWake <- struct{}{}:
-	default:
-	}
-}
+func (s *Server) wakeWorkers() { s.signal(s.jobWake, sigJobs) }
 
 func (s *Server) enqueue(ctx context.Context, kind string, payload any) error {
 	queued, err := queueJob(ctx, s.db, kind, payload)
@@ -77,8 +71,8 @@ func (s *Server) runWorkers(ctx context.Context) {
 		if err := s.reclaimExpiredJobs(ctx); err != nil && ctx.Err() == nil {
 			log.Printf("reclaim jobs: %v", err)
 		}
-		s.db.Exec(ctx, `INSERT INTO workers (name, last_seen) VALUES ($1, now())
-			ON CONFLICT (name) DO UPDATE SET last_seen = now()`, name)
+		s.db.Exec(ctx, `INSERT INTO workers (name, last_seen, role, version) VALUES ($1, now(), $2, $3)
+			ON CONFLICT (name) DO UPDATE SET last_seen = now(), role = $2, version = $3`, name, s.cfg.Role, version)
 		if time.Since(purged) > time.Hour {
 			purged = time.Now()
 			if err := s.purgeTrash(ctx); err != nil {
@@ -120,8 +114,9 @@ func (s *Server) runOneJob(ctx context.Context) (bool, error) {
 			WHERE id = (SELECT id FROM jobs j WHERE status='queued' AND run_after <= now()
 			            -- A copy of a running job waits: two scans of one library at once double the disk load.
 			            AND NOT EXISTS (SELECT 1 FROM jobs r WHERE r.status='running' AND r.kind=j.kind AND r.payload=j.payload)
-			            ORDER BY id FOR UPDATE SKIP LOCKED LIMIT 1)
-			RETURNING id, kind, payload, attempts, lease_id::text`).Scan(&id, &kind, &payload, &attempts, &lease)
+			            AND j.kind = ANY($1)
+		            ORDER BY id FOR UPDATE SKIP LOCKED LIMIT 1)
+			RETURNING id, kind, payload, attempts, lease_id::text`, jobKinds).Scan(&id, &kind, &payload, &attempts, &lease)
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
@@ -189,21 +184,26 @@ func (s *Server) performJob(ctx context.Context, kind string, payload []byte) er
 	if err := json.Unmarshal(payload, &p); err != nil {
 		return err
 	}
-	switch kind {
-	case "scan_library":
-		return s.jobScan(ctx, p["library"])
-	case "index_asset":
-		return s.jobIndex(ctx, p["asset"])
-	case "geo_asset":
-		return s.jobGeo(ctx, p["asset"])
-	case "ml_asset":
-		return s.jobML(ctx, p["asset"])
-	case "index_track":
-		return s.jobIndexTrack(ctx, p["track"])
-	default:
+	run, ok := jobHandlers[kind]
+	if !ok {
 		return fmt.Errorf("unknown job kind %q", kind)
 	}
+	return run(s, ctx, p)
 }
+
+// jobHandlers is every job kind this build runs. Workers claim only these, so an older worker
+// beside a newer API leaves a new kind queued for an updated worker instead of failing it.
+var jobHandlers = map[string]func(*Server, context.Context, map[string]string) error{
+	"scan_library": func(s *Server, ctx context.Context, p map[string]string) error { return s.jobScan(ctx, p["library"]) },
+	"index_asset":  func(s *Server, ctx context.Context, p map[string]string) error { return s.jobIndex(ctx, p["asset"]) },
+	"geo_asset":    func(s *Server, ctx context.Context, p map[string]string) error { return s.jobGeo(ctx, p["asset"]) },
+	"ml_asset":     func(s *Server, ctx context.Context, p map[string]string) error { return s.jobML(ctx, p["asset"]) },
+	"index_track": func(s *Server, ctx context.Context, p map[string]string) error {
+		return s.jobIndexTrack(ctx, p["track"])
+	},
+}
+
+var jobKinds = slices.Collect(maps.Keys(jobHandlers))
 
 func skipDir(name string) bool {
 	return strings.HasPrefix(name, ".neko") || name == "@eaDir" || name == "#recycle" || name == "#snapshot" || name == ".git"

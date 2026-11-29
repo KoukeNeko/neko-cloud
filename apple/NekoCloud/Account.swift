@@ -228,6 +228,7 @@ struct AccountScreen: View {
                 Task {
                     try? await Api.send("POST", ApiPaths.logout)
                     ImageStore.shared.clear()
+                    TrackCache.clear()
                     Auth.shared.set(nil)
                 }
             }

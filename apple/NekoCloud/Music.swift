@@ -95,6 +95,7 @@ private struct LyricsReply: Codable {
         var tr: String? = nil
         var roma: String? = nil
         var kana: String? = nil
+        var ruby: [Lyrics.Ruby]? = nil
         var duet: Bool? = nil
     }
     let lyrics: String
@@ -110,7 +111,7 @@ private struct LyricsReply: Codable {
         return Lyrics(source: source, synced: synced, lines: lines.enumerated().map { i, line in
             Lyrics.Line(id: i, time: synced ? line.t : nil, text: line.text, end: line.end,
                         words: (line.words ?? []).map { Lyrics.Word(time: $0.t, duration: $0.d, text: $0.text, background: $0.bg == true) },
-                        translation: line.tr, romanization: line.roma, katakana: line.kana, duet: line.duet == true)
+                        translation: line.tr, romanization: line.roma, katakana: line.kana, ruby: line.ruby ?? [], duet: line.duet == true)
         })
     }
 }
@@ -327,6 +328,11 @@ struct Lyrics: Sendable {
         /** Background vocals, drawn smaller. */
         var background = false
     }
+    /** A piece of a line's text; kana is the katakana reading of a kanji piece. */
+    struct Ruby: Codable, Sendable {
+        let text: String
+        var kana: String? = nil
+    }
     struct Line: Identifiable, Sendable {
         let id: Int
         let time: Double?
@@ -337,6 +343,8 @@ struct Lyrics: Sendable {
         var translation: String? = nil
         var romanization: String? = nil
         var katakana: String? = nil
+        /** The text cut so each kanji run carries its reading; empty from older servers. */
+        var ruby: [Ruby] = []
         /** Sung by a duet's second singer: drawn on the right. */
         var duet = false
     }

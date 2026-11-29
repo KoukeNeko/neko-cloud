@@ -37,6 +37,12 @@ type lyricWord struct {
 	Bg   bool    `json:"bg,omitempty"` // background vocals
 }
 
+// lyricRuby is a piece of a line's text; Kana is set on kanji pieces and is their katakana reading.
+type lyricRuby struct {
+	Text string `json:"text"`
+	Kana string `json:"kana,omitempty"`
+}
+
 type lyricLine struct {
 	T     float64     `json:"t"`
 	End   float64     `json:"end,omitempty"`
@@ -45,6 +51,7 @@ type lyricLine struct {
 	Tr    string      `json:"tr,omitempty"`   // translation
 	Roma  string      `json:"roma,omitempty"` // romanization
 	Kana  string      `json:"kana,omitempty"` // optional Japanese katakana reading
+	Ruby  []lyricRuby `json:"ruby,omitempty"` // the line cut so each kanji run carries its own reading
 	Duet  bool        `json:"duet,omitempty"` // sung by the second singer of a duet
 }
 

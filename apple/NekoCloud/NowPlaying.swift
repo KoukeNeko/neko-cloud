@@ -151,13 +151,36 @@ extension View {
     }
 }
 
+private enum JapaneseLyricReading: String, CaseIterable {
+    case off, hiragana, katakana
+
+    var title: String {
+        switch self {
+        case .off: "關閉"
+        case .hiragana: "平假名"
+        case .katakana: "片假名"
+        }
+    }
+
+    func text(_ reading: String) -> String {
+        guard self == .hiragana else { return reading }
+        return String(String.UnicodeScalarView(reading.decomposedStringWithCanonicalMapping.unicodeScalars.map { scalar in
+            switch scalar.value {
+            case 0x30A1...0x30F6, 0x30FD...0x30FE: return Unicode.Scalar(scalar.value - 0x60) ?? scalar
+            default: return scalar
+            }
+        })).precomposedStringWithCanonicalMapping
+    }
+}
+
 struct NowPlayingScreen: View {
     enum Pane { case cover, lyrics, queue }
     private enum CoverDragAxis { case none, horizontal, vertical }
 
     @State private var music = Music.shared
     @State private var pane = Pane.cover
-    @AppStorage("showJapaneseLyricKatakana") private var showJapaneseLyricKatakana = false
+    @AppStorage("showJapaneseLyricKatakana") private var hadKatakanaEnabled = false
+    @AppStorage("japaneseLyricReading") private var japaneseLyricReading = ""
     @State private var scrub: Double?
     @State private var adding = false
     @State private var showSignalPath = false
@@ -169,6 +192,14 @@ struct NowPlayingScreen: View {
     @State private var coverAxis: CoverDragAxis = .none
     @State private var coverStageWidth: CGFloat = 390
     @State private var coverTransitioning = false
+
+    private var readingStyle: Binding<JapaneseLyricReading> {
+        Binding {
+            JapaneseLyricReading(rawValue: japaneseLyricReading) ?? (hadKatakanaEnabled ? .katakana : .off)
+        } set: { style in
+            japaneseLyricReading = style.rawValue
+        }
+    }
 
     var body: some View {
         let safeTop = safeInsets.top
@@ -255,7 +286,7 @@ struct NowPlayingScreen: View {
                             case .cover:
                                 coverHero(t)
                             case .lyrics:
-                                LyricsPane(showKatakana: showJapaneseLyricKatakana)
+                                LyricsPane(readingStyle: readingStyle.wrappedValue)
                                     .task(id: music.lyricRevision) { await music.loadLyricVersions() }
                             case .queue:
                                 UpNextPane()
@@ -585,7 +616,13 @@ struct NowPlayingScreen: View {
                     Divider()
                 }
                 if pane == .lyrics, music.lyrics?.hasKatakana == true {
-                    Toggle("顯示日文片假名讀音", isOn: $showJapaneseLyricKatakana)
+                    Menu("日文讀音", systemImage: "character.bubble") {
+                        Picker("日文讀音", selection: readingStyle) {
+                            ForEach(JapaneseLyricReading.allCases, id: \.self) { style in
+                                Text(style.title).tag(style)
+                            }
+                        }
+                    }
                     Divider()
                 }
                 Button(fav ? "取消喜好項目" : "加入喜好項目", systemImage: fav ? "star.slash" : "star") {
@@ -1265,7 +1302,7 @@ private struct HiddenVolumeBridge: UIViewRepresentable {
 // MARK: - Synced Lyrics Pane (matches Apple Music IMG_2884)
 
 private struct LyricsPane: View {
-    let showKatakana: Bool
+    let readingStyle: JapaneseLyricReading
     @State private var music = Music.shared
 
     var body: some View {
@@ -1288,23 +1325,30 @@ private struct LyricsPane: View {
                         ForEach(l.lines) { line in
                             let active = !l.synced || line.id == cur
                             let font: Font = l.synced ? .system(size: 28, weight: .bold) : .title3.weight(.semibold)
+                            // Readings over their kanji when the server cut the line for it; older servers give one reading for the whole line.
+                            let ruby = readingStyle != .off && line.ruby.map(\.text).joined() == line.text ? line.ruby : []
+                            let kanaSize: CGFloat = l.synced ? 14 : 11
                             VStack(alignment: line.duet ? .trailing : .leading, spacing: 6) {
-                                if showKatakana, let kana = line.katakana, !kana.isEmpty {
-                                    Text(kana)
+                                if ruby.isEmpty, readingStyle != .off, let kana = line.katakana, !kana.isEmpty {
+                                    let reading = readingStyle.text(kana)
+                                    Text(reading)
                                         .font(.system(size: 15, weight: .semibold))
                                         .foregroundStyle(.white.opacity(active ? 0.78 : 0.38))
-                                        .accessibilityLabel("片假名讀音：\(kana)")
+                                        .accessibilityLabel("\(readingStyle.title)讀音：\(reading)")
                                 }
-                                if l.synced && line.id == cur && !line.words.isEmpty {
-                                    // Word by word: each word brightens as it is sung, read from the player 30 times a second.
-                                    TimelineView(.animation(minimumInterval: 1 / 30, paused: !music.playing)) { _ in
-                                        sung(line, at: music.playbackTime).font(font)
+                                Group {
+                                    if l.synced && line.id == cur && !line.words.isEmpty {
+                                        // Word by word: each word brightens as it is sung, read from the player 30 times a second.
+                                        TimelineView(.animation(minimumInterval: 1 / 30, paused: !music.playing)) { _ in
+                                            (ruby.isEmpty ? sung(line, at: music.playbackTime) : rubyText(line, ruby, at: music.playbackTime)).font(font)
+                                        }
+                                    } else {
+                                        (ruby.isEmpty ? Text(line.text.isEmpty ? "♪" : line.text) : rubyText(line, ruby, at: nil))
+                                            .font(font)
+                                            .foregroundStyle(active ? .white : .white.opacity(0.32))
                                     }
-                                } else {
-                                    Text(line.text.isEmpty ? "♪" : line.text)
-                                        .font(font)
-                                        .foregroundStyle(active ? .white : .white.opacity(0.32))
                                 }
+                                .modifier(RubyLayout(on: !ruby.isEmpty, kanaSize: kanaSize, opacity: active ? 0.78 : 0.38))
                                 if !line.text.isEmpty, let sub = line.translation ?? line.romanization, !sub.isEmpty {
                                     Text(sub)
                                         .font(.system(size: 17, weight: .semibold))
@@ -1368,6 +1412,110 @@ private struct LyricsPane: View {
             let p = w.duration > 0 ? min(max((t - w.time) / w.duration, 0), 1) : (t >= w.time ? 1 : 0)
             let word = Text(w.text).foregroundStyle(.white.opacity(0.32 + 0.68 * p))
             return text + (w.background ? word.font(.system(size: 20, weight: .semibold)) : word)
+        }
+    }
+}
+
+// MARK: - Furigana
+
+private extension LyricsPane {
+    /**
+     * The line as one Text with each kanji piece marked with its reading for RubyRenderer;
+     * at [t], each word lit as far as it is sung, as sung() does.
+     */
+    func rubyText(_ line: Lyrics.Line, _ ruby: [Lyrics.Ruby], at t: Double?) -> Text {
+        // Unicode scalars, not characters: piece and word lengths then always add up to the line's.
+        let scalars = Array(line.text.unicodeScalars)
+        var owners: [(piece: Int, word: Int?)] = ruby.enumerated().flatMap { i, piece in
+            Array(repeating: (piece: i, word: Int?.none), count: piece.text.unicodeScalars.count)
+        }
+        let timed = t != nil && line.words.map(\.text).joined() == line.text
+        if timed {
+            var at = 0
+            for (w, word) in line.words.enumerated() {
+                for _ in word.text.unicodeScalars { owners[at].word = w; at += 1 }
+            }
+        }
+        var text = Text("")
+        var start = 0
+        while start < scalars.count {
+            var end = start + 1
+            while end < scalars.count && owners[end] == owners[start] { end += 1 }
+            let (p, w) = owners[start]
+            var piece = Text(String(String.UnicodeScalarView(scalars[start..<end])))
+            if let kana = ruby[p].kana { piece = piece.customAttribute(RubyMark(id: p, kana: readingStyle.text(kana))) }
+            if let t {
+                if let w {
+                    let word = line.words[w]
+                    let lit = word.duration > 0 ? min(max((t - word.time) / word.duration, 0), 1) : (t >= word.time ? 1 : 0)
+                    piece = piece.foregroundStyle(.white.opacity(0.32 + 0.68 * lit))
+                    if word.background { piece = piece.font(.system(size: 20, weight: .semibold)) }
+                } else {
+                    piece = piece.foregroundStyle(.white)
+                }
+            }
+            text = text + piece
+            start = end
+        }
+        return text
+    }
+}
+
+/** Marks a kanji piece; runs of one piece share an id so a reading split across words is drawn once. */
+private struct RubyMark: TextAttribute {
+    let id: Int
+    let kana: String
+}
+
+/** Room above every wrapped row of the line for its readings, drawn by RubyRenderer. */
+private struct RubyLayout: ViewModifier {
+    let on: Bool
+    let kanaSize: CGFloat
+    let opacity: Double
+
+    func body(content: Content) -> some View {
+        if on {
+            content
+                .textRenderer(RubyRenderer(kanaSize: kanaSize, opacity: opacity))
+                .lineSpacing(kanaSize + 4)
+                .padding(.top, kanaSize + 4)
+        } else {
+            content
+        }
+    }
+}
+
+/** Draws the line, then each marked piece's reading centred over it, squeezed when wider than its kanji. */
+private struct RubyRenderer: TextRenderer {
+    let kanaSize: CGFloat
+    let opacity: Double
+
+    var displayPadding: EdgeInsets { EdgeInsets(top: kanaSize + 4, leading: kanaSize, bottom: 0, trailing: kanaSize) }
+
+    func draw(layout: Text.Layout, in ctx: inout GraphicsContext) {
+        for row in layout {
+            ctx.draw(row)
+            var order: [Int] = []
+            var pieces: [Int: (kana: String, rect: CGRect)] = [:]
+            for run in row {
+                guard let mark = run[RubyMark.self] else { continue }
+                let rect = run.typographicBounds.rect
+                if let known = pieces[mark.id] {
+                    pieces[mark.id]?.rect = known.rect.union(rect)
+                } else {
+                    order.append(mark.id)
+                    pieces[mark.id] = (mark.kana, rect)
+                }
+            }
+            for id in order {
+                guard let (kana, rect) = pieces[id] else { continue }
+                let reading = ctx.resolve(Text(kana).font(.system(size: kanaSize, weight: .semibold)).foregroundStyle(.white.opacity(opacity)))
+                let width = reading.measure(in: CGSize(width: CGFloat.infinity, height: .infinity)).width
+                var kanaCtx = ctx
+                kanaCtx.translateBy(x: rect.midX, y: rect.minY)
+                if width > rect.width + kanaSize / 2 { kanaCtx.scaleBy(x: (rect.width + kanaSize / 2) / width, y: 1) }
+                kanaCtx.draw(reading, at: .zero, anchor: .bottom)
+            }
         }
     }
 }

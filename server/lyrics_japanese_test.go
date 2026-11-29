@@ -1,6 +1,9 @@
 package main
 
-import "testing"
+import (
+	"fmt"
+	"testing"
+)
 
 func TestJapaneseLyricReadings(t *testing.T) {
 	doc := parseLRC("[00:01.00]<00:01.00>君<00:01.50>の名前\n[00:01.00]你的名字\n[00:02.00]東京\n[00:03.00]ありがとう")
@@ -16,6 +19,19 @@ func TestJapaneseLyricReadings(t *testing.T) {
 	}
 	if lines := japaneseLyricReadings(parseLRC("君の名前\n\n東京")); len(lines) != 3 || lines[0].Kana != "キミノナマエ" || lines[1].Text != "" {
 		t.Fatalf("lost a plain-text line or its reading: %+v", lines)
+	}
+	if got := fmt.Sprint(lines[0].Ruby); got != "[{君 キミ} {の } {名前 ナマエ}]" {
+		t.Fatalf("readings not over their kanji: %s", got)
+	}
+	for word, want := range map[string]string{
+		"歩く":   "[{歩 アル} {く }]",
+		"取り扱い": "[{取 ト} {り } {扱 アツカ} {い }]",
+		"物の怪":  "[{物の怪 モノノケ}]", // the の could end either kanji's reading
+	} {
+		reading := map[string]string{"歩く": "アルク", "取り扱い": "トリアツカイ", "物の怪": "モノノケ"}[word]
+		if got := fmt.Sprint(rubyPieces(word, reading)); got != want {
+			t.Errorf("rubyPieces(%s) = %s, want %s", word, got, want)
+		}
 	}
 	doc = parseTTML(`<tt xml:lang="ja-JP"><body><p begin="1s">東京</p></body></tt>`)
 	if lines := japaneseLyricReadings(doc); len(lines) != 1 || lines[0].Kana != "トウキョウ" {

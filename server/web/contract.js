@@ -138,6 +138,7 @@ export const ApiPaths = Object.freeze({
   musicLyrics: (id) => `/music/tracks/${encodeURIComponent(id)}/lyrics`,
   musicFavoritePut: (id) => `/music/tracks/${encodeURIComponent(id)}/favorite`,
   musicFavoriteDelete: (id) => `/music/tracks/${encodeURIComponent(id)}/favorite`,
+  musicPlay: (id) => `/music/tracks/${encodeURIComponent(id)}/play`,
   playlists: "/music/playlists",
   playlistCreate: "/music/playlists",
   playlist: (id) => `/music/playlists/${encodeURIComponent(id)}`,

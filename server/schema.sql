@@ -371,6 +371,13 @@ CREATE TABLE IF NOT EXISTS track_favorites (
     created_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (user_id, track_id)
 );
+-- One row per listen (counted by the client once a track has played a while), for 最近播放 and 最常播放.
+CREATE TABLE IF NOT EXISTS track_plays (
+    user_id   uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    track_id  uuid NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+    played_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS track_plays_user_time ON track_plays (user_id, played_at DESC);
 CREATE TABLE IF NOT EXISTS playlists (
     id         uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     owner_id   uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,

@@ -151,6 +151,7 @@ pub mod paths {
     pub fn music_lyrics(id: &str) -> String { format!("/music/tracks/{id}/lyrics") }
     pub fn music_favorite_put(id: &str) -> String { format!("/music/tracks/{id}/favorite") }
     pub fn music_favorite_delete(id: &str) -> String { format!("/music/tracks/{id}/favorite") }
+    pub fn music_play(id: &str) -> String { format!("/music/tracks/{id}/play") }
     pub const PLAYLISTS: &str = "/music/playlists";
     pub const PLAYLIST_CREATE: &str = "/music/playlists";
     pub fn playlist(id: &str) -> String { format!("/music/playlists/{id}") }

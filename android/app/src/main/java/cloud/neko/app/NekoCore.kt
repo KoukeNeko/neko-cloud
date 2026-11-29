@@ -146,6 +146,7 @@ object ApiPaths {
     fun musicLyrics(id: String): String = "/music/tracks/$id/lyrics"
     fun musicFavoritePut(id: String): String = "/music/tracks/$id/favorite"
     fun musicFavoriteDelete(id: String): String = "/music/tracks/$id/favorite"
+    fun musicPlay(id: String): String = "/music/tracks/$id/play"
     const val PLAYLISTS = "/music/playlists"
     const val PLAYLIST_CREATE = "/music/playlists"
     fun playlist(id: String): String = "/music/playlists/$id"

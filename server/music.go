@@ -46,6 +46,7 @@ func (s *Server) musicRoutes(auth func(string, handler)) {
 	auth("GET /api/music/tracks/{id}/lyrics", s.musicLyrics)
 	auth("PUT /api/music/tracks/{id}/favorite", s.musicFavorite)
 	auth("DELETE /api/music/tracks/{id}/favorite", s.musicFavorite)
+	auth("POST /api/music/tracks/{id}/play", s.musicPlay)
 	auth("GET /api/music/playlists", s.listPlaylists)
 	auth("POST /api/music/playlists", s.createPlaylist)
 	auth("GET /api/music/playlists/{id}", s.getPlaylist)
@@ -438,6 +439,7 @@ func (s *Server) musicSummary(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	out["albums"], out["tracks"], out["artists"] = albums, tracks, artists
+	out["plays"] = true // listening history (played=, /play); older servers ignore played= and list every track
 	// Found but not yet read by index_track, so clients can say music is on its way.
 	// A scan still walking a library has not found its songs yet.
 	var pending int
@@ -598,7 +600,8 @@ func (s *Server) musicArtist(w http.ResponseWriter, r *http.Request) error {
 }
 
 // musicTracks lists every visible track; fav=1 keeps the liked ones, artist=<id> one artist's,
-// q filters by title, artist or album.
+// q filters by title, artist or album. played=recent is the user's last 50 played tracks, newest first;
+// played=top the 50 played most in the last 30 days.
 // shortcut: no paging; add a keyset cursor once libraries pass ~20k tracks.
 func (s *Server) musicTracks(w http.ResponseWriter, r *http.Request) error {
 	q, args := trackSQL(r), []any{userOf(r).ID}
@@ -616,7 +619,17 @@ func (s *Server) musicTracks(w http.ResponseWriter, r *http.Request) error {
 		add(`(t.title ILIKE ? ESCAPE '\' OR t.artist ILIKE ? ESCAPE '\' OR t.album ILIKE ? ESCAPE '\' OR t.album_artist ILIKE ? ESCAPE '\')`,
 			"%"+likeEscape.Replace(text)+"%")
 	}
-	rows, err := s.db.Query(r.Context(), q+trackOrder, args...)
+	order := trackOrder
+	switch r.URL.Query().Get("played") {
+	case "recent":
+		q += " AND EXISTS (SELECT 1 FROM track_plays p WHERE p.track_id = t.id AND p.user_id = $1::uuid)"
+		order = " ORDER BY (SELECT max(p.played_at) FROM track_plays p WHERE p.track_id = t.id AND p.user_id = $1::uuid) DESC LIMIT 50"
+	case "top":
+		recent := "FROM track_plays p WHERE p.track_id = t.id AND p.user_id = $1::uuid AND p.played_at > now() - interval '30 days'"
+		q += " AND EXISTS (SELECT 1 " + recent + ")"
+		order = " ORDER BY (SELECT count(*) " + recent + ") DESC, lower(t.title) LIMIT 50"
+	}
+	rows, err := s.db.Query(r.Context(), q+order, args...)
 	if err != nil {
 		return err
 	}
@@ -762,6 +775,16 @@ func (s *Server) musicFavorite(w http.ResponseWriter, r *http.Request) error {
 	} else {
 		_, err = s.db.Exec(r.Context(), `DELETE FROM track_favorites WHERE user_id = $1 AND track_id::text = $2`, userOf(r).ID, r.PathValue("id"))
 	}
+	w.WriteHeader(204)
+	return err
+}
+
+// musicPlay records one listen of a track the user can see.
+func (s *Server) musicPlay(w http.ResponseWriter, r *http.Request) error {
+	if _, _, _, _, err := s.trackFor(r); err != nil {
+		return err
+	}
+	_, err := s.db.Exec(r.Context(), `INSERT INTO track_plays (user_id, track_id) VALUES ($1, $2::uuid)`, userOf(r).ID, r.PathValue("id"))
 	w.WriteHeader(204)
 	return err
 }

@@ -138,6 +138,7 @@ export declare const ApiPaths: Readonly<{
   musicLyrics: (id: string) => string;
   musicFavoritePut: (id: string) => string;
   musicFavoriteDelete: (id: string) => string;
+  musicPlay: (id: string) => string;
   playlists: string;
   playlistCreate: string;
   playlist: (id: string) => string;

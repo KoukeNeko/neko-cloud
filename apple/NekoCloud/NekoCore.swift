@@ -139,6 +139,7 @@ enum ApiPaths {
     nonisolated static func musicLyrics(_ id: String) -> String { "/music/tracks/\(id)/lyrics" }
     nonisolated static func musicFavoritePut(_ id: String) -> String { "/music/tracks/\(id)/favorite" }
     nonisolated static func musicFavoriteDelete(_ id: String) -> String { "/music/tracks/\(id)/favorite" }
+    nonisolated static func musicPlay(_ id: String) -> String { "/music/tracks/\(id)/play" }
     nonisolated static let playlists = "/music/playlists"
     nonisolated static let playlistCreate = "/music/playlists"
     nonisolated static func playlist(_ id: String) -> String { "/music/playlists/\(id)" }

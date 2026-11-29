@@ -241,6 +241,17 @@ func TestMusicEndToEnd(t *testing.T) {
 		t.Fatalf("favorites: %v", f)
 	}
 
+	// Plays: recent is newest first, top counts listens; neither shows another user's history.
+	c.do("POST", "/api/music/tracks/"+second+"/play", nil, 204)
+	c.do("POST", "/api/music/tracks/"+second+"/play", nil, 204)
+	c.do("POST", "/api/music/tracks/"+id+"/play", nil, 204)
+	if l := c.do("GET", "/api/music/tracks?played=recent", nil, 200)["list"].([]any); len(l) != 2 || l[0].(map[string]any)["id"] != id {
+		t.Fatalf("recent: %v", l)
+	}
+	if l := c.do("GET", "/api/music/tracks?played=top", nil, 200)["list"].([]any); len(l) != 2 || l[0].(map[string]any)["id"] != second {
+		t.Fatalf("top: %v", l)
+	}
+
 	// Playlists: add (twice is fine), reorder, remove; the order holds.
 	pl := c.do("POST", "/api/music/playlists", map[string]any{"name": " Drive ", "trackIds": []string{id, second}}, 201)
 	if pl["name"] != "Drive" || pl["tracks"] != 2.0 {
@@ -283,6 +294,10 @@ func TestMusicEndToEnd(t *testing.T) {
 	kid.do("GET", "/api/music/tracks/"+id+"/stream", nil, 404)
 	kid.do("GET", "/api/music/albums/"+al["id"].(string), nil, 404)
 	kid.do("PUT", "/api/music/tracks/"+id+"/favorite", nil, 404)
+	kid.do("POST", "/api/music/tracks/"+id+"/play", nil, 404)
+	if l := kid.do("GET", "/api/music/tracks?played=recent", nil, 200)["list"].([]any); len(l) != 0 {
+		t.Fatalf("kid sees another user's plays: %v", l)
+	}
 	kid.do("GET", "/api/music/playlists/"+pid, nil, 404)
 	kid.do("DELETE", "/api/music/playlists/"+pid, nil, 404)
 	kp := kid.do("POST", "/api/music/playlists", map[string]any{"name": "Mine", "trackIds": []string{id}}, 201)

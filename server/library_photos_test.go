@@ -54,7 +54,16 @@ func TestNestedPhotoLibrary(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.do("PUT", "/api/admin/libraries/"+lib+"/photos", map[string]any{"photos": true, "folder": "../Photos"}, 400)
+	var stale int64
+	if err := s.db.QueryRow(ctx, `INSERT INTO jobs (kind, payload, status, attempts, lease_id)
+		VALUES ('scan_library', jsonb_build_object('library', $1::text), 'running', 1, gen_random_uuid()) RETURNING id`, lib).Scan(&stale); err != nil {
+		t.Fatal(err)
+	}
 	c.do("PUT", "/api/admin/libraries/"+lib+"/photos", map[string]any{"photos": true, "folder": "Photos"}, 204)
+	var staleLeft bool
+	if err := s.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM jobs WHERE id=$1)`, stale).Scan(&staleLeft); err != nil || staleLeft {
+		t.Fatalf("scan of the old folder kept running: left=%v err=%v", staleLeft, err)
+	}
 	if err := s.trackFile(ctx, lib, "texture.png", info); err != nil {
 		t.Fatal(err)
 	}

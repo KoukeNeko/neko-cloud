@@ -137,7 +137,12 @@ func (s *Server) runOneJob(ctx context.Context) (bool, error) {
 				tag, err := s.db.Exec(renewCtx, `UPDATE jobs SET updated_at=now()
 					WHERE id=$1 AND lease_id=$2::uuid AND status='running'`, id, lease)
 				stop()
-				if err != nil || tag.RowsAffected() == 0 {
+				if err != nil {
+					// A busy disk can make one renewal miss its 5 s; the 15-minute lease covers the next tries.
+					log.Printf("job %d %s: renew lease: %v", id, kind, err)
+					continue
+				}
+				if tag.RowsAffected() == 0 { // reclaimed or deleted: another worker owns it now, or it was dropped
 					cancel()
 					return
 				}
@@ -223,6 +228,9 @@ func (s *Server) jobScan(ctx context.Context, libID string) error {
 			start = "."
 		}
 		err = fs.WalkDir(root.FS(), start, func(p string, d fs.DirEntry, err error) error {
+			if ctx.Err() != nil { // lease lost or shutting down: a walk of a large library runs for hours otherwise
+				return ctx.Err()
+			}
 			if err != nil {
 				if p == start {
 					return err

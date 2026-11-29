@@ -291,6 +291,11 @@ func (s *Server) setLibraryPhotos(w http.ResponseWriter, r *http.Request) error 
 			AND (NOT $2::boolean OR (deleted_at IS NULL AND $3 <> '' AND NOT starts_with(rel_path, $3 || '/')))`, id, in.Photos, folder); err != nil {
 			return err
 		}
+		// A scan already walking the old folder would hold the queued one back for hours; dropping its row
+		// makes its heartbeat fail, which cancels the walk.
+		if _, err := tx.Exec(ctx, `DELETE FROM jobs WHERE kind='scan_library' AND status='running' AND payload->>'library' = $1`, id); err != nil {
+			return err
+		}
 		if in.Photos {
 			_, err := queueJob(ctx, tx, "scan_library", map[string]string{"library": id})
 			return err

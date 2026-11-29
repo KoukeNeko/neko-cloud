@@ -57,7 +57,7 @@ func copyRows(ctx context.Context, tx pgx.Tx, lib string, rows []fileRow) error 
 	return err
 }
 
-// reindex rebuilds one library's rows in a single transaction, so search never sees it half done.
+// reindex brings one library's rows up to date with the disk.
 func (s *Server) reindex(ctx context.Context, l Library) error {
 	_, err := s.reindexChanged(ctx, l)
 	return err
@@ -72,6 +72,12 @@ func (s *Server) reindexChanged(ctx context.Context, l Library) (bool, error) {
 	}
 	rows := walkIndex(root, ".")
 	root.Close()
+	// The counts come from the walk alone, so the index status shows the totals before the rows land.
+	photos, music := scanCounts(rows, l.PhotoFolder)
+	if _, err := s.db.Exec(ctx, `UPDATE libraries SET music_files = $2,
+		photo_files = CASE WHEN photos AND photo_folder = $4 THEN $3::int END WHERE id = $1`, l.ID, music, photos, l.PhotoFolder); err != nil {
+		return false, err
+	}
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
 		return false, err
@@ -112,11 +118,6 @@ func (s *Server) reindexChanged(ctx context.Context, l Library) (bool, error) {
 		// library emptied behind Neko's back: keep the old rows rather than blank out search.
 		return false, nil
 	}
-	photos, music := scanCounts(rows, l.PhotoFolder)
-	if _, err := tx.Exec(ctx, `UPDATE libraries SET music_files = $2,
-		photo_files = CASE WHEN photos AND photo_folder = $4 THEN $3::int END WHERE id = $1`, l.ID, music, photos, l.PhotoFolder); err != nil {
-		return false, err
-	}
 	// Write only what differs: rewriting every row of a big library each pass bloats the table
 	// and keeps a slow disk busy for longer than the pass interval.
 	var stale []string
@@ -141,11 +142,31 @@ func (s *Server) reindexChanged(ctx context.Context, l Library) (bool, error) {
 	if _, err := tx.Exec(ctx, `DELETE FROM file_index WHERE library_id = $1 AND rel_path = ANY($2)`, l.ID, stale); err != nil {
 		return false, err
 	}
-	if err := copyRows(ctx, tx, l.ID, fresh); err != nil {
-		return false, err
+	// A first index of a big library takes long enough to be cut off by a restart; committing in
+	// batches keeps what was written, and the next pass's diff writes only the rest.
+	for {
+		batch := fresh[:min(len(fresh), indexBatch)]
+		fresh = fresh[len(batch):]
+		if err := copyRows(ctx, tx, l.ID, batch); err != nil {
+			return false, err
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return false, err
+		}
+		if len(fresh) == 0 {
+			return true, nil
+		}
+		if tx, err = s.db.Begin(ctx); err != nil {
+			return false, err
+		}
+		defer tx.Rollback(ctx)
+		if err := lockIndex(ctx, tx, l.ID); err != nil {
+			return false, err
+		}
 	}
-	return true, tx.Commit(ctx)
 }
+
+var indexBatch = 50_000 // rows per commit; a var so tests can use small batches
 
 // indexPaths refreshes the rows for each rel (and everything under it) after a write, plus the
 // folders above it, which an upload may have just created.

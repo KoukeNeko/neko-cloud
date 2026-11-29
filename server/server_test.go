@@ -861,6 +861,25 @@ func testDrive(t *testing.T, s *Server, c *client, lib, dir string) {
 	if es := entries("/api/files/search?q=50%25"); len(es) != 0 {
 		t.Fatalf("removed file still indexed: %v", es)
 	}
+	// New rows bigger than one batch land whole, each batch committed on its own.
+	defer func(n int) { indexBatch = n }(indexBatch)
+	indexBatch = 2
+	batch := []string{"batch a.txt", "batch b.txt", "batch c.txt", "batch d.txt", "batch e.txt"}
+	for _, name := range batch {
+		os.WriteFile(filepath.Join(dir, name), []byte("x"), 0o644)
+	}
+	if err := s.reindex(context.Background(), l); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(entries("/api/files/search?q=batch")); n != len(batch) {
+		t.Fatalf("batched index: %d of %d files", n, len(batch))
+	}
+	for _, name := range batch {
+		os.Remove(filepath.Join(dir, name))
+	}
+	if err := s.reindex(context.Background(), l); err != nil {
+		t.Fatal(err)
+	}
 	// A library that reads as empty (an unmounted disk) keeps its index.
 	empty := t.TempDir()
 	if err := s.reindex(context.Background(), Library{ID: lib, Path: empty}); err != nil {

@@ -110,13 +110,19 @@ func (s *Server) runOneJob(ctx context.Context) (bool, error) {
 	var kind, lease string
 	var payload []byte
 	var attempts int
-	err := s.db.QueryRow(ctx, `
-		UPDATE jobs SET status='running', attempts=attempts+1, updated_at=now(), lease_id=gen_random_uuid()
-		WHERE id = (SELECT id FROM jobs j WHERE status='queued' AND run_after <= now()
-		            -- A copy of a running job waits: two scans of one library at once double the disk load.
-		            AND NOT EXISTS (SELECT 1 FROM jobs r WHERE r.status='running' AND r.kind=j.kind AND r.payload=j.payload)
-		            ORDER BY id FOR UPDATE SKIP LOCKED LIMIT 1)
-		RETURNING id, kind, payload, attempts, lease_id::text`).Scan(&id, &kind, &payload, &attempts, &lease)
+	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		// Claims take turns, so the NOT EXISTS below sees a copy another worker claimed a moment ago.
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('claim_job'))`); err != nil {
+			return err
+		}
+		return tx.QueryRow(ctx, `
+			UPDATE jobs SET status='running', attempts=attempts+1, updated_at=now(), lease_id=gen_random_uuid()
+			WHERE id = (SELECT id FROM jobs j WHERE status='queued' AND run_after <= now()
+			            -- A copy of a running job waits: two scans of one library at once double the disk load.
+			            AND NOT EXISTS (SELECT 1 FROM jobs r WHERE r.status='running' AND r.kind=j.kind AND r.payload=j.payload)
+			            ORDER BY id FOR UPDATE SKIP LOCKED LIMIT 1)
+			RETURNING id, kind, payload, attempts, lease_id::text`).Scan(&id, &kind, &payload, &attempts, &lease)
+	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	} else if err != nil {
@@ -133,12 +139,12 @@ func (s *Server) runOneJob(ctx context.Context) (bool, error) {
 			case <-jobCtx.Done():
 				return
 			case <-ticker.C:
-				renewCtx, stop := context.WithTimeout(jobCtx, 5*time.Second)
+				renewCtx, stop := context.WithTimeout(jobCtx, 25*time.Second)
 				tag, err := s.db.Exec(renewCtx, `UPDATE jobs SET updated_at=now()
 					WHERE id=$1 AND lease_id=$2::uuid AND status='running'`, id, lease)
 				stop()
 				if err != nil {
-					// A busy disk can make one renewal miss its 5 s; the 15-minute lease covers the next tries.
+					// A busy disk can make one renewal miss its 25 s; the 15-minute lease covers the next tries.
 					log.Printf("job %d %s: renew lease: %v", id, kind, err)
 					continue
 				}

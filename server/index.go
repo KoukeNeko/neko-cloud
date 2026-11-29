@@ -110,23 +110,31 @@ func (s *Server) reindexChanged(ctx context.Context, l Library) (bool, error) {
 		// library emptied behind Neko's back: keep the old rows rather than blank out search.
 		return false, nil
 	}
-	changed := len(rows) != len(prev)
-	if !changed {
-		for _, r := range rows {
-			p, ok := prev[r.rel]
-			if !ok || p.dir != r.dir || p.size != r.size || p.mtime != r.mtime.UTC().UnixMicro() {
-				changed = true
-				break
-			}
+	// Write only what differs: rewriting every row of a big library each pass bloats the table
+	// and keeps a slow disk busy for longer than the pass interval.
+	var stale []string
+	var fresh []fileRow
+	for _, r := range rows {
+		p, ok := prev[r.rel]
+		delete(prev, r.rel)
+		if ok && p.dir == r.dir && p.size == r.size && p.mtime == r.mtime.UTC().UnixMicro() {
+			continue
 		}
+		if ok {
+			stale = append(stale, r.rel)
+		}
+		fresh = append(fresh, r)
 	}
-	if !changed {
+	for rel := range prev { // gone from disk
+		stale = append(stale, rel)
+	}
+	if len(stale) == 0 && len(fresh) == 0 {
 		return false, tx.Commit(ctx)
 	}
-	if _, err := tx.Exec(ctx, `DELETE FROM file_index WHERE library_id = $1`, l.ID); err != nil {
+	if _, err := tx.Exec(ctx, `DELETE FROM file_index WHERE library_id = $1 AND rel_path = ANY($2)`, l.ID, stale); err != nil {
 		return false, err
 	}
-	if err := copyRows(ctx, tx, l.ID, rows); err != nil {
+	if err := copyRows(ctx, tx, l.ID, fresh); err != nil {
 		return false, err
 	}
 	return true, tx.Commit(ctx)

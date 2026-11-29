@@ -847,8 +847,20 @@ func testDrive(t *testing.T, s *Server, c *client, lib, dir string) {
 	if es := entries("/api/files/search?q=5_"); len(es) != 0 {
 		t.Fatalf("_ as wildcard: %v", es)
 	}
+	os.WriteFile(filepath.Join(dir, "outside 50%.txt"), []byte("xyz"), 0o644)
+	if err := s.reindex(context.Background(), l); err != nil {
+		t.Fatal(err)
+	}
+	if es := entries("/api/files/search?q=50%25"); len(es) != 1 || es[0]["size"] != float64(3) {
+		t.Fatalf("changed file: %v", es)
+	}
 	os.Remove(filepath.Join(dir, "outside 50%.txt"))
-	s.reindex(context.Background(), l)
+	if err := s.reindex(context.Background(), l); err != nil {
+		t.Fatal(err)
+	}
+	if es := entries("/api/files/search?q=50%25"); len(es) != 0 {
+		t.Fatalf("removed file still indexed: %v", es)
+	}
 	// A library that reads as empty (an unmounted disk) keeps its index.
 	empty := t.TempDir()
 	if err := s.reindex(context.Background(), Library{ID: lib, Path: empty}); err != nil {

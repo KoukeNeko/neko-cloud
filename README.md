@@ -446,7 +446,8 @@ docker restart <nekod容器名稱>
 | Web | 在瀏覽器開啟 Neko Cloud 伺服器位址。 |
 | Windows | 下載並解壓縮 Windows ZIP，執行 `neko-cloud.exe` 或 `neko-photos.exe`。[GitHub Releases](https://github.com/KoukeNeko/neko-cloud/releases) |
 | Android | 從成功的 CI 執行紀錄下載 `neko-cloud-android-debug`，或從原始碼建置。[CI 執行紀錄](https://github.com/KoukeNeko/neko-cloud/actions/workflows/ci.yml) · [建置說明](docs/reference.md#android-app) |
-| iOS、iPadOS、macOS | 使用 Xcode 從原始碼建置。[建置說明](docs/reference.md#apple-app-ios-ipados-macos) |
+| macOS | 下載並解壓縮 macOS ZIP，將 `Neko Cloud.app` 移到「應用程式」。[GitHub Releases](https://github.com/KoukeNeko/neko-cloud/releases) · [說明](docs/reference.md#apple-app-ios-ipados-macos) |
+| iOS、iPadOS | 使用 Xcode 從原始碼建置。[建置說明](docs/reference.md#apple-app-ios-ipados-macos) |
 
 備份路徑、日期分類、檔案命名與重複檔案的處理方式，請參閱[裝置備份規則](docs/reference.md#backup-rules)。
 

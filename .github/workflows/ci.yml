@@ -76,9 +76,14 @@ jobs:
           path: android/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
 
+  # The Mac app is signed with Developer ID and notarized when the MACOS_CERT_* and APPLE_* secrets are set,
+  # and signed ad hoc otherwise (Gatekeeper then asks the user to allow it once).
   apple:
     name: Apple (iOS and macOS)
     runs-on: macos-latest
+    env:
+      SIGNED: ${{ secrets.MACOS_CERT_P12 != '' }}
+      APP: ${{ github.workspace }}/dd/Build/Products/Release/Neko Cloud.app
     steps:
       - uses: actions/checkout@v4
       - name: Use the newest Xcode on the runner
@@ -87,8 +92,53 @@ jobs:
           xcodebuild -version
       - name: Build for iOS Simulator
         run: xcodebuild -quiet -project apple/NekoCloud.xcodeproj -target NekoCloud -sdk iphonesimulator -configuration Debug CODE_SIGNING_ALLOWED=NO build
+      - name: Import the Developer ID certificate
+        if: env.SIGNED == 'true'
+        env:
+          P12: ${{ secrets.MACOS_CERT_P12 }}
+          P12_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+        run: |
+          kc="$RUNNER_TEMP/sign.keychain-db"; pw="$(uuidgen)"
+          security create-keychain -p "$pw" "$kc"
+          security set-keychain-settings -lut 21600 "$kc"
+          security unlock-keychain -p "$pw" "$kc"
+          echo "$P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security import "$RUNNER_TEMP/cert.p12" -k "$kc" -P "$P12_PASSWORD" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/cert.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$pw" "$kc"
+          security list-keychains -d user -s "$kc" $(security list-keychains -d user | tr -d '"')
       - name: Build for macOS
-        run: xcodebuild -quiet -project apple/NekoCloud.xcodeproj -target NekoCloud -sdk macosx -configuration Debug CODE_SIGNING_ALLOWED=NO build
+        run: |
+          if [ "$SIGNED" = true ]; then
+            id="Developer ID Application"; team=33832Z66QU; ts=--timestamp
+          else
+            id=-; team=; ts=
+          fi
+          xcodebuild -quiet -project apple/NekoCloud.xcodeproj -scheme NekoCloud -configuration Release \
+            -destination 'generic/platform=macOS' -derivedDataPath dd CODE_SIGN_STYLE=Manual "CODE_SIGN_IDENTITY=$id" "DEVELOPMENT_TEAM=$team" build
+          # Xcode adds the debugger entitlement, which notarization refuses; sign again without it, keeping the rest.
+          codesign -d --entitlements - --xml "$APP" > "$RUNNER_TEMP/app.entitlements"
+          if /usr/libexec/PlistBuddy -c 'Print :com.apple.security.get-task-allow' "$RUNNER_TEMP/app.entitlements" >/dev/null 2>&1; then
+            /usr/libexec/PlistBuddy -c 'Delete :com.apple.security.get-task-allow' "$RUNNER_TEMP/app.entitlements"
+          fi
+          codesign --force --options runtime --entitlements "$RUNNER_TEMP/app.entitlements" $ts -s "$id" "$APP"
+          codesign --verify --strict --verbose=2 "$APP"
+          ditto -c -k --keepParent "$APP" neko-cloud-macos.zip
+      - name: Notarize
+        if: env.SIGNED == 'true'
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          xcrun notarytool submit neko-cloud-macos.zip --apple-id "$APPLE_ID" --team-id 33832Z66QU --password "$APPLE_APP_PASSWORD" --wait
+          xcrun stapler staple "$APP"
+          rm neko-cloud-macos.zip
+          ditto -c -k --keepParent "$APP" neko-cloud-macos.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: neko-cloud-macos
+          path: neko-cloud-macos.zip
+          if-no-files-found: error
 
   windows:
     name: Windows
@@ -213,7 +263,7 @@ jobs:
       - if: failure()
         run: docker compose logs --no-color
 
-  # A v* tag that passes everything becomes a GitHub release with the Windows apps attached.
+  # A v* tag that passes everything becomes a GitHub release with the Windows and macOS apps attached.
   release:
     name: GitHub release
     if: startsWith(github.ref, 'refs/tags/v')
@@ -226,15 +276,20 @@ jobs:
         with:
           name: neko-cloud-windows
           path: neko-cloud-windows
+      - uses: actions/download-artifact@v4
+        with:
+          name: neko-cloud-macos
+          path: neko-cloud-macos
       - env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
           (cd neko-cloud-windows && zip -qr "../neko-cloud-windows-$TAG.zip" .)
+          mv neko-cloud-macos/neko-cloud-macos.zip "neko-cloud-macos-$TAG.zip"
           v="${TAG#v}"
           printf '%s\n' "Server images (linux/amd64, linux/arm64):" "" \
             "    ghcr.io/koukeneko/neko-cloud:$v" "    ghcr.io/koukeneko/neko-cloud-ml:$v" \
             "    ghcr.io/koukeneko/neko-cloud:updater-$v" "" \
             "Install: see the README's Docker section. To stay on this version, set NEKO_VERSION=$v in .env." > notes.md
           gh release create "$TAG" -R "$GITHUB_REPOSITORY" --title "Neko Cloud $v" --notes-file notes.md --generate-notes \
-            ${{ contains(github.ref_name, '-') && '--prerelease' || '' }} "neko-cloud-windows-$TAG.zip"
+            ${{ contains(github.ref_name, '-') && '--prerelease' || '' }} "neko-cloud-windows-$TAG.zip" "neko-cloud-macos-$TAG.zip"

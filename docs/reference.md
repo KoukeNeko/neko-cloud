@@ -24,10 +24,10 @@ From a full checkout, use `docker compose up -d --build` to build and run the se
 - **Server**: `go vet` and `go test` against PostgreSQL 17, with ffmpeg.
 - **Web and shared**: the generated platform code matches `shared/contract.json`, the conformance tests pass, and every web script parses.
 - **Android**: unit tests and a debug APK (uploaded as an artifact).
-- **Apple**: iOS Simulator and macOS builds, unsigned.
+- **Apple**: an iOS Simulator build, and a universal macOS release build zipped as an artifact. It is signed with Developer ID and notarized when the signing secrets below are set, and signed ad hoc otherwise.
 - **Windows**: `cargo test` and a release build (uploaded as an artifact).
 - **Container images**: CI publishes amd64 and arm64 images to GHCR on pushes to the default branch and version tags. Pull requests build an amd64 image.
-- **GitHub Release**: version tags that pass the release workflow get a release with the Windows apps attached.
+- **GitHub Release**: version tags that pass the release workflow get a release with the Windows and macOS apps attached.
 - **Docker install end to end**: a fresh `docker compose up` from `.env.example` with real photos in `/media`. A browser (Playwright) creates the admin, picks folders across multiple paths, including a second disk mount, and finishes setup. The job then checks the photos are indexed, the container reports healthy, and the data survives `down`/`up`. Screenshots are uploaded as an artifact.
 
 ## Run without containers (Windows dev)
@@ -155,6 +155,18 @@ One multiplatform SwiftUI target with native controls (tab bar, navigation bars,
 ```sh
 cd apple && xcodegen generate && open NekoCloud.xcodeproj
 ```
+
+The macOS app is also attached to each [GitHub release](https://github.com/KoukeNeko/neko-cloud/releases) as `neko-cloud-macos-<version>.zip` (Apple silicon and Intel, macOS 15 or later). Unzip it and move `Neko Cloud.app` to Applications.
+
+- **Signed builds**: CI signs with Developer ID and notarizes when these repository secrets are set: `MACOS_CERT_P12` (the Developer ID Application certificate and key, exported as .p12 and base64-encoded), `MACOS_CERT_PASSWORD`, `APPLE_ID` and `APPLE_APP_PASSWORD` (an app-specific password).
+- **Unsigned builds**: without those secrets the app is signed ad hoc. macOS blocks the first launch: open System Settings → 隱私權與安全性 and choose 強制打開. Each new version also asks once for the login keychain password to read the saved sign-in.
+
+On the Mac:
+- ⌘1 to ⌘5 switch between 相片, 相簿, 音樂, 檔案 and 搜尋.
+- ⌘, opens 我的帳號.
+- ⌘R reloads the current page.
+- Photos open in their own window. Esc closes it and the arrow keys step through photos.
+- Files and folders dropped from Finder onto a folder in 檔案 are uploaded there.
 
 Sign in with the nekod address. On a phone, use the Mac's or NAS's LAN address (e.g. `192.168.1.10:8080`); iOS asks for local network access the first time.
 

@@ -130,8 +130,7 @@ import UIKit
         guard status == .authorized || status == .limited else { error = "沒有取用相片的權限。請到「設定」允許 App 取用你的相片。"; return }
         do {
             let missing = try await scan()
-            let route = (try? Api.url(ApiPaths.backupUpload(deviceId))).map { Api.routed($0).host() }
-            let sending = await BackupUploads.shared.settle(host: route ?? nil)
+            let sending = await BackupUploads.shared.settle()
             for item in missing where !sending.contains(item.source) {
                 try Task.checkCancellation()
                 uploading = item.source
@@ -249,8 +248,11 @@ nonisolated final class BackupUploads: NSObject, URLSessionDataDelegate, @unchec
     static let shared = BackupUploads()
     static let sessionId = "cloud.neko.app.backup.upload"
     static let outbox: URL = {
-        let d = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appending(path: "backup-outbox")
+        var d = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appending(path: "backup-outbox")
         try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+        var v = URLResourceValues()
+        v.isExcludedFromBackup = true // copies of photos already in the library
+        try? d.setResourceValues(v)
         return d
     }()
 
@@ -270,21 +272,24 @@ nonisolated final class BackupUploads: NSObject, URLSessionDataDelegate, @unchec
         }
     }
 
-    /**
-     * Uploads still under way (from a run the app was suspended in), by source. One aimed at a host this device
-     * no longer routes to (it left home) is cancelled so it goes again; outbox copies nothing is sending are removed.
-     */
-    func settle(host: String?) async -> Set<String> {
+    /** Uploads still under way (from a run the app was suspended in), by source; outbox copies nothing is sending are removed. */
+    func settle() async -> Set<String> {
         var sending = Set<String>(), kept = Set<String>()
         for t in await session.allTasks {
             guard let (source, dir) = Self.parse(t.taskDescription) else { continue }
-            if t.originalRequest?.url?.host() != host { t.cancel(); continue }
             sending.insert(source); kept.insert(dir)
         }
         for d in (try? FileManager.default.contentsOfDirectory(atPath: Self.outbox.path)) ?? [] where !kept.contains(d) {
             try? FileManager.default.removeItem(at: Self.outbox.appending(path: d))
         }
         return sending
+    }
+
+    /** Signed out: stops every upload, which carry the old token, and drops the copies waiting. */
+    func reset() {
+        session.getAllTasks { $0.forEach { $0.cancel() } }
+        try? FileManager.default.removeItem(at: Self.outbox)
+        try? FileManager.default.createDirectory(at: Self.outbox, withIntermediateDirectories: true)
     }
 
     /** Starts sending [file] and waits for the reply's status code; cancelling stops the wait, not the upload. */

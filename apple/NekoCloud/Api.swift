@@ -143,6 +143,7 @@ struct DuplicateReply: Codable, Sendable, Hashable {
             for k in ["server", "username", "serverId", "lanServer"] { d.removeObject(forKey: k) }
         }
         LanRoute.lan = nil
+        if s == nil { BackupUploads.shared.reset() }
         Marks.shared.reset()
         Memories.shared.reset()
         FilesCache.shared.reset()
@@ -631,7 +632,11 @@ enum Api {
     }
     /** Sends [file] (an outbox copy, removed once sent) through the background session. */
     static func backupUpload(_ id: String, source: String, name: String, file: URL, taken: Date) async throws {
-        var r = request(try url(ApiPaths.backupUpload(id), ["source": source, "name": name]), method: "PUT")
+        let u = try url(ApiPaths.backupUpload(id), ["source": source, "name": name])
+        var r = request(u, method: "PUT")
+        // Always the saved server, never the LAN route: the system may retry a background upload on another
+        // network, long after the LAN host proved itself, and the request carries the token.
+        r.url = u
         let f = ISO8601DateFormatter(); f.timeZone = .current
         r.setValue(f.string(from: taken), forHTTPHeaderField: "X-Taken")
         r.setValue(String(Int64(taken.timeIntervalSince1970 * 1000)), forHTTPHeaderField: "X-Mtime")

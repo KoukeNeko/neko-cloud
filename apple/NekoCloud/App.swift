@@ -22,6 +22,8 @@ struct NekoCloudApp: App {
         #if os(macOS)
         .defaultSize(width: 1200, height: 800)
         .commands { MacCommands() }
+        #else
+        .backgroundTask(.urlSession(BackupUploads.sessionId)) { await BackupUploads.shared.events() }
         #endif
         // A separate #if: a postfix #if above may hold modifiers only.
         #if os(macOS)

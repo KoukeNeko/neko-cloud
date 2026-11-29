@@ -81,7 +81,6 @@ import UIKit
             uploading = item.source
             defer { if uploading == item.source { uploading = nil } }
             let file = try await Self.export(item)
-            defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
             try await Api.backupUpload(deviceId, source: item.source, name: item.resource.originalFilename, file: file, taken: item.taken)
             finished.insert(item.source)
         }
@@ -131,11 +130,12 @@ import UIKit
         guard status == .authorized || status == .limited else { error = "沒有取用相片的權限。請到「設定」允許 App 取用你的相片。"; return }
         do {
             let missing = try await scan()
-            for item in missing {
+            let route = (try? Api.url(ApiPaths.backupUpload(deviceId))).map { Api.routed($0).host() }
+            let sending = await BackupUploads.shared.settle(host: route ?? nil)
+            for item in missing where !sending.contains(item.source) {
                 try Task.checkCancellation()
                 uploading = item.source
                 let file = try await Self.export(item)
-                defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
                 try await Api.backupUpload(deviceId, source: item.source, name: item.resource.originalFilename, file: file, taken: item.taken)
                 finished.insert(item.source)
                 pending = (pending ?? 1) - 1
@@ -206,10 +206,10 @@ import UIKit
         return out
     }
 
-    /** Writes a resource (downloading it from iCloud when needed) to a temporary file. */
+    /** Writes a resource (downloading it from iCloud when needed) to the outbox, where it waits until sent. */
     @concurrent nonisolated private static func export(_ item: Item) async throws -> URL {
         let r = item.resource
-        let dir = FileManager.default.temporaryDirectory.appending(path: "backup-\(UUID().uuidString)")
+        let dir = BackupUploads.outbox.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let file = dir.appending(path: r.originalFilename)
         let opts = PHAssetResourceRequestOptions()
@@ -239,6 +239,92 @@ import UIKit
         try? BGTaskScheduler.shared.submit(r)
     }
     #endif
+}
+
+/**
+ * Backup uploads go through a background session: a file keeps sending after the app is suspended, and iOS
+ * relaunches the app when it ends. Its copy waits in [outbox] until then.
+ */
+nonisolated final class BackupUploads: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    static let shared = BackupUploads()
+    static let sessionId = "cloud.neko.app.backup.upload"
+    static let outbox: URL = {
+        let d = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appending(path: "backup-outbox")
+        try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+        return d
+    }()
+
+    private let lock = NSLock()
+    private var waiting: [Int: CheckedContinuation<Int, Error>] = [:]
+    private var eventsDone: (() -> Void)?
+    private var made: URLSession?
+    /** One per process: a second session with the same identifier would not get this one's events. */
+    private var session: URLSession {
+        lock.withLock {
+            if let made { return made }
+            let c = URLSessionConfiguration.background(withIdentifier: Self.sessionId)
+            c.sessionSendsLaunchEvents = true
+            let s = URLSession(configuration: c, delegate: self, delegateQueue: nil)
+            made = s
+            return s
+        }
+    }
+
+    /**
+     * Uploads still under way (from a run the app was suspended in), by source. One aimed at a host this device
+     * no longer routes to (it left home) is cancelled so it goes again; outbox copies nothing is sending are removed.
+     */
+    func settle(host: String?) async -> Set<String> {
+        var sending = Set<String>(), kept = Set<String>()
+        for t in await session.allTasks {
+            guard let (source, dir) = Self.parse(t.taskDescription) else { continue }
+            if t.originalRequest?.url?.host() != host { t.cancel(); continue }
+            sending.insert(source); kept.insert(dir)
+        }
+        for d in (try? FileManager.default.contentsOfDirectory(atPath: Self.outbox.path)) ?? [] where !kept.contains(d) {
+            try? FileManager.default.removeItem(at: Self.outbox.appending(path: d))
+        }
+        return sending
+    }
+
+    /** Starts sending [file] and waits for the reply's status code; cancelling stops the wait, not the upload. */
+    func send(_ req: URLRequest, file: URL, source: String) async throws -> Int {
+        try Task.checkCancellation()
+        let task = session.uploadTask(with: req, fromFile: file)
+        task.taskDescription = source + "\t" + file.deletingLastPathComponent().lastPathComponent
+        let id = task.taskIdentifier
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { c in
+                lock.withLock { waiting[id] = c }
+                task.resume()
+            }
+        } onCancel: {
+            lock.withLock { waiting.removeValue(forKey: id) }?.resume(throwing: CancellationError())
+        }
+    }
+
+    /** For a relaunch by the system: reconnects to the session and returns once its finished uploads are handled. */
+    func events() async {
+        await withCheckedContinuation { c in
+            lock.withLock { eventsDone = { c.resume() } }
+            _ = session
+        }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        if let (_, dir) = Self.parse(task.taskDescription) { try? FileManager.default.removeItem(at: Self.outbox.appending(path: dir)) }
+        guard let c = lock.withLock({ waiting.removeValue(forKey: task.taskIdentifier) }) else { return }
+        if let error { c.resume(throwing: error) } else { c.resume(returning: (task.response as? HTTPURLResponse)?.statusCode ?? 0) }
+    }
+
+    func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {
+        lock.withLock { () -> (() -> Void)? in defer { eventsDone = nil }; return eventsDone }?()
+    }
+
+    private static func parse(_ description: String?) -> (String, String)? {
+        guard let parts = description?.split(separator: "\t", maxSplits: 1), parts.count == 2 else { return nil }
+        return (String(parts[0]), String(parts[1]))
+    }
 }
 
 struct BackupScreen: View {

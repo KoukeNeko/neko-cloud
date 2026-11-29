@@ -629,14 +629,14 @@ enum Api {
         let data = try await sendData("POST", ApiPaths.backupCheck(id), ["items": items.map { ["source": $0.0, "size": $0.1] }])
         return try JSONDecoder().decode(BackupCheckReply.self, from: data).done ?? []
     }
+    /** Sends [file] (an outbox copy, removed once sent) through the background session. */
     static func backupUpload(_ id: String, source: String, name: String, file: URL, taken: Date) async throws {
         var r = request(try url(ApiPaths.backupUpload(id), ["source": source, "name": name]), method: "PUT")
         let f = ISO8601DateFormatter(); f.timeZone = .current
         r.setValue(f.string(from: taken), forHTTPHeaderField: "X-Taken")
         r.setValue(String(Int64(taken.timeIntervalSince1970 * 1000)), forHTTPHeaderField: "X-Mtime")
-        let resp: URLResponse
-        do { (_, resp) = try await http.upload(for: r, fromFile: file) } catch { throw offline(error) }
-        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        let code: Int
+        do { code = try await BackupUploads.shared.send(r, file: file, source: source) } catch { throw offline(error) }
         guard (200..<300).contains(code) else { throw ApiError(message: "無法上傳（\(code)）。請稍後再試一次。", code: code) }
     }
 }

@@ -15,7 +15,9 @@ export function mountUpdates(body) {
     status.textContent = {
       queued: `已排程更新至 v${info.target}`,
       running: `正在更新至 v${info.target}，服務可能暫時無法連線。`,
-      failed: `更新至 v${info.target} 失敗，請查看 updater 的容器日誌。`,
+      failed: (info.current || "").replace(/^v/, "") === info.target
+        ? `伺服器已在執行 v${info.target}，但上次更新未通過 updater 的部署確認。`
+        : `更新至 v${info.target} 失敗，請查看 updater 的容器日誌。`,
       done: `已完成 v${info.target} 更新，請重新整理網頁。`,
     }[info.state] ?? "";
     if (info.available && !info.ready && !running()) {

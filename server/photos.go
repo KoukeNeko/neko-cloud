@@ -45,6 +45,9 @@ func (s *Server) trackFile(ctx context.Context, libID, rel string, info fs.FileI
 			size = EXCLUDED.size, mtime = EXCLUDED.mtime,
 			thumb_ready = assets.thumb_ready AND assets.size = EXCLUDED.size AND assets.mtime = EXCLUDED.mtime
 		RETURNING id, NOT thumb_ready`, libID, rel, kind, info.Size(), info.ModTime().UTC().Truncate(time.Microsecond)).Scan(&id, &changed)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil // the path is outside the library's photo folder
+	}
 	if err != nil || !changed {
 		return err
 	}

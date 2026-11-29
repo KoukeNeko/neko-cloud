@@ -43,6 +43,36 @@ func TestNestedPhotoLibrary(t *testing.T) {
 	if err := s.trackFile(ctx, lib, "texture.png", info); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(photos, "keep.png"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.jobScan(ctx, lib); err != nil {
+		t.Fatal(err)
+	}
+	var assetID string
+	if err := s.db.QueryRow(ctx, `SELECT id FROM assets WHERE library_id=$1 AND rel_path='Photos/keep.png'`, lib).Scan(&assetID); err != nil {
+		t.Fatal(err)
+	}
+	c.do("PUT", "/api/admin/libraries/"+lib+"/photos", map[string]any{"photos": true, "folder": "../Photos"}, 400)
+	c.do("PUT", "/api/admin/libraries/"+lib+"/photos", map[string]any{"photos": true, "folder": "Photos"}, 204)
+	if err := s.trackFile(ctx, lib, "texture.png", info); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.jobScan(ctx, lib); err != nil {
+		t.Fatal(err)
+	}
+	var scopedID string
+	if err := s.db.QueryRow(ctx, `SELECT id FROM assets WHERE library_id=$1 AND NOT missing`, lib).Scan(&scopedID); err != nil || scopedID != assetID {
+		t.Fatalf("scoping removed or replaced an in-scope photo: id=%s err=%v", scopedID, err)
+	}
+	var outsideMissing bool
+	if err := s.db.QueryRow(ctx, `SELECT missing FROM assets WHERE library_id=$1 AND rel_path='texture.png'`, lib).Scan(&outsideMissing); err != nil || !outsideMissing {
+		t.Fatalf("out-of-scope photo was visible: missing=%v err=%v", outsideMissing, err)
+	}
+	c.do("PUT", "/api/admin/libraries/"+lib+"/photos", map[string]any{"photos": true, "folder": ""}, 204)
+	if err := s.jobScan(ctx, lib); err != nil {
+		t.Fatal(err)
+	}
 
 	c.do("POST", "/api/admin/libraries", map[string]any{"name": "Photos", "path": photos, "photos": true}, 400)
 	c.do("PUT", "/api/admin/libraries/"+lib+"/photos", map[string]any{"photos": false}, 204)

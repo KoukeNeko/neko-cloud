@@ -346,7 +346,7 @@ struct LibraryFolderPickerSheet: View {
                     Text(dir.isEmpty ? libName : ([libName] + dir.split(separator: "/").map(String.init)).joined(separator: " › "))
                         .textCase(nil)
                 } footer: {
-                    if !allowRoot && dir.isEmpty, let rootHint {
+                    if dir.isEmpty, let rootHint {
                         Text(rootHint)
                     }
                 }

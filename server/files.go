@@ -19,13 +19,14 @@ import (
 )
 
 type Library struct {
-	ID     string `json:"id"`
-	Name   string `json:"name"`
-	Path   string `json:"path"`
-	Photos bool   `json:"photos"`
-	Total  uint64 `json:"total,omitempty"` // size of the disk the library lives on
-	Free   uint64 `json:"free,omitempty"`
-	Role   string `json:"role,omitempty"` // the signed-in user's access: owner, edit or view
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Path        string `json:"path"`
+	Photos      bool   `json:"photos"`
+	PhotoFolder string `json:"-"`
+	Total       uint64 `json:"total,omitempty"` // size of the disk the library lives on
+	Free        uint64 `json:"free,omitempty"`
+	Role        string `json:"role,omitempty"` // the signed-in user's access: owner, edit or view
 }
 
 // canSee is a SQL condition: the signed-in user may see rows whose library is col.
@@ -45,8 +46,8 @@ const (
 
 func (s *Server) library(ctx context.Context, id string) (Library, error) {
 	var l Library
-	err := s.db.QueryRow(ctx, `SELECT id, name, path, photos FROM libraries WHERE id::text=$1`, id).
-		Scan(&l.ID, &l.Name, &l.Path, &l.Photos)
+	err := s.db.QueryRow(ctx, `SELECT id, name, path, photos, photo_folder FROM libraries WHERE id::text=$1`, id).
+		Scan(&l.ID, &l.Name, &l.Path, &l.Photos, &l.PhotoFolder)
 	return l, err
 }
 

@@ -57,7 +57,7 @@ func TestUpdateQueue(t *testing.T) {
 
 func TestComposeRedeployPreservesProject(t *testing.T) {
 	dir := t.TempDir()
-	a := composeUpdate{dir: dir, stateDir: dir}
+	a := composeUpdate{dir: dir, stateDir: dir, project: "neko-cloud"}
 	envPath := filepath.Join(dir, ".env")
 	original := "NEKO_MEDIA=/volume1/homes\nNEKO_VERSION=0.0.1\nNEKO_BIND=127.0.0.1:8890\n"
 	if err := os.WriteFile(envPath, []byte(original), 0o600); err != nil {
@@ -66,7 +66,10 @@ func TestComposeRedeployPreservesProject(t *testing.T) {
 	job := backendUpdate{Target: "0.0.2", State: "running"}
 	var pulls [][]string
 	var up []string
+	var renamed []string
 	var failPull = true
+	unhealthy := errors.New("container is unhealthy")
+	failStart := true
 	compose := func(_ context.Context, target string, args ...string) ([]byte, error) {
 		switch {
 		case slices.Contains(args, "config"):
@@ -85,24 +88,41 @@ func TestComposeRedeployPreservesProject(t *testing.T) {
 				"ml":     {Image: serverRepository + "-ml:" + target},
 				"worker": {Image: serverRepository + ":" + target},
 			}})
-		case slices.Contains(args, "ps"):
+		case slices.Contains(args, "--services"):
 			return []byte("db\nnekod\nworker\n"), nil
+		case slices.Contains(args, "ps"):
+			service := args[len(args)-1]
+			if service == "nekod" {
+				return []byte("container-id 364e843d295d_neko-cloud-nekod-1 running healthy\n"), nil
+			}
+			return []byte("container-id neko-cloud-" + service + "-1 running\n"), nil
 		case args[0] == "pull":
 			pulls = append(pulls, args[3:])
 			if failPull {
 				return nil, errors.New("image download failed")
 			}
 		case args[0] == "up":
-			if target != "" || !slices.Contains(args, "--no-build") || !slices.Contains(args, "--no-deps") {
-				t.Fatalf("must deploy the saved pin without touching dependencies: %v", args)
+			if target != job.Target || !slices.Contains(args, "--no-build") || !slices.Contains(args, "--no-deps") {
+				t.Fatalf("must deploy the target without touching dependencies: %q %v", target, args)
 			}
-			up = append(up, args[len(args)-1])
+			service := args[len(args)-1]
+			if slices.Contains(args, "--wait") {
+				t.Fatalf("Compose exits on the first unhealthy status: %v", args)
+			}
+			up = append(up, service)
+			if failStart && service == "nekod" {
+				return nil, unhealthy
+			}
 		default:
 			t.Fatalf("unexpected docker command %v", args)
 		}
 		return nil, nil
 	}
-	if err := a.redeploy(t.Context(), &job, compose); err == nil {
+	rename := func(_ context.Context, id, name string) error {
+		renamed = append(renamed, id, name)
+		return nil
+	}
+	if err := a.redeploy(t.Context(), &job, compose, rename); err == nil {
 		t.Fatal("accepted a failed pull")
 	}
 	current, _ := os.ReadFile(envPath)
@@ -110,7 +130,16 @@ func TestComposeRedeployPreservesProject(t *testing.T) {
 		t.Fatalf("changed deployment after pull failed: %v", up)
 	}
 	failPull = false
-	if err := a.redeploy(t.Context(), &job, compose); err != nil {
+	if err := a.redeploy(t.Context(), &job, compose, rename); !errors.Is(err, unhealthy) || !strings.Contains(err.Error(), "nekod") {
+		t.Fatalf("expected nekod health failure, got %v", err)
+	}
+	current, _ = os.ReadFile(envPath)
+	if string(current) != original || !slices.Equal(up, []string{"ml", "nekod"}) {
+		t.Fatalf("changed pin or started worker after health failure: %v", up)
+	}
+	failStart = false
+	up = nil
+	if err := a.redeploy(t.Context(), &job, compose, rename); err != nil {
 		t.Fatal(err)
 	}
 	current, _ = os.ReadFile(envPath)
@@ -118,11 +147,43 @@ func TestComposeRedeployPreservesProject(t *testing.T) {
 		t.Fatal("version was not pinned while preserving existing settings")
 	}
 	selected := []string{"nekod", "worker", "ml"}
-	if !reflect.DeepEqual(pulls, [][]string{selected, selected}) || !slices.Equal(up, []string{"ml", "nekod", "worker"}) {
+	if !reflect.DeepEqual(pulls, [][]string{selected, selected, selected}) || !slices.Equal(up, []string{"ml", "nekod", "worker"}) {
 		t.Fatalf("unexpected container operations, pull: %v, up: %v", pulls, up)
 	}
+	if !slices.Equal(renamed, []string{"container-id", "neko-cloud-nekod-1"}) {
+		t.Fatalf("unexpected container renames: %v", renamed)
+	}
 	job.Services = []string{"nekod", "db"}
-	if err := a.redeploy(t.Context(), &job, compose); err == nil || len(pulls) != 2 {
+	if err := a.redeploy(t.Context(), &job, compose, rename); err == nil || len(pulls) != 3 {
 		t.Fatal("a request attempted to pull an unmanaged service")
+	}
+}
+
+func TestComposeWaitForService(t *testing.T) {
+	a := composeUpdate{project: "neko-cloud"}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	compose := func(context.Context, string, ...string) ([]byte, error) {
+		cancel()
+		return []byte("container-id 364e843d295d_neko-cloud-nekod-1 running unhealthy\n"), nil
+	}
+	rename := func(context.Context, string, string) error {
+		t.Fatal("renamed an unhealthy container")
+		return nil
+	}
+	if err := a.waitForService(ctx, compose, rename, "0.0.8", "nekod", "", time.Minute); !errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), "unhealthy") {
+		t.Fatalf("expected wait to track the unhealthy state until canceled, got %v", err)
+	}
+
+	checks := 0
+	compose = func(context.Context, string, ...string) ([]byte, error) {
+		checks++
+		if checks == 1 {
+			return []byte("container-id neko-cloud-nekod-1 running unhealthy\n"), nil
+		}
+		return []byte("container-id neko-cloud-nekod-1 running healthy\n"), nil
+	}
+	if err := a.waitForService(t.Context(), compose, rename, "0.0.8", "nekod", "", 15*time.Second); err != nil || checks != 2 {
+		t.Fatalf("expected to accept a late healthy status, checks=%d err=%v", checks, err)
 	}
 }

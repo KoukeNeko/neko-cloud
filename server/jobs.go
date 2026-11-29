@@ -22,6 +22,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/rwcarlsen/goexif/exif"
 )
 
@@ -36,14 +37,21 @@ func (s *Server) wakeWorkers() {
 }
 
 func (s *Server) enqueue(ctx context.Context, kind string, payload any) error {
-	b, _ := json.Marshal(payload)
-	// Skip if an identical job is already waiting.
-	tag, err := s.db.Exec(ctx, `INSERT INTO jobs (kind, payload) SELECT $1, $2::jsonb
-		WHERE NOT EXISTS (SELECT 1 FROM jobs WHERE status='queued' AND kind=$1 AND payload=$2::jsonb)`, kind, b)
-	if err == nil && tag.RowsAffected() > 0 {
+	queued, err := queueJob(ctx, s.db, kind, payload)
+	if queued {
 		s.wakeWorkers()
 	}
 	return err
+}
+
+func queueJob(ctx context.Context, db interface {
+	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
+}, kind string, payload any) (bool, error) {
+	b, _ := json.Marshal(payload)
+	// Skip if an identical job is already waiting.
+	tag, err := db.Exec(ctx, `INSERT INTO jobs (kind, payload) SELECT $1, $2::jsonb
+		WHERE NOT EXISTS (SELECT 1 FROM jobs WHERE status='queued' AND kind=$1 AND payload=$2::jsonb)`, kind, b)
+	return err == nil && tag.RowsAffected() > 0, err
 }
 
 func (s *Server) runWorkers(ctx context.Context) {
@@ -203,16 +211,25 @@ func (s *Server) jobScan(ctx context.Context, libID string) error {
 			info fs.FileInfo
 		}
 		var files []seen
-		err = filepath.WalkDir(l.Path, func(p string, d fs.DirEntry, err error) error {
+		root, err := openRoot(l)
+		if err != nil {
+			return err
+		}
+		defer root.Close()
+		start := l.PhotoFolder
+		if start == "" {
+			start = "."
+		}
+		err = fs.WalkDir(root.FS(), start, func(p string, d fs.DirEntry, err error) error {
 			if err != nil {
-				if p == l.Path {
+				if p == start {
 					return err
 				}
 				log.Printf("scan %s: skipped %s: %v", l.Name, p, err) // unreadable subfolder (often NAS permissions): keep scanning
 				return nil
 			}
 			if d.IsDir() {
-				if p != l.Path && skipDir(d.Name()) {
+				if p != start && skipDir(d.Name()) {
 					return filepath.SkipDir
 				}
 				return nil
@@ -224,12 +241,11 @@ func (s *Server) jobScan(ctx context.Context, libID string) error {
 			if err != nil {
 				return nil
 			}
-			rel, _ := filepath.Rel(l.Path, p)
-			if !utf8.ValidString(rel) { // Postgres text can't hold it, and one such name would fail the whole scan
-				log.Printf("scan %s: skipped %q: file name is not UTF-8", l.Name, rel)
+			if !utf8.ValidString(p) { // Postgres text can't hold it, and one such name would fail the whole scan
+				log.Printf("scan %s: skipped %q: file name is not UTF-8", l.Name, p)
 				return nil
 			}
-			files = append(files, seen{filepath.ToSlash(rel), info})
+			files = append(files, seen{p, info})
 			return nil
 		})
 		if err != nil {
@@ -239,7 +255,9 @@ func (s *Server) jobScan(ctx context.Context, libID string) error {
 		for i, f := range files {
 			paths[i] = f.rel
 		}
-		if _, err := s.db.Exec(ctx, `UPDATE assets SET missing = true WHERE library_id=$1 AND NOT missing AND deleted_at IS NULL AND NOT (rel_path = ANY($2))`, l.ID, paths); err != nil {
+		if _, err := s.db.Exec(ctx, `UPDATE assets SET missing = true WHERE library_id=$1 AND NOT missing AND deleted_at IS NULL
+			AND NOT (rel_path = ANY($2))
+			AND EXISTS (SELECT 1 FROM libraries WHERE id=$1 AND photos AND photo_folder=$3)`, l.ID, paths, l.PhotoFolder); err != nil {
 			return err
 		}
 		for _, f := range files {
@@ -299,7 +317,8 @@ func (s *Server) jobIndex(ctx context.Context, assetID string) error {
 
 	// Same bytes as a missing asset: the file was moved. Keep the old identity.
 	var oldID string
-	err = s.db.QueryRow(ctx, `SELECT id FROM assets WHERE library_id=$1 AND sha256=$2 AND missing AND deleted_at IS NULL AND id<>$3 LIMIT 1`, libID, sum, assetID).Scan(&oldID)
+	err = s.db.QueryRow(ctx, `SELECT id FROM assets WHERE library_id=$1 AND sha256=$2 AND missing AND deleted_at IS NULL AND id<>$3
+		AND ($4 = '' OR starts_with(rel_path, $4 || '/')) LIMIT 1`, libID, sum, assetID, l.PhotoFolder).Scan(&oldID)
 	if err == nil {
 		tx, err := s.db.Begin(ctx)
 		if err != nil {

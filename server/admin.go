@@ -2,12 +2,15 @@ package main
 
 import (
 	"context"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 func (s *Server) system(w http.ResponseWriter, r *http.Request) error {
@@ -50,24 +53,25 @@ func (s *Server) system(w http.ResponseWriter, r *http.Request) error {
 	rows.Close()
 
 	type storage struct {
-		ID        string `json:"id"`
-		Name      string `json:"name"`
-		Path      string `json:"path"`
-		Available bool   `json:"available"`
-		Total     uint64 `json:"total"`
-		Free      uint64 `json:"free"`
-		Assets    int    `json:"assets"`
-		Photos    bool   `json:"photos"`
+		ID          string `json:"id"`
+		Name        string `json:"name"`
+		Path        string `json:"path"`
+		Available   bool   `json:"available"`
+		Total       uint64 `json:"total"`
+		Free        uint64 `json:"free"`
+		Assets      int    `json:"assets"`
+		Photos      bool   `json:"photos"`
+		PhotoFolder string `json:"photoFolder"`
 	}
 	stores := []storage{}
-	rows, err = s.db.Query(ctx, `SELECT l.id, l.name, l.path, count(a.id) FILTER (WHERE NOT a.missing), l.photos
+	rows, err = s.db.Query(ctx, `SELECT l.id, l.name, l.path, count(a.id) FILTER (WHERE NOT a.missing), l.photos, l.photo_folder
 		FROM libraries l LEFT JOIN assets a ON a.library_id = l.id GROUP BY l.id ORDER BY l.name`)
 	if err != nil {
 		return err
 	}
 	for rows.Next() {
 		var st storage
-		rows.Scan(&st.ID, &st.Name, &st.Path, &st.Assets, &st.Photos)
+		rows.Scan(&st.ID, &st.Name, &st.Path, &st.Assets, &st.Photos, &st.PhotoFolder)
 		stores = append(stores, st)
 	}
 	rows.Close()
@@ -211,16 +215,22 @@ func nested(child, parent string) bool {
 
 // checkNested refuses a library inside another (or around one) when both index photos, since the same
 // photos would show twice. A Files-only parent (photos off) may hold a photo library, e.g. home and home/Photos.
-func (s *Server) checkNested(ctx context.Context, selfID, path string, photos bool) error {
-	rows, err := s.db.Query(ctx, `SELECT name, path, photos FROM libraries WHERE id::text <> $1`, selfID)
+func checkNested(ctx context.Context, tx pgx.Tx, selfID, path string, photos bool) error {
+	if !photos {
+		return nil
+	}
+	rows, err := tx.Query(ctx, `SELECT name, path, photo_folder FROM libraries WHERE photos AND id::text <> $1`, selfID)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var ln, lp string
-		var lphotos bool
-		if rows.Scan(&ln, &lp, &lphotos) == nil && photos && lphotos && (lp == path || nested(path, lp) || nested(lp, path)) {
+		var ln, lp, folder string
+		if err := rows.Scan(&ln, &lp, &folder); err != nil {
+			return err
+		}
+		lp = filepath.Join(lp, filepath.FromSlash(folder))
+		if lp == path || nested(path, lp) || nested(lp, path) {
 			return errBad("這個資料夾和儲存空間「" + ln + "」是上下層，兩邊都索引相片會重複；請先關閉其中一個的「索引相片與影片」")
 		}
 	}
@@ -230,28 +240,67 @@ func (s *Server) checkNested(ctx context.Context, selfID, path string, photos bo
 // setLibraryPhotos turns photo indexing on or off. Off hides the library's photos (marked missing, so
 // albums and favourites come back if it is turned on again); on rescans.
 func (s *Server) setLibraryPhotos(w http.ResponseWriter, r *http.Request) error {
-	var in struct{ Photos bool }
+	var in struct {
+		Photos bool
+		Folder *string
+	}
 	if err := decode(r, &in); err != nil {
 		return err
 	}
 	id := r.PathValue("id")
-	var path string
-	if err := s.db.QueryRow(r.Context(), `SELECT path FROM libraries WHERE id::text = $1`, id).Scan(&path); err != nil {
-		return errNotFound("找不到這個儲存空間")
-	}
-	if err := s.checkNested(r.Context(), id, path, in.Photos); err != nil {
-		return err
-	}
-	if _, err := s.db.Exec(r.Context(), `UPDATE libraries SET photos = $2 WHERE id::text = $1`, id, in.Photos); err != nil {
-		return err
-	}
-	if in.Photos {
-		if err := s.enqueue(r.Context(), "scan_library", map[string]string{"library": id}); err != nil {
+	ctx := r.Context()
+	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `LOCK TABLE libraries, assets IN SHARE ROW EXCLUSIVE MODE`); err != nil {
 			return err
 		}
-	} else if _, err := s.db.Exec(r.Context(), `UPDATE assets SET missing = true WHERE library_id::text = $1 AND NOT missing`, id); err != nil {
+		var path, folder string
+		if err := tx.QueryRow(ctx, `SELECT path, photo_folder FROM libraries WHERE id::text = $1`, id).Scan(&path, &folder); err != nil {
+			if err == pgx.ErrNoRows {
+				return errNotFound("找不到這個儲存空間")
+			}
+			return err
+		}
+		if in.Folder != nil {
+			folder = *in.Folder
+			if folder != "" {
+				if !fs.ValidPath(folder) || folder == "." {
+					return errBad("請選擇儲存空間內的資料夾")
+				}
+				for _, part := range strings.Split(folder, "/") {
+					if skipDir(part) {
+						return errBad("不能索引此資料夾")
+					}
+				}
+				root, err := openRoot(Library{Path: path})
+				if err != nil {
+					return err
+				}
+				defer root.Close()
+				if fi, err := root.Lstat(folder); err != nil || !fi.IsDir() {
+					return errBad("找不到這個資料夾")
+				}
+			}
+		}
+		if err := checkNested(ctx, tx, id, filepath.Join(path, filepath.FromSlash(folder)), in.Photos); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE libraries SET photos = $2, photo_folder = $3 WHERE id::text = $1`, id, in.Photos, folder); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE assets SET missing = true WHERE library_id::text = $1 AND NOT missing
+			AND (NOT $2::boolean OR (deleted_at IS NULL AND $3 <> '' AND NOT starts_with(rel_path, $3 || '/')))`, id, in.Photos, folder); err != nil {
+			return err
+		}
+		if in.Photos {
+			_, err := queueJob(ctx, tx, "scan_library", map[string]string{"library": id})
+			return err
+		}
+		return nil
+	})
+	if err != nil {
 		return err
 	}
+	s.wakeWorkers()
 	w.WriteHeader(204)
 	return nil
 }
@@ -276,9 +325,6 @@ func (s *Server) createLibrary(w http.ResponseWriter, r *http.Request) error {
 	if fi, err := os.Stat(in.Path); err != nil || !fi.IsDir() {
 		return errBad("伺服器上找不到這個資料夾：" + in.Path)
 	}
-	if err := s.checkNested(r.Context(), "", in.Path, in.Photos); err != nil {
-		return err
-	}
 	var l Library
 	var owner *string
 	if in.Owner != "" {
@@ -287,10 +333,22 @@ func (s *Server) createLibrary(w http.ResponseWriter, r *http.Request) error {
 		}
 		owner = &in.Owner
 	}
-	err := s.db.QueryRow(r.Context(), `INSERT INTO libraries (name, path, photos, owner_id) VALUES ($1,$2,$3,$4::uuid)
-		ON CONFLICT (name) DO NOTHING RETURNING id, name, path, photos`, in.Name, in.Path, in.Photos, owner).Scan(&l.ID, &l.Name, &l.Path, &l.Photos)
-	if err != nil {
-		return httpError{409, "已經有同名的儲存空間"}
+	ctx := r.Context()
+	if err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `LOCK TABLE libraries IN SHARE ROW EXCLUSIVE MODE`); err != nil {
+			return err
+		}
+		if err := checkNested(ctx, tx, "", in.Path, in.Photos); err != nil {
+			return err
+		}
+		err := tx.QueryRow(ctx, `INSERT INTO libraries (name, path, photos, owner_id) VALUES ($1,$2,$3,$4::uuid)
+			ON CONFLICT (name) DO NOTHING RETURNING id, name, path, photos`, in.Name, in.Path, in.Photos, owner).Scan(&l.ID, &l.Name, &l.Path, &l.Photos)
+		if err == pgx.ErrNoRows {
+			return httpError{409, "已經有同名的儲存空間"}
+		}
+		return err
+	}); err != nil {
+		return err
 	}
 	l.Role = "owner"
 	s.requestReindex()

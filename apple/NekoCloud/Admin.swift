@@ -13,6 +13,7 @@ struct AdminStore: Codable, Sendable, Hashable, Identifiable {
     var assets = 0
     /** Indexes photos and videos; nil from older servers. */
     var photos: Bool? = nil
+    var photoFolder: String? = nil
     var used: Int64 { max(total - free, 0) }
     var fraction: Double { total > 0 ? Double(used) / Double(total) : 0 }
 }
@@ -542,7 +543,11 @@ private struct ServerUpdatesPage: View {
         case "queued": return "已排程更新至 v\(info.target)"
         case "running": return "正在更新至 v\(info.target)"
         case "done": return "已完成 v\(info.target) 更新"
-        case "failed": return "更新至 v\(info.target) 失敗。請查看 updater 日誌。"
+        case "failed":
+            if info.current == info.target || info.current == "v\(info.target)" {
+                return "伺服器已在執行 v\(info.target)，但上次更新未通過 updater 的部署確認。"
+            }
+            return "更新至 v\(info.target) 失敗。請查看 updater 日誌。"
         default:
             if !info.ready { return "Compose 更新服務尚未啟用。" }
             if info.available { return "有可用更新 v\(info.latest)。" }
@@ -562,11 +567,24 @@ private struct StoragePage: View {
     @State private var menu: AdminStore?
     @State private var removing: AdminStore?
     @State private var adding = false
+    @State private var choosingPhotoFolder: AdminStore?
+    @State private var savingPhotoFolder = false
 
     var body: some View {
         List {
             Section {
-                ForEach(m.system?.storage ?? []) { s in Button { menu = s } label: { StoreRow(store: s) }.buttonStyle(.plain) }
+                ForEach(m.system?.storage ?? []) { s in
+                    Button { menu = s } label: {
+                        VStack(alignment: .leading, spacing: 6) {
+                            StoreRow(store: s)
+                            if s.photos == true, let folder = s.photoFolder, !folder.isEmpty {
+                                Label("相片：\(folder)", systemImage: "photo.on.rectangle")
+                                    .font(.footnote)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }.buttonStyle(.plain)
+                }
             } header: {
                 Text("每個儲存空間對應伺服器上的一個資料夾，Neko Cloud 不會搬動或改寫裡面的檔案。").textCase(nil).font(.footnote)
             } footer: { Text("點一下儲存空間可重新掃描或移除。") }
@@ -577,10 +595,22 @@ private struct StoragePage: View {
         .toolbar { ToolbarItem(placement: .primaryAction) { Button("新增儲存空間", systemImage: "plus") { adding = true } } }
         .refreshable { await m.loadSystem() }
         .sheet(isPresented: $adding) { AddStoreSheet(m: m) }
+        .sheet(item: $choosingPhotoFolder) { s in
+            LibraryFolderPickerSheet(
+                lib: s.id, libName: s.name, title: "選擇相片資料夾", confirmTitle: "選擇",
+                initialDir: s.photoFolder ?? "", rootHint: "選擇最上層會索引整個儲存空間。",
+                busy: savingPhotoFolder
+            ) { folder in
+                Task { await savePhotoFolder(s, folder: folder) }
+            }
+        }
         .confirmationDialog(menu?.name ?? "", isPresented: Binding(get: { menu != nil }, set: { if !$0 { menu = nil } }), titleVisibility: .visible, presenting: menu) { s in
             Button("重新掃描") { Task { await scan(s) } }
             if let on = s.photos {
                 Button(on ? "停止索引相片（只用於檔案）" : "索引相片與影片") { Task { await setPhotos(s, !on) } }
+            }
+            if s.photoFolder != nil {
+                Button("選擇相片資料夾…") { choosingPhotoFolder = s }
             }
             Button("移除儲存空間…", role: .destructive) { removing = s }
             Button("取消", role: .cancel) {}
@@ -599,6 +629,18 @@ private struct StoragePage: View {
         await attempt {
             try await Api.send("PUT", "/admin/libraries/\(s.id)/photos", ["photos": on])
             Toast.shared.show(on ? "「\(s.name)」開始索引相片" : "「\(s.name)」的相片已從相片中移除")
+            await m.loadSystem()
+        }
+    }
+
+    private func savePhotoFolder(_ s: AdminStore, folder: String) async {
+        guard !savingPhotoFolder else { return }
+        savingPhotoFolder = true
+        defer { savingPhotoFolder = false }
+        await attempt {
+            try await Api.send("PUT", "/admin/libraries/\(s.id)/photos", ["photos": true, "folder": folder])
+            choosingPhotoFolder = nil
+            Toast.shared.show(folder.isEmpty ? "開始索引整個儲存空間的相片" : "開始索引「\(folder)」中的相片")
             await m.loadSystem()
         }
     }

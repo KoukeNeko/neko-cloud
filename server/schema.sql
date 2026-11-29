@@ -41,11 +41,30 @@ CREATE TABLE IF NOT EXISTS assets (
     created_at  timestamptz NOT NULL DEFAULT now(),
     UNIQUE (library_id, rel_path)
 );
+ALTER TABLE libraries ADD COLUMN IF NOT EXISTS photo_folder text NOT NULL DEFAULT '';
+
+-- Photo scope follows the existing library and asset IDs, including when files are moved or restored.
+CREATE OR REPLACE FUNCTION guard_photo_folder() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE in_scope boolean;
+BEGIN
+    IF NEW.missing OR NEW.deleted_at IS NOT NULL THEN RETURN NEW; END IF;
+    SELECT photos AND (photo_folder = '' OR starts_with(NEW.rel_path, photo_folder || '/'))
+      INTO in_scope FROM libraries WHERE id = NEW.library_id;
+    IF in_scope = false THEN
+        IF TG_OP = 'INSERT' THEN RETURN NULL; END IF;
+        NEW.missing := true;
+    END IF;
+    RETURN NEW;
+END
+$$;
 CREATE INDEX IF NOT EXISTS assets_timeline ON assets (taken_at DESC, id) WHERE NOT missing;
 CREATE INDEX IF NOT EXISTS assets_sha ON assets (sha256);
 -- Photos "Recently deleted": the file sits at trash_path until restored to rel_path.
 ALTER TABLE assets ADD COLUMN IF NOT EXISTS deleted_at timestamptz;
 ALTER TABLE assets ADD COLUMN IF NOT EXISTS trash_path text;
+CREATE OR REPLACE TRIGGER guard_photo_folder
+BEFORE INSERT OR UPDATE OF rel_path, library_id, missing, deleted_at ON assets
+FOR EACH ROW EXECUTE FUNCTION guard_photo_folder();
 -- Trashed and current photos may have the same original path, but keep separate IDs.
 CREATE UNIQUE INDEX IF NOT EXISTS assets_current_path ON assets (library_id, rel_path) WHERE deleted_at IS NULL;
 ALTER TABLE assets DROP CONSTRAINT IF EXISTS assets_library_id_rel_path_key;

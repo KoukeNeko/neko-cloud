@@ -23,8 +23,9 @@ type composeUpdate struct {
 }
 
 type composeService struct {
-	Image       string
-	Environment map[string]string
+	Image         string
+	ContainerName string `json:"container_name"`
+	Environment   map[string]string
 }
 
 func runUpdateAgent(ctx context.Context) error {
@@ -115,12 +116,18 @@ func (a composeUpdate) apply(ctx context.Context, job *backendUpdate) error {
 	if err := a.verifyProject(ctx); err != nil {
 		return err
 	}
-	return a.redeploy(ctx, job, a.compose)
+	return a.redeploy(ctx, job, a.compose, func(ctx context.Context, id, name string) error {
+		out, err := exec.CommandContext(ctx, "docker", "rename", id, name).CombinedOutput()
+		if err != nil {
+			return fmt.Errorf("docker rename: %w: %s", err, strings.TrimSpace(string(out)))
+		}
+		return nil
+	})
 }
 
 type runCompose func(context.Context, string, ...string) ([]byte, error)
 
-func (a composeUpdate) redeploy(ctx context.Context, job *backendUpdate, compose runCompose) error {
+func (a composeUpdate) redeploy(ctx context.Context, job *backendUpdate, compose runCompose, rename func(context.Context, string, string) error) error {
 	target := job.Target
 	current, err := readComposeServices(ctx, "", compose)
 	if err != nil {
@@ -171,6 +178,22 @@ func (a composeUpdate) redeploy(ctx context.Context, job *backendUpdate, compose
 	if _, err := compose(ctx, target, append([]string{"pull", "--policy", "always"}, job.Services...)...); err != nil {
 		return err
 	}
+	for _, service := range []string{"ml", "nekod", "worker"} {
+		if !slices.Contains(job.Services, service) {
+			continue
+		}
+		if _, err := compose(ctx, target, "up", "-d", "--no-deps", "--no-build", service); err != nil {
+			return fmt.Errorf("start %s: %w", service, err)
+		}
+		readyFor := 5 * time.Minute
+		if service == "ml" {
+			readyFor = 35 * time.Minute
+		}
+		if err := a.waitForService(ctx, compose, rename, target, service, next[service].ContainerName, readyFor); err != nil {
+			return fmt.Errorf("wait for %s: %w", service, err)
+		}
+	}
+	// Only make the new version the default for future deployments after it starts.
 	if pin != target {
 		if err := a.persistVersion(target); err != nil {
 			return err
@@ -185,20 +208,60 @@ func (a composeUpdate) redeploy(ctx context.Context, job *backendUpdate, compose
 			}
 		}
 	}
-	up := []string{"up", "-d", "--no-deps", "--no-build", "--wait", "--wait-timeout", "1800"}
-	if slices.Contains(job.Services, "ml") {
-		if _, err := compose(ctx, "", append(slices.Clone(up), "ml")...); err != nil {
-			return err
+	return nil
+}
+
+var recreatePrefix = regexp.MustCompile(`^[0-9a-f]{12}_`)
+
+func (a composeUpdate) waitForService(ctx context.Context, compose runCompose, rename func(context.Context, string, string) error, target, service, configuredName string, timeout time.Duration) error {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	ticker := time.NewTicker(2 * time.Second)
+	defer ticker.Stop()
+	defaultName := regexp.MustCompile("^" + regexp.QuoteMeta(a.project+"-"+service+"-") + "[1-9][0-9]*$")
+	last := "no container"
+	for {
+		raw, err := compose(ctx, target, "--profile", "*", "ps", "--no-trunc", "--format",
+			`{{.ID}} {{.Name}} {{.State}} {{.Health}}`, service)
+		if err != nil {
+			return fmt.Errorf("check container (%s): %w", last, err)
+		}
+		last = "no running container"
+		ready := strings.TrimSpace(string(raw)) != ""
+		states := []string{}
+		for line := range strings.Lines(strings.TrimSpace(string(raw))) {
+			fields := strings.Fields(line)
+			if len(fields) < 3 || len(fields) > 4 {
+				return fmt.Errorf("unexpected Compose container status for %s", service)
+			}
+			id, name, state := fields[0], fields[1], fields[2]
+			states = append(states, name+": "+strings.Join(fields[2:], " / "))
+			healthy := len(fields) == 4 && fields[3] == "healthy"
+			if state != "running" || (!healthy && len(fields) == 4) {
+				ready = false
+				continue
+			}
+			if recreatePrefix.MatchString(name) {
+				want := name[13:]
+				if (configuredName != "" && want == configuredName) || (configuredName == "" && defaultName.MatchString(want)) {
+					if err := rename(ctx, id, want); err != nil {
+						return fmt.Errorf("restore %s container name: %w", service, err)
+					}
+				}
+			}
+		}
+		if ready {
+			return nil
+		}
+		if len(states) != 0 {
+			last = strings.Join(states, ", ")
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("container never became ready (%s): %w", last, ctx.Err())
+		case <-ticker.C:
 		}
 	}
-	if _, err := compose(ctx, "", append(slices.Clone(up), "nekod")...); err != nil {
-		return err
-	}
-	if slices.Contains(job.Services, "worker") {
-		// Worker-only processes do not listen on the API health port.
-		_, err = compose(ctx, "", "up", "-d", "--no-deps", "--no-build", "worker")
-	}
-	return err
 }
 
 // Keep the same Compose project and file. Explicitly selecting one file would otherwise

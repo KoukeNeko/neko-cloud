@@ -6,6 +6,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"testing"
 )
 
@@ -100,8 +102,15 @@ func TestDuplicateJobWaitsForRunningOne(t *testing.T) {
 // An iPhone HEIC is a grid of 512 px tiles; the thumbnail and stored size must be the whole picture.
 func TestHEICGridThumb(t *testing.T) {
 	cfg := loadConfig()
-	if _, err := exec.LookPath(cfg.FFmpeg); err != nil {
+	out, err := exec.Command(cfg.FFmpeg, "-version").Output()
+	if err != nil {
 		t.Skip("ffmpeg not on PATH")
+	}
+	// Older ffmpeg reads one tile; the image ships 8.1 (Dockerfile).
+	if m := regexp.MustCompile(`version n?(\d+)\.(\d+)`).FindSubmatch(out); m != nil {
+		if major, minor := atoi(m[1]), atoi(m[2]); major < 8 || major == 8 && minor < 1 {
+			t.Skipf("ffmpeg %s.%s stitches no HEIC tile grids; needs 8.1", m[1], m[2])
+		}
 	}
 	s := &Server{cfg: cfg}
 	pr := s.probe(context.Background(), "testdata/grid.heic")
@@ -125,3 +134,5 @@ func TestHEICGridThumb(t *testing.T) {
 		t.Fatalf("thumb %dx%d, want 512x341", c.Width, c.Height)
 	}
 }
+
+func atoi(b []byte) int { n, _ := strconv.Atoi(string(b)); return n }

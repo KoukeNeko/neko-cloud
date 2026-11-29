@@ -272,15 +272,20 @@ nonisolated final class BackupUploads: NSObject, URLSessionDataDelegate, @unchec
         }
     }
 
-    /** Uploads still under way (from a run the app was suspended in), by source; outbox copies nothing is sending are removed. */
+    /**
+     * Uploads still under way (from a run the app was suspended in), by source. Outbox copies nothing is sending
+     * are removed once an hour old, which spares one a single-photo backup is still exporting.
+     */
     func settle() async -> Set<String> {
         var sending = Set<String>(), kept = Set<String>()
         for t in await session.allTasks {
             guard let (source, dir) = Self.parse(t.taskDescription) else { continue }
             sending.insert(source); kept.insert(dir)
         }
-        for d in (try? FileManager.default.contentsOfDirectory(atPath: Self.outbox.path)) ?? [] where !kept.contains(d) {
-            try? FileManager.default.removeItem(at: Self.outbox.appending(path: d))
+        let stale = Date.now.addingTimeInterval(-3600)
+        for d in (try? FileManager.default.contentsOfDirectory(at: Self.outbox, includingPropertiesForKeys: [.creationDateKey])) ?? []
+        where !kept.contains(d.lastPathComponent) && (try? d.resourceValues(forKeys: [.creationDateKey]).creationDate).flatMap { $0 } ?? .distantPast < stale {
+            try? FileManager.default.removeItem(at: d)
         }
         return sending
     }

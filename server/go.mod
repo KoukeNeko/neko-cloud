@@ -3,6 +3,9 @@ module nekocloud/server
 go 1.27.4
 
 require (
+	github.com/fsnotify/fsnotify v1.10.1
+	github.com/ikawaha/kagome-dict/ipa v1.2.7
+	github.com/ikawaha/kagome/v2 v2.11.1
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/rwcarlsen/goexif v0.0.0-20190401172101-9e8deecbddbd
 	golang.org/x/crypto v0.59.0
@@ -11,7 +14,7 @@ require (
 )
 
 require (
-	github.com/fsnotify/fsnotify v1.10.1 // indirect
+	github.com/ikawaha/kagome-dict v1.1.8 // indirect
 	github.com/jackc/pgpassfile v1.0.0 // indirect
 	github.com/jackc/pgservicefile v0.0.0-20240606120523-5a60cdf6a761 // indirect
 	github.com/jackc/puddle/v2 v2.2.3 // indirect

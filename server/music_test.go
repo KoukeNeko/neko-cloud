@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"sync"
 	"testing"
 )
 
@@ -116,8 +117,11 @@ func TestMusicEndToEnd(t *testing.T) {
 	// real one, which is word-synced with a translation and beats the line-synced .lrc. "Second" has no
 	// lyrics of its own; LRCLIB's exact lookup misses and its search finds it.
 	hits := map[string]int{}
+	var hitsMu sync.Mutex
 	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hitsMu.Lock()
 		hits[r.URL.Path]++
+		hitsMu.Unlock()
 		q := r.URL.Query()
 		switch r.URL.Path {
 		case "/kugou/search":
@@ -142,7 +146,10 @@ func TestMusicEndToEnd(t *testing.T) {
 		case "/lrclib/get":
 			http.NotFound(w, r)
 		case "/lrclib/search":
-			writeJSON(w, 200, []map[string]any{{"trackName": "Second", "artistName": "Moss", "duration": 30.0, "syncedLyrics": "[00:00.50]second line"}})
+			writeJSON(w, 200, []map[string]any{
+				{"trackName": "First", "artistName": "Moss", "duration": 30.0, "syncedLyrics": "[00:00.50]another line"},
+				{"trackName": "Second", "artistName": "Moss", "duration": 30.0, "syncedLyrics": "[00:00.50]second line"},
+			})
 		}
 	}))
 	defer fake.Close()
@@ -155,10 +162,37 @@ func TestMusicEndToEnd(t *testing.T) {
 	}()
 	s.cfg.LyricsOnline = true
 	s.db.Exec(ctx, `UPDATE tracks SET duration_ms = 30000`) // song-like lengths, so the live take (9s) is too far off
+	quick := c.do("GET", "/api/music/tracks/"+id+"/lyrics?quick=1&sources=1", nil, 200)
+	if quick["quick"] != true || quick["source"] != "local" || len(hits) != 0 {
+		t.Fatalf("quick lyrics should return local lyrics without calling providers: %v (calls %v)", quick, hits)
+	}
 	ly := c.do("GET", "/api/music/tracks/"+id+"/lyrics?refresh=1", nil, 200)
 	if lines, _ := ly["lines"].([]any); ly["source"] != "kugou" || ly["words"] != true || len(lines) != 1 ||
 		lines[0].(map[string]any)["tr"] != "你好" || len(lines[0].(map[string]any)["words"].([]any)) != 2 || ly["lyrics"] != "[00:00.50]hello\n" {
 		t.Fatalf("online word lyrics: %v (provider calls %v)", ly, hits)
+	}
+	if ly["alternatives"] != nil {
+		t.Fatalf("ordinary lyrics response unexpectedly returned alternatives: %v", ly)
+	}
+	// A database upgraded from the previous release has only the winning provider cached.
+	if _, err := s.db.Exec(ctx, `UPDATE track_lyrics SET body = body->'options'->0 WHERE track_id=$1`, id); err != nil {
+		t.Fatal(err)
+	}
+	beforeDiscovery := hits["/kugou/search"]
+	quick = c.do("GET", "/api/music/tracks/"+id+"/lyrics?quick=1&sources=1", nil, 200)
+	if quick["source"] != "kugou" || hits["/kugou/search"] != beforeDiscovery {
+		t.Fatalf("quick lyrics should reuse the legacy cached winner: %v (calls %v)", quick, hits)
+	}
+	for range 2 {
+		result := c.do("GET", "/api/music/tracks/"+id+"/lyrics?sources=1", nil, 200)
+		alternatives, _ := result["alternatives"].([]any)
+		if result["source"] != "kugou" || len(alternatives) != 2 ||
+			alternatives[0].(map[string]any)["source"] != "local" || alternatives[1].(map[string]any)["source"] != "lrclib" {
+			t.Fatalf("missing lyrics choices: %v", result)
+		}
+	}
+	if hits["/kugou/search"] != beforeDiscovery+1 {
+		t.Fatalf("legacy lyrics should be expanded once and then cached: %v", hits)
 	}
 	before := hits["/lrclib/search"]
 	for range 2 { // the second time comes from the cache

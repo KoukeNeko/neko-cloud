@@ -13,6 +13,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"reflect"
 	"regexp"
 	"sort"
 	"strconv"
@@ -43,15 +44,17 @@ type lyricLine struct {
 	Words []lyricWord `json:"words,omitempty"`
 	Tr    string      `json:"tr,omitempty"`   // translation
 	Roma  string      `json:"roma,omitempty"` // romanization
+	Kana  string      `json:"kana,omitempty"` // optional Japanese katakana reading
 	Duet  bool        `json:"duet,omitempty"` // sung by the second singer of a duet
 }
 
 type lyricsDoc struct {
-	Source string      `json:"source"` // local, kugou, netease, lrclib; "" when nothing matched
-	Lines  []lyricLine `json:"lines,omitempty"`
-	Plain  string      `json:"plain,omitempty"`
-	Synced bool        `json:"synced"`
-	Words  bool        `json:"words"`
+	Source   string      `json:"source"` // local, kugou, netease, lrclib; "" when nothing matched
+	Lines    []lyricLine `json:"lines,omitempty"`
+	Plain    string      `json:"plain,omitempty"`
+	Synced   bool        `json:"synced"`
+	Words    bool        `json:"words"`
+	Language string      `json:"-"` // explicit language when the source supplies one
 }
 
 // rank orders kinds of lyrics: 3 word-synced, 2 line-synced, 1 plain, 0 none.
@@ -581,11 +584,11 @@ func toTraditional(s string) string {
 	}, s)
 }
 
-// fetchOnline asks every provider at once and keeps the best match. failed reports that a provider
+// fetchOnline asks every provider at once and keeps each usable match. failed reports that a provider
 // could not be reached, so an empty answer is not remembered as "no lyrics".
-func fetchOnline(ctx context.Context, q lyricQuery) (best lyricsDoc, failed bool) {
+func fetchOnline(ctx context.Context, q lyricQuery) (matches []lyricsDoc, failed bool) {
 	if q.Title == "" {
-		return lyricsDoc{}, false
+		return nil, false
 	}
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
@@ -600,36 +603,96 @@ func fetchOnline(ctx context.Context, q lyricQuery) (best lyricsDoc, failed bool
 		if errs[i] != nil && !errors.Is(errs[i], errNoLyrics) {
 			failed = true
 		}
-		if d.rank() > best.rank() {
-			best = d
+		if d.rank() > 0 {
+			for i := range d.Lines {
+				d.Lines[i].Tr = toTraditional(d.Lines[i].Tr)
+			}
+			matches = append(matches, d)
 		}
 	}
-	for i := range best.Lines {
-		best.Lines[i].Tr = toTraditional(best.Lines[i].Tr)
-	}
-	return best, failed
+	return matches, failed
 }
 
 // ---- serving ----
 
-// onlineLyrics returns the cached online result for a track, asking the providers when there is none,
-// it is a remembered miss older than three days, or refresh is set.
-func (s *Server) onlineLyrics(ctx context.Context, trackID string, q lyricQuery, refresh bool) lyricsDoc {
-	var d lyricsDoc
+type cachedLyrics struct {
+	lyricsDoc
+	Options []lyricsDoc `json:"options"`
+	Partial bool        `json:"partial,omitempty"`
+}
+
+func (s *Server) readCachedLyrics(ctx context.Context, trackID string) (cached cachedLyrics, fetched time.Time, legacy bool) {
 	var raw []byte
-	var fresh bool
-	err := s.db.QueryRow(ctx, `SELECT body, source <> '' OR fetched_at > now() - interval '3 days' FROM track_lyrics WHERE track_id::text = $1`, trackID).
-		Scan(&raw, &fresh)
-	if err == nil && fresh && !refresh && json.Unmarshal(raw, &d) == nil {
-		return d
+	err := s.db.QueryRow(ctx, `SELECT body, fetched_at FROM track_lyrics WHERE track_id::text = $1`, trackID).
+		Scan(&raw, &fetched)
+	if err != nil || json.Unmarshal(raw, &cached) != nil {
+		return cachedLyrics{}, time.Time{}, false
 	}
-	d, failed := fetchOnline(ctx, q)
-	if d.rank() == 0 && failed {
-		return d // a site was down: try again next time instead of remembering a miss
+	legacy = cached.Options == nil
+	if legacy && cached.lyricsDoc.rank() > 0 {
+		cached.Options = []lyricsDoc{cached.lyricsDoc}
 	}
-	if body, err := json.Marshal(d); err == nil {
+	return cached, fetched, legacy
+}
+
+// Asking for source choices refreshes legacy single-result rows once.
+func (s *Server) onlineLyrics(ctx context.Context, trackID string, q lyricQuery, discover, refresh bool) []lyricsDoc {
+	cached, fetched, legacy := s.readCachedLyrics(ctx, trackID)
+	age := time.Since(fetched)
+	if !refresh && (!legacy || !discover) {
+		if (!cached.Partial && (len(cached.Options) > 0 || age < 72*time.Hour)) ||
+			(cached.Partial && age < 15*time.Minute) {
+			return cached.Options
+		}
+	}
+	matches, failed := fetchOnline(ctx, q)
+	if failed {
+		for _, old := range cached.Options {
+			found := false
+			for _, fresh := range matches {
+				found = found || fresh.Source == old.Source
+			}
+			if !found {
+				matches = append(matches, old)
+			}
+		}
+	}
+	if ctx.Err() != nil || (len(matches) == 0 && failed) {
+		return matches
+	}
+	if matches == nil {
+		matches = []lyricsDoc{}
+	}
+	options := distinctLyricOptions(append([]lyricsDoc(nil), matches...))
+	var best lyricsDoc
+	if len(options) > 0 {
+		best = options[0]
+	}
+	if body, err := json.Marshal(cachedLyrics{lyricsDoc: best, Options: matches, Partial: failed}); err == nil {
 		s.db.Exec(ctx, `INSERT INTO track_lyrics (track_id, source, body) VALUES ($1::uuid, $2, $3)
-			ON CONFLICT (track_id) DO UPDATE SET source = EXCLUDED.source, body = EXCLUDED.body, fetched_at = now()`, trackID, d.Source, body)
+			ON CONFLICT (track_id) DO UPDATE SET source = EXCLUDED.source, body = EXCLUDED.body, fetched_at = now()`, trackID, best.Source, body)
 	}
-	return d
+	return matches
+}
+
+func distinctLyricOptions(docs []lyricsDoc) []lyricsDoc {
+	sort.SliceStable(docs, func(i, j int) bool { return docs[i].rank() > docs[j].rank() })
+	out := docs[:0]
+	for _, doc := range docs {
+		if doc.rank() == 0 {
+			continue
+		}
+		duplicate := false
+		for _, existing := range out {
+			if existing.Source == doc.Source ||
+				(existing.Synced == doc.Synced && existing.Plain == doc.Plain && reflect.DeepEqual(existing.Lines, doc.Lines)) {
+				duplicate = true
+				break
+			}
+		}
+		if !duplicate {
+			out = append(out, doc)
+		}
+	}
+	return out
 }

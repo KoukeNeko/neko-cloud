@@ -161,7 +161,14 @@ func parseTTML(text string) lyricsDoc {
 	if len(lines) == 0 {
 		return lyricsDoc{}
 	}
-	return finishLines(lyricsDoc{Source: "local", Synced: true}, lines)
+	doc := lyricsDoc{Source: "local", Synced: true}
+	for _, child := range root.kids {
+		if child.name == "tt" {
+			doc.Language = child.attrs["lang"]
+			break
+		}
+	}
+	return finishLines(doc, lines)
 }
 
 // parseLocal reads lyrics stored with a song: TTML or LRC (plain text when unstamped).

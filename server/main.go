@@ -99,10 +99,33 @@ func openServer(ctx context.Context, cfg Config) (*Server, error) {
 	if err := os.MkdirAll(cfg.DataDir, 0o755); err != nil {
 		return nil, err
 	}
-	db, err := pgxpool.New(ctx, cfg.DatabaseURL)
+	dbConfig, err := pgxpool.ParseConfig(cfg.DatabaseURL)
 	if err != nil {
 		return nil, err
 	}
+	// PostgreSQL can otherwise wait for the kernel's default (often two hours)
+	// when a replaced container disappears halfway through COPY FROM STDIN.
+	// Preserve settings explicitly supplied by the administrator.
+	for name, value := range map[string]string{
+		"tcp_keepalives_idle":              "20",
+		"tcp_keepalives_interval":          "5",
+		"tcp_keepalives_count":             "3",
+		"client_connection_check_interval": "5s",
+	} {
+		if _, configured := dbConfig.ConnConfig.RuntimeParams[name]; !configured {
+			dbConfig.ConnConfig.RuntimeParams[name] = value
+		}
+	}
+	db, err := pgxpool.NewWithConfig(ctx, dbConfig)
+	if err != nil {
+		return nil, err
+	}
+	ready := false
+	defer func() {
+		if !ready {
+			db.Close()
+		}
+	}()
 	// Postgres may still be starting under compose: retry for ~30s.
 	for i := 0; ; i++ {
 		if err = db.Ping(ctx); err == nil || i == 30 {
@@ -129,6 +152,7 @@ func openServer(ctx context.Context, cfg Config) (*Server, error) {
 		limiter:   newRateLimiter(),
 	}
 	s.initRemoteSecurity(ctx)
+	ready = true
 	return s, nil
 }
 

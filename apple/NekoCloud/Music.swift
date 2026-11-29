@@ -94,6 +94,7 @@ private struct LyricsReply: Codable {
         var words: [Word]? = nil
         var tr: String? = nil
         var roma: String? = nil
+        var kana: String? = nil
         var duet: Bool? = nil
     }
     let lyrics: String
@@ -101,6 +102,17 @@ private struct LyricsReply: Codable {
     /** Newer servers: where the lyrics came from and timed lines with words, translation and romanization. */
     var source: String? = nil
     var lines: [Line]? = nil
+    var alternatives: [LyricsReply]? = nil
+    var quick: Bool? = nil
+
+    var version: Lyrics {
+        guard let lines, !lines.isEmpty else { return Lyrics(text: lyrics, synced: synced, source: source) }
+        return Lyrics(source: source, synced: synced, lines: lines.enumerated().map { i, line in
+            Lyrics.Line(id: i, time: synced ? line.t : nil, text: line.text, end: line.end,
+                        words: (line.words ?? []).map { Lyrics.Word(time: $0.t, duration: $0.d, text: $0.text, background: $0.bg == true) },
+                        translation: line.tr, romanization: line.roma, katakana: line.kana, duet: line.duet == true)
+        })
+    }
 }
 
 extension Api {
@@ -123,14 +135,11 @@ extension Api {
     static func setTrackFavorite(_ id: String, _ on: Bool) async throws {
         try await send(on ? "PUT" : "DELETE", on ? ApiPaths.musicFavoritePut(id) : ApiPaths.musicFavoriteDelete(id))
     }
-    static func lyrics(_ id: String) async throws -> Lyrics {
-        let r: LyricsReply = try await get(ApiPaths.musicLyrics(id))
-        guard r.synced, let lines = r.lines, !lines.isEmpty else { return Lyrics(text: r.lyrics, synced: r.synced) }
-        return Lyrics(source: r.source, lines: lines.enumerated().map { i, l in
-            Lyrics.Line(id: i, time: l.t, text: l.text, end: l.end,
-                        words: (l.words ?? []).map { Lyrics.Word(time: $0.t, duration: $0.d, text: $0.text, background: $0.bg == true) },
-                        translation: l.tr, romanization: l.roma, duet: l.duet == true)
-        })
+    static func lyricVersions(_ id: String, quick: Bool = false) async throws -> (versions: [Lyrics], quick: Bool) {
+        let r: LyricsReply = try await get(ApiPaths.musicLyrics(id), [
+            "kana": "1", "sources": "1", "quick": quick ? "1" : nil
+        ])
+        return (([r] + (r.alternatives ?? [])).map(\.version), r.quick == true)
     }
     static func playlists() async throws -> [Playlist] { try await get(ApiPaths.playlists) }
     static func playlist(_ id: String) async throws -> PlaylistDetail { try await get(ApiPaths.playlist(id)) }
@@ -327,6 +336,7 @@ struct Lyrics: Sendable {
         var words: [Word] = []
         var translation: String? = nil
         var romanization: String? = nil
+        var katakana: String? = nil
         /** Sung by a duet's second singer: drawn on the right. */
         var duet = false
     }
@@ -335,22 +345,33 @@ struct Lyrics: Sendable {
     /** local, kugou, qq, netease or lrclib; nil from older servers. */
     var source: String? = nil
 
-    init(text: String, synced: Bool) {
+    init(text: String, synced: Bool, source: String? = nil) {
         self.synced = synced
-        lines = synced ? parseLRC(text) : text.split(separator: "\n", omittingEmptySubsequences: false).enumerated().map { Line(id: $0.offset, time: nil, text: String($0.element)) }
+        self.source = source
+        if synced {
+            lines = parseLRC(text)
+        } else if text.isEmpty {
+            lines = []
+        } else {
+            lines = text.split(separator: "\n", omittingEmptySubsequences: false).enumerated().map {
+                Line(id: $0.offset, time: nil, text: String($0.element))
+            }
+        }
     }
 
-    init(source: String?, lines: [Line]) {
+    init(source: String?, synced: Bool = true, lines: [Line]) {
         self.source = source
         self.lines = lines
-        synced = true
+        self.synced = synced
     }
 
     var wordSynced: Bool { lines.contains { !$0.words.isEmpty } }
+    var hasKatakana: Bool { lines.contains { $0.katakana?.isEmpty == false } }
 
     /** Where the lyrics came from, for the credit under them. */
     var sourceName: String? {
         switch source {
+        case "local": "本機歌詞"
         case "kugou": "酷狗音樂"
         case "qq": "QQ 音樂"
         case "netease": "網易雲音樂"
@@ -397,7 +418,12 @@ nonisolated func parseLRC(_ s: String) -> [Lyrics.Line] {
     private(set) var shuffle = false
     var repeatMode = Repeat.off { didSet { syncGaplessQueue() } }
     var autoPlay = true
-    private(set) var lyrics: Lyrics?
+    private(set) var lyricVersions: [Lyrics] = []
+    private(set) var lyricRevision = 0
+    @ObservationIgnored private var lyricPreview: Task<Bool, Never>?
+    @ObservationIgnored private var lyricSourcesLoaded = false
+    var selectedLyrics = 0
+    var lyrics: Lyrics? { lyricVersions[safe: selectedLyrics] }
     var showNowPlaying = false
 
     // Audiophile controls & live telemetry
@@ -751,7 +777,7 @@ nonisolated func parseLRC(_ s: String) -> [Lyrics.Line] {
         gaplessPreloaded = false
         clearLoop()
         clearSleepTimer()
-        queue = []; given = []; index = 0; elapsed = 0; duration = 0; lyrics = nil; showNowPlaying = false; favs = []
+        queue = []; given = []; index = 0; elapsed = 0; duration = 0; resetLyrics(); showNowPlaying = false; favs = []
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
     }
 
@@ -804,16 +830,13 @@ nonisolated func parseLRC(_ s: String) -> [Lyrics.Line] {
         guard let t = current else { return }
         elapsed = 0
         duration = Double(t.durationMs) / 1000
-        lyrics = nil
+        resetLyrics()
+        prefetchLyrics(t.id)
         applyPreferredSampleRate()
         applyPlaybackRate()
         publishNowPlaying()
         syncGaplessQueue()
         Task { await loadArtwork(t) }
-        Task {
-            let l = try? await Api.lyrics(t.id)
-            if current?.id == t.id { lyrics = l }
-        }
     }
 
     private func advance(auto: Bool) {
@@ -846,7 +869,8 @@ nonisolated func parseLRC(_ s: String) -> [Lyrics.Line] {
         player.insert(item, after: nil)
         elapsed = 0
         duration = Double(t.durationMs) / 1000
-        lyrics = nil
+        resetLyrics()
+        prefetchLyrics(t.id)
         activateSession()
         applyPreferredSampleRate()
         player.play()
@@ -854,9 +878,44 @@ nonisolated func parseLRC(_ s: String) -> [Lyrics.Line] {
         publishNowPlaying()
         syncGaplessQueue()
         Task { await loadArtwork(t) }
-        Task {
-            let l = try? await Api.lyrics(t.id)
-            if current?.id == t.id { lyrics = l }
+    }
+
+    private func resetLyrics() {
+        lyricPreview?.cancel()
+        lyricPreview = nil
+        lyricSourcesLoaded = false
+        lyricVersions = []
+        selectedLyrics = 0
+        lyricRevision += 1
+    }
+
+    private func prefetchLyrics(_ id: String) {
+        let revision = lyricRevision
+        lyricPreview = Task { [weak self] in
+            let reply = try? await Api.lyricVersions(id, quick: true)
+            guard let self, !Task.isCancelled, self.lyricRevision == revision else { return false }
+            guard let reply else { return true }
+            if !reply.quick || reply.versions.first?.lines.isEmpty == false {
+                self.lyricVersions = reply.versions
+            }
+            return reply.quick
+        }
+    }
+
+    func loadLyricVersions() async {
+        guard let track = current, !lyricSourcesLoaded else { return }
+        let revision = lyricRevision
+        if let lyricPreview, await lyricPreview.value == false { return }
+        guard !Task.isCancelled, lyricRevision == revision else { return }
+        let reply = try? await Api.lyricVersions(track.id)
+        guard !Task.isCancelled, lyricRevision == revision else { return }
+        lyricSourcesLoaded = reply != nil
+        if let reply {
+            let selectedSource = lyrics?.source
+            lyricVersions = reply.versions
+            selectedLyrics = lyricVersions.firstIndex { $0.source == selectedSource } ?? 0
+        } else if lyricVersions.isEmpty {
+            lyricVersions = [Lyrics(text: "", synced: false)]
         }
     }
 

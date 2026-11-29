@@ -52,9 +52,9 @@ nonisolated final class ImageStore: @unchecked Sendable {
 
         let id = cacheId(url)
         let file = Self.diskFile(dir: dir, id: id)
-        var data = disk ? (try? Data(contentsOf: file)) : nil
+        var decoded = disk ? (try? Data(contentsOf: file)).flatMap { Self.decodeSync($0, maxPixel: maxPixel) } : nil
         if Task.isCancelled { return nil }
-        if data == nil {
+        if decoded == nil {
             let req: URLRequest
             if let prebuilt {
                 req = prebuilt
@@ -70,15 +70,13 @@ nonisolated final class ImageStore: @unchecked Sendable {
                     reply = try? await http.data(for: again)
                 }
             }
-            guard let (d, r) = reply, (r as? HTTPURLResponse)?.statusCode == 200 else { return nil }
-            data = d
-            if disk {
-                let bytes = d
-                Task.detached(priority: .utility) { try? bytes.write(to: file) }
-            }
+            guard let (d, r) = reply, (r as? HTTPURLResponse)?.statusCode == 200,
+                  let img = Self.decodeSync(d, maxPixel: maxPixel) else { return nil }
+            decoded = img
+            if disk && !Task.isCancelled { try? d.write(to: file, options: .atomic) }
         }
         if Task.isCancelled { return nil }
-        guard let data, let img = Self.decodeSync(data, maxPixel: maxPixel) else { return nil }
+        guard let img = decoded else { return nil }
         let cost = img.width * img.height * 4
         mem.setObject(CGImageBox(img), forKey: keyStr as NSString, cost: cost)
         return img
@@ -181,15 +179,23 @@ private nonisolated final class CGImageBox: @unchecked Sendable {
 
 /** An image from the NAS filling its frame (cropped), with instant RAM cache hit and off-thread decode. */
 struct RemoteImage: View {
+    private struct LoadID: Equatable {
+        let url: URL?
+        let maxPixel: Int
+        let active: Bool
+    }
+
     let url: URL?
     var maxPixel = 512
     var fit = false
     /** Tried after the first miss, e.g. the original of a photo the NAS cannot make a thumbnail for (HEIC without HEIF in ffmpeg). */
     var fallback: URL? = nil
-    @State private var image: CGImage?
+    @Environment(\.scenePhase) private var phase
+    @State private var displayed: (url: URL, maxPixel: Int, image: CGImage)?
 
     var body: some View {
-        let resolved = image ?? url.flatMap { ImageStore.shared.cached($0, maxPixel: maxPixel) }
+        let current = displayed?.url == url ? displayed?.image : nil
+        let resolved = current ?? url.flatMap { ImageStore.shared.cached($0, maxPixel: maxPixel) }
         Rectangle().fill(Color.placeholder)
             .overlay {
                 if let resolved {
@@ -197,23 +203,23 @@ struct RemoteImage: View {
                 }
             }
             .clipped()
-            .task(id: url) {
-                guard let url else { image = nil; return }
+            .task(id: LoadID(url: url, maxPixel: maxPixel, active: phase == .active)) {
+                guard phase == .active, let url else { return }
                 if let hit = ImageStore.shared.cached(url, maxPixel: maxPixel) {
-                    if image !== hit { image = hit }
+                    if displayed?.url != url || displayed?.image !== hit { displayed = (url, maxPixel, hit) }
                     return
                 }
-                image = nil
+                if current != nil && displayed?.maxPixel == maxPixel { return }
                 // A new photo's thumbnail may still be in the NAS queue (404): look again a few times.
                 for attempt in 0..<4 {
                     if attempt > 0 { try? await Task.sleep(for: .seconds(3 * attempt)) }
                     if Task.isCancelled { return }
                     if let img = await ImageStore.shared.image(url, maxPixel: maxPixel) {
-                        image = img
+                        if !Task.isCancelled { displayed = (url, maxPixel, img) }
                         return
                     }
                     if let fallback, let img = await ImageStore.shared.image(fallback, maxPixel: maxPixel) {
-                        image = img
+                        if !Task.isCancelled { displayed = (url, maxPixel, img) }
                         return
                     }
                 }

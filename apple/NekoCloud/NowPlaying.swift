@@ -157,6 +157,7 @@ struct NowPlayingScreen: View {
 
     @State private var music = Music.shared
     @State private var pane = Pane.cover
+    @AppStorage("showJapaneseLyricKatakana") private var showJapaneseLyricKatakana = false
     @State private var scrub: Double?
     @State private var adding = false
     @State private var showSignalPath = false
@@ -254,7 +255,8 @@ struct NowPlayingScreen: View {
                             case .cover:
                                 coverHero(t)
                             case .lyrics:
-                                LyricsPane()
+                                LyricsPane(showKatakana: showJapaneseLyricKatakana)
+                                    .task(id: music.lyricRevision) { await music.loadLyricVersions() }
                             case .queue:
                                 UpNextPane()
                             }
@@ -570,6 +572,21 @@ struct NowPlayingScreen: View {
             .accessibilityLabel(fav ? "取消喜好項目" : "加入喜好項目")
 
             Menu {
+                if pane == .lyrics, music.lyricVersions.count > 1 {
+                    @Bindable var music = music
+                    Menu("歌詞來源", systemImage: "text.quote") {
+                        Picker("歌詞來源", selection: $music.selectedLyrics) {
+                            ForEach(music.lyricVersions.indices, id: \.self) { index in
+                                Text(music.lyricVersions[index].sourceName ?? "歌詞版本 \(index + 1)").tag(index)
+                            }
+                        }
+                    }
+                    Divider()
+                }
+                if pane == .lyrics, music.lyrics?.hasKatakana == true {
+                    Toggle("顯示日文片假名讀音", isOn: $showJapaneseLyricKatakana)
+                    Divider()
+                }
                 Button(fav ? "取消喜好項目" : "加入喜好項目", systemImage: fav ? "star.slash" : "star") {
                     Task { await music.toggleFav(t.id) }
                 }
@@ -1247,6 +1264,7 @@ private struct HiddenVolumeBridge: UIViewRepresentable {
 // MARK: - Synced Lyrics Pane (matches Apple Music IMG_2884)
 
 private struct LyricsPane: View {
+    let showKatakana: Bool
     @State private var music = Music.shared
 
     var body: some View {
@@ -1270,6 +1288,12 @@ private struct LyricsPane: View {
                             let active = !l.synced || line.id == cur
                             let font: Font = l.synced ? .system(size: 28, weight: .bold) : .title3.weight(.semibold)
                             VStack(alignment: line.duet ? .trailing : .leading, spacing: 6) {
+                                if showKatakana, let kana = line.katakana, !kana.isEmpty {
+                                    Text(kana)
+                                        .font(.system(size: 15, weight: .semibold))
+                                        .foregroundStyle(.white.opacity(active ? 0.78 : 0.38))
+                                        .accessibilityLabel("片假名讀音：\(kana)")
+                                }
                                 if l.synced && line.id == cur && !line.words.isEmpty {
                                     // Word by word: each word brightens as it is sung, read from the player 30 times a second.
                                     TimelineView(.animation(minimumInterval: 1 / 30, paused: !music.playing)) { _ in
@@ -1323,6 +1347,7 @@ private struct LyricsPane: View {
                     }
                 }
             }
+            .id(l.source)
         } else {
             VStack(spacing: 10) {
                 Image(systemName: "quote.bubble")

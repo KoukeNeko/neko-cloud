@@ -23,7 +23,12 @@ func TestLyricsLive(t *testing.T) {
 			t.Errorf("%s found no synced lyrics", p.name)
 		}
 	}
-	d, _ := fetchOnline(context.Background(), q)
+	docs, _ := fetchOnline(context.Background(), q)
+	options := distinctLyricOptions(docs)
+	if len(options) == 0 {
+		t.Fatal("no lyrics matched")
+	}
+	d := options[0]
 	if d.Source != "kugou" || !d.Words {
 		t.Fatalf("best: %s words=%v", d.Source, d.Words)
 	}

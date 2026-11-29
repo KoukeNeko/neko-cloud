@@ -6,15 +6,22 @@ COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w -X main.version=$VERSION" -o /nekod .
+RUN mkdir -p /licenses \
+    && cp "$(go list -m -f '{{.Dir}}' github.com/ikawaha/kagome/v2)/LICENSE" /licenses/kagome.txt \
+    && cp "$(go list -m -f '{{.Dir}}' github.com/ikawaha/kagome-dict)/LICENSE" /licenses/kagome-dict.txt \
+    && cp "$(go list -m -f '{{.Dir}}' github.com/ikawaha/kagome-dict/ipa)/LICENSE" /licenses/kagome-ipa.txt \
+    && cp "$(go list -m -f '{{.Dir}}' github.com/ikawaha/kagome-dict/ipa)/NOTICE.txt" /licenses/mecab-ipadic.txt
 
 FROM alpine:3.22 AS updater
 RUN apk add --no-cache ca-certificates docker-cli docker-cli-compose
 COPY --from=build /nekod /usr/local/bin/nekod
+COPY --from=build /licenses/ /usr/share/licenses/nekod/
 ENTRYPOINT ["nekod", "update-agent"]
 
 FROM alpine:3.22
 RUN apk add --no-cache ffmpeg tzdata ca-certificates && mkdir -p /media
 COPY --from=build /nekod /usr/local/bin/nekod
+COPY --from=build /licenses/ /usr/share/licenses/nekod/
 # /data: thumbnails, place names and other caches. /media: your folders, added as libraries in the setup page.
 ENV NEKO_LISTEN=:8080 NEKO_DATA=/data NEKO_MEDIA_ROOT=/media
 VOLUME /data

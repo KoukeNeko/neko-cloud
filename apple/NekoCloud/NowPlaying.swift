@@ -135,6 +135,9 @@ extension View {
         fullScreenCover(isPresented: isPresented) {
             NowPlayingScreen()
                 .presentationBackground(.clear)
+                // Kept on while the player is open, for following lyrics; it sleeps again once closed.
+                .onAppear { UIApplication.shared.isIdleTimerDisabled = true }
+                .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
         }
         #else
         ZStack {
@@ -1276,6 +1279,56 @@ private struct IOSAirPlayPicker: UIViewRepresentable {
 
 // MARK: - Synced Lyrics Pane (matches Apple Music IMG_2884)
 
+/** An instrumental break, drawn like the Material 3 Expressive loading indicator: one shape that
+ morphs through soft burst, cookie, pentagon, pill, sunny, four-sided cookie and oval as it turns. */
+private struct InterludeIndicator: View {
+    let running: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    // Each shape as a radius around the centre, so any two can be blended point by point.
+    private static let shapes: [(Double) -> Double] = [
+        { 1 + 0.12 * cos(10 * $0) },
+        { 1 + 0.09 * cos(9 * $0) },
+        { 1 + 0.14 * cos(5 * $0) },
+        { ellipse($0, 1, 0.58) },
+        { 1 + 0.07 * cos(8 * $0) },
+        { 1 + 0.17 * cos(4 * $0) },
+        { ellipse($0, 1, 0.8) },
+    ]
+    private static let morph = 0.65 // seconds per shape
+
+    private static func ellipse(_ a: Double, _ w: Double, _ h: Double) -> Double {
+        1 / ((cos(a) / w) * (cos(a) / w) + (sin(a) / h) * (sin(a) / h)).squareRoot()
+    }
+
+    var body: some View {
+        TimelineView(.animation(paused: !running || reduceMotion)) { timeline in
+            let t = timeline.date.timeIntervalSinceReferenceDate / Self.morph
+            let step = Int(t.rounded(.down))
+            let raw = t - Double(step)
+            // Ease out with a slight overshoot, like the spring the Material indicator settles with.
+            let eased = 1 + 2.2 * pow(raw - 1, 3) + 1.2 * pow(raw - 1, 2)
+            let from = Self.shapes[step % Self.shapes.count], to = Self.shapes[(step + 1) % Self.shapes.count]
+            let turn = Double(step) * .pi / 2 + eased * .pi / 2
+            Canvas { context, size in
+                let radius = min(size.width, size.height) / 2 / 1.2
+                let centre = CGPoint(x: size.width / 2, y: size.height / 2)
+                var path = Path()
+                for i in 0...120 {
+                    let a = Double(i) / 120 * 2 * .pi
+                    let r = radius * (from(a) + (to(a) - from(a)) * eased)
+                    let p = CGPoint(x: centre.x + r * cos(a + turn), y: centre.y + r * sin(a + turn))
+                    if i == 0 { path.move(to: p) } else { path.addLine(to: p) }
+                }
+                path.closeSubpath()
+                context.fill(path, with: .color(.white.opacity(0.85)))
+            }
+        }
+        .frame(width: 30, height: 30)
+        .accessibilityLabel("間奏")
+    }
+}
+
 private struct LyricsPane: View {
     let readingStyle: JapaneseLyricReading
     @State private var music = Music.shared
@@ -1288,14 +1341,7 @@ private struct LyricsPane: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: l.synced ? 22 : 10) {
                         if beforeFirst {
-                            HStack(spacing: 8) {
-                                ForEach(0..<3, id: \.self) { i in
-                                    Circle()
-                                        .fill(.white.opacity(i == 0 ? 0.85 : 0.3))
-                                        .frame(width: 10, height: 10)
-                                }
-                            }
-                            .padding(.bottom, 6)
+                            InterludeIndicator(running: music.playing).padding(.bottom, 6)
                         }
                         ForEach(l.lines) { line in
                             let active = !l.synced || line.id == cur
@@ -1317,6 +1363,8 @@ private struct LyricsPane: View {
                                         TimelineView(.animation(minimumInterval: 1 / 30, paused: !music.playing)) { _ in
                                             (ruby.isEmpty ? sung(line, at: music.playbackTime) : rubyText(line, ruby, at: music.playbackTime)).font(font)
                                         }
+                                    } else if l.synced && line.id == cur && line.text.isEmpty {
+                                        InterludeIndicator(running: music.playing)
                                     } else {
                                         (ruby.isEmpty ? Text(line.text.isEmpty ? "♪" : line.text) : rubyText(line, ruby, at: nil))
                                             .font(font)

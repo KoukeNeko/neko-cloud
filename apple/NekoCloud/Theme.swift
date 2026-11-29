@@ -6,14 +6,8 @@ import AppKit
 #endif
 
 extension Color {
-    /** The brand blue from the Android theme, used as the app's tint. */
-    static let accent: Color = {
-        #if os(iOS)
-        Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 0x60 / 255, green: 0xCD / 255, blue: 1, alpha: 1) : UIColor(red: 0, green: 0x65 / 255, blue: 0x8F / 255, alpha: 1) })
-        #else
-        Color(nsColor: NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(red: 0x60 / 255, green: 0xCD / 255, blue: 1, alpha: 1) : NSColor(red: 0, green: 0x65 / 255, blue: 0x8F / 255, alpha: 1) })
-        #endif
-    }()
+    /** The app's tint: the system accent for now. */
+    static let accent: Color = .accentColor
     /** Cards and tiles on the page background. */
     static let card: Color = {
         #if os(iOS)

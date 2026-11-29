@@ -45,16 +45,18 @@ nonisolated final class ImageStore: @unchecked Sendable {
     @concurrent func image(_ url: URL, maxPixel: Int = 1024, disk: Bool = true, request prebuilt: URLRequest? = nil) async -> CGImage? {
         let keyStr = "\(cacheId(url))#\(maxPixel)"
         if let hit = mem.object(forKey: keyStr as NSString) { return hit.image }
-        guard await gate.acquire() else { return nil }
-        defer { Task { await gate.release() } }
-        if Task.isCancelled { return nil }
-        if let hit = mem.object(forKey: keyStr as NSString) { return hit.image }
 
         let id = cacheId(url)
         let file = Self.diskFile(dir: dir, id: id)
+        // Read the disk copy before queueing: the gate's slots can all be held by slow NAS requests,
+        // and a thumbnail already on the device must not wait behind them.
         var decoded = disk ? (try? Data(contentsOf: file)).flatMap { Self.decodeSync($0, maxPixel: maxPixel) } : nil
         if Task.isCancelled { return nil }
         if decoded == nil {
+            guard await gate.acquire() else { return nil }
+            defer { Task { await gate.release() } }
+            if Task.isCancelled { return nil }
+            if let hit = mem.object(forKey: keyStr as NSString) { return hit.image }
             let req: URLRequest
             if let prebuilt {
                 req = prebuilt

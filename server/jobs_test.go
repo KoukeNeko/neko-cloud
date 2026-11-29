@@ -2,7 +2,10 @@ package main
 
 import (
 	"context"
+	"image/jpeg"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"testing"
 )
 
@@ -91,5 +94,34 @@ func TestDuplicateJobWaitsForRunningOne(t *testing.T) {
 	}
 	if status != "queued" {
 		t.Fatalf("duplicate of a running job was claimed: status %s", status)
+	}
+}
+
+// An iPhone HEIC is a grid of 512 px tiles; the thumbnail and stored size must be the whole picture.
+func TestHEICGridThumb(t *testing.T) {
+	cfg := loadConfig()
+	if _, err := exec.LookPath(cfg.FFmpeg); err != nil {
+		t.Skip("ffmpeg not on PATH")
+	}
+	s := &Server{cfg: cfg}
+	pr := s.probe(context.Background(), "testdata/grid.heic")
+	if pr.width == nil || *pr.width != 1200 || *pr.height != 800 {
+		t.Fatalf("probe size = %v x %v, want 1200 x 800", pr.width, pr.height)
+	}
+	dst := filepath.Join(t.TempDir(), "t.jpg")
+	if err := s.makeThumb(context.Background(), "testdata/grid.heic", dst, "image", nil); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	c, err := jpeg.DecodeConfig(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Width != 512 || c.Height != 341 {
+		t.Fatalf("thumb %dx%d, want 512x341", c.Width, c.Height)
 	}
 }

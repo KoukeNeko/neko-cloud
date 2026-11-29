@@ -18,7 +18,7 @@ COPY --from=build /nekod /usr/local/bin/nekod
 COPY --from=build /licenses/ /usr/share/licenses/nekod/
 ENTRYPOINT ["nekod", "update-agent"]
 
-FROM alpine:3.22
+FROM alpine:3.24
 RUN apk add --no-cache ffmpeg tzdata ca-certificates && mkdir -p /media
 COPY --from=build /nekod /usr/local/bin/nekod
 COPY --from=build /licenses/ /usr/share/licenses/nekod/

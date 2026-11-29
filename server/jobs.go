@@ -516,7 +516,7 @@ func validLatLon(lat, lon float64) bool {
 
 func (s *Server) probe(ctx context.Context, file string) probeResult {
 	var pr probeResult
-	out, err := exec.CommandContext(ctx, s.cfg.FFprobe, "-v", "error", "-print_format", "json", "-show_format", "-show_streams", file).Output()
+	out, err := exec.CommandContext(ctx, s.cfg.FFprobe, "-v", "error", "-print_format", "json", "-show_format", "-show_streams", "-show_stream_groups", file).Output()
 	if err != nil {
 		return pr
 	}
@@ -526,6 +526,13 @@ func (s *Server) probe(ctx context.Context, file string) probeResult {
 			Width     int    `json:"width"`
 			Height    int    `json:"height"`
 		} `json:"streams"`
+		StreamGroups []struct {
+			Type       string `json:"type"`
+			Components []struct {
+				Width  int `json:"width"`
+				Height int `json:"height"`
+			} `json:"components"`
+		} `json:"stream_groups"`
 		Format struct {
 			Duration string            `json:"duration"`
 			Tags     map[string]string `json:"tags"`
@@ -539,6 +546,12 @@ func (s *Server) probe(ctx context.Context, file string) probeResult {
 			w, h := st.Width, st.Height
 			pr.width, pr.height = &w, &h
 			break
+		}
+	}
+	for _, g := range j.StreamGroups { // a HEIC's streams are its 512 px tiles; the grid has the real size
+		if g.Type == "Tile Grid" && len(g.Components) > 0 && g.Components[0].Width > 0 {
+			w, h := g.Components[0].Width, g.Components[0].Height
+			pr.width, pr.height = &w, &h
 		}
 	}
 	if d, err := strconv.ParseFloat(j.Format.Duration, 64); err == nil && d > 0.05 {
@@ -591,7 +604,7 @@ func (s *Server) makeThumb(ctx context.Context, src, dst, kind string, durationM
 	}
 	tmp := dst + ".tmp.jpg"
 	args = append(args, "-i", src, "-frames:v", "1",
-		"-vf", "scale='min(512,iw)':'min(512,ih)':force_original_aspect_ratio=decrease", "-q:v", "4", tmp)
+		scaleFlag(src), "scale='min(512,iw)':'min(512,ih)':force_original_aspect_ratio=decrease", "-q:v", "4", tmp)
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	if out, err := exec.CommandContext(ctx, s.cfg.FFmpeg, args...).CombinedOutput(); err != nil {
@@ -599,4 +612,14 @@ func (s *Server) makeThumb(ctx context.Context, src, dst, kind string, durationM
 		return fmt.Errorf("ffmpeg: %v: %s", err, strings.TrimSpace(string(out)))
 	}
 	return os.Rename(tmp, dst)
+}
+
+// scaleFlag picks how to pass a scale filter for src. ffmpeg 8.1 stitches the tile grid of an
+// iPhone HEIC in a filtergraph of its own, which refuses a -vf but feeds a -filter_complex.
+func scaleFlag(src string) string {
+	switch strings.ToLower(filepath.Ext(src)) {
+	case ".heic", ".heif":
+		return "-filter_complex"
+	}
+	return "-vf"
 }

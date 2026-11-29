@@ -302,7 +302,7 @@ func (s *Server) serveImagePreview(w http.ResponseWriter, r *http.Request, t pre
 			args := []string{
 				"-v", "error", "-y", "-i", t.full,
 				"-frames:v", "1",
-				"-vf", "scale='min(2400,iw)':'min(2400,ih)':force_original_aspect_ratio=decrease",
+				scaleFlag(t.full), "scale='min(2400,iw)':'min(2400,ih)':force_original_aspect_ratio=decrease",
 				"-q:v", "3", tmp,
 			}
 			if out, err := exec.CommandContext(ctx, s.cfg.FFmpeg, args...).CombinedOutput(); err != nil {

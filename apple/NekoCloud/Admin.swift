@@ -564,7 +564,6 @@ private func jobName(_ kind: String) -> String {
 
 private struct StoragePage: View {
     let m: AdminModel
-    @State private var menu: AdminStore?
     @State private var removing: AdminStore?
     @State private var adding = false
     @State private var choosingPhotoFolder: AdminStore?
@@ -574,7 +573,18 @@ private struct StoragePage: View {
         List {
             Section {
                 ForEach(m.system?.storage ?? []) { s in
-                    Button { menu = s } label: {
+                    // A Menu, not a confirmation dialog: iOS 26 shows that as a popover, and a sheet
+                    // requested while it is closing (the folder picker) never appears.
+                    Menu {
+                        Button("重新掃描") { Task { await scan(s) } }
+                        if let on = s.photos {
+                            Button(on ? "停止索引相片（只用於檔案）" : "索引相片與影片") { Task { await setPhotos(s, !on) } }
+                        }
+                        if s.photoFolder != nil {
+                            Button("選擇相片資料夾…") { choosingPhotoFolder = s }
+                        }
+                        Button("移除儲存空間…", role: .destructive) { removing = s }
+                    } label: {
                         VStack(alignment: .leading, spacing: 6) {
                             StoreRow(store: s)
                             if s.photos == true, let folder = s.photoFolder, !folder.isEmpty {
@@ -604,17 +614,6 @@ private struct StoragePage: View {
                 Task { await savePhotoFolder(s, folder: folder) }
             }
         }
-        .confirmationDialog(menu?.name ?? "", isPresented: Binding(get: { menu != nil }, set: { if !$0 { menu = nil } }), titleVisibility: .visible, presenting: menu) { s in
-            Button("重新掃描") { Task { await scan(s) } }
-            if let on = s.photos {
-                Button(on ? "停止索引相片（只用於檔案）" : "索引相片與影片") { Task { await setPhotos(s, !on) } }
-            }
-            if s.photoFolder != nil {
-                Button("選擇相片資料夾…") { choosingPhotoFolder = s }
-            }
-            Button("移除儲存空間…", role: .destructive) { removing = s }
-            Button("取消", role: .cancel) {}
-        } message: { Text($0.path) }
         .confirmationDialog("要移除「\(removing?.name ?? "")」嗎？", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible, presenting: removing) { s in
             Button("移除", role: .destructive) { Task { await remove(s) } }
             Button("取消", role: .cancel) {}

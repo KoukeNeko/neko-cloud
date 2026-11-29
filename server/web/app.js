@@ -263,11 +263,21 @@ $("#settings").onclick = (e) => menu(e.currentTarget, [
   { icon: "key", label: "變更密碼", run: changePassword },
   ...(session.me?.isAdmin ? [{ sep: 1 }, { icon: "dns", label: "管理後台", run: () => (location.hash = "#/admin") }] : []),
 ]);
-$("#me").onclick = (e) => menu(e.currentTarget, [
-  { icon: "account_circle", label: session.me?.username ?? "", disabled: true, run: () => {} },
-  { sep: 1 },
-  { icon: "logout", label: "登出", run: logout },
-]);
+// Indexed / files on disk; the total is "—" until the NAS has counted them.
+const indexCount = (indexed, total) => `${indexed.toLocaleString()} / ${total == null ? "—" : total.toLocaleString()}`;
+$("#me").onclick = async (e) => {
+  const at = e.currentTarget;
+  const [photos, music] = await Promise.all([api("GET", ApiPaths.photosStatus).catch(() => null), api("GET", ApiPaths.music).catch(() => null)]);
+  const info = (ic, label, st, indexed, total) => st && { icon: ic, label: st.scanning ? `${label}（掃描中）` : label, hint: indexCount(indexed, total), disabled: true, run: () => {} };
+  menu(at, [
+    { icon: "account_circle", label: session.me?.username ?? "", disabled: true, run: () => {} },
+    { sep: 1 },
+    info("photo_library", "相片索引", photos, photos?.indexed, photos?.total),
+    info("library_music", "音樂索引", music, music?.tracks, music?.files),
+    { sep: 1 },
+    { icon: "logout", label: "登出", run: logout },
+  ].filter(Boolean));
+};
 
 async function changePassword() {
   const r = await dialog({ title: "變更密碼", text: "其他裝置上的登入會被登出。", ok: "變更密碼", fields: [

@@ -40,6 +40,7 @@ import com.kyant.backdrop.backdrops.layerBackdrop
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
 
 private val mediaPerms = buildList {
     add(Manifest.permission.READ_MEDIA_IMAGES); add(Manifest.permission.READ_MEDIA_VIDEO); add(Manifest.permission.ACCESS_MEDIA_LOCATION)
@@ -392,6 +393,12 @@ private fun SwitchRow(title: String, on: Boolean, onChange: (Boolean) -> Unit) {
 
 private fun dirSize(f: java.io.File): Long = if (!f.exists()) 0 else f.walkBottomUp().filter { it.isFile }.sumOf { it.length() }
 
+/** The counts from GET /music this screen shows; the rest of the summary is ignored. */
+@Serializable private data class MusicIndex(val tracks: Int = 0, val files: Int? = null, val scanning: Boolean = false)
+
+/** Indexed / files on disk; the total is "—" until the NAS has counted them. */
+private fun indexCount(indexed: Int, total: Int?) = "%,d / %s".format(indexed, total?.let { "%,d".format(it) } ?: "—")
+
 @Composable
 fun AccountScreen(nav: NavHostController) {
     val ctx = LocalContext.current
@@ -399,6 +406,8 @@ fun AccountScreen(nav: NavHostController) {
     var online by remember { mutableStateOf<Boolean?>(null) }
     var isAdmin by remember(s.token) { mutableStateOf(false) }
     var libs by remember { mutableStateOf(listOf<Library>()) }
+    var photoIndex by remember { mutableStateOf<PhotoIndexStatus?>(null) }
+    var musicIndex by remember { mutableStateOf<MusicIndex?>(null) }
     var kept by remember { mutableLongStateOf(0L) }
     var keptN by remember { mutableIntStateOf(0) }
     var cache by remember { mutableLongStateOf(0L) }
@@ -408,6 +417,9 @@ fun AccountScreen(nav: NavHostController) {
     LaunchedEffect(Unit) {
         online = Api.reachable()
         attempt { libs = Api.libraries() }
+        // A NAS older than 0.0.17 has neither count: the rows stay hidden instead of showing an error.
+        runCatching { photoIndex = Api.get<PhotoIndexStatus>(ApiPaths.PHOTOS_STATUS) }
+        runCatching { musicIndex = Api.get<MusicIndex>(ApiPaths.MUSIC) }
         withContext(Dispatchers.IO) {
             val k = ctx.filesDir.resolve("kept"); kept = dirSize(k); keptN = if (k.exists()) k.walk().count { it.isFile } else 0
             cache = dirSize(ctx.cacheDir)
@@ -429,6 +441,17 @@ fun AccountScreen(nav: NavHostController) {
             SectionTitle("NAS 儲存空間")
             libs.forEach { l ->
                 ListItem(headlineContent = { Text(l.name) }, supportingContent = { Text(if (l.photos) "相片儲存空間" else "一般儲存空間") }, leadingContent = { FolderIcon() },
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent))
+            }
+            SectionTitle("索引狀態")
+            photoIndex?.let { p ->
+                ListItem(headlineContent = { Text("相片") }, supportingContent = if (p.scanning) ({ Text("掃描中") }) else null,
+                    leadingContent = { Icon(Icons.Outlined.PhotoLibrary, null) }, trailingContent = { Text(indexCount(p.indexed, p.total)) },
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent))
+            }
+            musicIndex?.let { m ->
+                ListItem(headlineContent = { Text("音樂") }, supportingContent = if (m.scanning) ({ Text("掃描中") }) else null,
+                    leadingContent = { Icon(Icons.Outlined.MusicNote, null) }, trailingContent = { Text(indexCount(m.tracks, m.files)) },
                     colors = ListItemDefaults.colors(containerColor = Color.Transparent))
             }
             SectionTitle("這支手機")

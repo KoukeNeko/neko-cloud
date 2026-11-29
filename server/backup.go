@@ -353,8 +353,12 @@ func (s *Server) backupUpload(w http.ResponseWriter, r *http.Request) error {
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return err
 	}
-	if info, err := root.Stat(same); same != "" && err == nil && info.Mode().IsRegular() && info.Size() == n {
-		rel, skipped = same, true
+	if same != "" {
+		info, err := root.Stat(same)
+		skipped = err == nil && info.Mode().IsRegular() && info.Size() == n
+	}
+	if skipped {
+		rel = same
 	} else if err := root.MkdirAll(path.Dir(want), 0o755); err != nil {
 		return err
 	}

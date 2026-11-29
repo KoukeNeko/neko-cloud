@@ -30,6 +30,7 @@ services:
     environment:
       NEKO_DATABASE_URL: postgres://neko:${NEKO_DB_PASSWORD:-change-me}@db:5432/neko
       NEKO_ROLE: api # the worker service below scans and indexes
+      NEKO_WEB_URL: http://web:8080 # pages outside /api come from the web service
       NEKO_ML_URL: ${NEKO_ML_URL:-}
       NEKO_TRUST_PROXY: ${NEKO_TRUST_PROXY:-0}
       NEKO_TRUSTED_PROXIES: ${NEKO_TRUSTED_PROXIES:-127.0.0.1/32,::1/128,172.29.197.3/32,172.29.197.4/32}
@@ -47,6 +48,13 @@ services:
       - nekodata:/data
       - ${NEKO_MEDIA:-./media}:/media
       - updatedata:/updates
+
+  # The web app. nekod stays the only entry point and forwards pages to it.
+  web:
+    image: ghcr.io/koukeneko/neko-cloud:${NEKO_VERSION:-latest}
+    restart: unless-stopped
+    environment:
+      NEKO_ROLE: web
 
   # Scans, thumbnails and indexing, in its own container so updating the API does not cut off a
   # scan. It needs the same /media and /data mounts as nekod.

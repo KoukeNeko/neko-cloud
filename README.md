@@ -33,7 +33,7 @@ Neko Cloud 是部署於 NAS 的檔案、相片與裝置備份服務。伺服器�
 
 ### 圖形介面用的 Compose YAML
 
-下方的 `docker-compose.yml` 包含 PostgreSQL、Neko Cloud（`nekod` 提供 API 與網頁，`worker` 負責掃描、縮圖與索引）、ML 服務、一鍵更新服務（`updater`）及兩個 Synology 共享資料夾掛載。可將同一份檔案用於 NAS 的 Compose 專案編輯器或[指令列部署](#指令列安裝)。
+下方的 `docker-compose.yml` 包含 PostgreSQL、Neko Cloud（`nekod` 提供 API，`web` 提供網頁，`worker` 負責掃描、縮圖與索引）、ML 服務、一鍵更新服務（`updater`）及兩個 Synology 共享資料夾掛載。可將同一份檔案用於 NAS 的 Compose 專案編輯器或[指令列部署](#指令列安裝)。
 
 1. 映像標籤已固定在支援一鍵更新的版本 `${NEKO_VERSION:-0.0.18}`（若要部署其他版本，可在 [GitHub Releases](https://github.com/KoukeNeko/neko-cloud/releases) 查看版號並調整 `NEKO_VERSION` 和 `NEKO_UPDATER_VERSION`）。日後從 Web／App 點擊「更新伺服器」時，系統會把新版寫入同目錄 `.env` 內的 `NEKO_VERSION`。
 2. 將兩處 `REPLACE_WITH_HEX_PASSWORD` 替換為同一組隨機資料庫密碼。可執行 `openssl rand -hex 24` 產生十六進位字串，直接用於資料庫連線網址。
@@ -72,6 +72,7 @@ services:
     environment:
       NEKO_DATABASE_URL: "postgres://neko:REPLACE_WITH_HEX_PASSWORD@db:5432/neko"
       NEKO_ROLE: api
+      NEKO_WEB_URL: "http://web:8080"
       NEKO_ML_URL: "http://ml:3003"
       NEKO_UPDATE_DIR: /updates
     ports:
@@ -81,6 +82,12 @@ services:
       - updatedata:/updates
       - "/volume1/homes:/media/homes"
       - "/volume1/music:/media/music"
+
+  web:
+    image: ghcr.io/koukeneko/neko-cloud:${NEKO_VERSION:-0.0.18}
+    restart: unless-stopped
+    environment:
+      NEKO_ROLE: web
 
   worker:
     image: ghcr.io/koukeneko/neko-cloud:${NEKO_VERSION:-0.0.18}
@@ -325,7 +332,7 @@ docker compose -f docker-compose.yml up -d
 
 更新前請查閱目標版本的發布說明並備份資料。在原有 Compose 專案中執行更新，保留專案名稱及 `pgdata`、`nekodata`、`mlmodels` 資料卷，以沿用既有資料庫、快取與模型。[GitHub Releases](https://github.com/KoukeNeko/neko-cloud/releases)
 
-- **單檔部署**。在 YAML 中更新 `nekod` 與 `worker` 的映像標籤。若已啟用 ML，請將 `ml` 更新至相同版本。在 NAS 管理介面儲存並重新部署，或於專案目錄執行 `docker compose -f docker-compose.yml up -d`。
+- **單檔部署**。在 YAML 中更新 `nekod`、`web` 與 `worker` 的映像標籤。若已啟用 ML，請將 `ml` 更新至相同版本。在 NAS 管理介面儲存並重新部署，或於專案目錄執行 `docker compose -f docker-compose.yml up -d`。
 - **透過環境變數部署**。更新 `.env` 的 `NEKO_VERSION`，執行 `docker compose pull && docker compose up -d --no-build`。若使用選用服務，請在兩個指令中加入對應的 `--profile`。若發布說明要求更新 Compose 檔案，請保留原專案的環境設定及自訂掛載。
 
 | GHCR 映像 | 用途 |
@@ -340,7 +347,7 @@ docker compose -f docker-compose.yml up -d
 
 啟用 Compose 更新服務後，管理員可檢查並套用 GitHub 最新穩定版。更新服務會拉取指定版本的映像並重建 `nekod`、已啟用的 `ml` 與運作中的 `worker`。內建網頁隨 `nekod` 更新。後端重啟期間，網頁與 App 可能暫時無法連線。
 
-有獨立的 `worker` 時，可選擇 **只更新 API 與網頁**：只重建 `nekod`，進行中的掃描與索引不會中斷。`worker` 與 `ml` 繼續執行舊版本，之後在同一頁選擇 **更新背景工作**，將它們更新至 `nekod` 的版本。
+有獨立的 `worker` 時，可選擇 **只更新 API 與網頁**：只重建 `nekod` 與 `web`，進行中的掃描與索引不會中斷。`worker` 與 `ml` 繼續執行舊版本，之後在同一頁選擇 **更新背景工作**，將它們更新至 `nekod` 的版本。
 
 | 平台 | 更新入口 |
 | --- | --- |
@@ -393,7 +400,7 @@ ML 服務提供相片內容搜尋與人物辨識，以 NAS 的 CPU 執行。首�
 
 #### 背景處理與外部存取
 
-從 0.0.18 起，掃描、縮圖與索引由 `worker` 服務執行，`nekod` 設為 `NEKO_ROLE: api` 只提供 API 與網頁，因此更新 API 時不會中斷掃描。既有專案比對[完整 YAML](#圖形介面用的-compose-yaml)，在 `nekod` 加上 `NEKO_ROLE: api` 與 `stop_grace_period: 30s`，再加入 `worker` 服務（掛載與 `nekod` 相同的媒體資料夾及 `nekodata:/data`）後重新部署。未設定 `NEKO_ROLE` 的 `nekod` 以 `all` 執行全部工作，不需要 `worker`。[Compose 檔案](docker-compose.yml)
+`nekod` 設為 `NEKO_ROLE: api` 只提供 API，網頁由 `web` 服務（`NEKO_ROLE: web`）提供，掃描、縮圖與索引由 `worker` 服務執行，因此更新 API 或網頁時不會中斷掃描。所有連線仍經由 `nekod`，它會把 `/api` 以外的頁面轉給 `NEKO_WEB_URL` 指定的 `web` 服務。既有專案比對[完整 YAML](#圖形介面用的-compose-yaml)，在 `nekod` 加上 `NEKO_ROLE: api`、`NEKO_WEB_URL` 與 `stop_grace_period: 30s`，再加入 `web` 與 `worker` 服務（`worker` 掛載與 `nekod` 相同的媒體資料夾及 `nekodata:/data`）後重新部署。未設定 `NEKO_ROLE` 的 `nekod` 以 `all` 執行全部工作並提供網頁，不需要 `web` 與 `worker`。[Compose 檔案](docker-compose.yml)
 
 外部網路可透過 HTTPS 反向代理或 VPN 存取。若使用 `caddy` 或 `tailscale` profile，請從對應版本的原始碼套件取得設定檔，並依 Compose 檔案中的說明完成設定。[部署設定檔](deploy/) · [Compose 檔案](docker-compose.yml)
 

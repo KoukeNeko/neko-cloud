@@ -40,6 +40,7 @@ struct MusicAlbum: Codable, Sendable, Hashable, Identifiable {
     let artist: String
     let artistId: String
     let year: Int
+    var released: String? = nil // 2021-01-06; "" or missing when the tags give only a year
     let tracks: Int
     let durationMs: Int64
     var coverId: String? = nil

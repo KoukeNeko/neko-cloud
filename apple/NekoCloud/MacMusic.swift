@@ -105,7 +105,7 @@ struct MacAlbumPage: View {
                         CoverArt(id: a.coverId, radius: 10, maxPixel: 660)
                     }
                     MacTrackTable(tracks: d.tracks, number: .track, showAlbum: false, artwork: false)
-                    Text("\(d.tracks.count) 首歌曲・\(totalLength(a.durationMs))")
+                    Text([releaseDate(a.released), "\(d.tracks.count) 首歌曲・\(totalLength(a.durationMs))"].compactMap { $0 }.joined(separator: "\n"))
                         .font(.system(size: 12))
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 24)
@@ -117,6 +117,12 @@ struct MacAlbumPage: View {
         .macMusicPage(cache.albumDetails[id]?.album.title ?? "專輯")
         .task { await fill(\.albumDetails[id], empty: cache.albumDetails[id] == nil) { try await Api.musicAlbum(id) } }
     }
+}
+
+/** "2021-01-06" as 2021年1月6日. */
+private func releaseDate(_ iso: String?) -> String? {
+    guard let iso, let d = try? Date(iso, strategy: .iso8601.year().month().day()) else { return nil }
+    return d.formatted(Date.FormatStyle(date: .long, time: .omitted, timeZone: .gmt)) // parsed as UTC midnight
 }
 
 /** 演出者 in the sidebar: the artists on the left and the chosen one's page beside them. */
@@ -796,14 +802,14 @@ private struct MacNowPlayingDisplay: View {
         if let t = music.current {
             HStack(spacing: 10) {
                 Button { music.showNowPlaying = true } label: {
-                    CoverArt(id: t.coverId, radius: 6, maxPixel: 96).frame(width: 32, height: 32)
+                    CoverArt(id: t.coverId, radius: 5, maxPixel: 84).frame(width: 28, height: 28)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("正在播放")
                 Button { signal.toggle() } label: {
-                    VStack(spacing: 1) {
-                        Text(t.title).font(.system(size: 12, weight: .semibold)).lineLimit(1)
-                        Text(t.album.isEmpty ? t.artist : "\(t.artist) — \(t.album)").font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                    VStack(spacing: 0) {
+                        Text(t.title).font(.system(size: 11.5, weight: .semibold)).lineLimit(1)
+                        Text(t.album.isEmpty ? t.artist : "\(t.artist) — \(t.album)").font(.system(size: 10.5)).foregroundStyle(.secondary).lineLimit(1)
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.bottom, 6)
@@ -819,8 +825,8 @@ private struct MacNowPlayingDisplay: View {
             }
             .padding(.leading, 4)
             .padding(.trailing, 12)
-            .frame(width: 400, height: 42)
-            .overlay(alignment: .bottom) { progress.padding(.leading, 46).padding(.trailing, 40).padding(.bottom, 4) }
+            .frame(width: 400, height: 36) // the toolbar keeps its own height, so this fits inside it as Music.app's display does
+            .overlay(alignment: .bottom) { progress.padding(.leading, 42).padding(.trailing, 40) }
         }
     }
 
@@ -837,7 +843,7 @@ private struct MacNowPlayingDisplay: View {
                     music.seek(to: min(max(v.location.x / g.size.width, 0), 1) * music.duration)
                 })
         }
-        .frame(height: 8)
+        .frame(height: 6)
         .accessibilityElement()
         .accessibilityLabel("播放進度")
         .accessibilityValue("\(fmtDuration(Int64(music.elapsed * 1000))) / \(fmtDuration(Int64(music.duration * 1000)))")
@@ -862,9 +868,11 @@ private struct MacSignalPath: View {
             }
         }
         .formStyle(.grouped)
+        .safeAreaInset(edge: .top, spacing: 0) {
+            Text("訊號路徑與音質").font(.system(size: 15, weight: .bold)).frame(maxWidth: .infinity, alignment: .leading).padding([.horizontal, .top], 20)
+        }
         .frame(width: 340)
         .fixedSize(horizontal: false, vertical: true)
-        .navigationTitle("訊號路徑與音質")
     }
 
     private func formatKHz(_ hz: Double) -> String {

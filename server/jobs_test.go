@@ -182,6 +182,26 @@ func TestUnknownJobKindStaysQueued(t *testing.T) {
 	}
 }
 
+// A job a signed-in request queues runs before the ones a scan queued earlier.
+func TestRequestJobsGoFirst(t *testing.T) {
+	s := testServer(t, "worker")
+	bg := context.Background()
+	if _, err := queueJob(bg, s.db, "index_track", map[string]string{"track": "00000000-0000-0000-0000-00000000000a"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := queueJob(context.WithValue(bg, ctxKey{}, User{}), s.db, "index_track", map[string]string{"track": "00000000-0000-0000-0000-00000000000b"}); err != nil {
+		t.Fatal(err)
+	}
+	defer s.db.Exec(bg, `DELETE FROM jobs WHERE kind='index_track' AND payload->>'track' LIKE '00000000-%'`)
+	if _, err := s.runOneJob(bg); err != nil {
+		t.Fatal(err)
+	}
+	var claimed string
+	if err := s.db.QueryRow(bg, `SELECT payload->>'track' FROM jobs WHERE kind='index_track' AND attempts > 0 AND payload->>'track' LIKE '00000000-%'`).Scan(&claimed); err != nil || claimed[len(claimed)-1] != 'b' {
+		t.Fatalf("claimed %q first: %v", claimed, err)
+	}
+}
+
 // An API process wakes a separate worker through Postgres.
 func TestAPIWakesWorkerProcess(t *testing.T) {
 	worker, api := testServer(t, "worker"), testServer(t, "api")

@@ -42,6 +42,16 @@ func queueJob(ctx context.Context, db interface {
 	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
 }, kind string, payload any) (bool, error) {
 	b, _ := json.Marshal(payload)
+	// A signed-in request (an upload, a backup, a rescan) has someone waiting on it, so its jobs go ahead of
+	// a library scan's backlog: claims run in run_after order, and these get the earliest possible one.
+	if ctx.Value(ctxKey{}) != nil {
+		tag, err := db.Exec(ctx, `UPDATE jobs SET run_after='-infinity' WHERE status='queued' AND kind=$1 AND payload=$2::jsonb`, kind, b)
+		if err != nil || tag.RowsAffected() > 0 {
+			return err == nil, err
+		}
+		_, err = db.Exec(ctx, `INSERT INTO jobs (kind, payload, run_after) VALUES ($1, $2::jsonb, '-infinity')`, kind, b)
+		return err == nil, err
+	}
 	// Skip if an identical job is already waiting.
 	tag, err := db.Exec(ctx, `INSERT INTO jobs (kind, payload) SELECT $1, $2::jsonb
 		WHERE NOT EXISTS (SELECT 1 FROM jobs WHERE status='queued' AND kind=$1 AND payload=$2::jsonb)`, kind, b)
@@ -115,7 +125,7 @@ func (s *Server) runOneJob(ctx context.Context) (bool, error) {
 			            -- A copy of a running job waits: two scans of one library at once double the disk load.
 			            AND NOT EXISTS (SELECT 1 FROM jobs r WHERE r.status='running' AND r.kind=j.kind AND r.payload=j.payload)
 			            AND j.kind = ANY($1)
-		            ORDER BY id FOR UPDATE SKIP LOCKED LIMIT 1)
+		            ORDER BY run_after, id FOR UPDATE SKIP LOCKED LIMIT 1)
 			RETURNING id, kind, payload, attempts, lease_id::text`, jobKinds).Scan(&id, &kind, &payload, &attempts, &lease)
 	})
 	if errors.Is(err, pgx.ErrNoRows) {

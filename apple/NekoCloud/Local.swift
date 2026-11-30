@@ -25,16 +25,28 @@ extension Backup.Item {
     }
 }
 
-enum Cloud { case waiting, uploading, synced }
+enum Cloud {
+    case waiting, uploading, synced, remote
 
-/** On the NAS (check), on this device only (arrow up), or being sent right now (the arrow pulses). */
+    /** On this device and the NAS (check), only on the NAS (hollow), or only on this device (arrow up). */
+    var symbol: String {
+        switch self {
+        case .synced: "checkmark.icloud.fill"
+        case .remote: "icloud"
+        case .waiting, .uploading: "icloud.and.arrow.up"
+        }
+    }
+}
+
+/** Where a photo is; the arrow pulses while it is being sent. */
 struct CloudBadge: View {
     let state: Cloud
     var body: some View {
-        Image(systemName: state == .synced ? "checkmark.icloud.fill" : "icloud.and.arrow.up")
-            .font(.caption2.weight(.semibold)).foregroundStyle(.white.opacity(state == .synced ? 0.85 : 1)).shadow(radius: 2).padding(5)
+        let settled = state == .synced || state == .remote
+        Image(systemName: state.symbol)
+            .font(.caption2.weight(.semibold)).foregroundStyle(.white.opacity(settled ? 0.85 : 1)).shadow(radius: 2).padding(5)
             .symbolEffect(.pulse.byLayer, isActive: state == .uploading)
-            .accessibilityLabel(state == .synced ? "已備份" : state == .uploading ? "正在備份" : "尚未備份")
+            .accessibilityLabel(state == .synced ? "已備份" : state == .remote ? "只在 NAS 上" : state == .uploading ? "正在備份" : "尚未備份")
     }
 }
 

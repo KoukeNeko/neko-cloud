@@ -43,7 +43,11 @@ import UIKit
     private(set) var finished: Set<String> = []
     private var looked: Date?
 
+    /** NAS assets this device's photos were backed up as; the others show as only on the NAS. */
+    private(set) var onDevice: Set<String> = []
+
     func cloud(_ source: String) -> Cloud { uploading == source ? .uploading : finished.contains(source) ? .synced : .waiting }
+    func cloud(_ a: Asset) -> Cloud { a.isLocal ? cloud(a.id) : onDevice.contains(a.id) ? .synced : .remote }
 
     /** Once the grid has the NAS copies, the device ones that were sent go away. */
     func settle() {
@@ -150,14 +154,18 @@ import UIKit
         let items = await Self.items()
         total = items.count
         var missing: [Item] = []
+        var sent: Set<String> = []
         for start in stride(from: 0, to: items.count, by: 200) {
             let batch = Array(items[start..<min(start + 200, items.count)])
-            let done = try await Api.backupCheck(deviceId, batch.map { ($0.source, $0.size) })
+            let reply = try await Api.backupCheck(deviceId, batch.map { ($0.source, $0.size) })
+            let done = reply.done ?? []
             missing += zip(batch, done).filter { !$1 }.map(\.0)
+            sent.formUnion((reply.assets ?? []).filter { !$0.isEmpty })
             pending = missing.count + (items.count - start - batch.count)
         }
         pending = missing.count
         finished = []
+        onDevice = sent
         local = missing
         return missing
     }
@@ -174,6 +182,7 @@ import UIKit
         guard status == .authorized || status == .limited else { return }
         if !library.isEmpty, (try? await scan()) != nil { return }
         finished = []
+        onDevice = []
         local = await Self.items()
     }
 

@@ -626,10 +626,10 @@ enum Api {
     static func putDevice(_ id: String, name: String, library: String, folder: String, byMonth: Bool, rename: Bool) async throws {
         try await send("PUT", ApiPaths.backupDevicePut(id), ["name": name, "platform": Backup.platform, "library": library, "folder": folder, "byMonth": byMonth, "rename": rename])
     }
-    /** Which of these (source, size) files the NAS already has from this device. */
-    static func backupCheck(_ id: String, _ items: [(String, Int64)]) async throws -> [Bool] {
+    /** Which of these (source, size) files the NAS already has from this device, and which asset each one is. */
+    static func backupCheck(_ id: String, _ items: [(String, Int64)]) async throws -> BackupCheckReply {
         let data = try await sendData("POST", ApiPaths.backupCheck(id), ["items": items.map { ["source": $0.0, "size": $0.1] }])
-        return try JSONDecoder().decode(BackupCheckReply.self, from: data).done ?? []
+        return try JSONDecoder().decode(BackupCheckReply.self, from: data)
     }
     /** Sends [file] (an outbox copy, removed once sent) through the background session. */
     static func backupUpload(_ id: String, source: String, name: String, file: URL, taken: Date) async throws {

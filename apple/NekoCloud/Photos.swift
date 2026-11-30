@@ -998,7 +998,7 @@ struct PhotoGrid<Header: View>: View {
         Color.clear.aspectRatio(1, contentMode: .fit)
             .overlay { Thumb(asset: a, compact: compact) }
             .overlay(alignment: .bottomLeading) {
-                if badges && !compact { CloudBadge(state: a.isLocal ? Backup.shared.cloud(a.id) : .synced) }
+                if badges && !compact { CloudBadge(state: Backup.shared.cloud(a)) }
             }
             .overlay(alignment: .bottomTrailing) {
                 if let sel = selection.wrappedValue {
@@ -1361,8 +1361,7 @@ private final class PhotoThumbCell: UICollectionViewCell {
         return c
     }()
     private static let livePhotoSymbol = UIImage(systemName: "livephoto", withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .semibold))
-    private static let syncedCloudSymbol = UIImage(systemName: "checkmark.icloud.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 11, weight: .semibold))
-    private static let uploadCloudSymbol = UIImage(systemName: "icloud.and.arrow.up", withConfiguration: UIImage.SymbolConfiguration(pointSize: 11, weight: .semibold))
+    private static let cloudConfig = UIImage.SymbolConfiguration(pointSize: 11, weight: .semibold)
     private static let checkOnSymbol: UIImage? = {
         let cfg = UIImage.SymbolConfiguration(pointSize: 20, weight: .regular)
         let palette = UIImage.SymbolConfiguration(paletteColors: [.white, UIColor(Color.accent)])
@@ -1546,13 +1545,13 @@ private final class PhotoThumbCell: UICollectionViewCell {
 
         // Cloud sync badge
         if showCloudBadges && !compact {
-            let state: Cloud = asset.isLocal ? Backup.shared.cloud(asset.id) : .synced
+            let state = Backup.shared.cloud(asset)
             cloudIcon.isHidden = false
             if lastCloudState != state {
                 let wasUploading = (lastCloudState == .uploading)
                 lastCloudState = state
-                cloudIcon.image = state == .synced ? Self.syncedCloudSymbol : Self.uploadCloudSymbol
-                cloudIcon.tintColor = UIColor.white.withAlphaComponent(state == .synced ? 0.85 : 1.0)
+                cloudIcon.image = UIImage(systemName: state.symbol, withConfiguration: Self.cloudConfig)
+                cloudIcon.tintColor = UIColor.white.withAlphaComponent(state == .synced || state == .remote ? 0.85 : 1.0)
                 if wasUploading { cloudIcon.removeAllSymbolEffects() }
                 if state == .uploading {
                     cloudIcon.addSymbolEffect(.pulse.byLayer, options: .repeating)

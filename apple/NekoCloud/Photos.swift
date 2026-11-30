@@ -2773,6 +2773,11 @@ extension View {
         if #available(iOS 26, macOS 26, *) { scrollEdgeEffectStyle(.soft, for: .top) } else { self }
     }
 
+    /** A page whose picture runs under a clear toolbar, with no blur over it, as Music.app's artist pages. */
+    @ViewBuilder func clearTopEdge() -> some View {
+        if #available(iOS 26, macOS 26, *) { scrollEdgeEffectHidden(true, for: .top) } else { self }
+    }
+
     /** The line under the title (iOS 26 and the Mac). */
     @ViewBuilder func subtitle(_ s: String) -> some View {
         #if os(iOS)

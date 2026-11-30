@@ -343,7 +343,7 @@ private extension View {
             safeAreaInset(edge: .bottom) { if showMiniPlayer { MiniPlayer().padding(.vertical, 10).background(.bar) } }
         }
         #else
-        self // the Mac plays from its toolbar (MacPlayerToolbar)
+        self // the Mac plays from the capsule over the page (MacPlayerCapsule)
         #endif
     }
 

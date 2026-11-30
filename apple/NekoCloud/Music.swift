@@ -76,6 +76,8 @@ struct MusicSummary: Codable, Sendable, Hashable {
     var pending: Int? = nil
     /** A scan of a chosen source is still looking for files. */
     var scanning: Bool? = nil
+    /** The NAS can list songs by the time of day and the year they are played (played=slot, played=year). */
+    var playSlots: Bool? = nil
     /** Audio files on disk in the chosen sources, as of the NAS's last file-index pass; nil until counted. */
     var files: Int? = nil
     /** Every library the user can see (with or without music), whatever the source choice. */
@@ -133,6 +135,14 @@ extension Api {
     /** [played] is "recent" (last played first) or "top" (most played this month). */
     static func tracks(fav: Bool = false, artist: String? = nil, q: String? = nil, played: String? = nil) async throws -> [Track] {
         try await get(ApiPaths.musicTracks, ["fav": fav ? "1" : nil, "artist": artist, "q": q, "played": played], libs: LibScope.music.libs)
+    }
+    /** The songs most played at [slot] (morning, afternoon, evening, night or weekend) in this device's time zone. */
+    static func tracks(slot: String) async throws -> [Track] {
+        try await get(ApiPaths.musicTracks, ["played": "slot", "slot": slot, "tz": TimeZone.current.identifier], libs: LibScope.music.libs)
+    }
+    /** The 50 songs most played in [year], in this device's time zone. */
+    static func tracks(year: Int) async throws -> [Track] {
+        try await get(ApiPaths.musicTracks, ["played": "year", "year": String(year), "tz": TimeZone.current.identifier], libs: LibScope.music.libs)
     }
     static func recordPlay(_ id: String) async throws { try await send("POST", ApiPaths.musicPlay(id)) }
     static func coverURL(_ id: String?) -> URL? { id.flatMap { try? url(ApiPaths.musicCover($0)) } }
@@ -520,7 +530,14 @@ nonisolated func parseLRC(_ s: String) -> [Lyrics.Line] {
     private(set) var queue: [Track] = []
     /** The queue as it was given, to go back to when shuffle is turned off. */
     private var given: [Track] = []
-    private(set) var index = 0
+    private(set) var index = 0 {
+        // Moving on uses up the songs added by hand; going back or reordering leaves none ahead of the rest.
+        didSet { if index > oldValue { handQueued = max(0, handQueued - (index - oldValue)) } else if index < oldValue { handQueued = 0 } }
+    }
+    /** How many songs right after the current one were added with 插播下一首, ahead of the rest of [source]. */
+    private(set) var handQueued = 0
+    /** The album, playlist, artist or station the queue was started from, for 來自「…」. */
+    private(set) var source: String?
     private(set) var playing = false
     private(set) var elapsed = 0.0
     /** The track whose listen was already reported, so one play counts once. */
@@ -678,9 +695,11 @@ nonisolated func parseLRC(_ s: String) -> [Lyrics.Line] {
 
     // ---- queue ----
 
-    func play(_ tracks: [Track], at i: Int = 0, shuffled: Bool = false) {
+    func play(_ tracks: [Track], at i: Int = 0, shuffled: Bool = false, from source: String? = nil) {
         guard !tracks.isEmpty else { return }
         given = tracks
+        self.source = source
+        handQueued = 0
         if shuffled {
             queue = tracks.shuffled(); index = 0; shuffle = true
         } else {
@@ -879,6 +898,7 @@ nonisolated func parseLRC(_ s: String) -> [Lyrics.Line] {
     func setShuffle(_ on: Bool) {
         guard let cur = current, on != shuffle else { return }
         shuffle = on
+        handQueued = 0
         if on {
             queue = [cur] + queue.enumerated().filter { $0.offset != index }.map(\.element).shuffled()
             index = 0
@@ -901,6 +921,7 @@ nonisolated func parseLRC(_ s: String) -> [Lyrics.Line] {
     }
 
     func removeUpNext(_ offsets: IndexSet) {
+        handQueued -= offsets.count { $0 < handQueued }
         queue.remove(atOffsets: IndexSet(offsets.map { $0 + index + 1 }))
         syncGaplessQueue()
     }
@@ -911,6 +932,7 @@ nonisolated func parseLRC(_ s: String) -> [Lyrics.Line] {
             play([track])
         } else {
             queue.insert(track, at: min(index + 1, queue.count))
+            handQueued += 1
             syncGaplessQueue()
             Toast.shared.show("已設為下一首播放")
         }
@@ -929,7 +951,7 @@ nonisolated func parseLRC(_ s: String) -> [Lyrics.Line] {
         gaplessPreloaded = false
         clearLoop()
         clearSleepTimer()
-        queue = []; given = []; index = 0; elapsed = 0; duration = 0; resetLyrics(); showNowPlaying = false; favs = []
+        queue = []; given = []; index = 0; handQueued = 0; source = nil; elapsed = 0; duration = 0; resetLyrics(); showNowPlaying = false; favs = []
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
     }
 

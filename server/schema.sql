@@ -155,6 +155,8 @@ CREATE TABLE IF NOT EXISTS shares (
 -- Library access. A library belongs to its owner; NULL (every library made before owners
 -- existed) means admins only. Members get view or edit access. Admins see everything.
 ALTER TABLE libraries ADD COLUMN IF NOT EXISTS owner_id uuid REFERENCES users(id) ON DELETE SET NULL;
+-- The libraries a user listens to as music; NULL is every library they can see. Shared by all their devices.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS music_libs uuid[];
 CREATE TABLE IF NOT EXISTS library_members (
     library_id uuid NOT NULL REFERENCES libraries(id) ON DELETE CASCADE,
     user_id    uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,

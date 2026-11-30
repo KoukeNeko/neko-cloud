@@ -849,16 +849,40 @@ async function home(view, _, gen) {
   const [sum, albs, lists] = await Promise.all([api("GET", ApiPaths.music), api("GET", ApiPaths.musicAlbums, null, { sort: "recent" }), api("GET", ApiPaths.playlists)]);
   if (!live(gen)) return;
   state.sum = sum;
-  const headline = `<div class="head"><span class="ptitle">音樂</span><span class="psub num">${n(sum.albums)} 張專輯 · ${n(sum.tracks)} 首${sum.source ? ` · 來自「${esc(sum.source)}」` : ""}</span></div>`;
+  const headline = `<div class="head"><span class="ptitle">音樂</span><span class="psub num">${n(sum.albums)} 張專輯 · ${n(sum.tracks)} 首${sum.source ? ` · 來自「${esc(sum.source)}」` : ""}</span>${sourceChip(sum)}</div>`;
   if (!sum.tracks) {
     view.innerHTML = headline + empty("library_music", "還沒有音樂", `把音樂檔放進儲存空間${sum.uploadDir ? `的「${esc(sum.uploadDir)}」資料夾` : ""}，或按「上傳」。檔案在伺服器上直接放進去的話，請管理員到「管理 → 儲存空間」重新掃描。`);
+    wireSources(view, sum, gen);
     return;
   }
   view.innerHTML = headline + scroll(`<div class="sec">最近加入</div><div class="mrow">${albs.slice(0, 6).map(albumTile).join("")}</div>
     <div class="sec">播放清單</div><div class="mrow">${lists.slice(0, 6).map(playlistTile).join("")}
       ${lists.length < 6 ? `<div class="mal"><button class="cv noart newpl" id="newPl">${icon("add")}</button><b>新播放清單</b><small>&nbsp;</small></div>` : ""}</div>`);
   wireTiles(view);
+  wireSources(view, sum, gen);
   $("#newPl", view)?.addEventListener("click", newPlaylist);
+}
+
+// The libraries music comes from, kept on the NAS for every device (musicLibs [] is every library).
+const sourceIds = (sum) => new Set(sum.musicLibs?.length ? sum.musicLibs : (sum.libraries || []).map((l) => l.id));
+function sourceChip(sum) {
+  const libs = sum.libraries || [], on = sourceIds(sum);
+  if (libs.length < 2) return "";
+  const label = on.size === libs.length ? "全部儲存空間" : on.size === 1 ? libs.find((l) => on.has(l.id))?.name || "" : `${on.size} 個儲存空間`;
+  return `<span class="grow"></span><button class="chip ${on.size < libs.length ? "on" : ""}" id="musSrc" aria-haspopup="menu">${icon("hard_drive")}${esc(label)}${icon("arrow_drop_down")}</button>`;
+}
+function wireSources(view, sum, gen) {
+  $("#musSrc", view)?.addEventListener("click", (e) => {
+    const libs = sum.libraries, on = sourceIds(sum);
+    const save = (ids) => api("PUT", ApiPaths.musicSources, { libs: ids.length === libs.length ? [] : ids })
+      .then(() => live(gen) && home(view, null, gen), (err) => toast(err.message, true));
+    menu(e.currentTarget, [
+      { icon: on.size === libs.length ? "check" : "", label: "全部儲存空間", run: () => save(libs.map((l) => l.id)) },
+      { sep: true },
+      ...libs.map((l) => ({ icon: on.has(l.id) ? "check" : "", label: l.name, hint: `${n(l.tracks)} 首`, disabled: on.has(l.id) && on.size === 1,
+        run: () => { on.has(l.id) ? on.delete(l.id) : on.add(l.id); save([...on]); } })),
+    ]);
+  });
 }
 
 async function albums(view, _, gen) {

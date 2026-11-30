@@ -35,12 +35,13 @@ var audioExts = map[string]bool{
 func isAudio(name string) bool { return audioExts[strings.ToLower(path.Ext(name))] }
 
 func (s *Server) musicRoutes(auth func(string, handler)) {
-	auth("GET /api/music", s.musicSummary)
-	auth("GET /api/music/albums", s.musicAlbumList)
-	auth("GET /api/music/albums/{id}", s.musicAlbum)
-	auth("GET /api/music/artists", s.musicArtists)
-	auth("GET /api/music/artists/{id}", s.musicArtist)
-	auth("GET /api/music/tracks", s.musicTracks)
+	auth("GET /api/music", s.fromSources(s.musicSummary))
+	auth("PUT /api/music/sources", s.setMusicSources)
+	auth("GET /api/music/albums", s.fromSources(s.musicAlbumList))
+	auth("GET /api/music/albums/{id}", s.fromSources(s.musicAlbum))
+	auth("GET /api/music/artists", s.fromSources(s.musicArtists))
+	auth("GET /api/music/artists/{id}", s.fromSources(s.musicArtist))
+	auth("GET /api/music/tracks", s.fromSources(s.musicTracks))
 	auth("GET /api/music/tracks/{id}/cover", s.musicCover)
 	auth("GET /api/music/tracks/{id}/stream", s.musicStream)
 	auth("GET /api/music/tracks/{id}/lyrics", s.musicLyrics)
@@ -396,6 +397,54 @@ func libsOnly(r *http.Request, col string) string {
 	return " AND " + col + " IN (" + strings.Join(ok, ",") + ")"
 }
 
+// savedSources is the user's chosen music libraries that still exist, or nil for every library.
+func (s *Server) savedSources(r *http.Request) ([]string, error) {
+	var libs []string
+	err := s.db.QueryRow(r.Context(), `SELECT array(SELECT l.id::text FROM libraries l WHERE l.id = ANY(u.music_libs) ORDER BY l.id)
+		FROM users u WHERE u.id = $1 AND u.music_libs IS NOT NULL`, userOf(r).ID).Scan(&libs)
+	if errors.Is(err, pgx.ErrNoRows) || len(libs) == 0 {
+		return nil, nil
+	}
+	return libs, err
+}
+
+// fromSources lists music from the user's chosen sources when the request names no lib= of its own.
+// Playlists, streams and covers are left alone, so a song from another library still plays.
+func (s *Server) fromSources(h handler) handler {
+	return func(w http.ResponseWriter, r *http.Request) error {
+		if len(r.URL.Query()["lib"]) == 0 {
+			libs, err := s.savedSources(r)
+			if err != nil {
+				return err
+			}
+			if libs != nil {
+				q := r.URL.Query()
+				q["lib"] = libs
+				r.URL.RawQuery = q.Encode()
+			}
+		}
+		return h(w, r)
+	}
+}
+
+// setMusicSources saves which libraries the user listens to: {"libs": [ids]}, or null / [] for every library.
+func (s *Server) setMusicSources(w http.ResponseWriter, r *http.Request) error {
+	var in struct{ Libs []string }
+	if err := decode(r, &in); err != nil {
+		return err
+	}
+	for _, l := range in.Libs {
+		if !uuidShape.MatchString(l) {
+			return errBad("無效的儲存空間")
+		}
+	}
+	// Only libraries the user can see are kept; none left means every library.
+	_, err := s.db.Exec(r.Context(), `UPDATE users SET music_libs = (SELECT nullif(array_agg(l.id), '{}') FROM libraries l
+		WHERE l.id::text = ANY($2::text[]) AND `+canSee(r, "l.id")+`) WHERE id = $1`, userOf(r).ID, in.Libs)
+	w.WriteHeader(204)
+	return err
+}
+
 const trackOrder = ` ORDER BY lower(t.album_artist), lower(t.album), t.disc_no, t.track_no, lower(t.title)`
 
 func scanTracks(rows pgx.Rows, withItem bool) ([]Track, error) {
@@ -493,6 +542,16 @@ func (s *Server) musicSummary(w http.ResponseWriter, r *http.Request) error {
 	if out["libraries"], err = pgx.CollectRows(rows, pgx.RowToStructByPos[libCount]); err != nil {
 		return err
 	}
+	// The saved choice, so every device shows the same sources ticked; [] is every library
+	// (never null, so clients can tell an older server, which leaves the choice to each device).
+	chosen, err := s.savedSources(r)
+	if err != nil {
+		return err
+	}
+	if chosen == nil {
+		chosen = []string{}
+	}
+	out["musicLibs"] = chosen
 	type src struct {
 		lib, name, dir string
 		role           *string

@@ -129,6 +129,7 @@ export const ApiPaths = Object.freeze({
   activityFeed: "/activity",
   activityRecent: "/activity/recent",
   music: "/music",
+  musicSources: "/music/sources",
   musicAlbums: "/music/albums",
   musicAlbum: (id) => `/music/albums/${encodeURIComponent(id)}`,
   musicArtists: "/music/artists",

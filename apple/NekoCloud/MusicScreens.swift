@@ -558,10 +558,9 @@ struct MusicScreen: View {
             let (sum, albs, arts, trks) = try await (s, a, ar, t)
             // Only what changed: re-laying out every row as a pull-to-refresh ends made the page snap back
             // instead of easing up, since @Observable reports even an equal value.
-            let offered = sum.sources
             let sorted = trks.sorted { $0.addedAt > $1.addedAt }
             if cache.summary != sum { cache.summary = sum }
-            if LibScope.music.offered != offered { LibScope.music.offered = offered }
+            LibScope.music.adopt(sum)
             if cache.albums != albs { cache.albums = albs }
             if cache.artists != arts { cache.artists = arts }
             if cache.tracks != sorted { cache.tracks = sorted }

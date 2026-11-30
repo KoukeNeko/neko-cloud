@@ -129,6 +129,7 @@ export declare const ApiPaths: Readonly<{
   activityFeed: string;
   activityRecent: string;
   music: string;
+  musicSources: string;
   musicAlbums: string;
   musicAlbum: (id: string) => string;
   musicArtists: string;

@@ -142,6 +142,7 @@ pub mod paths {
     pub const ACTIVITY_FEED: &str = "/activity";
     pub const ACTIVITY_RECENT: &str = "/activity/recent";
     pub const MUSIC: &str = "/music";
+    pub const MUSIC_SOURCES: &str = "/music/sources";
     pub const MUSIC_ALBUMS: &str = "/music/albums";
     pub fn music_album(id: &str) -> String { format!("/music/albums/{id}") }
     pub const MUSIC_ARTISTS: &str = "/music/artists";

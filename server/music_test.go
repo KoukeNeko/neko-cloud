@@ -225,7 +225,7 @@ func TestMusicEndToEnd(t *testing.T) {
 		t.Fatalf("summary for other lib: %v", s)
 	}
 	// A library with no music yet is still offered as a source.
-	c.do("POST", "/api/admin/libraries", map[string]any{"name": "Zed", "path": t.TempDir(), "photos": false}, 201)
+	zed := c.do("POST", "/api/admin/libraries", map[string]any{"name": "Zed", "path": t.TempDir(), "photos": false}, 201)["id"].(string)
 	if l := c.do("GET", "/api/music", nil, 200)["libraries"].([]any); len(l) != 2 || l[1].(map[string]any)["tracks"] != 0.0 {
 		t.Fatalf("empty library not offered: %v", l)
 	}
@@ -234,6 +234,22 @@ func TestMusicEndToEnd(t *testing.T) {
 	}
 	if l := c.do("GET", "/api/music/albums?lib="+other, nil, 200)["list"].([]any); len(l) != 0 {
 		t.Fatalf("albums for other lib: %v", l)
+	}
+	// The saved source choice narrows the lists that name no lib= of their own, and is reported back.
+	c.do("PUT", "/api/music/sources", map[string]any{"libs": []string{zed, other}}, 204) // other is no library
+	if s := c.do("GET", "/api/music", nil, 200); s["tracks"] != 0.0 || len(s["musicLibs"].([]any)) != 1 || s["musicLibs"].([]any)[0] != zed {
+		t.Fatalf("summary from saved source: %v", s)
+	}
+	if l := c.do("GET", "/api/music/tracks", nil, 200)["list"].([]any); len(l) != 0 {
+		t.Fatalf("tracks from saved source: %v", l)
+	}
+	if l := c.do("GET", "/api/music/tracks?lib="+lib, nil, 200)["list"].([]any); len(l) != 2 {
+		t.Fatalf("lib= should replace the saved source: %v", l)
+	}
+	c.do("GET", "/api/music/tracks/"+id+"/stream", nil, 200) // playing is not narrowed
+	c.do("PUT", "/api/music/sources", map[string]any{"libs": nil}, 204)
+	if s := c.do("GET", "/api/music", nil, 200); s["tracks"] != 2.0 || len(s["musicLibs"].([]any)) != 0 {
+		t.Fatalf("every library again: %v", s)
 	}
 
 	// Favorites are per user.

@@ -556,6 +556,7 @@
     { "id": "activityRecent", "method": "GET", "path": "/activity/recent", "auth": "user", "query": ["kind"] },
 
     { "id": "music", "method": "GET", "path": "/music", "auth": "user" },
+    { "id": "musicSources", "method": "PUT", "path": "/music/sources", "auth": "user" },
     { "id": "musicAlbums", "method": "GET", "path": "/music/albums", "auth": "user", "query": ["sort"] },
     { "id": "musicAlbum", "method": "GET", "path": "/music/albums/{id}", "auth": "user" },
     { "id": "musicArtists", "method": "GET", "path": "/music/artists", "auth": "user" },

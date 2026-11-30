@@ -37,7 +37,7 @@ extension EnvironmentValues {
     func reset() {
         deleted = []; favs = []; favsLoaded = false
         viewOnly = []; rolesLoaded = false; readOnly = []
-        LibScope.photos.offered = []; LibScope.music.offered = []
+        LibScope.photos.offered = []; LibScope.music.forget()
     }
 
     /** Flips a favourite at once and puts it back if the NAS refuses. */
@@ -56,17 +56,60 @@ extension EnvironmentValues {
  * show up too; at least one stays chosen.
  */
 @Observable final class LibScope {
-    static let photos = LibScope("libScope.photos"), music = LibScope("libScope.music")
+    static let photos = LibScope("libScope.photos"), music = LibScope("libScope.music", sync: true)
     struct Offer: Identifiable, Hashable { let id: String; let name: String; var count: Int? = nil }
 
     /** The libraries this space can show, filled by its screen. */
     var offered: [Offer] = []
+    /** Kept on this device; music's is also kept on the NAS for every device, once the NAS can (sync). */
     private(set) var only: Set<String>? { didSet { UserDefaults.standard.set(only.map { Array($0) }, forKey: key) } }
     private let key: String
+    private let sync: Bool
+    /** The NAS keeps the music choice; an older one leaves it to each device. */
+    private var onNAS = false
+    /** Choices still on their way to the NAS; a summary fetched meanwhile may hold the old one. */
+    private var saving = 0
 
-    init(_ key: String) {
+    init(_ key: String, sync: Bool = false) {
         self.key = key
+        self.sync = sync
         only = (UserDefaults.standard.array(forKey: key) as? [String]).map(Set.init)
+    }
+
+    /** Music: the libraries offered and the choice the NAS keeps ([] is every library), from a summary. */
+    func adopt(_ s: MusicSummary) {
+        if offered != s.sources { offered = s.sources }
+        guard let saved = s.musicLibs else { onNAS = false; return }
+        onNAS = true
+        // The choice this device made before the NAS kept one goes up once, unless another device already chose.
+        let sent = key + ".sent"
+        if !UserDefaults.standard.bool(forKey: sent) {
+            if saved.isEmpty, only != nil, !isAll {
+                return choose(only) { UserDefaults.standard.set(true, forKey: sent) }
+            }
+            UserDefaults.standard.set(true, forKey: sent)
+        }
+        let next = saved.isEmpty ? nil : Set(saved)
+        if saving == 0, only != next { only = next }
+    }
+
+    /** Music: the choice belongs to the account; the next one's summary brings its own. */
+    func forget() { offered = []; only = nil; onNAS = false }
+
+    private func choose(_ next: Set<String>?, then saved: @escaping () -> Void = {}) {
+        let before = only
+        only = next
+        guard sync, onNAS else { return }
+        saving += 1
+        Task {
+            defer { saving -= 1 }
+            do {
+                try await Api.setMusicSources(next.map(Array.init) ?? [])
+                saved()
+            } catch {
+                if only == next { only = before } // not saved: show the choice the NAS still has
+            }
+        }
     }
 
     private var chosen: [String] { offered.map(\.id).filter { only?.contains($0) ?? true } }
@@ -85,11 +128,11 @@ extension EnvironmentValues {
     func toggle(_ id: String) {
         var s = isAll ? Set(offered.map(\.id)) : Set(chosen)
         if s.contains(id) { guard s.count > 1 else { return }; s.remove(id) } else { s.insert(id) }
-        only = s.count == offered.count ? nil : s
+        choose(s.count == offered.count ? nil : s)
     }
 
     /** Everything, or (when everything is on) just the first, since one must stay. */
-    func toggleAll() { only = isAll ? offered.first.map { [$0.id] } : nil }
+    func toggleAll() { choose(isAll ? offered.first.map { [$0.id] } : nil) }
 }
 
 /** The 儲存空間 part of a filter menu; taps keep the menu open so several can be picked. */

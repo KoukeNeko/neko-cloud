@@ -277,7 +277,7 @@ struct MacRoot: View {
         // The music source menu offers every library; the summary lists them.
         if let s = try? await Api.musicSummary() {
             musicCache.summary = s
-            LibScope.music.offered = s.sources
+            LibScope.music.adopt(s)
         }
     }
 }

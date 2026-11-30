@@ -87,6 +87,8 @@ struct MusicSummary: Codable, Sendable, Hashable {
     var uploadDir: String? = nil
     /** The server keeps listening history (最近播放, 最常播放); older ones do not. */
     var plays: Bool? = nil
+    /** The libraries chosen as music sources, kept on the NAS for every device; [] is every library, nil an older NAS. */
+    var musicLibs: [String]? = nil
 }
 
 struct MusicLibrary: Codable, Sendable, Hashable { let id: String; let name: String; let tracks: Int }
@@ -153,6 +155,7 @@ private struct LyricsReply: Codable {
 extension Api {
     // The library lists follow the music source choice; playlists, streams and covers never do.
     static func musicSummary() async throws -> MusicSummary { try await get(ApiPaths.music, libs: LibScope.music.libs) }
+    static func setMusicSources(_ libs: [String]) async throws { try await send("PUT", ApiPaths.musicSources, ["libs": libs]) }
     static func musicAlbums() async throws -> [MusicAlbum] { try await get(ApiPaths.musicAlbums, libs: LibScope.music.libs) }
     static func musicAlbum(_ id: String) async throws -> MusicAlbumDetail {
         let d: MusicAlbumDetail = try await get(ApiPaths.musicAlbum(id), libs: LibScope.music.libs)

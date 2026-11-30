@@ -137,6 +137,7 @@ object ApiPaths {
     const val ACTIVITY_FEED = "/activity"
     const val ACTIVITY_RECENT = "/activity/recent"
     const val MUSIC = "/music"
+    const val MUSIC_SOURCES = "/music/sources"
     const val MUSIC_ALBUMS = "/music/albums"
     fun musicAlbum(id: String): String = "/music/albums/$id"
     const val MUSIC_ARTISTS = "/music/artists"

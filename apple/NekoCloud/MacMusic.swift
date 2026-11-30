@@ -1398,10 +1398,20 @@ private extension View {
 /** Which libraries the music pages list, as on the phone's music page. */
 struct MacSourceMenu: View {
     @State private var scope = LibScope.music
+    private var name: String {
+        if scope.isAll { return "全部儲存空間" }
+        let on = scope.offered.filter { scope.isOn($0.id) }
+        return on.count == 1 ? on[0].name : "\(on.count) 個儲存空間"
+    }
     var body: some View {
         if !scope.offered.isEmpty {
             Menu { LibScopeSection(scope: scope, unit: "首") } label: {
-                Image(systemName: scope.isAll ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill")
+                HStack(spacing: 3) {
+                    Text(name).lineLimit(1)
+                    Image(systemName: "chevron.up.chevron.down").imageScale(.small)
+                }
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(scope.isAll ? AnyShapeStyle(.secondary) : AnyShapeStyle(Color.musicAccent))
             }
             .menuStyle(.button)
             .buttonStyle(.plain)
@@ -1419,7 +1429,7 @@ func reloadMacMusic() async {
     cache.artistDetails = [:]
     if let s = try? await Api.musicSummary() {
         cache.summary = s
-        if LibScope.music.offered != s.sources { LibScope.music.offered = s.sources }
+        LibScope.music.adopt(s)
     }
     await fill(\.albums, empty: false) { try await Api.musicAlbums() }
     await fill(\.artists, empty: false) { try await Api.musicArtists() }

@@ -130,6 +130,7 @@ enum ApiPaths {
     nonisolated static let activityFeed = "/activity"
     nonisolated static let activityRecent = "/activity/recent"
     nonisolated static let music = "/music"
+    nonisolated static let musicSources = "/music/sources"
     nonisolated static let musicAlbums = "/music/albums"
     nonisolated static func musicAlbum(_ id: String) -> String { "/music/albums/\(id)" }
     nonisolated static let musicArtists = "/music/artists"

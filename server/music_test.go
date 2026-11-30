@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"sync"
 	"testing"
+	"time"
 )
 
 func TestParseProbe(t *testing.T) {
@@ -254,6 +255,32 @@ func TestMusicEndToEnd(t *testing.T) {
 	if l := c.do("GET", "/api/music/tracks?played=top", nil, 200)["list"].([]any); l[0].(map[string]any)["plays"] != 2.0 || l[1].(map[string]any)["plays"] != 1.0 {
 		t.Fatalf("play counts: %v", l)
 	}
+	// Time slots: the plays just made fall in the current hour's slot, in the zone asked for.
+	slot, other := "night", "afternoon"
+	switch h := time.Now().UTC().Hour(); {
+	case h >= 5 && h <= 10:
+		slot, other = "morning", "evening"
+	case h >= 11 && h <= 16:
+		slot, other = "afternoon", "night"
+	case h >= 17 && h <= 21:
+		slot, other = "evening", "morning"
+	}
+	if l := c.do("GET", "/api/music/tracks?played=slot&slot="+slot+"&tz=UTC", nil, 200)["list"].([]any); len(l) != 2 || l[0].(map[string]any)["id"] != second {
+		t.Fatalf("slot %s: %v", slot, l)
+	}
+	if l := c.do("GET", "/api/music/tracks?played=slot&slot="+other+"&tz=UTC", nil, 200)["list"].([]any); len(l) != 0 {
+		t.Fatalf("slot %s: %v", other, l)
+	}
+	c.do("GET", "/api/music/tracks?played=slot&slot=rainy&tz=UTC", nil, 400)
+	c.do("GET", "/api/music/tracks?played=slot&slot=night&tz=Mars/Base", nil, 400)
+	year := time.Now().UTC().Year()
+	if l := c.do("GET", "/api/music/tracks?played=year&year="+strconv.Itoa(year)+"&tz=UTC", nil, 200)["list"].([]any); len(l) != 2 || l[0].(map[string]any)["id"] != second {
+		t.Fatalf("year %d: %v", year, l)
+	}
+	if l := c.do("GET", "/api/music/tracks?played=year&year="+strconv.Itoa(year-1)+"&tz=UTC", nil, 200)["list"].([]any); len(l) != 0 {
+		t.Fatalf("year %d: %v", year-1, l)
+	}
+	c.do("GET", "/api/music/tracks?played=year&year=last&tz=UTC", nil, 400)
 
 	// Playlists: add (twice is fine), reorder, remove; the order holds.
 	pl := c.do("POST", "/api/music/playlists", map[string]any{"name": " Drive ", "trackIds": []string{id, second}}, 201)

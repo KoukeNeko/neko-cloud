@@ -1298,6 +1298,7 @@ function paintUploads() {
   const remain = left.reduce((n, r) => n + r.file.size - r.sent, 0);
   const sub = left.length ? `${done}/${up.rows.length}${speed > 0 ? ` · 約 ${dur(remain / speed)}` : ""}` : failed ? `${failed} 個失敗` : `${done} 個完成`;
   let queue = 0;
+  const scrolled = $(".tx-list", el)?.scrollTop ?? 0; // every progress tick redraws the list
   el.innerHTML = `<div class="th"><span class="led ${failed ? "warn" : left.length ? "ok busy2" : "ok"}"></span><b>${left.length ? `上傳到「${esc(up.dest)}」` : `已上傳到「${esc(up.dest)}」`}</b><span class="sub">${sub}</span><span class="grow"></span>
     <button class="ib" data-u="toggle" aria-label="${up.open ? "收合" : "展開"}">${icon(up.open ? "expand_more" : "expand_less")}</button>
     <button class="ib" data-u="close" aria-label="${left.length ? "取消全部" : "關閉"}">${icon("close")}</button></div>
@@ -1310,6 +1311,8 @@ function paintUploads() {
         : `<span class="s wide ${r.state === "fail" ? "bad-t" : ""}">${r.state === "done" ? `已上傳 ${fmtBytes(r.file.size)}` : r.state === "fail" ? esc("失敗：" + r.err) : r.state === "wait" ? `排在第 ${++queue} 個` : "已取消"}</span>`;
       return `<div class="r">${fileIcon({ name: r.path })}<span class="n">${esc(r.path.split("/").pop())}</span>${right}${line}</div>`;
     }).join("")}</div>` : ""}`;
+  const list = $(".tx-list", el);
+  if (list) list.scrollTop = scrolled;
   el.querySelector('[data-u="toggle"]').onclick = () => { up.open = !up.open; paintUploads(); };
   el.querySelector('[data-u="close"]').onclick = () => {
     up.rows.forEach((r) => { if (r.state === "run") { r.state = "cancel"; r.xhr.abort(); } else if (r.state === "wait") r.state = "cancel"; });

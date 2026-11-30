@@ -318,6 +318,7 @@ dialog .row { display: flex; justify-content: flex-end; gap: var(--stack); margi
 .tx .th { display: flex; align-items: center; gap: var(--stack); padding: 0 6px 0 var(--pad); height: 52px; }
 .tx .th .sub { font-size: 12px; color: var(--muted); white-space: nowrap; }
 .tx-list { max-height: 300px; overflow: auto; padding-bottom: var(--stack); }
+body:has(.np:not([hidden])) .tx { bottom: calc(var(--gutter) + 76px + 12px); } /* above the music player */
 .tx .r { display: grid; grid-template-columns: auto 1fr auto; gap: 2px var(--item); align-items: center; padding: 6px var(--pad); }
 .tx .r .ft { grid-row: span 2; margin: 0; }
 .tx .r .n { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

@@ -972,7 +972,7 @@ struct FilesScreen: View {
                         Text(l.name)
                             .lineLimit(1)
                     } icon: {
-                        Image(systemName: l.photos ? "photo.on.rectangle" : "icloud")
+                        Image(systemName: "folder")
                             .foregroundStyle(Color.accent)
                     }
                 }

@@ -274,3 +274,26 @@ func TestRestartSkipsAppliedSchema(t *testing.T) {
 	}
 	again.db.Close()
 }
+
+// An iPhone clip that opens with a placeholder moov in a "hoov" box is read with that box renamed.
+func TestHoovInput(t *testing.T) {
+	dir := t.TempDir()
+	clip, head := filepath.Join(dir, "IMG_0134.MOV"), filepath.Join(dir, "head")
+	ftyp := []byte("\x00\x00\x00\x14ftypqt  \x00\x00\x00\x00qt  ")
+	body := append(append([]byte{}, ftyp...), []byte("\x00\x00\x00\x10hoov12345678\x00\x00\x00\x08mdat")...)
+	if err := os.WriteFile(clip, body, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	in, err := hoovInput(clip, head)
+	if err != nil || in != "concat:"+head+"|subfile,,start,28,end,0,,:"+clip {
+		t.Fatalf("input %q: %v", in, err)
+	}
+	if b, _ := os.ReadFile(head); string(b) != string(ftyp)+"\x00\x00\x00\x10skip" {
+		t.Fatalf("head %q", b)
+	}
+	plain := filepath.Join(dir, "plain.MOV")
+	os.WriteFile(plain, append(append([]byte{}, ftyp...), []byte("\x00\x00\x00\x08mdat")...), 0o644)
+	if in, _ := hoovInput(plain, head); in != plain {
+		t.Fatalf("plain clip changed to %q", in)
+	}
+}

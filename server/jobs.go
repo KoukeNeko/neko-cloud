@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -370,15 +371,20 @@ func (s *Server) jobIndex(ctx context.Context, assetID string) error {
 		return err
 	}
 
-	pr := s.probe(ctx, full)
-	if kind == "image" {
-		readExif(root, rel, &pr)
-	}
 	thumb := s.thumbPath(assetID)
 	if err := os.MkdirAll(filepath.Dir(thumb), 0o755); err != nil {
 		return err
 	}
-	src := full
+	in, err := hoovInput(full, thumb+".head")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(thumb + ".head")
+	pr := s.probe(ctx, in)
+	if kind == "image" {
+		readExif(root, rel, &pr)
+	}
+	src := in
 	if isRaw(rel) {
 		// ffmpeg can't develop RAW; use the camera's embedded JPEG preview.
 		prev := thumb + ".raw.jpg"
@@ -605,6 +611,34 @@ func readExif(root *os.Root, rel string, pr *probeResult) {
 	if lat, lon, err := x.LatLong(); err == nil && validLatLon(lat, lon) {
 		pr.lat, pr.lon = &lat, &lon
 	}
+}
+
+// hoovInput is how ffmpeg should open file. Some iPhone clips start with an empty placeholder moov inside a
+// top-level "hoov" box; ffmpeg reads that one, skips the real moov at the end and finds no frames. For those,
+// ffmpeg reads a copy of the first bytes with the box renamed "skip" (written to head), then the rest of
+// the file in place, so the clip is never copied or changed.
+func hoovInput(file, head string) (string, error) {
+	f, err := os.Open(file)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	b := make([]byte, 64)
+	n, _ := io.ReadFull(f, b)
+	b = b[:n]
+	if len(b) < 16 || string(b[4:8]) != "ftyp" || strings.Contains(file, "|") {
+		return file, nil
+	}
+	at := int(binary.BigEndian.Uint32(b))
+	if at < 8 || at+8 > len(b) || string(b[at+4:at+8]) != "hoov" {
+		return file, nil
+	}
+	b = b[:at+8]
+	copy(b[at+4:], "skip")
+	if err := os.WriteFile(head, b, 0o644); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("concat:%s|subfile,,start,%d,end,0,,:%s", head, at+8, file), nil
 }
 
 func (s *Server) makeThumb(ctx context.Context, src, dst, kind string, durationMs *int) error {

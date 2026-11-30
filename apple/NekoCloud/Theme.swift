@@ -50,7 +50,12 @@ struct Avatar: View {
 /** The account button every tab shows in its toolbar. */
 struct AccountButton: View {
     var body: some View {
+        #if os(macOS)
+        // The Mac keeps the account in its own window (⌘,).
+        SettingsLink { Image(systemName: "person.crop.circle") }.accessibilityLabel("帳號")
+        #else
         NavigationLink(value: Route.account) { Image(systemName: "person.crop.circle") }.accessibilityLabel("帳號")
+        #endif
     }
 }
 

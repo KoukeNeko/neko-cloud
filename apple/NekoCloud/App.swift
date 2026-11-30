@@ -35,6 +35,7 @@ struct NekoCloudApp: App {
         .defaultSize(width: 1100, height: 760)
         .restorationBehavior(.disabled)
         .commandsRemoved() // opened from a photo only, not from the Window menu
+        Settings { MacSettings() }
         #endif
     }
 }
@@ -56,7 +57,7 @@ struct MacCommands: Commands {
 
     var body: some Commands {
         CommandGroup(replacing: .appSettings) {
-            Button("我的帳號") { nav?.open(.account) }.keyboardShortcut(",").disabled(nav == nil)
+            SettingsLink { Text("我的帳號") }.keyboardShortcut(",")
         }
         CommandGroup(before: .sidebar) {
             ForEach(tabs.indices, id: \.self) { i in
@@ -138,20 +139,7 @@ struct Root: View {
             if auth.session == nil {
                 LoginScreen()
             } else {
-                // Tapping 相片 again at its root scrolls to the newest photo (the grid is oldest-first, newest at the bottom).
-                TabView(selection: Binding(get: { tab }, set: { t in
-                    if t == 0 && tab == 0 && paths[0].isEmpty && !home.selecting { home.showNewest() }
-                    tab = t
-                })) {
-                    Tab("相片", systemImage: "photo.on.rectangle.angled", value: 0) { stack(0) { PhotosScreen() } }
-                    Tab("相簿", systemImage: "rectangle.stack", value: 1) { stack(1) { AlbumsScreen(path: $paths[1]) } }
-                    Tab("音樂", systemImage: "music.note", value: 2) { stack(2) { MusicScreen() } }
-                    Tab("檔案", systemImage: "folder", value: 3) { stack(3) { FilesScreen(path: $paths[3]).toolbar { filesHistory(root: true) } } }
-                    Tab(value: 4, role: .search) { stack(4) { SearchScreen() } }
-                }
-                .tabViewStyle(.sidebarAdaptable)
-                .detachedSearchTab()
-                .minimizeTabBarOnScroll()
+                main
                 .bottomBarAccessory(
                     showPhotosPill: tab == 0 && paths[0].isEmpty && !home.selecting,
                     showMiniPlayer: music.current != nil
@@ -162,12 +150,8 @@ struct Root: View {
                 .storyCover()
             }
         }
-        #if os(macOS)
-        .frame(minWidth: 760, minHeight: 520)
-        .focusedSceneValue(\.rootNav, auth.session == nil ? nil : RootNav(
-            select: { tab = $0 },
-            open: { r in if paths[tab].last != r { paths[tab].append(r) } }
-        ))
+        #if os(iOS)
+        .onChange(of: paths[3]) { old, new in trackForward(&filesForward, old: old, new: new) }
         #endif
         .overlay(alignment: .bottom) {
             if let m = toast.message {
@@ -188,27 +172,37 @@ struct Root: View {
             }
         }
         .onChange(of: phase) { if phase == .active && auth.session != nil { Task { await Backup.shared.runIfEnabled() } } }
-        .onChange(of: paths[3]) { old, new in
-            if new.count < old.count, old.starts(with: new) {
-                filesForward += old[new.count...].reversed()
-            } else if new.count > old.count, new.starts(with: old) {
-                // Going forward walks the saved pages; going anywhere else forgets them, as a browser does.
-                for r in new[old.count...] {
-                    if filesForward.last == r { filesForward.removeLast() } else { filesForward = []; break }
+    }
+
+    /** The Mac lists every page in one sidebar, as Photos, Music and Finder do; iOS and iPadOS keep the tab bar. */
+    @ViewBuilder private var main: some View {
+        #if os(macOS)
+        MacRoot()
+        #else
+                // Tapping 相片 again at its root scrolls to the newest photo (the grid is oldest-first, newest at the bottom).
+                TabView(selection: Binding(get: { tab }, set: { t in
+                    if t == 0 && tab == 0 && paths[0].isEmpty && !home.selecting { home.showNewest() }
+                    tab = t
+                })) {
+                    Tab("相片", systemImage: "photo.on.rectangle.angled", value: 0) { stack(0) { PhotosScreen() } }
+                    Tab("相簿", systemImage: "rectangle.stack", value: 1) { stack(1) { AlbumsScreen(path: $paths[1]) } }
+                    Tab("音樂", systemImage: "music.note", value: 2) { stack(2) { MusicScreen() } }
+                    Tab("檔案", systemImage: "folder", value: 3) { stack(3) { FilesScreen(path: $paths[3]).toolbar { filesHistory(root: true) } } }
+                    Tab(value: 4, role: .search) { stack(4) { SearchScreen() } }
                 }
-            } else {
-                filesForward = []
-            }
-        }
+                .tabViewStyle(.sidebarAdaptable)
+                .detachedSearchTab()
+                .minimizeTabBarOnScroll()
+        #endif
     }
 
     private func stack<V: View>(_ i: Int, @ViewBuilder _ root: () -> V) -> some View {
         NavigationStack(path: $paths[i]) {
             root().navigationDestination(for: Route.self) { r in
                 if i == 3 {
-                    destination(r, $paths[i]).toolbar { filesHistory(root: false) }
+                    RouteView(route: r, path: $paths[i]).toolbar { filesHistory(root: false) }
                 } else {
-                    destination(r, $paths[i])
+                    RouteView(route: r, path: $paths[i])
                 }
             }
         }
@@ -232,8 +226,15 @@ struct Root: View {
         }
     }
 
-    @ViewBuilder private func destination(_ r: Route, _ path: Binding<[Route]>) -> some View {
-        switch r {
+}
+
+/** The page for a route; every navigation stack in the app pushes these. */
+struct RouteView: View {
+    let route: Route
+    @Binding var path: [Route]
+
+    var body: some View {
+        switch route {
         case .account: AccountScreen()
         case .favorites:
             FeedScreen(title: "我的最愛", empty: EmptyState(icon: "star", title: "還沒有我的最愛", message: "點一下相片上的愛心，相片就會出現在這裡。"),
@@ -252,9 +253,9 @@ struct Root: View {
             FeedScreen(title: name, empty: EmptyState(icon: "mappin", title: "沒有相片", message: ""),
                        feed: Feed { try await Api.timeline(cursor: $0, place: name) })
         case .folder(let lib, let dir, let title): FolderScreen(lib: lib, dir: dir, title: title)
-        case .drive(let lib, let dir): DriveScreen(lib: lib, dir: dir, path: path)
-        case .filesHome: FilesHomeScreen(path: path)
-        case .filesRecent: RecentFilesScreen(path: path)
+        case .drive(let lib, let dir): DriveScreen(lib: lib, dir: dir, path: $path)
+        case .filesHome: FilesHomeScreen(path: $path)
+        case .filesRecent: RecentFilesScreen(path: $path)
         case .filesShared: SharedFilesScreen()
         case .filesTrash: FileTrashScreen()
         case .search: SearchScreen()
@@ -263,6 +264,15 @@ struct Root: View {
         case .backupItems: BackupItemsScreen()
         case .allAlbums: AllAlbumsScreen()
         case .memories: MemoriesScreen()
+        #if os(macOS)
+        case .musicAlbum(let id): MacAlbumPage(id: id)
+        case .musicAlbums: MacAlbumsPage()
+        case .musicArtist(let id): MacArtistPage(id: id)
+        case .musicArtists: MacArtistsPage()
+        case .musicTracks(let kind): MacSongsPage(kind: kind)
+        case .playlists: MacPlaylistsPage()
+        case .playlist(let id): MacPlaylistPage(id: id)
+        #else
         case .musicAlbum(let id): MusicAlbumScreen(id: id)
         case .musicAlbums: MusicAlbumsScreen()
         case .musicArtist(let id): MusicArtistScreen(id: id)
@@ -270,7 +280,24 @@ struct Root: View {
         case .musicTracks(let kind): TrackListScreen(kind: kind)
         case .playlists: PlaylistsScreen()
         case .playlist(let id): PlaylistScreen(id: id)
+        #endif
         }
+    }
+}
+
+/**
+ * Keeps [forward] in step with a navigation path, newest last: going back saves the pages left,
+ * going forward walks them, and going anywhere else forgets them, as a browser does.
+ */
+func trackForward(_ forward: inout [Route], old: [Route], new: [Route]) {
+    if new.count < old.count, old.starts(with: new) {
+        forward += old[new.count...].reversed()
+    } else if new.count > old.count, new.starts(with: old) {
+        for r in new[old.count...] {
+            if forward.last == r { forward.removeLast() } else { forward = []; break }
+        }
+    } else {
+        forward = []
     }
 }
 
@@ -316,7 +343,7 @@ private extension View {
             safeAreaInset(edge: .bottom) { if showMiniPlayer { MiniPlayer().padding(.vertical, 10).background(.bar) } }
         }
         #else
-        safeAreaInset(edge: .bottom) { if showMiniPlayer { MiniPlayer().padding(.vertical, 8).background(.bar) } }
+        self // the Mac plays from its toolbar (MacPlayerToolbar)
         #endif
     }
 
@@ -406,17 +433,27 @@ struct LoginScreen: View {
                         #if os(iOS)
                         Text("在電腦上開啟 Neko Cloud 網頁，從右上角選擇「掃碼配對手機」，再用 iPhone 的相機掃描畫面上的 QR Code。").font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
                         #else
-                        Text("在 Neko Cloud 網頁右上角選擇「掃碼配對手機」並複製配對連結，再貼到下方的「NAS 位址」即可登入。").font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                        Text("在 Neko Cloud 網頁右上角選擇「掃碼配對手機」並複製配對連結，再按「貼上配對連結」。").font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
                         #endif
                         if pair.busy { ProgressView() }
                     }
                     .frame(maxWidth: .infinity).padding(.vertical, 8)
                 }
                 .listRowBackground(Color.clear)
+                #if os(macOS)
+                Section {
+                    Button("貼上配對連結", systemImage: "doc.on.clipboard") {
+                        let s = NSPasteboard.general.string(forType: .string) ?? ""
+                        loginError = nil
+                        pair.start(s.range(of: "nekocloud://pair?").map { String(s[$0.lowerBound...]) } ?? s)
+                    }
+                    .disabled(pair.busy)
+                }
+                #endif
                 Section {
                     TextField("NAS 位址", text: Binding(get: { server }, set: { v in
-                        // A pasted pairing link signs in directly.
-                        if v.trimmingCharacters(in: .whitespaces).hasPrefix("nekocloud://pair?") { loginError = nil; pair.start(v) } else { server = v }
+                        // A pasted pairing link signs in directly, even when pasted after the remembered address.
+                        if let r = v.range(of: "nekocloud://pair?") { loginError = nil; pair.start(String(v[r.lowerBound...])) } else { server = v }
                     }), prompt: Text("nas.local:8080 或貼上配對連結"))
                         .textContentType(.URL)
                     #if os(iOS)

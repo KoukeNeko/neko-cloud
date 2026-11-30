@@ -24,6 +24,8 @@ struct Track: Codable, Sendable, Hashable, Identifiable {
     let hasCover: Bool
     let addedAt: String
     let fav: Bool
+    /** The signed-in user's listens; older servers omit it. */
+    var plays: Int? = nil
     /** The file's name on the NAS ("01 Rain.flac"); older servers omit it. */
     var file: String? = nil
     /** Only in a playlist: this entry's id there (the same track may be in it twice). */
@@ -564,6 +566,8 @@ nonisolated func parseLRC(_ s: String) -> [Lyrics.Line] {
     private(set) var gaplessPreloaded = false
 
     @ObservationIgnored private let player = AVQueuePlayer()
+    /** The Mac toolbar's volume slider; iOS leaves volume to the device's buttons. */
+    var volume: Float = 1 { didSet { player.volume = volume } }
     @ObservationIgnored private var observers: [Any] = []
     @ObservationIgnored private var statusObservation: NSKeyValueObservation?
     @ObservationIgnored private var itemObservation: NSKeyValueObservation?
@@ -582,7 +586,12 @@ nonisolated func parseLRC(_ s: String) -> [Lyrics.Line] {
     private init() {
         let d = UserDefaults.standard
         gapless = d.object(forKey: "music.gapless") as? Bool ?? true
+        #if os(iOS)
         sampleRateMatching = d.object(forKey: "music.sampleRateMatching") as? Bool ?? true
+        #else
+        // The Mac's output rate is shared by every app, so it changes only once the user turns this on.
+        sampleRateMatching = d.object(forKey: "music.sampleRateMatching") as? Bool ?? false
+        #endif
         assert(parseLRC("[ar:x]\n[00:01.50][01:02]a\nb").map(\.time) == [1.5, 62])
         observers.append(player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.15, preferredTimescale: 600), queue: .main) { [weak self] t in
             MainActor.assumeIsolated {
@@ -832,7 +841,14 @@ nonisolated func parseLRC(_ s: String) -> [Lyrics.Line] {
             ioBufferMs: s.ioBufferDuration * 1000
         )
         #else
-        audioRoute = AudioRouteInfo(portName: "macOS 音訊輸出", portKind: .other, sampleRate: Double(current?.sampleRate ?? 48000), channels: 2, ioBufferMs: 0)
+        let d = MacOutput.device
+        audioRoute = AudioRouteInfo(
+            portName: d.flatMap(MacOutput.name) ?? "macOS 音訊輸出",
+            portKind: d.map(MacOutput.kind) ?? .other,
+            sampleRate: d.map(MacOutput.sampleRate) ?? 0,
+            channels: 2,
+            ioBufferMs: 0
+        )
         #endif
     }
 
@@ -843,6 +859,12 @@ nonisolated func parseLRC(_ s: String) -> [Lyrics.Line] {
             try? s.setPreferredSampleRate(Double(sr))
         } else {
             try? s.setPreferredSampleRate(0)
+        }
+        refreshAudioRoute()
+        #else
+        // shortcut: turning matching off leaves the device at the last rate set; remember the user's own rate if that bothers anyone.
+        if sampleRateMatching, let sr = current?.sampleRate, sr > 0, let d = MacOutput.device {
+            MacOutput.setSampleRate(d, Double(sr))
         }
         refreshAudioRoute()
         #endif
@@ -1126,3 +1148,58 @@ func authorizedItem(_ url: URL) -> AVPlayerItem {
         AVURLAssetPreferPreciseDurationAndTimingKey: true,
     ]))
 }
+
+#if os(macOS)
+import CoreAudio
+
+/** The Mac's default output device, read and set through Core Audio. */
+private enum MacOutput {
+    private static func get<T>(_ id: AudioObjectID, _ selector: AudioObjectPropertySelector, _ value: inout T) -> Bool {
+        var address = AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        var size = UInt32(MemoryLayout<T>.size)
+        return AudioObjectGetPropertyData(id, &address, 0, nil, &size, &value) == noErr
+    }
+
+    static var device: AudioDeviceID? {
+        var id = AudioDeviceID(0)
+        return get(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDefaultOutputDevice, &id) && id != 0 ? id : nil
+    }
+
+    static func name(_ d: AudioDeviceID) -> String? {
+        var name: Unmanaged<CFString>?
+        return get(d, kAudioObjectPropertyName, &name) ? name?.takeRetainedValue() as String? : nil
+    }
+
+    static func kind(_ d: AudioDeviceID) -> AudioPortKind {
+        var t = UInt32(0)
+        guard get(d, kAudioDevicePropertyTransportType, &t) else { return .other }
+        switch t {
+        case kAudioDeviceTransportTypeUSB: return .usbDAC
+        case kAudioDeviceTransportTypeBluetooth, kAudioDeviceTransportTypeBluetoothLE: return .bluetooth
+        case kAudioDeviceTransportTypeAirPlay: return .airplay
+        case kAudioDeviceTransportTypeBuiltIn: return .speaker
+        default: return .other
+        }
+    }
+
+    static func sampleRate(_ d: AudioDeviceID) -> Double {
+        var rate = Float64(0)
+        return get(d, kAudioDevicePropertyNominalSampleRate, &rate) ? rate : 0
+    }
+
+    /** Sets the device's rate when it offers that one; a rate it lacks is left to Core Audio's resampling. */
+    static func setSampleRate(_ d: AudioDeviceID, _ rate: Double) {
+        guard sampleRate(d) != rate else { return }
+        var address = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyAvailableNominalSampleRates, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        var size = UInt32(0)
+        guard AudioObjectGetPropertyDataSize(d, &address, 0, nil, &size) == noErr else { return }
+        var ranges = [AudioValueRange](repeating: AudioValueRange(), count: Int(size) / MemoryLayout<AudioValueRange>.size)
+        guard AudioObjectGetPropertyData(d, &address, 0, nil, &size, &ranges) == noErr,
+              ranges.contains(where: { $0.mMinimum <= rate && rate <= $0.mMaximum }) else { return }
+        address.mSelector = kAudioDevicePropertyNominalSampleRate
+        var value = Float64(rate)
+        let status = AudioObjectSetPropertyData(d, &address, 0, nil, UInt32(MemoryLayout<Float64>.size), &value)
+        if status != noErr { print("sample rate \(rate) not set: \(status)") }
+    }
+}
+#endif

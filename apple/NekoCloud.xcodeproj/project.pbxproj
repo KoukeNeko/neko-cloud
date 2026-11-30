@@ -28,6 +28,8 @@
 		961B10ACC8227E4D1FE12AEC /* Backup.swift in Sources */ = {isa = PBXBuildFile; fileRef = D66B5D924ABB51F718B73641 /* Backup.swift */; };
 		AC00010000000000000000B1 /* Account.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC00010000000000000000A1 /* Account.swift */; };
 		A1C0DE0000000000000000B1 /* Local.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C0DE0000000000000000A1 /* Local.swift */; };
+		C6EB276CDEBDCD4C574FD253 /* MacRoot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0F9036A945343050CB267F83 /* MacRoot.swift */; };
+		A1C3E5F7092B4D6F8A1C3E51 /* MacMusic.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2D4F6081A3C5E7092B4D6F8 /* MacMusic.swift */; };
 		DC3B56660321D65E175E69BB /* Editor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 40643B82DD8F627416E2CD51 /* Editor.swift */; };
 		E9F4D73C4C6E707C2E652364 /* Selection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 270680E0F7EA1575E4CC8583 /* Selection.swift */; };
 /* End PBXBuildFile section */
@@ -56,6 +58,8 @@
 		D65BF9F7F23230AF36DCF0C5 /* Manage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Manage.swift; sourceTree = "<group>"; };
 		D66B5D924ABB51F718B73641 /* Backup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Backup.swift; sourceTree = "<group>"; };
 		A1C0DE0000000000000000A1 /* Local.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Local.swift; sourceTree = "<group>"; };
+		0F9036A945343050CB267F83 /* MacRoot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacRoot.swift; sourceTree = "<group>"; };
+		B2D4F6081A3C5E7092B4D6F8 /* MacMusic.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacMusic.swift; sourceTree = "<group>"; };
 		F0347475090136DFAB0F2B98 /* Api.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Api.swift; sourceTree = "<group>"; };
 		F2ECF74CC74671EA41D0EC6A /* Images.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Images.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -80,6 +84,8 @@
 				7D1A9B2200000000000000A1 /* Assets.xcassets */,
 				D66B5D924ABB51F718B73641 /* Backup.swift */,
 				A1C0DE0000000000000000A1 /* Local.swift */,
+				0F9036A945343050CB267F83 /* MacRoot.swift */,
+				B2D4F6081A3C5E7092B4D6F8 /* MacMusic.swift */,
 				40643B82DD8F627416E2CD51 /* Editor.swift */,
 				622B18B836BF3DB9BA21282D /* Files.swift */,
 				ABC627665E4710A4A0520095 /* FilesBrowser.swift */,
@@ -186,6 +192,8 @@
 				7472F6F2B261D96BE1713805 /* App.swift in Sources */,
 				961B10ACC8227E4D1FE12AEC /* Backup.swift in Sources */,
 				A1C0DE0000000000000000B1 /* Local.swift in Sources */,
+				C6EB276CDEBDCD4C574FD253 /* MacRoot.swift in Sources */,
+				A1C3E5F7092B4D6F8A1C3E51 /* MacMusic.swift in Sources */,
 				DC3B56660321D65E175E69BB /* Editor.swift in Sources */,
 				23007DAA5CE520A29A917DB3 /* Files.swift in Sources */,
 				527A6BE3A0D500922F28C57B /* FilesBrowser.swift in Sources */,

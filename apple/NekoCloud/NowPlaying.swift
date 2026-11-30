@@ -153,7 +153,7 @@ extension View {
     }
 }
 
-private enum JapaneseLyricReading: String, CaseIterable {
+enum JapaneseLyricReading: String, CaseIterable {
     case off, hiragana, katakana
 
     var title: String {
@@ -1485,21 +1485,22 @@ private extension LyricsPane {
 }
 
 /** Marks a kanji piece; runs of one piece share an id so a reading split across words is drawn once. */
-private struct RubyMark: TextAttribute {
+struct RubyMark: TextAttribute {
     let id: Int
     let kana: String
 }
 
 /** Room above every wrapped row of the line for its readings, drawn by RubyRenderer. */
-private struct RubyLayout: ViewModifier {
+struct RubyLayout: ViewModifier {
     let on: Bool
     let kanaSize: CGFloat
     let opacity: Double
+    var color: Color = .white
 
     func body(content: Content) -> some View {
         if on {
             content
-                .textRenderer(RubyRenderer(kanaSize: kanaSize, opacity: opacity))
+                .textRenderer(RubyRenderer(kanaSize: kanaSize, opacity: opacity, color: color))
                 .lineSpacing(kanaSize + 4)
                 .padding(.top, kanaSize + 4)
         } else {
@@ -1512,6 +1513,7 @@ private struct RubyLayout: ViewModifier {
 private struct RubyRenderer: TextRenderer {
     let kanaSize: CGFloat
     let opacity: Double
+    let color: Color
 
     // No side padding: SwiftUI widens the layout by it, so the last kanji of a row would spill past the frame.
     var displayPadding: EdgeInsets { EdgeInsets(top: kanaSize + 4, leading: 0, bottom: 0, trailing: 0) }
@@ -1535,7 +1537,7 @@ private struct RubyRenderer: TextRenderer {
             }
             for id in order {
                 guard let (kana, rect) = pieces[id] else { continue }
-                let reading = ctx.resolve(Text(kana).font(.system(size: kanaSize, weight: .semibold)).foregroundStyle(.white.opacity(opacity)))
+                let reading = ctx.resolve(Text(kana).font(.system(size: kanaSize, weight: .semibold)).foregroundStyle(color.opacity(opacity)))
                 let width = reading.measure(in: CGSize(width: CGFloat.infinity, height: .infinity)).width
                 let drawn = min(width, rect.width + kanaSize / 2)
                 let x = min(max(rect.midX, bounds.minX + drawn / 2), bounds.maxX - drawn / 2)

@@ -236,7 +236,7 @@ struct MacAlbumPage: View {
                         .fixedSize()
                         .accessibilityLabel("更多")
                     }
-                    MacTrackTable(tracks: d.tracks, number: .track, showAlbum: false, artwork: false, showPlays: d.tracks.contains { $0.plays != nil }, source: a.title)
+                    MacTrackTable(tracks: d.tracks, number: .track, showArtist: false, showAlbum: false, artwork: false, showPlays: d.tracks.contains { $0.plays != nil }, albumArtist: a.artist, source: a.title)
                     Text([releaseDate(a.released), "\(d.tracks.count) 首歌曲・\(totalLength(a.durationMs))"].compactMap { $0 }.joined(separator: "\n"))
                         .font(.system(size: 12))
                         .foregroundStyle(.secondary)
@@ -646,7 +646,7 @@ struct MacSongsPage: View {
         return ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 MacMusicHeading(title: title, count: tracks.isEmpty ? nil : "\(tracks.count) 首")
-                MacTrackTable(tracks: tracks, number: kind == .all ? .none : .index, showPlays: tracks.contains { $0.plays != nil }, showAdded: kind == .all, source: title)
+                MacTrackTable(tracks: tracks, number: kind == .all ? .none : .index, showPlays: tracks.contains { $0.plays != nil }, showAdded: kind == .all, source: title, sortable: kind == .all)
             }
             .padding(.bottom, 24)
         }
@@ -811,7 +811,7 @@ struct MacPlaylistPage: View {
     }
 
     private func updated(_ iso: String) -> String {
-        guard let d = ISO8601DateFormatter().date(from: iso) else { return "" }
+        guard let d = parseDate(iso) else { return "" }
         return "最近更新 " + d.formatted(.dateTime.month().day())
     }
 }
@@ -876,11 +876,27 @@ private struct MacCoverCard<Art: View>: View {
     let subtitle: String
     var playing = false
     var centered = false
+    /** Plays what the card opens, from a button on the art while the pointer is over it. */
+    var play: (() -> Void)?
     @ViewBuilder let art: Art
+    @State private var hover = false
     var body: some View {
         VStack(alignment: centered ? .center : .leading, spacing: 0) {
             art
                 .shadow(color: .black.opacity(0.14), radius: 4, y: 2)
+                .overlay(alignment: .bottomLeading) {
+                    if hover, let play {
+                        Button("播放", systemImage: "play.fill", action: play)
+                            .labelStyle(.iconOnly)
+                            .buttonStyle(.plain)
+                            .font(.system(size: 14))
+                            .foregroundStyle(.white)
+                            .frame(width: 34, height: 34)
+                            .background(.black.opacity(0.5), in: .circle)
+                            .padding(8)
+                            .transition(.opacity)
+                    }
+                }
                 .overlay(alignment: .bottomTrailing) {
                     if playing {
                         Image(systemName: "waveform")
@@ -896,6 +912,7 @@ private struct MacCoverCard<Art: View>: View {
             Text(subtitle).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
         }
         .contentShape(.rect)
+        .onHover { h in withAnimation(.easeOut(duration: 0.15)) { hover = h } }
     }
 }
 
@@ -907,11 +924,17 @@ private struct MacAlbumLink: View {
     @State private var music = Music.shared
     var body: some View {
         NavigationLink(value: Route.musicAlbum(id)) {
-            MacCoverCard(title: title, subtitle: subtitle, playing: music.current?.albumId == id) {
+            MacCoverCard(title: title, subtitle: subtitle, playing: music.current?.albumId == id, play: { Task { await playAlbum() } }) {
                 CoverArt(id: cover, radius: 8, maxPixel: 400)
             }
         }
         .buttonStyle(.plain)
+    }
+
+    private func playAlbum() async {
+        let cache = MusicCache.shared
+        await fill(\.albumDetails[id], empty: cache.albumDetails[id] == nil) { try await Api.musicAlbum(id) }
+        if let tracks = cache.albumDetails[id]?.tracks, !tracks.isEmpty { music.play(tracks, from: title) }
     }
 }
 
@@ -979,8 +1002,8 @@ private struct MacTitleArtist: View {
 }
 
 /**
- * Music.app's song table: a click selects, a double click plays from there, and the right-click
- * menu has the song actions the phone's row has.
+ * Music.app's song table: a click selects, a double click or Return plays from there, and hovering a row
+ * shows its play button, heart and ⋯ menu, which holds the right-click menu's song actions.
  */
 private struct MacTrackTable: View {
     enum Number { case none, track, index }
@@ -991,43 +1014,136 @@ private struct MacTrackTable: View {
     var artwork = true
     var showPlays = false
     var showAdded = false
+    /** An album's table: no column titles, and a song's artist only under its title when it isn't the album's. */
+    var albumArtist: String?
     /** The album, playlist or list the table shows, for the queue's 來自「…」. */
     var source: String?
     /** Set on a playlist's table, for 從播放清單移除. */
     var playlistId: String?
     var changed: () async -> Void = {}
+    /** The column titles sort the table, as Music.app's 歌曲 list does. */
+    var sortable = false
     @State private var music = Music.shared
     @State private var selected: Int?
+    @State private var hovered: Int?
+    @State private var sort: (key: SortKey, up: Bool)?
+    /** [tracks] in the chosen order, kept so hovering a row doesn't sort a whole library again. */
+    @State private var sorted: [Track]?
+
+    enum SortKey { case title, artist, album, added, plays, time }
+
+    private var rows: [Track] { sorted ?? tracks }
+    @State private var adding: Track?
+    @FocusState private var focused: Bool
 
     var body: some View {
         LazyVStack(spacing: 0) {
-            row(header: true) {
-                if number != .none { Text("").frame(width: 34) }
-                Text("歌曲").frame(maxWidth: .infinity, alignment: .leading)
-                if showArtist { Text("演出者").frame(maxWidth: .infinity, alignment: .leading) }
-                if showAlbum { Text("專輯").frame(maxWidth: .infinity, alignment: .leading) }
-                if showAdded { Text("加入日期").frame(width: 76, alignment: .trailing) }
-                if showPlays { Text("播放次數").frame(width: 60, alignment: .trailing) }
-                Text("時間").frame(width: 50, alignment: .trailing)
+            if albumArtist == nil {
+                row(header: true) {
+                    if number != .none { Text("").frame(width: 34) }
+                    head("歌曲", .title).frame(maxWidth: .infinity, alignment: .leading)
+                    if showArtist { head("演出者", .artist).frame(maxWidth: .infinity, alignment: .leading) }
+                    if showAlbum { head("專輯", .album).frame(maxWidth: .infinity, alignment: .leading) }
+                    if showAdded { head("加入日期", .added, .trailing).frame(width: 76, alignment: .trailing) }
+                    if showPlays { head("播放次數", .plays, .trailing).frame(width: 60, alignment: .trailing) }
+                    Color.clear.frame(width: 48)
+                    head("時間", .time, .trailing).frame(width: 50, alignment: .trailing)
+                }
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(.secondary)
+                .overlay(alignment: .bottom) { Rectangle().fill(.separator).frame(height: 0.5) }
             }
-            .font(.system(size: 11, weight: .medium))
-            .foregroundStyle(.secondary)
-            .overlay(alignment: .bottom) { Rectangle().fill(.separator).frame(height: 0.5) }
-            ForEach(Array(tracks.enumerated()), id: \.offset) { i, t in
-                let now = music.current?.id == t.id
-                row(header: false) {
-                    if number != .none {
-                        Group {
-                            if now {
-                                Image(systemName: "waveform").foregroundStyle(Color.accent).accessibilityLabel("正在播放")
-                            } else {
-                                Text("\(number == .track ? t.track : i + 1)").foregroundStyle(.secondary)
+            ForEach(Array(rows.enumerated()), id: \.offset) { i, t in
+                trackRow(t, at: i)
+            }
+        }
+        .padding(.horizontal, 16)
+        .focusable()
+        .focused($focused)
+        .focusEffectDisabled()
+        .onKeyPress(.return) { play(selected) }
+        .onKeyPress(.space) {
+            guard music.current != nil else { return .ignored }
+            music.toggle()
+            return .handled
+        }
+        .onKeyPress(.upArrow) { move(-1) }
+        .onKeyPress(.downArrow) { move(1) }
+        .sheet(item: $adding) { PlaylistPicker(trackIds: [$0.id]) }
+        .onChange(of: tracks) { resort() }
+    }
+
+    /** A column title; on a sortable table, a click sorts by it, a second click reverses. */
+    @ViewBuilder private func head(_ title: String, _ key: SortKey, _ align: Alignment = .leading) -> some View {
+        if sortable {
+            Button {
+                sort = sort?.key == key ? (key, !sort!.up) : (key, key != .added && key != .plays)
+                selected = nil
+                resort()
+            } label: {
+                HStack(spacing: 3) {
+                    Text(title)
+                    if sort?.key == key { Image(systemName: sort!.up ? "chevron.up" : "chevron.down").font(.system(size: 8, weight: .bold)) }
+                }
+                .frame(maxWidth: .infinity, alignment: align)
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(sort?.key == key ? .primary : .secondary)
+        } else {
+            Text(title)
+        }
+    }
+
+    private func resort() {
+        guard let sort else { sorted = nil; return }
+        let by: (Track, Track) -> Bool = switch sort.key {
+        case .title: { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+        case .artist: { $0.artist.localizedStandardCompare($1.artist) == .orderedAscending }
+        case .album: { $0.album.localizedStandardCompare($1.album) == .orderedAscending }
+        case .added: { $0.addedAt < $1.addedAt }
+        case .plays: { ($0.plays ?? 0) < ($1.plays ?? 0) }
+        case .time: { $0.durationMs < $1.durationMs }
+        }
+        sorted = sort.up ? tracks.sorted(by: by) : tracks.sorted { by($1, $0) }
+    }
+
+    private func trackRow(_ t: Track, at i: Int) -> some View {
+        let now = music.current?.id == t.id
+        let hover = hovered == i
+        let fav = music.favs.contains(t.id)
+        let dim: Color = now ? .accent : .secondary
+        return row(header: false) {
+            if number != .none {
+                Group {
+                    if hover {
+                        playButton(i, now: now)
+                        .foregroundStyle(now ? Color.accent : .primary)
+                    } else if now {
+                        Image(systemName: music.playing ? "waveform" : "speaker.fill").foregroundStyle(Color.accent).accessibilityLabel("正在播放")
+                    } else {
+                        Text("\(number == .track ? t.track : i + 1)").foregroundStyle(.secondary)
+                    }
+                }
+                .frame(width: 34, alignment: .trailing)
+            }
+            HStack(spacing: 8) {
+                if artwork {
+                    CoverArt(id: t.coverId, radius: 4, maxPixel: 84)
+                        .frame(width: 28, height: 28)
+                        .overlay {
+                            // Without a number column, the cover is where the row's play button goes.
+                            if hover && number == .none {
+                                playButton(i, now: now)
+                                .font(.system(size: 11))
+                                .foregroundStyle(.white)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .background(.black.opacity(0.45), in: .rect(cornerRadius: 4))
                             }
                         }
-                        .frame(width: 34, alignment: .trailing)
-                    }
-                    HStack(spacing: 8) {
-                        if artwork { CoverArt(id: t.coverId, radius: 4, maxPixel: 84).frame(width: 28, height: 28) }
+                }
+                VStack(alignment: .leading, spacing: 1) {
+                    HStack(spacing: 6) {
                         Text(t.title).lineLimit(1)
                         if t.bitDepth >= 24 || t.sampleRate > 48000 {
                             Text(t.sampleRate % 1000 == 0 ? "\(t.bitDepth)/\(t.sampleRate / 1000)" : "\(t.bitDepth)/\(Double(t.sampleRate) / 1000, format: .number.precision(.fractionLength(1)))")
@@ -1038,30 +1154,83 @@ private struct MacTrackTable: View {
                                 .help("高解析度")
                         }
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .foregroundStyle(now ? Color.accent : .primary)
-                    if showArtist { Text(t.artist).lineLimit(1).foregroundStyle(now ? Color.accent : .secondary).frame(maxWidth: .infinity, alignment: .leading) }
-                    if showAlbum { Text(t.album).lineLimit(1).foregroundStyle(now ? Color.accent : .secondary).frame(maxWidth: .infinity, alignment: .leading) }
-                    if showAdded { Text(addedDay(t.addedAt)).monospacedDigit().foregroundStyle(now ? Color.accent : .secondary).frame(width: 76, alignment: .trailing) }
-                    if showPlays { Text("\(t.plays ?? 0)").monospacedDigit().foregroundStyle(now ? Color.accent : .secondary).frame(width: 60, alignment: .trailing) }
-                    Text(fmtDuration(t.durationMs)).monospacedDigit().foregroundStyle(now ? Color.accent : .secondary).frame(width: 50, alignment: .trailing)
+                    if let albumArtist, !t.artist.isEmpty, t.artist != albumArtist {
+                        Text(t.artist).font(.system(size: 11)).foregroundStyle(dim).lineLimit(1)
+                    }
                 }
-                .font(.system(size: 13))
-                .background(selected == i ? Color.accent.opacity(0.18) : i % 2 == 1 ? Color.primary.opacity(0.035) : .clear, in: .rect(cornerRadius: 5))
-                .contentShape(.rect)
-                .onTapGesture(count: 2) { music.play(tracks, at: i, from: source) }
-                .simultaneousGesture(TapGesture().onEnded { selected = i })
-                .macTrackMenu(t, playlistId: playlistId, changed: changed)
-                .accessibilityAddTraits(.isButton)
-                .accessibilityAction { music.play(tracks, at: i, from: source) }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .foregroundStyle(now ? Color.accent : .primary)
+            if showArtist { Text(t.artist).lineLimit(1).foregroundStyle(dim).frame(maxWidth: .infinity, alignment: .leading) }
+            if showAlbum { Text(t.album).lineLimit(1).foregroundStyle(dim).frame(maxWidth: .infinity, alignment: .leading) }
+            if showAdded { Text(addedDay(t.addedAt)).monospacedDigit().foregroundStyle(dim).frame(width: 76, alignment: .trailing) }
+            if showPlays { Text("\(t.plays ?? 0)").monospacedDigit().foregroundStyle(dim).frame(width: 60, alignment: .trailing) }
+            HStack(spacing: 4) {
+                // A loved song keeps its heart; the others show one, and ⋯, under the pointer.
+                if fav || hover {
+                    Button(fav ? "取消喜好項目" : "加入喜好項目", systemImage: fav ? "heart.fill" : "heart") { Task { await music.toggleFav(t.id) } }
+                        .labelStyle(.iconOnly)
+                        .buttonStyle(.plain)
+                        .foregroundStyle(fav ? Color.accent : .secondary)
+                        .frame(width: 20)
+                } else {
+                    Color.clear.frame(width: 20)
+                }
+                if hover || selected == i {
+                    Menu {
+                        MacTrackActions(track: t, playlistId: playlistId, changed: changed) { adding = t }
+                    } label: {
+                        Image(systemName: "ellipsis")
+                    }
+                    .menuStyle(.button)
+                    .buttonStyle(.plain)
+                    .menuIndicator(.hidden)
+                    .foregroundStyle(Color.accent)
+                    .frame(width: 24)
+                    .accessibilityLabel("更多")
+                } else {
+                    Color.clear.frame(width: 24)
+                }
+            }
+            .font(.system(size: 12, weight: .semibold))
+            Text(fmtDuration(t.durationMs)).monospacedDigit().foregroundStyle(dim).frame(width: 50, alignment: .trailing)
         }
-        .padding(.horizontal, 16)
+        .font(.system(size: 13))
+        .background(selected == i ? Color.primary.opacity(0.11) : hover ? Color.primary.opacity(0.06) : i % 2 == 1 ? Color.primary.opacity(0.03) : .clear, in: .rect(cornerRadius: 6))
+        .contentShape(.rect)
+        .onHover { hovered = $0 ? i : (hovered == i ? nil : hovered) }
+        .onTapGesture(count: 2) { music.play(rows, at: i, from: source) }
+        .simultaneousGesture(TapGesture().onEnded { selected = i; focused = true }) // for Return, space and the arrows
+        .macTrackMenu(t, playlistId: playlistId, changed: changed)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { music.play(rows, at: i, from: source) }
+    }
+
+    /** The row's play button, or pause on the playing song's row. */
+    private func playButton(_ i: Int, now: Bool) -> some View {
+        let pause = now && music.playing
+        return Button(pause ? "暫停" : "播放", systemImage: pause ? "pause.fill" : "play.fill") {
+            if now { music.toggle() } else { music.play(rows, at: i, from: source) }
+        }
+        .labelStyle(.iconOnly)
+        .buttonStyle(.plain)
+    }
+
+    private func play(_ i: Int?) -> KeyPress.Result {
+        guard let i else { return .ignored }
+        music.play(rows, at: i, from: source)
+        return .handled
+    }
+
+    private func move(_ by: Int) -> KeyPress.Result {
+        guard !rows.isEmpty else { return .ignored }
+        selected = min(max((selected ?? (by > 0 ? -1 : rows.count)) + by, 0), rows.count - 1)
+        return .handled
     }
 
     /** 11月28日 this year, 2024/11/28 before it. */
     private func addedDay(_ iso: String) -> String {
-        guard let d = ISO8601DateFormatter().date(from: iso) else { return "" }
+        guard let d = parseDate(iso) else { return "" }
         return Calendar.current.isDate(d, equalTo: .now, toGranularity: .year)
             ? d.formatted(.dateTime.month().day())
             : d.formatted(.dateTime.year().month(.twoDigits).day(.twoDigits))
@@ -1070,35 +1239,43 @@ private struct MacTrackTable: View {
     private func row<C: View>(header: Bool, @ViewBuilder _ cells: () -> C) -> some View {
         HStack(spacing: 12) { cells() }
             .padding(.horizontal, 8)
-            .frame(height: header ? 26 : 34)
+            .frame(minHeight: header ? 26 : 36)
     }
 }
 
-private struct MacTrackMenu: ViewModifier {
+/** A song's actions, for its right-click menu and its row's ⋯ button. */
+private struct MacTrackActions: View {
     let track: Track
     var playlistId: String?
+    /** Set on a queue row, for 從待播清單移除. */
+    var upNext: Int?
     var changed: () async -> Void = {}
+    let addToPlaylist: () -> Void
     @State private var music = Music.shared
-    @State private var adding = false
 
-    func body(content: Content) -> some View {
+    var body: some View {
         let fav = music.favs.contains(track.id)
-        content
-            .contextMenu {
-                Button(fav ? "取消喜好項目" : "加入喜好項目", systemImage: fav ? "star.slash" : "star") {
-                    Task { await music.toggleFav(track.id) }
-                }
-                Button("插播下一首", systemImage: "text.line.first.and.arrowtriangle.forward") { music.playNext(track) }
-                Button("加入播放清單", systemImage: "text.badge.plus") { adding = true }
-                Button("下載", systemImage: "arrow.down.circle") { download() }
-                if let playlistId, let item = track.itemId {
-                    Divider()
-                    Button("從播放清單移除", systemImage: "minus.circle", role: .destructive) {
-                        Task { await attempt { try await Api.removeFromPlaylist(playlistId, item); await changed() } }
-                    }
-                }
+        Button(fav ? "取消喜好項目" : "加入喜好項目", systemImage: fav ? "heart.slash" : "heart") {
+            Task { await music.toggleFav(track.id) }
+        }
+        Button("插播下一首", systemImage: "text.line.first.and.arrowtriangle.forward") { music.playNext(track) }
+        Button("加入播放清單", systemImage: "text.badge.plus", action: addToPlaylist)
+        Button("下載", systemImage: "arrow.down.circle") { download() }
+        Divider()
+        Button("前往專輯", systemImage: "square.stack") { RootNav.current?.open(.musicAlbum(track.albumId)) }
+            .disabled(track.albumId.isEmpty)
+        Button("前往演出者", systemImage: "music.mic") { RootNav.current?.open(.musicArtist(track.artistId)) }
+            .disabled(track.artistId.isEmpty)
+        if let upNext {
+            Divider()
+            Button("從待播清單移除", systemImage: "minus.circle") { music.removeUpNext([upNext]) }
+        }
+        if let playlistId, let item = track.itemId {
+            Divider()
+            Button("從播放清單移除", systemImage: "minus.circle", role: .destructive) {
+                Task { await attempt { try await Api.removeFromPlaylist(playlistId, item); await changed() } }
             }
-            .sheet(isPresented: $adding) { PlaylistPicker(trackIds: [track.id]) }
+        }
     }
 
     /** The original file, under its own name, saved where the user picks. */
@@ -1119,15 +1296,66 @@ private struct MacTrackMenu: ViewModifier {
     }
 }
 
+private struct MacTrackMenu: ViewModifier {
+    let track: Track
+    var playlistId: String?
+    var upNext: Int?
+    var changed: () async -> Void = {}
+    @State private var adding = false
+
+    func body(content: Content) -> some View {
+        content
+            .contextMenu { MacTrackActions(track: track, playlistId: playlistId, upNext: upNext, changed: changed) { adding = true } }
+            .sheet(isPresented: $adding) { PlaylistPicker(trackIds: [track.id]) }
+    }
+}
+
 private extension View {
-    func macTrackMenu(_ t: Track, playlistId: String? = nil, changed: @escaping () async -> Void = {}) -> some View {
-        modifier(MacTrackMenu(track: t, playlistId: playlistId, changed: changed))
+    func macTrackMenu(_ t: Track, playlistId: String? = nil, upNext: Int? = nil, changed: @escaping () async -> Void = {}) -> some View {
+        modifier(MacTrackMenu(track: t, playlistId: playlistId, upNext: upNext, changed: changed))
     }
 
     /** The page's name for the window and the back menu, kept out of the toolbar the player fills; and the toolbar's search. */
     func macMusicPage(_ title: String) -> some View {
-        modifier(MacMusicSearch()).navigationTitle(title).toolbar(removing: .title).toolbarBackgroundVisibility(.hidden, for: .windowToolbar).softTopEdge()
+        modifier(MacMusicSearch())
+            .navigationTitle(title)
+            .toolbar(removing: .title)
+            .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+            .softTopEdge()
     }
+}
+
+/** Which libraries the music pages list, as on the phone's music page. */
+struct MacSourceMenu: View {
+    @State private var scope = LibScope.music
+    var body: some View {
+        if !scope.offered.isEmpty {
+            Menu { LibScopeSection(scope: scope, unit: "首") } label: {
+                Image(systemName: scope.isAll ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill")
+            }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .accessibilityLabel("音樂來源")
+        }
+    }
+}
+
+/** Every list the music pages show, fetched again: after the music source changes. */
+func reloadMacMusic() async {
+    let cache = MusicCache.shared
+    cache.albumDetails = [:]
+    cache.artistDetails = [:]
+    if let s = try? await Api.musicSummary() {
+        cache.summary = s
+        if LibScope.music.offered != s.sources { LibScope.music.offered = s.sources }
+    }
+    await fill(\.albums, empty: false) { try await Api.musicAlbums() }
+    await fill(\.artists, empty: false) { try await Api.musicArtists() }
+    await fill(\.tracks, empty: false) { try await Api.tracks() }
+    await fill(\.recentPlays, empty: false) { try await Api.tracks(played: "recent") }
+    await fill(\.topPlays, empty: false) { try await Api.tracks(played: "top") }
 }
 
 /** The toolbar's search field: while it holds text, matching artists, albums and songs cover the page. */
@@ -1529,7 +1757,7 @@ struct MacPlayerPane: View {
                                 if ruby.isEmpty, style != .off, let kana = line.katakana, !kana.isEmpty {
                                     Text(style.text(kana)).font(.system(size: 11, weight: .semibold))
                                 }
-                                rubyLine(line, ruby, style)
+                                macRubyLine(line, ruby, style)
                                     .font(.system(size: 22, weight: .heavy))
                                     .modifier(RubyLayout(on: !ruby.isEmpty, kanaSize: 10, opacity: 1, color: on ? .white : .white.opacity(0.4)))
                                 if let tr = line.translation, !tr.isEmpty { Text(tr).font(.system(size: 13, weight: .semibold)).opacity(on ? 0.62 : 0.28) }
@@ -1556,15 +1784,6 @@ struct MacPlayerPane: View {
             Text(music.lyrics == nil ? "正在載入歌詞…" : "沒有歌詞")
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-    }
-
-    /** The line with each kanji run marked with its reading, which RubyLayout draws above it. */
-    private func rubyLine(_ line: Lyrics.Line, _ ruby: [Lyrics.Ruby], _ style: JapaneseLyricReading) -> Text {
-        guard !ruby.isEmpty else { return Text(line.text.isEmpty ? "♪" : line.text) }
-        return ruby.enumerated().reduce(Text("")) { text, piece in
-            let (i, p) = piece
-            return text + (p.kana.map { Text(p.text).customAttribute(RubyMark(id: i, kana: style.text($0))) } ?? Text(p.text))
         }
     }
 
@@ -1612,7 +1831,14 @@ struct MacPlayerPane: View {
         ForEach(range, id: \.self) { i in
             Button { music.jump(toUpNext: i) } label: { queueRow(next[i]) }
                 .buttonStyle(.plain)
-                .macTrackMenu(next[i])
+                .macTrackMenu(next[i], upNext: i)
+                // Dragged by position: the queue is reordered by index, and a song may be in it twice.
+                .draggable(String(i)) { queueRow(next[i]).frame(width: 260).background(.regularMaterial, in: .rect(cornerRadius: 8)) }
+                .dropDestination(for: String.self) { items, _ in
+                    guard let from = items.first.flatMap(Int.init), from != i else { return false }
+                    music.moveUpNext([from], to: from < i ? i + 1 : i)
+                    return true
+                }
         }
     }
 
@@ -1625,6 +1851,201 @@ struct MacPlayerPane: View {
         .padding(.vertical, 6)
         .padding(.horizontal, 4)
         .contentShape(.rect)
+    }
+}
+/** The line with each kanji run marked with its reading, which RubyLayout draws above it. */
+private func macRubyLine(_ line: Lyrics.Line, _ ruby: [Lyrics.Ruby], _ style: JapaneseLyricReading) -> Text {
+    guard !ruby.isEmpty else { return Text(line.text.isEmpty ? "♪" : line.text) }
+    return ruby.enumerated().reduce(Text("")) { text, piece in
+        let (i, p) = piece
+        return text + (p.kana.map { Text(p.text).customAttribute(RubyMark(id: i, kana: style.text($0))) } ?? Text(p.text))
+    }
+}
+
+// MARK: - Full-screen lyrics
+
+/**
+ * 全螢幕歌詞 as a bilingual lyric booklet: the cover comes in from the left edge and fades into its own colour,
+ * and the lyrics read down the right, each line with its reading above and its translation under it.
+ * A click on a line plays from there; the song and its controls sit along the bottom edge.
+ */
+struct MacLyricsStage: View {
+    @State private var music = Music.shared
+    @AppStorage("japaneseLyricReading") private var reading = ""
+    @AppStorage("showJapaneseLyricKatakana") private var hadKatakana = false
+    @AppStorage("macLyricsTranslation") private var translate = true
+    @State private var tint = Color(white: 0.12)
+
+    private var style: JapaneseLyricReading { JapaneseLyricReading(rawValue: reading) ?? (hadKatakana ? .katakana : .off) }
+
+    var body: some View {
+        GeometryReader { g in
+            ZStack(alignment: .topLeading) {
+                tint.overlay(Color.black.opacity(0.35))
+                if let t = music.current {
+                    Color.clear
+                        .frame(width: g.size.width * 0.5, height: g.size.height)
+                        .overlay { CoverArt(id: t.coverId, radius: 0, maxPixel: 1400).aspectRatio(1, contentMode: .fill) }
+                        .clipped()
+                        .mask { LinearGradient(stops: [.init(color: .black, location: 0.35), .init(color: .black.opacity(0.6), location: 0.65), .init(color: .black.opacity(0.18), location: 0.85), .init(color: .clear, location: 1)], startPoint: .leading, endPoint: .trailing) }
+                }
+                lyrics
+                    .padding(.leading, g.size.width * 0.44)
+                    .padding(.trailing, 56)
+                    .padding(.bottom, 70)
+            }
+        }
+        .overlay(alignment: .topTrailing) { topBar.padding(.top, 14).padding(.trailing, 18) }
+        .overlay(alignment: .bottom) { controls }
+        .ignoresSafeArea()
+        .environment(\.colorScheme, .dark)
+        .task(id: music.current?.coverId) { tint = await MusicCache.shared.ambientColor(for: music.current?.coverId) }
+        .task(id: music.lyricRevision) { await music.loadLyricVersions() }
+        .onChange(of: music.current == nil) { if music.current == nil { music.showNowPlaying = false } }
+    }
+
+    @ViewBuilder private var lyrics: some View {
+        if let l = music.lyrics, !l.lines.isEmpty {
+            let cur = l.current(at: music.elapsed)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 28) {
+                        ForEach(l.lines) { line in lyricLine(line, on: !l.synced || line.id == cur) }
+                    }
+                    .padding(.vertical, 320) // room for the first and last lines to reach the reading height
+                    .animation(.spring(response: 0.45, dampingFraction: 0.86), value: cur)
+                }
+                .scrollIndicators(.hidden)
+                .mask(LinearGradient(stops: [.init(color: .clear, location: 0.02), .init(color: .black, location: 0.2), .init(color: .black, location: 0.82), .init(color: .clear, location: 0.98)], startPoint: .top, endPoint: .bottom))
+                .onChange(of: cur) { withAnimation(.spring(response: 0.55, dampingFraction: 0.9)) { proxy.scrollTo(cur, anchor: UnitPoint(x: 0, y: 0.4)) } }
+                .onAppear { proxy.scrollTo(cur, anchor: UnitPoint(x: 0, y: 0.4)) }
+            }
+        } else {
+            Text(music.lyrics == nil ? "正在載入歌詞…" : "沒有歌詞")
+                .font(.system(size: 24, weight: .bold))
+                .foregroundStyle(.white.opacity(0.45))
+                .frame(maxHeight: .infinity)
+        }
+    }
+
+    private func lyricLine(_ line: Lyrics.Line, on: Bool) -> some View {
+        let ruby = style != .off && line.ruby.map(\.text).joined() == line.text ? line.ruby : []
+        let color = Color.white.opacity(on ? 1 : 0.34)
+        return VStack(alignment: .leading, spacing: 6) {
+            if ruby.isEmpty, style != .off, let kana = line.katakana, !kana.isEmpty {
+                Text(style.text(kana)).font(.system(size: on ? 15 : 12, weight: .semibold)).opacity(0.75)
+            }
+            macRubyLine(line, ruby, style)
+                .font(.system(size: on ? 40 : 28, weight: .heavy))
+                .modifier(RubyLayout(on: !ruby.isEmpty, kanaSize: on ? 15 : 11, opacity: 0.75, color: color))
+            if translate, let tr = line.translation, !tr.isEmpty {
+                Text(tr).font(.system(size: on ? 19 : 15, weight: .semibold)).opacity(on ? 0.72 : 0.8)
+            }
+        }
+        .foregroundStyle(color)
+        .frame(maxWidth: 760, alignment: .leading)
+        .contentShape(.rect)
+        .onTapGesture { if let t = line.time { music.seek(to: t) } }
+        .id(line.id)
+    }
+
+    private var topBar: some View {
+        HStack(spacing: 8) {
+            if music.lyrics?.hasKatakana == true {
+                Menu {
+                    Picker("日文讀音", selection: Binding(get: { style }, set: { reading = $0.rawValue })) {
+                        ForEach(JapaneseLyricReading.allCases, id: \.self) { Text($0.title).tag($0) }
+                    }
+                    .pickerStyle(.inline)
+                } label: {
+                    roundIcon("character.bubble", on: style != .off)
+                }
+                .menuStyle(.button)
+                .buttonStyle(.plain)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help("日文讀音")
+                .accessibilityLabel("日文讀音")
+            }
+            if music.lyrics?.lines.contains(where: { !($0.translation ?? "").isEmpty }) == true {
+                Button { translate.toggle() } label: { roundIcon("translate", on: translate) }
+                    .buttonStyle(.plain)
+                    .help("翻譯")
+                    .accessibilityLabel("翻譯")
+                    .accessibilityAddTraits(translate ? .isSelected : [])
+            }
+            Button { music.showNowPlaying = false } label: { roundIcon("chevron.down", on: false) }
+                .buttonStyle(.plain)
+                .keyboardShortcut(.escape, modifiers: [])
+                .help("關閉")
+                .accessibilityLabel("關閉")
+        }
+    }
+
+    private func roundIcon(_ name: String, on: Bool) -> some View {
+        Image(systemName: name)
+            .font(.system(size: 14, weight: .semibold))
+            .foregroundStyle(on ? Color.black : .white)
+            .frame(width: 34, height: 34)
+            .background(on ? AnyShapeStyle(Color.white.opacity(0.9)) : AnyShapeStyle(Color.white.opacity(0.14)), in: .circle)
+            .contentShape(.circle)
+    }
+
+    /** The song, transport and audio spec in one strip, over a hairline of the song's progress along the edge. */
+    @ViewBuilder private var controls: some View {
+        if let t = music.current {
+            VStack(spacing: 0) {
+                HStack(spacing: 16) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(t.title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                        Text(t.artist).font(.system(size: 12)).foregroundStyle(.white.opacity(0.6)).lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    HStack(spacing: 22) {
+                        transport("上一首", "backward.fill", 17) { music.previous() }
+                        transport(music.playing ? "暫停" : "播放", music.playing ? "pause.fill" : "play.fill", 24) { music.toggle() }
+                        transport("下一首", "forward.fill", 17) { music.next() }
+                    }
+                    Text(detailedAudioSpec(t))
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.6))
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, 24)
+                .padding(.top, 40)
+                .padding(.bottom, 14)
+                hairline
+            }
+            // Keeps the strip readable where it crosses a pale cover.
+            .background(LinearGradient(colors: [.clear, .black.opacity(0.5)], startPoint: .top, endPoint: .bottom))
+        }
+    }
+
+    private func transport(_ title: String, _ icon: String, _ size: CGFloat, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) { Image(systemName: icon).font(.system(size: size)).frame(width: 36, height: 36).contentShape(.rect) }
+            .buttonStyle(.plain)
+            .help(title)
+            .accessibilityLabel(title)
+    }
+
+    private var hairline: some View {
+        GeometryReader { g in
+            let f = music.duration > 0 ? min(max(music.elapsed / music.duration, 0), 1) : 0
+            Rectangle().fill(.white.opacity(0.14))
+                .overlay(alignment: .leading) { Rectangle().fill(.white.opacity(0.85)).frame(width: g.size.width * f) }
+                .frame(height: 2)
+                .frame(maxHeight: .infinity, alignment: .bottom)
+                .contentShape(.rect)
+                .gesture(DragGesture(minimumDistance: 0).onEnded { v in
+                    music.seek(to: min(max(v.location.x / g.size.width, 0), 1) * music.duration)
+                })
+        }
+        .frame(height: 10)
+        .accessibilityElement()
+        .accessibilityLabel("播放進度")
+        .accessibilityValue("\(fmtDuration(Int64(music.elapsed * 1000))) / \(fmtDuration(Int64(music.duration * 1000)))")
     }
 }
 #endif

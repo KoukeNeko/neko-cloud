@@ -91,6 +91,31 @@ struct MusicSummary: Codable, Sendable, Hashable {
 
 struct MusicLibrary: Codable, Sendable, Hashable { let id: String; let name: String; let tracks: Int }
 
+/**
+ * One of each song: the same file kept in two libraries (a backup of the music folder, say) is listed once,
+ * as the copy that is a favorite or played most. Playlists keep what was added to them.
+ */
+nonisolated func distinctSongs(_ tracks: [Track]) -> [Track] {
+    func key(_ t: Track) -> String { "\(t.albumId)|\(t.disc)|\(t.track)|\(t.title)|\(t.durationMs / 1000)" }
+    func rank(_ t: Track) -> (Int, Int) { (t.fav ? 1 : 0, t.plays ?? 0) }
+    var best: [String: Track] = [:]
+    for t in tracks {
+        let k = key(t)
+        if let b = best[k], rank(b) >= rank(t) { continue }
+        best[k] = t
+    }
+    var seen = Set<String>()
+    return tracks.compactMap { t in
+        let k = key(t)
+        return seen.insert(k).inserted ? best[k] : nil
+    }
+}
+
+extension MusicSummary {
+    /** The libraries offered as music sources. */
+    var sources: [LibScope.Offer] { (libraries ?? []).map { LibScope.Offer(id: $0.id, name: $0.name, count: $0.tracks) } }
+}
+
 struct MusicAlbumDetail: Codable, Sendable, Hashable { let album: MusicAlbum; let tracks: [Track] }
 struct MusicArtistDetail: Codable, Sendable, Hashable { let artist: MusicArtist; let albums: [MusicAlbum] }
 struct PlaylistDetail: Codable, Sendable, Hashable { let playlist: Playlist; let tracks: [Track] }
@@ -129,20 +154,23 @@ extension Api {
     // The library lists follow the music source choice; playlists, streams and covers never do.
     static func musicSummary() async throws -> MusicSummary { try await get(ApiPaths.music, libs: LibScope.music.libs) }
     static func musicAlbums() async throws -> [MusicAlbum] { try await get(ApiPaths.musicAlbums, libs: LibScope.music.libs) }
-    static func musicAlbum(_ id: String) async throws -> MusicAlbumDetail { try await get(ApiPaths.musicAlbum(id), libs: LibScope.music.libs) }
+    static func musicAlbum(_ id: String) async throws -> MusicAlbumDetail {
+        let d: MusicAlbumDetail = try await get(ApiPaths.musicAlbum(id), libs: LibScope.music.libs)
+        return MusicAlbumDetail(album: d.album, tracks: distinctSongs(d.tracks))
+    }
     static func musicArtists() async throws -> [MusicArtist] { try await get(ApiPaths.musicArtists, libs: LibScope.music.libs) }
     static func musicArtist(_ id: String) async throws -> MusicArtistDetail { try await get(ApiPaths.musicArtist(id), libs: LibScope.music.libs) }
     /** [played] is "recent" (last played first) or "top" (most played this month). */
     static func tracks(fav: Bool = false, artist: String? = nil, q: String? = nil, played: String? = nil) async throws -> [Track] {
-        try await get(ApiPaths.musicTracks, ["fav": fav ? "1" : nil, "artist": artist, "q": q, "played": played], libs: LibScope.music.libs)
+        distinctSongs(try await get(ApiPaths.musicTracks, ["fav": fav ? "1" : nil, "artist": artist, "q": q, "played": played], libs: LibScope.music.libs))
     }
     /** The songs most played at [slot] (morning, afternoon, evening, night or weekend) in this device's time zone. */
     static func tracks(slot: String) async throws -> [Track] {
-        try await get(ApiPaths.musicTracks, ["played": "slot", "slot": slot, "tz": TimeZone.current.identifier], libs: LibScope.music.libs)
+        distinctSongs(try await get(ApiPaths.musicTracks, ["played": "slot", "slot": slot, "tz": TimeZone.current.identifier], libs: LibScope.music.libs))
     }
     /** The 50 songs most played in [year], in this device's time zone. */
     static func tracks(year: Int) async throws -> [Track] {
-        try await get(ApiPaths.musicTracks, ["played": "year", "year": String(year), "tz": TimeZone.current.identifier], libs: LibScope.music.libs)
+        distinctSongs(try await get(ApiPaths.musicTracks, ["played": "year", "year": String(year), "tz": TimeZone.current.identifier], libs: LibScope.music.libs))
     }
     static func recordPlay(_ id: String) async throws { try await send("POST", ApiPaths.musicPlay(id)) }
     static func coverURL(_ id: String?) -> URL? { id.flatMap { try? url(ApiPaths.musicCover($0)) } }
@@ -915,6 +943,11 @@ nonisolated func parseLRC(_ s: String) -> [Lyrics.Line] {
 
     /** [offsets] and [to] count from the first song after the current one. */
     func moveUpNext(_ offsets: IndexSet, to: Int) {
+        // Songs dropped inside the 插播下一首 group join it; moved out of it, they leave it.
+        let left = handQueued - offsets.count { $0 < handQueued }
+        let dest = to - offsets.count { $0 < to }
+        let wasHand = offsets.allSatisfy { $0 < handQueued }
+        handQueued = left + (dest < left || (dest == left && wasHand) ? offsets.count : 0)
         let base = index + 1
         queue.move(fromOffsets: IndexSet(offsets.map { $0 + base }), toOffset: to + base)
         syncGaplessQueue()

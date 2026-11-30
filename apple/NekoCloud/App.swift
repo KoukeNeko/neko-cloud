@@ -43,16 +43,17 @@ struct NekoCloudApp: App {
 #if os(macOS)
 extension Viewer { static let windowId = "viewer" }
 
-/** What the menu bar acts on in the focused main window. */
+/**
+ * What the menu bar acts on: the main window last brought to the front. Kept here rather than as a focused
+ * value, because the menu bar's commands are built once and never see a focused value arrive.
+ */
 struct RootNav {
     let select: (Int) -> Void
     let open: (Route) -> Void
+    static var current: RootNav?
 }
 
-extension FocusedValues { @Entry var rootNav: RootNav? }
-
 struct MacCommands: Commands {
-    @FocusedValue(\.rootNav) private var nav
     private let tabs = ["相片", "相簿", "音樂", "檔案", "搜尋"]
 
     var body: some Commands {
@@ -61,12 +62,32 @@ struct MacCommands: Commands {
         }
         CommandGroup(before: .sidebar) {
             ForEach(tabs.indices, id: \.self) { i in
-                Button(tabs[i]) { nav?.select(i) }
+                Button(tabs[i]) { RootNav.current?.select(i) }
                     .keyboardShortcut(KeyEquivalent(Character(String(i + 1))))
-                    .disabled(nav == nil)
             }
             Divider()
         }
+        CommandMenu("控制") { MacPlaybackMenu() }
+    }
+}
+
+/**
+ * Music.app's 控制 menu. The menu bar doesn't follow the player's state, so the items stay enabled and do nothing
+ * while no song is loaded. Space plays and pauses from a song table: here it would take spaces from text fields.
+ */
+private struct MacPlaybackMenu: View {
+    private var music: Music { .shared }
+
+    var body: some View {
+        Button("播放／暫停") { music.toggle() }
+        Button("下一首") { if music.current != nil { music.next() } }.keyboardShortcut(.rightArrow)
+        Button("上一首") { if music.current != nil { music.previous() } }.keyboardShortcut(.leftArrow)
+        Divider()
+        Button("提高音量") { music.volume = min(1, (music.volume * 10 + 1).rounded() / 10) }.keyboardShortcut(.upArrow)
+        Button("降低音量") { music.volume = max(0, (music.volume * 10 - 1).rounded() / 10) }.keyboardShortcut(.downArrow)
+        Divider()
+        Button("前往目前歌曲") { if let id = music.current?.albumId { RootNav.current?.open(.musicAlbum(id)) } }
+            .keyboardShortcut("l")
     }
 }
 #endif

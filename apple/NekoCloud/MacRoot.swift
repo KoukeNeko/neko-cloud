@@ -74,15 +74,27 @@ struct MacRoot: View {
         }
         .animation(.spring(response: 0.35, dampingFraction: 0.86), value: music.current == nil)
         .coordinateSpace(.named(Self.window))
+        // 全螢幕歌詞 covers the window, its toolbar included.
+        .toolbar(music.showNowPlaying ? .hidden : .automatic, for: .windowToolbar)
         .onChange(of: music.current == nil) { if music.current == nil { playerPane = nil } }
         .frame(minWidth: 760, minHeight: 520)
-        .onChange(of: page) { path = []; forward = [] }
+        .onChange(of: page) { path = opening.map { [$0] } ?? []; opening = nil; forward = [] }
         .onChange(of: path) { old, new in trackForward(&forward, old: old, new: new) }
-        .focusedSceneValue(\.rootNav, RootNav(
-            select: { page = Self.shortcutPages[$0] },
-            open: { r in if path.last != r { path.append(r) } }
-        ))
+        .onAppear { RootNav.current = nav }
+        .onChange(of: activeState) { if activeState == .key { RootNav.current = nav } }
         .task { await loadSidebar() }
+        .onChange(of: LibScope.music.libs) { Task { await reloadMacMusic() } }
+    }
+
+    @Environment(\.controlActiveState) private var activeState
+    /** A page to open once the switch to another part of the window has cleared the stack. */
+    @State private var opening: Route?
+
+    private var nav: RootNav {
+        RootNav(select: { page = Self.shortcutPages[$0] }, open: { r in
+            // From another part of the window, the song's album opens under 音樂.
+            if section != .music { opening = r; page = .music } else if path.last != r { path.append(r) }
+        })
     }
 
     private var section: MacSection {
@@ -152,11 +164,17 @@ struct MacRoot: View {
             case .music:
                 row("首頁", "house", .music)
                 row("電台", "dot.radiowaves.left.and.right", .radio)
-                Section("資料庫") {
+                Section {
                     row("專輯", "square.stack", .route(.musicAlbums))
                     row("演出者", "music.mic", .route(.musicArtists))
                     row("歌曲", "music.note", .route(.musicTracks(.all)))
                     row("播放清單", "music.note.list", .route(.playlists))
+                } header: {
+                    HStack {
+                        Text("資料庫")
+                        Spacer()
+                        MacSourceMenu()
+                    }
                 }
                 if !musicCache.playlists.isEmpty {
                     Section("播放清單", isExpanded: $musicOpen) {
@@ -197,12 +215,20 @@ struct MacRoot: View {
         }
     }
 
+
+
+
     private func loadSidebar() async {
         async let a = try? Api.albums()
         async let l = files.libs.isEmpty ? try? Api.libraries() : nil
         if let v = await a { albums = v }
         if let v = await l { files.libs = v }
         if musicCache.playlists.isEmpty, let v = try? await Api.playlists() { musicCache.playlists = v }
+        // The music source menu offers every library; the summary lists them.
+        if let s = try? await Api.musicSummary() {
+            musicCache.summary = s
+            LibScope.music.offered = s.sources
+        }
     }
 }
 

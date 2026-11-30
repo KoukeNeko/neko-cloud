@@ -143,7 +143,7 @@ extension View {
         ZStack {
             self
             if isPresented.wrappedValue {
-                NowPlayingScreen()
+                MacLyricsStage()
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                     .zIndex(20)
             }

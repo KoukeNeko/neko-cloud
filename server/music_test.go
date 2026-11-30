@@ -251,6 +251,9 @@ func TestMusicEndToEnd(t *testing.T) {
 	if l := c.do("GET", "/api/music/tracks?played=top", nil, 200)["list"].([]any); len(l) != 2 || l[0].(map[string]any)["id"] != second {
 		t.Fatalf("top: %v", l)
 	}
+	if l := c.do("GET", "/api/music/tracks?played=top", nil, 200)["list"].([]any); l[0].(map[string]any)["plays"] != 2.0 || l[1].(map[string]any)["plays"] != 1.0 {
+		t.Fatalf("play counts: %v", l)
+	}
 
 	// Playlists: add (twice is fine), reorder, remove; the order holds.
 	pl := c.do("POST", "/api/music/playlists", map[string]any{"name": " Drive ", "trackIds": []string{id, second}}, 201)

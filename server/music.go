@@ -336,15 +336,17 @@ type Track struct {
 	HasCover    bool      `json:"hasCover"`
 	AddedAt     time.Time `json:"addedAt"`
 	Fav         bool      `json:"fav"`
+	Plays       int       `json:"plays"`            // the signed-in user's listens, all time
 	File        string    `json:"file"`             // the file's name on disk, for saving a download under it
 	ItemID      int64     `json:"itemId,omitempty"` // position handle inside a playlist
 }
 
-// trackSQL selects visible tracks; $1 is always the signed-in user (for fav).
+// trackSQL selects visible tracks; $1 is always the signed-in user (for fav and plays).
 func trackSQL(r *http.Request) string {
 	return `SELECT t.id::text, t.title, t.artist, t.album, t.album_artist, t.album_id, t.artist_id, t.track_no, t.disc_no, t.year, t.genre,
 		t.duration_ms, t.codec, t.sample_rate, t.bit_depth, t.bitrate, t.has_cover, t.created_at, regexp_replace(t.rel_path, '^.*/', ''),
-		EXISTS (SELECT 1 FROM track_favorites f WHERE f.track_id = t.id AND f.user_id = $1::uuid) FROM tracks t
+		EXISTS (SELECT 1 FROM track_favorites f WHERE f.track_id = t.id AND f.user_id = $1::uuid),
+		(SELECT count(*)::int FROM track_plays p WHERE p.track_id = t.id AND p.user_id = $1::uuid) FROM tracks t
 		WHERE ` + trackVisible(r)
 }
 
@@ -385,7 +387,7 @@ func scanTracks(rows pgx.Rows, withItem bool) ([]Track, error) {
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Track, error) {
 		var t Track
 		dst := []any{&t.ID, &t.Title, &t.Artist, &t.Album, &t.AlbumArtist, &t.AlbumID, &t.ArtistID, &t.Track, &t.Disc, &t.Year, &t.Genre,
-			&t.DurationMs, &t.Codec, &t.SampleRate, &t.BitDepth, &t.Bitrate, &t.HasCover, &t.AddedAt, &t.File, &t.Fav}
+			&t.DurationMs, &t.Codec, &t.SampleRate, &t.BitDepth, &t.Bitrate, &t.HasCover, &t.AddedAt, &t.File, &t.Fav, &t.Plays}
 		if withItem {
 			dst = append(dst, &t.ItemID)
 		}

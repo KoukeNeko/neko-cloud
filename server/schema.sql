@@ -383,6 +383,7 @@ CREATE TABLE IF NOT EXISTS track_plays (
     played_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS track_plays_user_time ON track_plays (user_id, played_at DESC);
+CREATE INDEX IF NOT EXISTS track_plays_user_track ON track_plays (user_id, track_id);
 CREATE TABLE IF NOT EXISTS playlists (
     id         uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     owner_id   uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,

@@ -115,7 +115,7 @@ struct MacRoot: View {
     }
 
     private var rail: some View {
-        VStack(spacing: 4) {
+        VStack(spacing: 8) {
             railButton(.photos, "相片", "photo.on.rectangle", .photos)
             railButton(.music, "音樂", "music.note", .music)
             railButton(.files, "檔案", "folder", .route(.filesHome))
@@ -124,7 +124,7 @@ struct MacRoot: View {
                 Text(String(Auth.shared.session?.username.prefix(1) ?? "").uppercased())
                     .font(.system(size: 12, weight: .bold))
                     .foregroundStyle(.white)
-                    .frame(width: 30, height: 30)
+                    .frame(width: 36, height: 36)
                     .background(LinearGradient(colors: [Color(white: 0.56), Color(white: 0.28)], startPoint: .topLeading, endPoint: .bottomTrailing), in: .circle)
             }
             .buttonStyle(.plain)
@@ -147,23 +147,7 @@ struct MacRoot: View {
 
     private func railButton(_ s: MacSection, _ title: String, _ icon: String, _ home: MacPage) -> some View {
         let on = section == s
-        return Button { if !on { page = home } } label: {
-            VStack(spacing: 4) {
-                Image(systemName: icon)
-                    .font(.system(size: 16, weight: .medium))
-                    .foregroundStyle(on ? .white : .secondary)
-                    .frame(width: 36, height: 36)
-                    .background(on ? AnyShapeStyle(s == .music ? Color.musicAccent : Color.accent) : AnyShapeStyle(Color.primary.opacity(0.07)), in: .rect(cornerRadius: 10))
-                    .shadow(color: on && s == .music ? Color.musicAccent.opacity(0.35) : .clear, radius: 8, y: 6)
-                Text(title).font(.system(size: 10.5, weight: .medium)).foregroundStyle(on ? .primary : .secondary)
-            }
-            .frame(width: 60)
-            .padding(.vertical, 5)
-            .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(title)
-        .accessibilityAddTraits(on ? .isSelected : [])
+        return RailButton(title: title, icon: icon, on: on, tint: s == .music ? .musicAccent : .accent) { if !on { page = home } }
     }
 
     private var sidebar: some View {
@@ -283,11 +267,6 @@ struct MacRoot: View {
         }
     }
 
-
-
-
-
-
     private func loadSidebar() async {
         async let a = try? Api.albums()
         async let l = files.libs.isEmpty ? try? Api.libraries() : nil
@@ -300,6 +279,45 @@ struct MacRoot: View {
             musicCache.summary = s
             LibScope.music.offered = s.sources
         }
+    }
+}
+
+/**
+ * One of the rail's three parts, drawn as Discord's server list is: a round icon that becomes a rounded square in
+ * its colour under the pointer and while chosen, with a white pill at the rail's edge, short on hover and tall when chosen.
+ */
+private struct RailButton: View {
+    let title: String
+    let icon: String
+    let on: Bool
+    let tint: Color
+    let action: () -> Void
+    @State private var hover = false
+
+    var body: some View {
+        let lit = on || hover
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: 19, weight: .medium))
+                .foregroundStyle(lit ? Color.white : Color.secondary)
+                .frame(width: 48, height: 48)
+                .background(lit ? AnyShapeStyle(tint) : AnyShapeStyle(Color.primary.opacity(0.08)), in: .rect(cornerRadius: lit ? 16 : 24))
+                .frame(maxWidth: .infinity)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .overlay(alignment: .leading) {
+            UnevenRoundedRectangle(bottomTrailingRadius: 4, topTrailingRadius: 4)
+                .fill(.primary)
+                .frame(width: 4, height: on ? 40 : hover ? 20 : 0)
+                .opacity(on || hover ? 1 : 0)
+        }
+        .onHover { hover = $0 }
+        .animation(.spring(response: 0.25, dampingFraction: 0.8), value: lit)
+        .animation(.spring(response: 0.25, dampingFraction: 0.8), value: on)
+        .help(title)
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 }
 

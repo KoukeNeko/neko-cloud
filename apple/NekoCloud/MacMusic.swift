@@ -52,7 +52,7 @@ struct MacMusicHome: View {
                 }
                 if !top.isEmpty {
                     MacSectionHeading(title: "最常播放", more: ("顯示全部", .musicTracks(.top)))
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 20), count: 3), spacing: 0) {
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 18), count: 3), spacing: 0) {
                         ForEach(Array(top.enumerated()), id: \.offset) { i, t in
                             Button { Music.shared.play(cache.topPlays, at: i, from: "最常播放") } label: {
                                 HStack(spacing: 10) {
@@ -339,7 +339,7 @@ private struct MacSortChips: View {
                     .accessibilityAddTraits(on ? .isSelected : [])
             }
         }
-        .padding(.trailing, 16)
+        .padding(.trailing, macMargin)
     }
 }
 
@@ -580,10 +580,16 @@ private struct MacMixArt: View {
             .overlay(alignment: .bottomLeading) {
                 VStack(alignment: .leading, spacing: 3) {
                     if !station { Text(kind).font(.system(size: 10.5, weight: .semibold)).kerning(0.6).opacity(0.78) }
-                    Text(name).font(.system(size: station ? 20 : 17, weight: station ? .heavy : .bold)).lineLimit(2)
+                    // A name that fits on one line keeps it, smaller if it must, so a long word isn't broken mid-word.
+                    ViewThatFits(in: .horizontal) {
+                        Text(name).lineLimit(1)
+                        Text(name).font(.system(size: 13, weight: station ? .heavy : .bold)).lineLimit(1)
+                        Text(name).lineLimit(2)
+                    }
+                    .font(.system(size: 17, weight: station ? .heavy : .bold))
                 }
                 .shadow(color: .black.opacity(0.4), radius: 4, y: 1)
-                .padding(.leading, station ? 14 : 12)
+                .padding(.horizontal, station ? 14 : 12)
                 .padding(.bottom, station ? 12 : 11)
             }
             .foregroundStyle(.white)
@@ -959,7 +965,7 @@ private struct MacCoverCard<Art: View>: View {
                 }
                 .offset(y: hover ? -3 : 0)
             Text(title).font(.system(size: 13, weight: .semibold)).lineLimit(1).padding(.top, 9)
-            Text(subtitle).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(2).padding(.top, 1)
+            Text(subtitle).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1).padding(.top, 1)
         }
         .contentShape(.rect)
         .onHover { h in withAnimation(.easeOut(duration: 0.15)) { hover = h } }

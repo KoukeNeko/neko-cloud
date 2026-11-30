@@ -120,6 +120,16 @@ struct MacRoot: View {
             railButton(.music, "音樂", "music.note", .music)
             railButton(.files, "檔案", "folder", .route(.filesHome))
             Spacer()
+            SettingsLink {
+                Text(String(Auth.shared.session?.username.prefix(1) ?? "").uppercased())
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 30, height: 30)
+                    .background(LinearGradient(colors: [Color(white: 0.56), Color(white: 0.28)], startPoint: .topLeading, endPoint: .bottomTrailing), in: .circle)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("我的帳號")
+            .padding(.bottom, 14)
         }
         .padding(.top, 6)
         // Wide enough that the window's three buttons sit inside the rail, not over the sidebar.
@@ -157,7 +167,8 @@ struct MacRoot: View {
     }
 
     private var sidebar: some View {
-        List(selection: Binding<MacPage?>(get: { page }, set: { if let p = $0 { page = p } })) {
+        // Under 音樂 the chosen row is drawn grey, as Music.app's is, in place of the system's accent highlight.
+        List(selection: Binding<MacPage?>(get: { section == .music ? nil : page }, set: { if let p = $0 { page = p } })) {
             switch section {
             case .photos:
                 row("搜尋", "magnifyingglass", .route(.search))
@@ -238,7 +249,15 @@ struct MacRoot: View {
     @State private var newPlaylist = ""
 
     private func row(_ title: String, _ icon: String, _ p: MacPage) -> some View {
-        Label { Text(title) } icon: { SidebarIcon(name: icon, red: section == .music) }.tag(p)
+        Label { Text(title) } icon: { SidebarIcon(name: icon, red: section == .music) }
+            .tag(p)
+            .listRowBackground(chosenBackground(p))
+    }
+
+    @ViewBuilder private func chosenBackground(_ p: MacPage) -> some View {
+        if section == .music && page == p {
+            RoundedRectangle(cornerRadius: 7).fill(Color.primary.opacity(0.1)).padding(.horizontal, 10)
+        }
     }
 
     /** A playlist in the sidebar, with its cover and how many songs it has. */
@@ -252,6 +271,7 @@ struct MacRoot: View {
         }
         .padding(.vertical, 2)
         .tag(p)
+        .listRowBackground(chosenBackground(p))
     }
 
     @ViewBuilder private var root: some View {

@@ -704,7 +704,7 @@ struct MacPlaylistsPage: View {
                     .buttonStyle(.plain)
                     ForEach(cache.playlists) { p in
                         NavigationLink(value: Route.playlist(p.id)) {
-                            MacCoverCard(title: p.name, subtitle: "\(p.tracks) 首") { CoverArt(id: p.coverId, radius: 10, maxPixel: 400) }
+                            MacCoverCard(title: p.name, subtitle: "\(p.tracks) 首") { MacPlaylistCover(playlist: p) }
                         }
                         .buttonStyle(.plain)
                     }
@@ -753,7 +753,7 @@ struct MacPlaylistPage: View {
                         meta: ["\(d.tracks.count) 首歌曲", d.tracks.isEmpty ? "" : totalLength(p.durationMs), updated(p.updatedAt)].filter { !$0.isEmpty }.joined(separator: "・"),
                         tracks: d.tracks
                     ) {
-                        mosaic(d.tracks)
+                        MacMosaic(tracks: d.tracks, radius: 12, fallback: d.playlist.coverId)
                     } more: {
                         Menu {
                             Button("重新命名", systemImage: "pencil") { name = p.name; renaming = true }
@@ -823,21 +823,6 @@ struct MacPlaylistPage: View {
         await attempt { detail = try await Api.playlist(id) }
     }
 
-    /** Four covers from the list, as Music.app draws a playlist; one when it has fewer albums. */
-    @ViewBuilder private func mosaic(_ tracks: [Track]) -> some View {
-        var seen = Set<String>()
-        let covers = tracks.compactMap(\.coverId).filter { seen.insert($0).inserted }.prefix(4)
-        if covers.count == 4 {
-            Grid(horizontalSpacing: 0, verticalSpacing: 0) {
-                GridRow { CoverArt(id: covers[0], radius: 0, maxPixel: 330); CoverArt(id: covers[1], radius: 0, maxPixel: 330) }
-                GridRow { CoverArt(id: covers[2], radius: 0, maxPixel: 330); CoverArt(id: covers[3], radius: 0, maxPixel: 330) }
-            }
-            .clipShape(.rect(cornerRadius: 12))
-        } else {
-            CoverArt(id: covers.first, radius: 12, maxPixel: 700)
-        }
-    }
-
     private func updated(_ iso: String) -> String {
         guard let d = parseDate(iso) else { return "" }
         return "最近更新 " + d.formatted(.dateTime.month().day())
@@ -845,6 +830,39 @@ struct MacPlaylistPage: View {
 }
 
 // MARK: - Building blocks
+
+/** Four covers from the list, as Music.app draws a playlist; one when it has fewer albums. */
+private struct MacMosaic: View {
+    let tracks: [Track]
+    let radius: CGFloat
+    var fallback: String?
+    var body: some View {
+        var seen = Set<String>()
+        let covers = tracks.compactMap(\.coverId).filter { seen.insert($0).inserted }.prefix(4)
+        if covers.count == 4 {
+            Grid(horizontalSpacing: 0, verticalSpacing: 0) {
+                GridRow { CoverArt(id: covers[0], radius: 0, maxPixel: 330); CoverArt(id: covers[1], radius: 0, maxPixel: 330) }
+                GridRow { CoverArt(id: covers[2], radius: 0, maxPixel: 330); CoverArt(id: covers[3], radius: 0, maxPixel: 330) }
+            }
+            .clipShape(.rect(cornerRadius: radius))
+        } else {
+            CoverArt(id: covers.first ?? fallback, radius: radius, maxPixel: 700)
+        }
+    }
+}
+
+/** A playlist's cover in 播放清單: the list only names one cover, so its songs are fetched for the four. */
+private struct MacPlaylistCover: View {
+    let playlist: Playlist
+    @State private var tracks: [Track] = []
+    var body: some View {
+        MacMosaic(tracks: tracks, radius: 10, fallback: playlist.coverId)
+            .task(id: playlist.updatedAt) {
+                // Without its songs the card keeps the one cover the list gives, so a failure here costs nothing.
+                if let d = try? await Api.playlist(playlist.id) { tracks = d.tracks }
+            }
+    }
+}
 
 /** 喜好項目's red, on its tile and in the sidebar. */
 let macLovedGradient = LinearGradient(colors: [Color(red: 1, green: 0.42, blue: 0.51), .musicAccent, Color(red: 0.77, green: 0.07, blue: 0.19)], startPoint: .topLeading, endPoint: .bottomTrailing)
@@ -1074,6 +1092,10 @@ private struct MacTrackTable: View {
     enum SortKey { case title, artist, album, added, plays, time }
 
     private var rows: [Track] { sorted ?? tracks }
+    /** The table's width: 演出者 and 專輯 take set shares of it and 歌曲 the rest, as the design's columns do. */
+    @State private var width: CGFloat = 0
+    private var artistWidth: CGFloat { width * (showAlbum ? 0.15 : 0.24) }
+    private var albumWidth: CGFloat { width * (showArtist ? 0.21 : 0.28) }
     @State private var adding: Track?
     @FocusState private var focused: Bool
 
@@ -1082,12 +1104,12 @@ private struct MacTrackTable: View {
             row(header: true) {
                 if number != .none { Text("#").frame(width: 36, alignment: .trailing) }
                 head("歌曲", .title).frame(maxWidth: .infinity, alignment: .leading)
-                if showArtist { head("演出者", .artist).frame(maxWidth: .infinity, alignment: .leading) }
-                if showAlbum { head("專輯", .album).frame(maxWidth: .infinity, alignment: .leading) }
-                if showAdded { head("加入日期", .added, .trailing).frame(width: 76, alignment: .trailing) }
-                if showPlays { head("播放次數", .plays, .trailing).frame(width: 60, alignment: .trailing) }
-                Color.clear.frame(width: 48)
-                head("時間", .time, .trailing).frame(width: 50, alignment: .trailing)
+                if showArtist { head("演出者", .artist).frame(width: artistWidth, alignment: .leading) }
+                if showAlbum { head("專輯", .album).frame(width: albumWidth, alignment: .leading) }
+                if showAdded { head("加入日期", .added, .trailing).frame(width: 70, alignment: .trailing) }
+                if showPlays { head("播放次數", .plays, .trailing).frame(width: 52, alignment: .trailing) }
+                Color.clear.frame(width: 38)
+                head("時間", .time, .trailing).frame(width: 46, alignment: .trailing)
             }
             .font(.system(size: 11.5, weight: .medium))
             .foregroundStyle(.secondary)
@@ -1097,6 +1119,7 @@ private struct MacTrackTable: View {
                 trackRow(t, at: i)
             }
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .padding(.horizontal, macMargin)
         .focusable()
         .focused($focused)
@@ -1201,10 +1224,10 @@ private struct MacTrackTable: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .foregroundStyle(now ? Color.musicAccent : .primary)
-            if showArtist { Text(t.artist).lineLimit(1).foregroundStyle(dim).frame(maxWidth: .infinity, alignment: .leading) }
-            if showAlbum { Text(t.album).lineLimit(1).foregroundStyle(dim).frame(maxWidth: .infinity, alignment: .leading) }
-            if showAdded { Text(addedDay(t.addedAt)).monospacedDigit().foregroundStyle(dim).frame(width: 76, alignment: .trailing) }
-            if showPlays { Text("\(t.plays ?? 0)").monospacedDigit().foregroundStyle(dim).frame(width: 60, alignment: .trailing) }
+            if showArtist { Text(t.artist).lineLimit(1).foregroundStyle(dim).frame(width: artistWidth, alignment: .leading) }
+            if showAlbum { Text(t.album).lineLimit(1).foregroundStyle(dim).frame(width: albumWidth, alignment: .leading) }
+            if showAdded { Text(addedDay(t.addedAt)).monospacedDigit().foregroundStyle(dim).frame(width: 70, alignment: .trailing) }
+            if showPlays { Text("\(t.plays ?? 0)").monospacedDigit().foregroundStyle(dim).frame(width: 52, alignment: .trailing) }
             HStack(spacing: 4) {
                 // A loved song keeps its heart; the others show one, and ⋯, under the pointer.
                 if fav || hover {
@@ -1212,9 +1235,9 @@ private struct MacTrackTable: View {
                         .labelStyle(.iconOnly)
                         .buttonStyle(.plain)
                         .foregroundStyle(fav ? Color.musicAccent : .secondary)
-                        .frame(width: 20)
+                        .frame(width: 18)
                 } else {
-                    Color.clear.frame(width: 20)
+                    Color.clear.frame(width: 18)
                 }
                 if hover || selected == i {
                     Menu {
@@ -1226,14 +1249,14 @@ private struct MacTrackTable: View {
                     .buttonStyle(.plain)
                     .menuIndicator(.hidden)
                     .foregroundStyle(Color.musicAccent)
-                    .frame(width: 24)
+                    .frame(width: 18)
                     .accessibilityLabel("更多")
                 } else {
-                    Color.clear.frame(width: 24)
+                    Color.clear.frame(width: 18)
                 }
             }
             .font(.system(size: 12, weight: .semibold))
-            Text(fmtDuration(t.durationMs)).monospacedDigit().foregroundStyle(dim).frame(width: 50, alignment: .trailing)
+            Text(fmtDuration(t.durationMs)).monospacedDigit().foregroundStyle(dim).frame(width: 46, alignment: .trailing)
         }
         .font(.system(size: 13))
         .background(selected == i ? Color.primary.opacity(0.13) : hover ? Color.primary.opacity(0.09) : i % 2 == 1 ? Color.primary.opacity(0.025) : .clear, in: .rect(cornerRadius: 8))
@@ -1277,7 +1300,7 @@ private struct MacTrackTable: View {
     }
 
     private func row<C: View>(header: Bool, @ViewBuilder _ cells: () -> C) -> some View {
-        HStack(spacing: 12) { cells() }
+        HStack(spacing: 10) { cells() }
             .padding(.horizontal, 10)
             .frame(minHeight: header ? 0 : 46)
     }
@@ -1411,7 +1434,8 @@ private struct MacMusicSearch: ViewModifier {
             .overlay {
                 if !q.isEmpty { results(q.lowercased()).background(.background) }
             }
-            .searchable(text: $query, placement: .toolbar, prompt: "搜尋")
+            // In the page's own toolbar, so 正在播放 beside it keeps its top for itself.
+            .searchable(text: $query, placement: .toolbarPrincipal, prompt: "搜尋歌曲、專輯、演出者")
             .task(id: q) {
                 guard !q.isEmpty else { songs = []; return }
                 try? await Task.sleep(for: .milliseconds(250)) // typing: wait for a pause before asking the NAS

@@ -293,16 +293,16 @@ private struct Tile: View {
     }
 }
 
-/** The 24-cell capacity bar the web admin uses. */
+/** The capacity bar the web admin uses. */
 private struct Meter: View {
     let fraction: Double
     var body: some View {
-        let on = Int((fraction * 24).rounded())
         let color: Color = fraction > 0.95 ? .red : fraction > 0.85 ? .orange : .accent
-        HStack(spacing: 2) {
-            ForEach(0..<24, id: \.self) { RoundedRectangle(cornerRadius: 2).fill($0 < on ? color : Color.secondary.opacity(0.25)) }
-        }
-        .frame(height: 9).accessibilityElement().accessibilityLabel("已使用 \(Int(fraction * 100))%")
+        Capsule().fill(Color.secondary.opacity(0.25))
+            .overlay(alignment: .leading) {
+                GeometryReader { g in Capsule().fill(color).frame(width: g.size.width * min(max(fraction, 0), 1)) }
+            }
+            .frame(height: 9).accessibilityElement().accessibilityLabel("已使用 \(Int(fraction * 100))%")
     }
 }
 

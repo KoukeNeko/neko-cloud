@@ -617,12 +617,12 @@ export function menu(at, acts, opts = {}) {
   };
 }
 
-// A library as a drive bay: LED, name, used / total and a 20-segment meter (warn above 80 %).
+// A library as a drive bay: LED, name, used / total and a meter (warn above 80 %).
 const hot = (l) => l.total && (l.total - l.free) / l.total > 0.8;
-const seg = (n, of, cls) => Array.from({ length: of }, (_, j) => `<i class="${j < n ? cls : ""}"></i>`).join("");
+const fill = (frac, cls) => `<i class="${cls}" style="width:${Math.round(frac * 100)}%"></i>`;
 const tb = (n) => (n >= 1e12 ? (n / 1e12).toFixed(2).replace(/\.?0+$/, "") + " TB" : fmtBytes(n));
 export const bayHTML = (l, on) => `<button class="bay2 ${on ? "on" : ""}" data-lib="${esc(l.id)}"><span class="top"><span class="led ${hot(l) ? "warn" : "ok"}"></span><b>${esc(l.name)}</b>
-  <span class="num">${l.total ? `${tb(l.total - l.free)} / ${tb(l.total)}` : "容量不明"}</span></span><span class="meter2">${seg(l.total ? Math.round((1 - l.free / l.total) * 20) : 0, 20, hot(l) ? "u hot" : "u")}</span></button>`;
+  <span class="num">${l.total ? `${tb(l.total - l.free)} / ${tb(l.total)}` : "容量不明"}</span></span><span class="meter2">${fill(l.total ? 1 - l.free / l.total : 0, hot(l) ? "u hot" : "u")}</span></button>`;
 export const isHot = hot;
 const connectStorage = () => (session.me?.isAdmin ? (location.hash = "#/admin/storage") : toast("只有管理員可以連接新的儲存空間", true));
 export { connectStorage };
@@ -1306,7 +1306,7 @@ function paintUploads() {
       const idx = up.rows.length - Math.min(50, up.rows.length) + i;
       const right = r.state === "done" ? icon("check_circle", "f okc") : r.state === "fail" ? `<button class="ib" data-retry="${idx}" title="重試">${icon("refresh")}</button>`
         : `<span class="s">${r.state === "run" ? `${pct}% · ${fmtBytes(rate(r))}/s` : r.state === "cancel" ? "已取消" : "等待中"}</span>`;
-      const line = r.state === "run" ? `<div class="m2">${seg(Math.round(pct / 100 * 28), 28, "u")}</div>`
+      const line = r.state === "run" ? `<div class="m2">${fill(pct / 100, "u")}</div>`
         : `<span class="s wide ${r.state === "fail" ? "bad-t" : ""}">${r.state === "done" ? `已上傳 ${fmtBytes(r.file.size)}` : r.state === "fail" ? esc("失敗：" + r.err) : r.state === "wait" ? `排在第 ${++queue} 個` : "已取消"}</span>`;
       return `<div class="r">${fileIcon({ name: r.path })}<span class="n">${esc(r.path.split("/").pop())}</span>${right}${line}</div>`;
     }).join("")}</div>` : ""}`;

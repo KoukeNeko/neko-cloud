@@ -79,7 +79,7 @@ async function renderGate() {
 }
 
 // ---- sidebar ----
-// Every library as one stacked bar (widths by capacity); a library over 80 % full gets a warn line.
+// All libraries as one bar of the space used; the popover shows each one. A library over 80 % full gets a warn line.
 const tb = (n) => (n >= 1e12 ? (n / 1e12).toFixed(2).replace(/\.?0+$/, "") + " TB" : fmtBytes(n));
 function storageFooter() {
   const libs = drive.libs.filter((l) => l.total);
@@ -88,7 +88,7 @@ function storageFooter() {
   const hot = libs.filter(isHot);
   return `<button class="store" id="store" aria-haspopup="dialog" title="查看儲存空間">
     <span class="top"><span class="led ${hot.length ? "warn" : "ok"}"></span><b>儲存空間</b><span class="num">剩 ${tb(free)}</span></span>
-    <span class="stackbar" role="img" aria-label="已使用 ${Math.round((1 - free / total) * 100)}%">${libs.map((l) => `<span style="flex:${l.total / total}" title="${esc(l.name)}"><i class="${isHot(l) ? "hot" : ""}" style="width:${Math.round((1 - l.free / l.total) * 100)}%"></i></span>`).join("")}</span>
+    <span class="stackbar" role="img" aria-label="已使用 ${Math.round((1 - free / total) * 100)}%"><span style="flex:1"><i class="${hot.length ? "hot" : ""}" style="width:${Math.round((1 - free / total) * 100)}%"></i></span></span>
     ${hot.map((l) => `<span class="warnline">${icon("warning", "f")}${esc(l.name)}剩 ${tb(l.free)}</span>`).join("")}</button>`;
 }
 

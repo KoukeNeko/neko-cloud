@@ -5,9 +5,8 @@ import { mountUpdates } from "./updates.js";
 
 function meter(used, total) {
   const pct = total ? used / total : 0;
-  const on = Math.round(pct * 24);
   const cls = pct > 0.95 ? "full" : pct > 0.85 ? "hot" : "";
-  return `<div class="meter ${cls}" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(pct * 100)}" aria-label="已使用 ${Math.round(pct * 100)}%">${"<i class=on></i>".repeat(on)}${"<i></i>".repeat(24 - on)}</div>`;
+  return `<div class="meter ${cls}" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(pct * 100)}" aria-label="已使用 ${Math.round(pct * 100)}%"><i class=on style="width:${Math.round(pct * 100)}%"></i></div>`;
 }
 
 let entered = false; // bays slide in once per page load, not on every refresh

@@ -40,7 +40,7 @@ struct MacRoot: View {
                 Divider()
                 sidebar
             }
-            .navigationSplitViewColumnWidth(min: 270, ideal: 300, max: 390)
+            .navigationSplitViewColumnWidth(min: 350, ideal: 360, max: 460)
         } detail: {
             NavigationStack(path: $path) {
                 root.navigationDestination(for: Route.self) { RouteView(route: $0, path: $path) }
@@ -49,10 +49,13 @@ struct MacRoot: View {
             .contentMargins(.bottom, music.current == nil ? 0 : 80, for: .scrollContent)
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.window)) } action: { detailFrame = $0 }
             .toolbar {
-                ToolbarItem(placement: .navigation) {
-                    if !forward.isEmpty {
-                        Button("下一頁", systemImage: "chevron.right") { if let r = forward.last { path.append(r) } }
+                // As the Files app's: the root draws 上一頁 and 下一頁 in one capsule; pushed pages keep the system back.
+                ToolbarItemGroup(placement: .navigation) {
+                    if path.isEmpty {
+                        Button("上一頁", systemImage: "chevron.left") {}.disabled(true)
                     }
+                    Button("下一頁", systemImage: "chevron.right") { if let r = forward.last { path.append(r) } }
+                        .disabled(forward.isEmpty)
                 }
             }
         }
@@ -76,7 +79,8 @@ struct MacRoot: View {
         .coordinateSpace(.named(Self.window))
         // 全螢幕歌詞 covers the window, its toolbar included.
         .toolbar(music.showNowPlaying ? .hidden : .automatic, for: .windowToolbar)
-        .onChange(of: music.current == nil) { if music.current == nil { playerPane = nil } }
+        // The design keeps 正在播放 beside the page while something plays; closing it keeps it closed.
+        .onChange(of: music.current == nil) { playerPane = music.current == nil ? nil : playerPane ?? .nowPlaying }
         .frame(minWidth: 760, minHeight: 520)
         .onChange(of: page) { path = opening.map { [$0] } ?? []; opening = nil; forward = [] }
         .onChange(of: path) { old, new in trackForward(&forward, old: old, new: new) }
@@ -118,8 +122,18 @@ struct MacRoot: View {
             Spacer()
         }
         .padding(.top, 6)
-        .frame(width: 68)
+        // Wide enough that the window's three buttons sit inside the rail, not over the sidebar.
+        .frame(width: 96)
+        .frame(maxHeight: .infinity)
+        // Darker than the sidebar beside it, so the three parts read apart from the pages.
+        .background(Self.railColor.ignoresSafeArea())
     }
+
+    private static let railColor = Color(nsColor: NSColor(name: nil) {
+        $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? NSColor(red: 22 / 255, green: 22 / 255, blue: 24 / 255, alpha: 1)
+            : NSColor(red: 226 / 255, green: 226 / 255, blue: 230 / 255, alpha: 1)
+    })
 
     private func railButton(_ s: MacSection, _ title: String, _ icon: String, _ home: MacPage) -> some View {
         let on = section == s
@@ -129,7 +143,8 @@ struct MacRoot: View {
                     .font(.system(size: 16, weight: .medium))
                     .foregroundStyle(on ? .white : .secondary)
                     .frame(width: 36, height: 36)
-                    .background(on ? AnyShapeStyle(Color.accent) : AnyShapeStyle(.quaternary.opacity(0.6)), in: .rect(cornerRadius: 10))
+                    .background(on ? AnyShapeStyle(s == .music ? Color.musicAccent : Color.accent) : AnyShapeStyle(Color.primary.opacity(0.07)), in: .rect(cornerRadius: 10))
+                    .shadow(color: on && s == .music ? Color.musicAccent.opacity(0.35) : .clear, radius: 8, y: 6)
                 Text(title).font(.system(size: 10.5, weight: .medium)).foregroundStyle(on ? .primary : .secondary)
             }
             .frame(width: 60)
@@ -176,12 +191,21 @@ struct MacRoot: View {
                         MacSourceMenu()
                     }
                 }
-                if !musicCache.playlists.isEmpty {
-                    Section("播放清單", isExpanded: $musicOpen) {
-                        ForEach(musicCache.playlists) { p in
-                            Label { Text(p.name) } icon: { CoverArt(id: p.coverId, radius: 4, maxPixel: 60).frame(width: 20, height: 20) }
-                                .tag(MacPage.route(.playlist(p.id)))
-                        }
+                Section(isExpanded: $musicOpen) {
+                    playlistRow("喜好項目", "\(music.favs.count) 首", .route(.musicTracks(.favorites))) {
+                        Image(systemName: "heart.fill").font(.system(size: 17)).foregroundStyle(.white)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity).background(macLovedGradient)
+                    }
+                    ForEach(musicCache.playlists) { p in
+                        playlistRow(p.name, "\(p.tracks) 首", .route(.playlist(p.id))) { CoverArt(id: p.coverId, radius: 0, maxPixel: 120) }
+                    }
+                } header: {
+                    HStack {
+                        Text("播放清單")
+                        Spacer()
+                        Button("新播放清單", systemImage: "plus") { newPlaylist = ""; naming = true }
+                            .labelStyle(.iconOnly)
+                            .buttonStyle(.plain)
                     }
                 }
             case .files:
@@ -200,10 +224,34 @@ struct MacRoot: View {
             }
         }
         .listStyle(.sidebar)
+        .tint(section == .music ? Color.musicAccent : Color.accent)
+        .alert("新播放清單", isPresented: $naming) {
+            TextField("名稱", text: $newPlaylist)
+            Button("建立") {
+                Task { await attempt { _ = try await Api.createPlaylist(newPlaylist.trimmingCharacters(in: .whitespaces)); musicCache.playlists = try await Api.playlists() } }
+            }
+            Button("取消", role: .cancel) {}
+        }
     }
 
+    @State private var naming = false
+    @State private var newPlaylist = ""
+
     private func row(_ title: String, _ icon: String, _ p: MacPage) -> some View {
-        Label(title, systemImage: icon).tag(p)
+        Label { Text(title) } icon: { SidebarIcon(name: icon, red: section == .music) }.tag(p)
+    }
+
+    /** A playlist in the sidebar, with its cover and how many songs it has. */
+    private func playlistRow<Art: View>(_ title: String, _ count: String, _ p: MacPage, @ViewBuilder art: () -> Art) -> some View {
+        HStack(spacing: 10) {
+            art().frame(width: 40, height: 40).clipShape(.rect(cornerRadius: 6))
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title).font(.system(size: 13, weight: .medium)).lineLimit(1)
+                Text(count).font(.system(size: 11.5)).foregroundStyle(.secondary)
+            }
+        }
+        .padding(.vertical, 2)
+        .tag(p)
     }
 
     @ViewBuilder private var root: some View {
@@ -218,16 +266,33 @@ struct MacRoot: View {
 
 
 
+
+
     private func loadSidebar() async {
         async let a = try? Api.albums()
         async let l = files.libs.isEmpty ? try? Api.libraries() : nil
         if let v = await a { albums = v }
         if let v = await l { files.libs = v }
+        if music.favs.isEmpty { await music.loadFavs() } // 喜好項目's count
         if musicCache.playlists.isEmpty, let v = try? await Api.playlists() { musicCache.playlists = v }
         // The music source menu offers every library; the summary lists them.
         if let s = try? await Api.musicSummary() {
             musicCache.summary = s
             LibScope.music.offered = s.sources
+        }
+    }
+}
+
+/** A sidebar row's icon: red under 音樂, as Music.app's are, and white on the selected row. */
+private struct SidebarIcon: View {
+    let name: String
+    let red: Bool
+    @Environment(\.backgroundProminence) private var prominence
+    var body: some View {
+        if red {
+            Image(systemName: name).foregroundStyle(prominence == .increased ? Color.white : Color.musicAccent)
+        } else {
+            Image(systemName: name)
         }
     }
 }

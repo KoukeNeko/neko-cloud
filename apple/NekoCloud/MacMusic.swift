@@ -4,6 +4,14 @@ import SwiftUI
 
 // The Mac music pages, drawn as Music.app's are: a heading in the page, cover grids, and track tables.
 
+/** The page's side margin, which headings, shelves, tables and text all line up on. */
+private let macMargin: CGFloat = 32
+
+extension Color {
+    /** Music.app's red: the music pages' accent, while the rest of the app keeps its own. */
+    static let musicAccent = Color(red: 250 / 255, green: 45 / 255, blue: 72 / 255)
+}
+
 // MARK: - Pages
 
 struct MacMusicHome: View {
@@ -21,12 +29,12 @@ struct MacMusicHome: View {
                 quickTiles
                 if !mixes.isEmpty || !years.isEmpty {
                     MacSectionHeading(title: "為你製作")
-                    MacShelf(columns: 5) {
+                    MacShelf {
                         ForEach(mixes + years) { m in
                             Button { Music.shared.play(m.tracks, from: "\(m.kind) \(m.name)") } label: {
                                 VStack(alignment: .leading, spacing: 0) {
                                     MacMixArt(kind: m.kind, name: m.name, cover: m.tracks.first(where: \.hasCover)?.coverId, tint: m.tint)
-                                    Text(m.subtitle).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(2).padding(.top, 7)
+                                    Text(m.subtitle).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(2).padding(.top, 9)
                                 }
                             }
                             .buttonStyle(.plain)
@@ -35,15 +43,15 @@ struct MacMusicHome: View {
                     }
                 }
                 if !recent.isEmpty {
-                    MacSectionHeading(title: "最近播放")
-                    MacShelf(columns: 6) {
+                    MacSectionHeading(title: "最近播放", more: ("顯示全部", .musicTracks(.played)))
+                    MacShelf {
                         ForEach(recent) { t in
                             MacAlbumLink(id: t.albumId, cover: t.coverId, title: t.album, subtitle: t.albumArtist.isEmpty ? t.artist : t.albumArtist)
                         }
                     }
                 }
                 if !top.isEmpty {
-                    MacSectionHeading(title: "最常播放", more: ("前 50", .musicTracks(.top)))
+                    MacSectionHeading(title: "最常播放", more: ("顯示全部", .musicTracks(.top)))
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 20), count: 3), spacing: 0) {
                         ForEach(Array(top.enumerated()), id: \.offset) { i, t in
                             Button { Music.shared.play(cache.topPlays, at: i, from: "最常播放") } label: {
@@ -61,11 +69,11 @@ struct MacMusicHome: View {
                             .macTrackMenu(t)
                         }
                     }
-                    .padding(.horizontal, 16)
+                    .padding(.horizontal, macMargin)
                 }
                 if !added.isEmpty {
                     MacSectionHeading(title: "最近加入")
-                    MacShelf(columns: 6) {
+                    MacShelf {
                         ForEach(added) { a in MacAlbumLink(id: a.id, cover: a.coverId, title: a.title, subtitle: a.artist) }
                     }
                 }
@@ -120,7 +128,7 @@ struct MacMusicHome: View {
                         .font(.system(size: 20))
                         .foregroundStyle(.white)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background(LinearGradient(colors: [Color.accent, Color.accent.opacity(0.55)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                        .background(macLovedGradient)
                 }
             }
             .buttonStyle(.plain)
@@ -131,9 +139,8 @@ struct MacMusicHome: View {
                 .buttonStyle(.plain)
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 14)
-        .padding(.bottom, 8)
+        .padding(.horizontal, macMargin)
+        .padding(.top, 2)
     }
 
     private struct QuickTile: Identifiable {
@@ -146,20 +153,20 @@ struct MacMusicHome: View {
 
     private func quickTile<Art: View>(_ title: String, playing: Bool, @ViewBuilder art: () -> Art) -> some View {
         HStack(spacing: 12) {
-            art().frame(width: 56, height: 56).clipped()
+            art().frame(width: 60, height: 60).clipped()
             Text(title)
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(playing ? Color.accent : .primary)
+                .foregroundStyle(playing ? Color.musicAccent : .primary)
                 .lineLimit(2)
             Spacer(minLength: 0)
             if playing {
-                Image(systemName: "waveform").foregroundStyle(Color.accent).symbolEffect(.variableColor.iterative, isActive: Music.shared.playing)
+                Image(systemName: "waveform").foregroundStyle(Color.musicAccent).symbolEffect(.variableColor.iterative, isActive: Music.shared.playing)
             }
         }
-        .padding(.trailing, 12)
-        .frame(height: 56)
-        .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 9))
-        .clipShape(.rect(cornerRadius: 9))
+        .padding(.trailing, 14)
+        .frame(height: 60)
+        .background(Color.primary.opacity(0.055))
+        .clipShape(.rect(cornerRadius: 10))
         .contentShape(.rect)
     }
 
@@ -210,13 +217,14 @@ struct MacAlbumPage: View {
                 let a = d.album
                 VStack(alignment: .leading, spacing: 0) {
                     MacMusicHeader(
+                        kind: "專輯",
                         title: a.title,
                         by: (a.artist, a.artistId.isEmpty ? nil : .musicArtist(a.artistId)),
                         meta: [d.tracks.first?.genre ?? "", a.year > 0 ? "\(a.year)" : "", formatBadge(codec: a.codec, bitDepth: a.bitDepth, sampleRate: a.sampleRate)]
                             .filter { !$0.isEmpty }.joined(separator: "・"),
                         tracks: d.tracks
                     ) {
-                        CoverArt(id: a.coverId, radius: 10, maxPixel: 660)
+                        CoverArt(id: a.coverId, radius: 12, maxPixel: 700)
                     } more: {
                         // Favorites are per song, so the album's heart is all of its songs.
                         let loved = d.tracks.allSatisfy { music.favs.contains($0.id) }
@@ -224,14 +232,13 @@ struct MacAlbumPage: View {
                             Task { for t in d.tracks where music.favs.contains(t.id) == loved { await music.toggleFav(t.id) } }
                         }
                         .labelStyle(.iconOnly)
-                        .buttonStyle(.bordered)
-                        .foregroundStyle(Color.accent)
                         Menu {
                             Button("插播下一首", systemImage: "text.line.first.and.arrowtriangle.forward") { for t in d.tracks.reversed() { music.playNext(t) } }
                             Button("加入播放清單", systemImage: "text.badge.plus") { adding = true }
                         } label: {
                             Image(systemName: "ellipsis")
                         }
+                        .menuStyle(.button)
                         .menuIndicator(.hidden)
                         .fixedSize()
                         .accessibilityLabel("更多")
@@ -239,15 +246,15 @@ struct MacAlbumPage: View {
                     MacTrackTable(tracks: d.tracks, number: .track, showArtist: false, showAlbum: false, artwork: false, showPlays: d.tracks.contains { $0.plays != nil }, albumArtist: a.artist, source: a.title)
                     Text([releaseDate(a.released), "\(d.tracks.count) 首歌曲・\(totalLength(a.durationMs))"].compactMap { $0 }.joined(separator: "\n"))
                         .font(.system(size: 12))
+                        .lineSpacing(4)
                         .foregroundStyle(.secondary)
-                        .padding(.horizontal, 24)
-                        .padding(.top, 12)
-                        .padding(.bottom, 12)
+                        .padding(.horizontal, macMargin + 10)
+                        .padding(.top, 16)
                     let more = (cache.artistDetails[a.artistId]?.albums ?? []).filter { $0.id != id }
                     if !more.isEmpty {
                         MacSectionHeading(title: "更多 \(a.artist) 的作品")
-                        MacShelf(columns: 5) {
-                            ForEach(more.prefix(5)) { m in MacAlbumLink(id: m.id, cover: m.coverId, title: m.title, subtitle: m.year > 0 ? "\(m.year)" : "") }
+                        MacShelf {
+                            ForEach(more) { m in MacAlbumLink(id: m.id, cover: m.coverId, title: m.title, subtitle: m.year > 0 ? "\(m.year)" : "") }
                         }
                     }
                 }
@@ -367,7 +374,7 @@ private struct MacArtistDetail: View {
                 }
                 if !d.albums.isEmpty {
                     MacSectionHeading(title: "專輯")
-                    MacShelf(columns: 5) {
+                    MacShelf {
                         ForEach(d.albums) { a in MacAlbumLink(id: a.id, cover: a.coverId, title: a.title, subtitle: a.year > 0 ? "\(a.year)" : "") }
                     }
                 }
@@ -377,7 +384,7 @@ private struct MacArtistDetail: View {
                 }
                 if !similar.isEmpty {
                     MacSectionHeading(title: "相似的演出者")
-                    MacShelf(columns: 5) { ForEach(similar) { MacArtistLink(artist: $0, subtitle: "演出者") } }
+                    MacShelf { ForEach(similar) { MacArtistLink(artist: $0, subtitle: "演出者") } }
                 }
             }
             .padding(.bottom, 24)
@@ -394,7 +401,7 @@ extension MacArtistDetail {
     /** The artist's picture across the page, fading into it, with the name and actions over it. */
     func hero(_ a: MusicArtist) -> some View {
         Color.clear
-            .frame(height: 360)
+            .frame(height: 300)
             .overlay {
                 CoverArt(id: a.coverId, radius: 0, maxPixel: 1200)
                     .aspectRatio(contentMode: .fill)
@@ -406,22 +413,21 @@ extension MacArtistDetail {
             }
             .overlay(alignment: .bottomLeading) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(a.name).font(.system(size: 44, weight: .heavy)).lineLimit(1).minimumScaleFactor(0.5)
-                    Text("\(a.tracks) 首歌曲・\(a.albums) 張專輯").font(.system(size: 13)).foregroundStyle(.secondary)
+                    Text(a.name).font(.system(size: 60, weight: .heavy)).kerning(-1).lineLimit(1).minimumScaleFactor(0.4)
+                    Text("\(a.tracks) 首歌曲・\(a.albums) 張專輯").font(.system(size: 13.5)).foregroundStyle(.secondary).padding(.top, 4)
                     HStack(spacing: 10) {
-                        Button { Music.shared.play(tracks, from: a.name) } label: { Label("播放", systemImage: "play.fill").padding(.horizontal, 6) }
-                            .buttonStyle(.borderedProminent)
-                        Button { Music.shared.play(tracks, shuffled: true, from: a.name) } label: { Label("隨機播放", systemImage: "shuffle").padding(.horizontal, 6) }
-                            .buttonStyle(.bordered)
-                        Button { Task { await playRadio() } } label: { Text("演出者電台").padding(.horizontal, 6) }
-                            .buttonStyle(.bordered)
+                        Button { Music.shared.play(tracks, from: a.name) } label: { Label("播放", systemImage: "play.fill") }
+                            .buttonStyle(MacHeaderButton(filled: true))
+                        Button { Music.shared.play(tracks, shuffled: true, from: a.name) } label: { Label("隨機播放", systemImage: "shuffle") }
+                            .buttonStyle(MacHeaderButton())
+                        Button("演出者電台") { Task { await playRadio() } }
+                            .buttonStyle(MacHeaderButton())
                     }
-                    .controlSize(.large)
                     .disabled(tracks.isEmpty)
-                    .padding(.top, 10)
+                    .padding(.top, 14)
                 }
-                .padding(.horizontal, 24)
-                .padding(.bottom, 8)
+                .padding(.horizontal, macMargin)
+                .padding(.bottom, 26)
             }
     }
 
@@ -481,33 +487,33 @@ struct MacRadioPage: View {
         let genres = genres
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                MacMusicHeading(title: "電台")
+                MacMusicHeading(title: "電台", count: "從收藏延伸，不會中斷")
                 if !artists.isEmpty {
                     MacSectionHeading(title: "演出者電台")
-                    MacShelf(columns: 5) {
+                    MacShelf {
                         ForEach(Array(artists.enumerated()), id: \.element.id) { i, a in
-                            station(a.name, kind: "電台", cover: a.coverId, tint: Self.tints[i % Self.tints.count]) {
+                            station(a.name, kind: "電台", caption: "以 \(a.name) 為中心，混入風格相近的歌", cover: a.coverId, tint: Self.tints[i % Self.tints.count]) {
                                 Music.shared.play(artistStation(a.id, in: cache.tracks), shuffled: true, from: "\(a.name) 電台")
-                            }
-                        }
-                    }
-                }
-                if !slots.isEmpty {
-                    MacSectionHeading(title: "時段")
-                    MacShelf(columns: 5) {
-                        ForEach(Array(slots.enumerated()), id: \.element.name) { i, slot in
-                            station(slot.name, kind: "時段", cover: slot.tracks.first(where: \.hasCover)?.coverId, tint: Self.tints[(i + 4) % Self.tints.count]) {
-                                Music.shared.play(slot.tracks, shuffled: true, from: "\(slot.name) 電台")
                             }
                         }
                     }
                 }
                 if !genres.isEmpty {
                     MacSectionHeading(title: "曲風電台")
-                    MacShelf(columns: 5) {
+                    MacShelf {
                         ForEach(Array(genres.enumerated()), id: \.element.key) { i, g in
-                            station(g.key, kind: "曲風", cover: g.value.first(where: \.hasCover)?.coverId, tint: Self.tints[(i + 2) % Self.tints.count]) {
+                            station(g.key, kind: "曲風", caption: "收藏裡的 \(g.key)", cover: g.value.first(where: \.hasCover)?.coverId, tint: Self.tints[(i + 2) % Self.tints.count]) {
                                 Music.shared.play(g.value, shuffled: true, from: "\(g.key) 電台")
+                            }
+                        }
+                    }
+                }
+                if !slots.isEmpty {
+                    MacSectionHeading(title: "心情與時段")
+                    MacShelf {
+                        ForEach(Array(slots.enumerated()), id: \.element.name) { i, slot in
+                            station(slot.name, kind: "時段", caption: "依播放紀錄挑選", cover: slot.tracks.first(where: \.hasCover)?.coverId, tint: Self.tints[(i + 4) % Self.tints.count]) {
+                                Music.shared.play(slot.tracks, shuffled: true, from: "\(slot.name) 電台")
                             }
                         }
                     }
@@ -536,33 +542,53 @@ struct MacRadioPage: View {
         slots = found
     }
 
-    private func station(_ name: String, kind: String, cover: String?, tint: Color, play: @escaping () -> Void) -> some View {
-        Button(action: play) { MacMixArt(kind: kind, name: name, cover: cover, tint: tint) }
+    private func station(_ name: String, kind: String, caption: String, cover: String?, tint: Color, play: @escaping () -> Void) -> some View {
+        Button(action: play) {
+            VStack(alignment: .leading, spacing: 0) {
+                MacMixArt(kind: kind, name: name, cover: cover, tint: tint, station: true)
+                Text(caption).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(2).padding(.top, 9)
+            }
+        }
             .buttonStyle(.plain)
             .accessibilityLabel("\(name)\(kind)")
     }
 }
 
-/** A cover washed in a colour, with what kind of list it is and its name over it: mixes and stations. */
+/**
+ * A cover with what kind of list it is and its name over it. A mix darkens toward its name under a strip of its
+ * colour; a station is washed in its colour from the top corner, its kind above and its name below.
+ */
 private struct MacMixArt: View {
     let kind: String
     let name: String
     let cover: String?
     let tint: Color
+    var station = false
     var body: some View {
         CoverArt(id: cover, radius: 0, maxPixel: 400)
-            .aspectRatio(1, contentMode: .fill)
-            .overlay { LinearGradient(colors: [tint.opacity(0.15), tint.opacity(0.85)], startPoint: .top, endPoint: .bottom) }
-            .overlay(alignment: .bottomLeading) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(kind).font(.system(size: 11, weight: .semibold)).opacity(0.8)
-                    Text(name).font(.system(size: 17, weight: .bold)).lineLimit(2)
+            .overlay {
+                if station {
+                    LinearGradient(colors: [tint, .clear], startPoint: .topLeading, endPoint: UnitPoint(x: 0.75, y: 0.95)).blendMode(.multiply)
+                } else {
+                    LinearGradient(stops: [.init(color: .clear, location: 0.45), .init(color: .black.opacity(0.62), location: 1)], startPoint: .top, endPoint: .bottom)
                 }
-                .foregroundStyle(.white)
-                .padding(12)
             }
-            .clipShape(.rect(cornerRadius: 8))
-            .shadow(color: .black.opacity(0.14), radius: 4, y: 2)
+            .overlay(alignment: .top) { if !station { tint.frame(height: 4) } }
+            .overlay(alignment: .topLeading) {
+                if station { Text(kind).font(.system(size: 11, weight: .bold)).kerning(0.6).padding(.leading, 14).padding(.top, 12) }
+            }
+            .overlay(alignment: .bottomLeading) {
+                VStack(alignment: .leading, spacing: 3) {
+                    if !station { Text(kind).font(.system(size: 10.5, weight: .semibold)).kerning(0.6).opacity(0.78) }
+                    Text(name).font(.system(size: station ? 20 : 17, weight: station ? .heavy : .bold)).lineLimit(2)
+                }
+                .shadow(color: .black.opacity(0.4), radius: 4, y: 1)
+                .padding(.leading, station ? 14 : 12)
+                .padding(.bottom, station ? 12 : 11)
+            }
+            .foregroundStyle(.white)
+            .clipShape(.rect(cornerRadius: 10))
+            .shadow(color: .black.opacity(0.3), radius: 12, y: 8)
             .contentShape(.rect)
     }
 }
@@ -665,26 +691,26 @@ struct MacPlaylistsPage: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 MacMusicHeading(title: "播放清單", count: cache.playlists.isEmpty ? nil : "\(cache.playlists.count) 個")
-                MacCoverGrid {
+                if !cache.playlists.isEmpty { MacCoverGrid {
                     Button { name = ""; naming = true } label: {
                         MacCoverCard(title: "新播放清單", subtitle: "") {
-                            Image(systemName: "plus")
-                                .font(.system(size: 30, weight: .light))
-                                .foregroundStyle(.secondary)
-                                .frame(maxWidth: .infinity)
+                            RoundedRectangle(cornerRadius: 10)
+                                .fill(Color.primary.opacity(0.055))
+                                .strokeBorder(Color.primary.opacity(0.18), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
                                 .aspectRatio(1, contentMode: .fit)
-                                .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 8))
+                                .overlay { Image(systemName: "plus").font(.system(size: 30, weight: .light)).foregroundStyle(.secondary) }
                         }
                     }
                     .buttonStyle(.plain)
                     ForEach(cache.playlists) { p in
                         NavigationLink(value: Route.playlist(p.id)) {
-                            MacCoverCard(title: p.name, subtitle: "\(p.tracks) 首") { CoverArt(id: p.coverId, radius: 8, maxPixel: 400) }
+                            MacCoverCard(title: p.name, subtitle: "\(p.tracks) 首") { CoverArt(id: p.coverId, radius: 10, maxPixel: 400) }
                         }
                         .buttonStyle(.plain)
                     }
-                }
+                } }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .overlay {
             if loaded && cache.playlists.isEmpty {
@@ -721,6 +747,7 @@ struct MacPlaylistPage: View {
                 let p = d.playlist
                 VStack(alignment: .leading, spacing: 0) {
                     MacMusicHeader(
+                        kind: "播放清單",
                         title: p.name,
                         by: nil,
                         meta: ["\(d.tracks.count) 首歌曲", d.tracks.isEmpty ? "" : totalLength(p.durationMs), updated(p.updatedAt)].filter { !$0.isEmpty }.joined(separator: "・"),
@@ -734,11 +761,12 @@ struct MacPlaylistPage: View {
                         } label: {
                             Image(systemName: "ellipsis")
                         }
+                        .menuStyle(.button)
                         .menuIndicator(.hidden)
                         .fixedSize()
                         .accessibilityLabel("更多")
                     }
-                    MacTrackTable(tracks: d.tracks, number: .index, showAdded: true, source: p.name, playlistId: id) { await load() }
+                    MacTrackTable(tracks: d.tracks, number: .index, showArtist: false, showAdded: true, artistUnder: true, source: p.name, playlistId: id) { await load() }
                     let recs = recommendations(d.tracks)
                     if !recs.isEmpty {
                         MacSectionHeading(title: "推薦歌曲")
@@ -759,7 +787,7 @@ struct MacPlaylistPage: View {
                                 .macTrackMenu(t)
                             }
                         }
-                        .padding(.horizontal, 16)
+                        .padding(.horizontal, macMargin)
                     }
                 }
                 .padding(.bottom, 24)
@@ -804,9 +832,9 @@ struct MacPlaylistPage: View {
                 GridRow { CoverArt(id: covers[0], radius: 0, maxPixel: 330); CoverArt(id: covers[1], radius: 0, maxPixel: 330) }
                 GridRow { CoverArt(id: covers[2], radius: 0, maxPixel: 330); CoverArt(id: covers[3], radius: 0, maxPixel: 330) }
             }
-            .clipShape(.rect(cornerRadius: 10))
+            .clipShape(.rect(cornerRadius: 12))
         } else {
-            CoverArt(id: covers.first, radius: 10, maxPixel: 660)
+            CoverArt(id: covers.first, radius: 12, maxPixel: 700)
         }
     }
 
@@ -818,18 +846,21 @@ struct MacPlaylistPage: View {
 
 // MARK: - Building blocks
 
+/** 喜好項目's red, on its tile and in the sidebar. */
+let macLovedGradient = LinearGradient(colors: [Color(red: 1, green: 0.42, blue: 0.51), .musicAccent, Color(red: 0.77, green: 0.07, blue: 0.19)], startPoint: .topLeading, endPoint: .bottomTrailing)
+
 /** The large title Music.app puts at the top of a page, with its count beside it. */
 private struct MacMusicHeading: View {
     let title: String
     var count: String?
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Text(title).font(.system(size: 22, weight: .bold))
-            if let count { Text(count).font(.system(size: 12)).foregroundStyle(.secondary) }
+            Text(title).font(.system(size: 30, weight: .bold))
+            if let count { Text(count).font(.system(size: 13)).foregroundStyle(.secondary) }
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 10)
-        .padding(.bottom, 4)
+        .padding(.horizontal, macMargin)
+        .padding(.top, 6)
+        .padding(.bottom, 18)
     }
 }
 
@@ -838,35 +869,37 @@ private struct MacSectionHeading: View {
     var more: (String, Route)?
     var body: some View {
         HStack(alignment: .firstTextBaseline) {
-            Text(title).font(.system(size: 15, weight: .bold))
+            Text(title).font(.system(size: 19, weight: .bold))
             Spacer()
             if case let (label, route)? = more {
-                NavigationLink(label, value: route).buttonStyle(.link).font(.system(size: 12))
+                NavigationLink(label, value: route).buttonStyle(.plain).font(.system(size: 12.5)).foregroundStyle(.secondary)
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 18)
-        .padding(.bottom, 8)
+        .padding(.horizontal, macMargin)
+        .padding(.top, 34)
+        .padding(.bottom, 12)
     }
 }
 
-/** One row of covers, cut to as many as fit in [columns]. */
+/** Covers are laid out five across, on shelves and in grids alike. */
+private let macColumns = Array(repeating: GridItem(.flexible(), spacing: 18, alignment: .top), count: 5)
+
+/** One row of covers: the first five of what it is given. */
 private struct MacShelf<Content: View>: View {
-    let columns: Int
     @ViewBuilder let content: Content
     var body: some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 18, alignment: .top), count: columns), spacing: 18) { content }
-            .padding(.horizontal, 16)
-            .padding(.bottom, 12)
+        Group(subviews: content) { covers in
+            LazyVGrid(columns: macColumns, spacing: 18) { ForEach(covers.prefix(5)) { $0 } }
+        }
+        .padding(.horizontal, macMargin)
     }
 }
 
 private struct MacCoverGrid<Content: View>: View {
     @ViewBuilder let content: Content
     var body: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 140), spacing: 18, alignment: .top)], spacing: 22) { content }
-            .padding(.horizontal, 16)
-            .padding(.top, 12)
+        LazyVGrid(columns: macColumns, spacing: 22) { content }
+            .padding(.horizontal, macMargin)
             .padding(.bottom, 24)
     }
 }
@@ -883,22 +916,20 @@ private struct MacCoverCard<Art: View>: View {
     var body: some View {
         VStack(alignment: centered ? .center : .leading, spacing: 0) {
             art
-                .shadow(color: .black.opacity(0.14), radius: 4, y: 2)
-                .overlay(alignment: .bottomLeading) {
+                .shadow(color: .black.opacity(0.3), radius: 12, y: 8)
+                .overlay(alignment: .bottomTrailing) {
                     if hover, let play {
                         Button("播放", systemImage: "play.fill", action: play)
                             .labelStyle(.iconOnly)
                             .buttonStyle(.plain)
                             .font(.system(size: 14))
                             .foregroundStyle(.white)
-                            .frame(width: 34, height: 34)
-                            .background(.black.opacity(0.5), in: .circle)
-                            .padding(8)
-                            .transition(.opacity)
-                    }
-                }
-                .overlay(alignment: .bottomTrailing) {
-                    if playing {
+                            .frame(width: 38, height: 38)
+                            .background(Color.musicAccent, in: .circle)
+                            .shadow(color: .black.opacity(0.35), radius: 8, y: 6)
+                            .padding(10)
+                            .transition(.opacity.combined(with: .offset(y: 6)))
+                    } else if playing {
                         Image(systemName: "waveform")
                             .font(.system(size: 11, weight: .bold))
                             .foregroundStyle(.white)
@@ -908,8 +939,9 @@ private struct MacCoverCard<Art: View>: View {
                             .accessibilityLabel("正在播放")
                     }
                 }
-            Text(title).font(.system(size: 12, weight: .medium)).lineLimit(1).padding(.top, 7)
-            Text(subtitle).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
+                .offset(y: hover ? -3 : 0)
+            Text(title).font(.system(size: 13, weight: .semibold)).lineLimit(1).padding(.top, 9)
+            Text(subtitle).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(2).padding(.top, 1)
         }
         .contentShape(.rect)
         .onHover { h in withAnimation(.easeOut(duration: 0.15)) { hover = h } }
@@ -925,7 +957,7 @@ private struct MacAlbumLink: View {
     var body: some View {
         NavigationLink(value: Route.musicAlbum(id)) {
             MacCoverCard(title: title, subtitle: subtitle, playing: music.current?.albumId == id, play: { Task { await playAlbum() } }) {
-                CoverArt(id: cover, radius: 8, maxPixel: 400)
+                CoverArt(id: cover, radius: 10, maxPixel: 400)
             }
         }
         .buttonStyle(.plain)
@@ -938,56 +970,63 @@ private struct MacAlbumLink: View {
     }
 }
 
+/** The design's header buttons: 播放 filled red, 隨機播放 and the others tinted, round when only an icon. */
+private struct MacHeaderButton: ButtonStyle {
+    var filled = false
+    var round = false
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(filled ? Color.white : Color.musicAccent)
+            .padding(.horizontal, round ? 0 : filled ? 20 : 18)
+            .frame(minWidth: 34, minHeight: 34)
+            .background(filled ? AnyShapeStyle(Color.musicAccent) : AnyShapeStyle(Color.primary.opacity(0.09)), in: .capsule)
+            .contentShape(.capsule)
+            .opacity(configuration.isPressed ? 0.7 : 1)
+    }
+}
+
 /** Art on the left; title, artist, details, and 播放 / 隨機播放 beside it. */
 private struct MacMusicHeader<Art: View, More: View>: View {
+    /** 專輯 or 播放清單, over the title. */
+    var kind: String?
     let title: String
     let by: (String, Route?)?
     let meta: String
     let tracks: [Track]
-    var artSize: CGFloat = 220
-    /** The artist page offers 演出者電台 in place of 隨機播放. */
-    var shuffle = true
+    var artSize: CGFloat = 232
     @ViewBuilder let art: Art
     @ViewBuilder var more: More
 
     var body: some View {
-        HStack(alignment: artSize < 200 ? .center : .bottom, spacing: 24) {
-            art.frame(width: artSize, height: artSize).shadow(color: .black.opacity(0.25), radius: 15, y: 10)
+        HStack(alignment: .bottom, spacing: 28) {
+            art.frame(width: artSize, height: artSize).shadow(color: .black.opacity(0.45), radius: 20, y: 18)
             VStack(alignment: .leading, spacing: 0) {
-                Text(title).font(.system(size: 26, weight: .bold)).lineLimit(2)
+                if let kind { Text(kind).font(.system(size: 11.5, weight: .bold)).kerning(0.5).foregroundStyle(.secondary) }
+                Text(title).font(.system(size: 34, weight: .bold)).lineLimit(2).padding(.top, 4)
                 if case let (name, route)? = by {
                     Group {
                         if let route { NavigationLink(name, value: route).buttonStyle(.plain) } else { Text(name) }
                     }
-                    .font(.system(size: 20, weight: .medium))
-                    .foregroundStyle(Color.accent)
+                    .font(.system(size: 19, weight: .medium))
+                    .foregroundStyle(Color.musicAccent)
                     .padding(.top, 2)
                 }
-                if !meta.isEmpty { Text(meta).font(.system(size: 12)).foregroundStyle(.secondary).padding(.top, 6) }
+                if !meta.isEmpty { Text(meta).font(.system(size: 12.5)).foregroundStyle(.secondary).padding(.top, 6) }
                 HStack(spacing: 10) {
-                    Button { Music.shared.play(tracks, from: title) } label: { Label("播放", systemImage: "play.fill").padding(.horizontal, 6) }
-                        .buttonStyle(.borderedProminent)
-                    if shuffle {
-                        Button { Music.shared.play(tracks, shuffled: true, from: title) } label: { Label("隨機播放", systemImage: "shuffle").padding(.horizontal, 6) }
-                            .buttonStyle(.bordered)
-                            .foregroundStyle(Color.accent)
-                    }
-                    more
+                    Button { Music.shared.play(tracks, from: title) } label: { Label("播放", systemImage: "play.fill") }
+                        .buttonStyle(MacHeaderButton(filled: true))
+                    Button { Music.shared.play(tracks, shuffled: true, from: title) } label: { Label("隨機播放", systemImage: "shuffle") }
+                        .buttonStyle(MacHeaderButton())
+                    more.buttonStyle(MacHeaderButton(round: true))
                 }
-                .controlSize(.large)
                 .disabled(tracks.isEmpty)
-                .padding(.top, 16)
+                .padding(.top, 18)
             }
         }
-        .padding(.horizontal, 24)
-        .padding(.top, 8)
-        .padding(.bottom, 18)
-    }
-}
-
-extension MacMusicHeader where More == EmptyView {
-    init(title: String, by: (String, Route?)?, meta: String, tracks: [Track], artSize: CGFloat = 220, @ViewBuilder art: () -> Art) {
-        self.init(title: title, by: by, meta: meta, tracks: tracks, artSize: artSize, art: art, more: { EmptyView() })
+        .padding(.horizontal, macMargin)
+        .padding(.top, 6)
+        .padding(.bottom, 26)
     }
 }
 
@@ -1014,8 +1053,10 @@ private struct MacTrackTable: View {
     var artwork = true
     var showPlays = false
     var showAdded = false
-    /** An album's table: no column titles, and a song's artist only under its title when it isn't the album's. */
+    /** An album's table: a song's artist only under its title, and only when it isn't the album's. */
     var albumArtist: String?
+    /** Each song's artist under its title, in place of an 演出者 column, as a playlist's table has. */
+    var artistUnder = false
     /** The album, playlist or list the table shows, for the queue's 來自「…」. */
     var source: String?
     /** Set on a playlist's table, for 從播放清單移除. */
@@ -1038,26 +1079,25 @@ private struct MacTrackTable: View {
 
     var body: some View {
         LazyVStack(spacing: 0) {
-            if albumArtist == nil {
-                row(header: true) {
-                    if number != .none { Text("").frame(width: 34) }
-                    head("歌曲", .title).frame(maxWidth: .infinity, alignment: .leading)
-                    if showArtist { head("演出者", .artist).frame(maxWidth: .infinity, alignment: .leading) }
-                    if showAlbum { head("專輯", .album).frame(maxWidth: .infinity, alignment: .leading) }
-                    if showAdded { head("加入日期", .added, .trailing).frame(width: 76, alignment: .trailing) }
-                    if showPlays { head("播放次數", .plays, .trailing).frame(width: 60, alignment: .trailing) }
-                    Color.clear.frame(width: 48)
-                    head("時間", .time, .trailing).frame(width: 50, alignment: .trailing)
-                }
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(.secondary)
-                .overlay(alignment: .bottom) { Rectangle().fill(.separator).frame(height: 0.5) }
+            row(header: true) {
+                if number != .none { Text("#").frame(width: 36, alignment: .trailing) }
+                head("歌曲", .title).frame(maxWidth: .infinity, alignment: .leading)
+                if showArtist { head("演出者", .artist).frame(maxWidth: .infinity, alignment: .leading) }
+                if showAlbum { head("專輯", .album).frame(maxWidth: .infinity, alignment: .leading) }
+                if showAdded { head("加入日期", .added, .trailing).frame(width: 76, alignment: .trailing) }
+                if showPlays { head("播放次數", .plays, .trailing).frame(width: 60, alignment: .trailing) }
+                Color.clear.frame(width: 48)
+                head("時間", .time, .trailing).frame(width: 50, alignment: .trailing)
             }
+            .font(.system(size: 11.5, weight: .medium))
+            .foregroundStyle(.secondary)
+            .padding(.bottom, 8)
+            .overlay(alignment: .bottom) { Rectangle().fill(.separator).frame(height: 0.5) }
             ForEach(Array(rows.enumerated()), id: \.offset) { i, t in
                 trackRow(t, at: i)
             }
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, macMargin)
         .focusable()
         .focused($focused)
         .focusEffectDisabled()
@@ -1112,25 +1152,25 @@ private struct MacTrackTable: View {
         let now = music.current?.id == t.id
         let hover = hovered == i
         let fav = music.favs.contains(t.id)
-        let dim: Color = now ? .accent : .secondary
+        let dim: Color = now ? .musicAccent : .secondary
         return row(header: false) {
             if number != .none {
                 Group {
                     if hover {
                         playButton(i, now: now)
-                        .foregroundStyle(now ? Color.accent : .primary)
+                        .foregroundStyle(now ? Color.musicAccent : .primary)
                     } else if now {
-                        Image(systemName: music.playing ? "waveform" : "speaker.fill").foregroundStyle(Color.accent).accessibilityLabel("正在播放")
+                        Image(systemName: music.playing ? "waveform" : "speaker.fill").foregroundStyle(Color.musicAccent).accessibilityLabel("正在播放")
                     } else {
                         Text("\(number == .track ? t.track : i + 1)").foregroundStyle(.secondary)
                     }
                 }
-                .frame(width: 34, alignment: .trailing)
+                .frame(width: 36, alignment: .trailing)
             }
-            HStack(spacing: 8) {
+            HStack(spacing: 10) {
                 if artwork {
-                    CoverArt(id: t.coverId, radius: 4, maxPixel: 84)
-                        .frame(width: 28, height: 28)
+                    CoverArt(id: t.coverId, radius: 5, maxPixel: 102)
+                        .frame(width: 34, height: 34)
                         .overlay {
                             // Without a number column, the cover is where the row's play button goes.
                             if hover && number == .none {
@@ -1138,13 +1178,13 @@ private struct MacTrackTable: View {
                                 .font(.system(size: 11))
                                 .foregroundStyle(.white)
                                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                                .background(.black.opacity(0.45), in: .rect(cornerRadius: 4))
+                                .background(.black.opacity(0.45), in: .rect(cornerRadius: 5))
                             }
                         }
                 }
                 VStack(alignment: .leading, spacing: 1) {
                     HStack(spacing: 6) {
-                        Text(t.title).lineLimit(1)
+                        Text(t.title).lineLimit(1).fontWeight(now ? .semibold : .regular)
                         if t.bitDepth >= 24 || t.sampleRate > 48000 {
                             Text(t.sampleRate % 1000 == 0 ? "\(t.bitDepth)/\(t.sampleRate / 1000)" : "\(t.bitDepth)/\(Double(t.sampleRate) / 1000, format: .number.precision(.fractionLength(1)))")
                                 .font(.system(size: 10, weight: .semibold))
@@ -1154,13 +1194,13 @@ private struct MacTrackTable: View {
                                 .help("高解析度")
                         }
                     }
-                    if let albumArtist, !t.artist.isEmpty, t.artist != albumArtist {
-                        Text(t.artist).font(.system(size: 11)).foregroundStyle(dim).lineLimit(1)
+                    if !t.artist.isEmpty, artistUnder || albumArtist.map({ t.artist != $0 }) == true {
+                        Text(t.artist).font(.system(size: 11.5)).foregroundStyle(dim).lineLimit(1)
                     }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .foregroundStyle(now ? Color.accent : .primary)
+            .foregroundStyle(now ? Color.musicAccent : .primary)
             if showArtist { Text(t.artist).lineLimit(1).foregroundStyle(dim).frame(maxWidth: .infinity, alignment: .leading) }
             if showAlbum { Text(t.album).lineLimit(1).foregroundStyle(dim).frame(maxWidth: .infinity, alignment: .leading) }
             if showAdded { Text(addedDay(t.addedAt)).monospacedDigit().foregroundStyle(dim).frame(width: 76, alignment: .trailing) }
@@ -1171,7 +1211,7 @@ private struct MacTrackTable: View {
                     Button(fav ? "取消喜好項目" : "加入喜好項目", systemImage: fav ? "heart.fill" : "heart") { Task { await music.toggleFav(t.id) } }
                         .labelStyle(.iconOnly)
                         .buttonStyle(.plain)
-                        .foregroundStyle(fav ? Color.accent : .secondary)
+                        .foregroundStyle(fav ? Color.musicAccent : .secondary)
                         .frame(width: 20)
                 } else {
                     Color.clear.frame(width: 20)
@@ -1185,7 +1225,7 @@ private struct MacTrackTable: View {
                     .menuStyle(.button)
                     .buttonStyle(.plain)
                     .menuIndicator(.hidden)
-                    .foregroundStyle(Color.accent)
+                    .foregroundStyle(Color.musicAccent)
                     .frame(width: 24)
                     .accessibilityLabel("更多")
                 } else {
@@ -1196,7 +1236,7 @@ private struct MacTrackTable: View {
             Text(fmtDuration(t.durationMs)).monospacedDigit().foregroundStyle(dim).frame(width: 50, alignment: .trailing)
         }
         .font(.system(size: 13))
-        .background(selected == i ? Color.primary.opacity(0.11) : hover ? Color.primary.opacity(0.06) : i % 2 == 1 ? Color.primary.opacity(0.03) : .clear, in: .rect(cornerRadius: 6))
+        .background(selected == i ? Color.primary.opacity(0.13) : hover ? Color.primary.opacity(0.09) : i % 2 == 1 ? Color.primary.opacity(0.025) : .clear, in: .rect(cornerRadius: 8))
         .contentShape(.rect)
         .onHover { hovered = $0 ? i : (hovered == i ? nil : hovered) }
         .onTapGesture(count: 2) { music.play(rows, at: i, from: source) }
@@ -1238,8 +1278,8 @@ private struct MacTrackTable: View {
 
     private func row<C: View>(header: Bool, @ViewBuilder _ cells: () -> C) -> some View {
         HStack(spacing: 12) { cells() }
-            .padding(.horizontal, 8)
-            .frame(minHeight: header ? 26 : 36)
+            .padding(.horizontal, 10)
+            .frame(minHeight: header ? 0 : 46)
     }
 }
 
@@ -1318,6 +1358,7 @@ private extension View {
     /** The page's name for the window and the back menu, kept out of the toolbar the player fills; and the toolbar's search. */
     func macMusicPage(_ title: String) -> some View {
         modifier(MacMusicSearch())
+            .tint(.musicAccent)
             .navigationTitle(title)
             .toolbar(removing: .title)
             .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
@@ -1397,7 +1438,7 @@ private struct MacMusicSearch: ViewModifier {
                         }
                         Spacer(minLength: 0)
                         Button { Music.shared.play(songs, at: 0) } label: {
-                            Image(systemName: "play.fill").font(.system(size: 16)).foregroundStyle(.white).frame(width: 44, height: 44).background(Color.accent, in: .circle)
+                            Image(systemName: "play.fill").font(.system(size: 16)).foregroundStyle(.white).frame(width: 44, height: 44).background(Color.musicAccent, in: .circle)
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("播放")
@@ -1406,11 +1447,11 @@ private struct MacMusicSearch: ViewModifier {
                     .frame(maxWidth: 520, alignment: .leading)
                     .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 12))
                     .macTrackMenu(best)
-                    .padding(.horizontal, 16)
+                    .padding(.horizontal, macMargin)
                 }
                 if !artists.isEmpty {
                     MacSectionHeading(title: "演出者")
-                    MacShelf(columns: 6) {
+                    MacShelf {
                         ForEach(artists) { a in
                             NavigationLink(value: Route.musicArtist(a.id)) {
                                 MacCoverCard(title: a.name, subtitle: "\(a.tracks) 首歌曲") { CoverArt(id: a.coverId, radius: 0, maxPixel: 400).clipShape(.circle) }
@@ -1421,7 +1462,7 @@ private struct MacMusicSearch: ViewModifier {
                 }
                 if !albums.isEmpty {
                     MacSectionHeading(title: "專輯")
-                    MacShelf(columns: 6) {
+                    MacShelf {
                         ForEach(albums) { a in MacAlbumLink(id: a.id, cover: a.coverId, title: a.title, subtitle: a.artist) }
                     }
                 }
@@ -1502,7 +1543,7 @@ struct MacPlayerCapsule: View {
                     HStack(spacing: 4) {
                         Text(t.title).font(.system(size: 12.5, weight: .semibold)).lineLimit(1)
                         if music.favs.contains(t.id) {
-                            Image(systemName: "heart.fill").font(.system(size: 9)).foregroundStyle(Color.accent)
+                            Image(systemName: "heart.fill").font(.system(size: 9)).foregroundStyle(Color.musicAccent)
                         }
                     }
                     Text(t.album.isEmpty ? t.artist : "\(t.artist) — \(t.album)").font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
@@ -1525,7 +1566,7 @@ struct MacPlayerCapsule: View {
             Image(systemName: icon).font(.system(size: size, weight: .medium)).frame(width: 32, height: 32).contentShape(.circle)
         }
         .buttonStyle(.plain)
-        .foregroundStyle(on == nil ? AnyShapeStyle(.primary) : on! ? AnyShapeStyle(Color.accent) : AnyShapeStyle(.tertiary))
+        .foregroundStyle(on == nil ? AnyShapeStyle(.primary) : on! ? AnyShapeStyle(Color.musicAccent) : AnyShapeStyle(.tertiary))
         .help(title)
         .accessibilityLabel(title)
     }
@@ -1665,6 +1706,16 @@ struct MacPlayerPane: View {
         if let t = music.current {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
+                    HStack {
+                        Text(music.source ?? "正在播放").font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                        Spacer()
+                        Button("關閉", systemImage: "xmark") { kind = nil }
+                            .labelStyle(.iconOnly)
+                            .buttonStyle(.plain)
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(height: 26)
+                    .padding(.bottom, 14)
                     CoverArt(id: t.coverId, radius: 12, maxPixel: 900)
                         .aspectRatio(1, contentMode: .fit)
                         .shadow(color: .black.opacity(0.35), radius: 16, y: 10)
@@ -1679,7 +1730,7 @@ struct MacPlayerPane: View {
                             .labelStyle(.iconOnly)
                             .buttonStyle(.plain)
                             .font(.system(size: 20))
-                            .foregroundStyle(fav ? Color.accent : .secondary)
+                            .foregroundStyle(fav ? Color.musicAccent : .secondary)
                     }
                     .padding(.top, 16)
                     if !detailedAudioSpec(t).isEmpty {
@@ -1691,11 +1742,14 @@ struct MacPlayerPane: View {
                             .padding(.top, 12)
                     }
                     lyricPreview.padding(.top, 14)
-                    upNextPreview.padding(.top, 14)
+                    artistCard(t).padding(.top, 14)
                 }
                 .padding(18)
             }
             .task(id: music.lyricRevision) { await music.loadLyricVersions() }
+            .task(id: t.artistId) {
+                await fill(\.artistDetails[t.artistId], empty: MusicCache.shared.artistDetails[t.artistId] == nil) { try await Api.musicArtist(t.artistId) }
+            }
         }
     }
 
@@ -1710,7 +1764,7 @@ struct MacPlayerPane: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.quaternary.opacity(0.45), in: .rect(cornerRadius: 12))
+        .background(Color.primary.opacity(0.055), in: .rect(cornerRadius: 12))
     }
 
     @ViewBuilder private var lyricPreview: some View {
@@ -1729,14 +1783,37 @@ struct MacPlayerPane: View {
         }
     }
 
-    @ViewBuilder private var upNextPreview: some View {
-        let next = Array(music.upNext.prefix(3))
-        if !next.isEmpty {
-            card("接下來播放", "打開待播清單", to: .queue) {
-                ForEach(Array(next.enumerated()), id: \.offset) { i, t in
-                    Button { music.jump(toUpNext: i) } label: { queueRow(t) }.buttonStyle(.plain)
+    /** 關於演出者: the playing song's artist, with the way to their page. */
+    @ViewBuilder private func artistCard(_ t: Track) -> some View {
+        if let a = MusicCache.shared.artistDetails[t.artistId]?.artist {
+            VStack(alignment: .leading, spacing: 0) {
+                Color.clear
+                    .frame(height: 150)
+                    .overlay { CoverArt(id: a.coverId, radius: 0, maxPixel: 700).aspectRatio(contentMode: .fill) }
+                    .clipped()
+                    .overlay(alignment: .topLeading) {
+                        Text("關於演出者").font(.system(size: 13, weight: .bold)).foregroundStyle(.white)
+                            .shadow(color: .black.opacity(0.5), radius: 3).padding(.leading, 14).padding(.top, 12)
+                    }
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(a.name).font(.system(size: 15, weight: .bold)).lineLimit(1)
+                    Text("\(a.tracks) 首歌曲・\(a.albums) 張專輯").font(.system(size: 12)).foregroundStyle(.secondary)
+                    Button("前往演出者") { RootNav.current?.open(.musicArtist(a.id)) }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 12, weight: .semibold))
+                        .padding(.horizontal, 14)
+                        .frame(height: 28)
+                        .background(Color.primary.opacity(0.09), in: .capsule)
+                        .overlay(Capsule().strokeBorder(Color.primary.opacity(0.1), lineWidth: 0.5))
+                        .padding(.top, 7)
                 }
+                .padding(.horizontal, 14)
+                .padding(.top, 12)
+                .padding(.bottom, 14)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.primary.opacity(0.055))
+            .clipShape(.rect(cornerRadius: 12))
         }
     }
 

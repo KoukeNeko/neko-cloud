@@ -20,7 +20,7 @@ func TestParseProbe(t *testing.T) {
 		{"codec_type":"video","codec_name":"mjpeg","disposition":{"attached_pic":1}}],
 		"format":{"duration":"201.5","bit_rate":"2800000","tags":{"TITLE":"窗邊的午後","ARTIST":"青苔樂隊","ALBUM":"雨天的貓","track":"2/7","DATE":"2025-03-01","LYRICS-eng":"la la"}}}`)
 	m := parseProbe(flac, "音樂/青苔樂隊/雨天的貓/02.flac")
-	if m.Title != "窗邊的午後" || m.Artist != "青苔樂隊" || m.AlbumArtist != "青苔樂隊" || m.Album != "雨天的貓" || m.Track != 2 || m.Year != 2025 {
+	if m.Title != "窗邊的午後" || m.Artist != "青苔樂隊" || m.AlbumArtist != "青苔樂隊" || m.Album != "雨天的貓" || m.Track != 2 || m.Year != 2025 || m.Released != "2025-03-01" {
 		t.Fatalf("flac tags: %+v", m)
 	}
 	if m.Codec != "FLAC" || m.BitDepth != 24 || m.SampleRate != 96000 || m.DurationMs != 201500 || !m.HasPic || m.Lyrics != "la la" || m.Bitrate != 2800 {

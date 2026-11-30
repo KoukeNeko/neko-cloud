@@ -360,6 +360,8 @@ CREATE TABLE IF NOT EXISTS tracks (
     created_at   timestamptz NOT NULL DEFAULT now(),
     UNIQUE (library_id, rel_path)
 );
+-- NULL until index_track reads the tags; '' when they give no full date.
+ALTER TABLE tracks ADD COLUMN IF NOT EXISTS released text;
 -- Lyrics found online (lyrics.go), so each song asks the providers once. source '' with no lines
 -- remembers that nothing matched, until fetched_at is old enough to try again.
 CREATE TABLE IF NOT EXISTS track_lyrics (

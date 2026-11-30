@@ -110,7 +110,7 @@ func (s *Server) trackAudio(ctx context.Context, libID, rel string, info fs.File
 		INSERT INTO tracks (library_id, rel_path, size, mtime) VALUES ($1,$2,$3,$4)
 		ON CONFLICT (library_id, rel_path) DO UPDATE SET missing = false, size = EXCLUDED.size, mtime = EXCLUDED.mtime,
 			ready = tracks.ready AND tracks.size = EXCLUDED.size AND tracks.mtime = EXCLUDED.mtime
-		RETURNING id::text, NOT ready`, libID, rel, info.Size(), info.ModTime().UTC().Truncate(time.Microsecond)).Scan(&id, &changed)
+		RETURNING id::text, NOT ready OR released IS NULL`, libID, rel, info.Size(), info.ModTime().UTC().Truncate(time.Microsecond)).Scan(&id, &changed)
 	if err != nil || !changed {
 		return err
 	}
@@ -118,9 +118,9 @@ func (s *Server) trackAudio(ctx context.Context, libID, rel string, info fs.File
 }
 
 type trackMeta struct {
-	Title, Artist, AlbumArtist, Album, Genre, Codec, Lyrics      string
-	Track, Disc, Year, DurationMs, SampleRate, BitDepth, Bitrate int
-	HasPic                                                       bool
+	Title, Artist, AlbumArtist, Album, Genre, Codec, Lyrics, Released string
+	Track, Disc, Year, DurationMs, SampleRate, BitDepth, Bitrate      int
+	HasPic                                                            bool
 }
 
 var leadingInt = regexp.MustCompile(`^\s*(\d+)`)
@@ -206,7 +206,9 @@ func parseProbe(out []byte, rel string) trackMeta {
 	m.Album = firstNonEmpty(get("album"), dir, "未知的專輯")
 	m.Genre = get("genre")
 	m.Track, m.Disc = atoiLead(get("track", "tracknumber")), atoiLead(get("disc", "discnumber"))
-	if y := atoiLead(get("date", "year", "originaldate", "tdor")); y >= 1000 && y <= 9999 {
+	date := get("date", "year", "originaldate", "tdor")
+	m.Released = releaseDate(date)
+	if y := atoiLead(date); y >= 1000 && y <= 9999 {
 		m.Year = y
 	} else if y > 9999 { // "20250301"
 		m.Year = y / 10000 % 10000
@@ -308,10 +310,23 @@ func (s *Server) jobIndexTrack(ctx context.Context, id string) error {
 		os.Remove(dst)
 	}
 	_, err = s.db.Exec(ctx, `UPDATE tracks SET title=$2, artist=$3, album_artist=$4, album=$5, album_id=$6, artist_id=$7, track_no=$8, disc_no=$9,
-		year=$10, genre=$11, duration_ms=$12, codec=$13, sample_rate=$14, bit_depth=$15, bitrate=$16, lyrics=$17, has_cover=$18, ready=true WHERE id::text=$1`,
+		year=$10, genre=$11, duration_ms=$12, codec=$13, sample_rate=$14, bit_depth=$15, bitrate=$16, lyrics=$17, has_cover=$18, released=$19, ready=true WHERE id::text=$1`,
 		id, m.Title, m.Artist, m.AlbumArtist, m.Album, groupID(m.AlbumArtist, m.Album), groupID(m.AlbumArtist), m.Track, m.Disc,
-		m.Year, m.Genre, m.DurationMs, m.Codec, m.SampleRate, m.BitDepth, m.Bitrate, m.Lyrics, hasCover)
+		m.Year, m.Genre, m.DurationMs, m.Codec, m.SampleRate, m.BitDepth, m.Bitrate, m.Lyrics, hasCover, m.Released)
 	return err
+}
+
+// releaseDate is the tag's full date as 2006-01-02, or "" when it holds only a year.
+func releaseDate(tag string) string {
+	tag = strings.TrimSpace(tag)
+	for _, layout := range []string{"2006-01-02", "20060102", "2006/01/02", "2006.01.02"} {
+		if len(tag) >= len(layout) {
+			if d, err := time.Parse(layout, tag[:len(layout)]); err == nil {
+				return d.Format("2006-01-02")
+			}
+		}
+	}
+	return ""
 }
 
 // ---- reading ----
@@ -401,6 +416,7 @@ type MusicAlbum struct {
 	Artist     string    `json:"artist"`
 	ArtistID   string    `json:"artistId"`
 	Year       int       `json:"year"`
+	Released   string    `json:"released"` // 2006-01-02, or "" when the tags give only a year
 	Tracks     int       `json:"tracks"`
 	DurationMs int       `json:"durationMs"`
 	CoverID    *string   `json:"coverId"` // a track whose cover stands for the album
@@ -418,7 +434,7 @@ func (s *Server) albums(r *http.Request, extra string, arg any, order string) ([
 		where += " AND " + extra
 		args = append(args, arg)
 	}
-	rows, err := s.db.Query(r.Context(), `SELECT t.album_id, min(t.album), min(t.album_artist), min(t.artist_id), max(t.year), count(*)::int,
+	rows, err := s.db.Query(r.Context(), `SELECT t.album_id, min(t.album), min(t.album_artist), min(t.artist_id), max(t.year), coalesce(max(t.released), ''), count(*)::int,
 		coalesce(sum(t.duration_ms), 0)::int, (array_agg(t.id::text ORDER BY t.disc_no, t.track_no) FILTER (WHERE t.has_cover))[1],
 		mode() WITHIN GROUP (ORDER BY t.codec), max(t.bit_depth), max(t.sample_rate), max(t.created_at)
 		FROM tracks t WHERE `+where+` GROUP BY t.album_id ORDER BY `+order, args...)
@@ -427,7 +443,7 @@ func (s *Server) albums(r *http.Request, extra string, arg any, order string) ([
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (MusicAlbum, error) {
 		var a MusicAlbum
-		return a, row.Scan(&a.ID, &a.Title, &a.Artist, &a.ArtistID, &a.Year, &a.Tracks, &a.DurationMs, &a.CoverID, &a.Codec, &a.BitDepth, &a.SampleRate, &a.AddedAt)
+		return a, row.Scan(&a.ID, &a.Title, &a.Artist, &a.ArtistID, &a.Year, &a.Released, &a.Tracks, &a.DurationMs, &a.CoverID, &a.Codec, &a.BitDepth, &a.SampleRate, &a.AddedAt)
 	})
 }
 

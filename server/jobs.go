@@ -64,10 +64,15 @@ func (s *Server) runWorkers(ctx context.Context) {
 	name := host + " · " + s.cfg.Role // stable across restarts, so the list does not fill with dead PIDs
 	go s.backfill(ctx)
 	var wg sync.WaitGroup
-	for range s.cfg.Workers {
+	for i := range s.cfg.Workers {
+		// With two or more workers, the first indexes only songs, so a photo backlog never holds up music.
+		kinds := jobKinds
+		if i == 0 && s.cfg.Workers > 1 {
+			kinds = musicJobKinds
+		}
 		wg.Go(func() {
 			for ctx.Err() == nil {
-				if worked, err := s.runOneJob(ctx); err != nil || !worked {
+				if worked, err := s.runOneJob(ctx, kinds); err != nil || !worked {
 					select {
 					case <-ctx.Done():
 					case <-s.jobWake:
@@ -110,7 +115,7 @@ func (s *Server) reclaimExpiredJobs(ctx context.Context) error {
 }
 
 // runOneJob claims and runs one job. Reports false when the queue was empty.
-func (s *Server) runOneJob(ctx context.Context) (bool, error) {
+func (s *Server) runOneJob(ctx context.Context, kinds []string) (bool, error) {
 	var id int64
 	var kind, lease string
 	var payload []byte
@@ -127,7 +132,7 @@ func (s *Server) runOneJob(ctx context.Context) (bool, error) {
 			            AND NOT EXISTS (SELECT 1 FROM jobs r WHERE r.status='running' AND r.kind=j.kind AND r.payload=j.payload)
 			            AND j.kind = ANY($1)
 		            ORDER BY run_after, id FOR UPDATE SKIP LOCKED LIMIT 1)
-			RETURNING id, kind, payload, attempts, lease_id::text`, jobKinds).Scan(&id, &kind, &payload, &attempts, &lease)
+			RETURNING id, kind, payload, attempts, lease_id::text`, kinds).Scan(&id, &kind, &payload, &attempts, &lease)
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
@@ -215,6 +220,8 @@ var jobHandlers = map[string]func(*Server, context.Context, map[string]string) e
 }
 
 var jobKinds = slices.Collect(maps.Keys(jobHandlers))
+
+var musicJobKinds = []string{"index_track"}
 
 func skipDir(name string) bool {
 	return strings.HasPrefix(name, ".neko") || name == "@eaDir" || name == "#recycle" || name == "#snapshot" || name == ".git"

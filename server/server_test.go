@@ -254,7 +254,7 @@ func (c *client) do(method, path string, body any, want int) map[string]any {
 func drain(t *testing.T, s *Server) {
 	t.Helper()
 	for range 100 {
-		worked, err := s.runOneJob(context.Background())
+		worked, err := s.runOneJob(context.Background(), jobKinds)
 		if err != nil {
 			t.Fatal(err)
 		}

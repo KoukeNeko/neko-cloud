@@ -83,7 +83,7 @@ func TestDuplicateJobWaitsForRunningOne(t *testing.T) {
 	}
 	defer s.db.Exec(ctx, `DELETE FROM jobs WHERE id = ANY($1)`, []int64{running, queued})
 	for {
-		worked, err := s.runOneJob(ctx)
+		worked, err := s.runOneJob(ctx, jobKinds)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -164,7 +164,7 @@ func TestUnknownJobKindStaysQueued(t *testing.T) {
 	}
 	defer s.db.Exec(ctx, `DELETE FROM jobs WHERE id=$1`, id)
 	for {
-		worked, err := s.runOneJob(ctx)
+		worked, err := s.runOneJob(ctx, jobKinds)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -193,12 +193,30 @@ func TestRequestJobsGoFirst(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.db.Exec(bg, `DELETE FROM jobs WHERE kind='index_track' AND payload->>'track' LIKE '00000000-%'`)
-	if _, err := s.runOneJob(bg); err != nil {
+	if _, err := s.runOneJob(bg, jobKinds); err != nil {
 		t.Fatal(err)
 	}
 	var claimed string
 	if err := s.db.QueryRow(bg, `SELECT payload->>'track' FROM jobs WHERE kind='index_track' AND attempts > 0 AND payload->>'track' LIKE '00000000-%'`).Scan(&claimed); err != nil || claimed[len(claimed)-1] != 'b' {
 		t.Fatalf("claimed %q first: %v", claimed, err)
+	}
+}
+
+// The music worker takes a song even when older photo jobs are waiting.
+func TestMusicWorkerSkipsPhotoBacklog(t *testing.T) {
+	s := testServer(t, "worker")
+	bg := context.Background()
+	queueJob(bg, s.db, "index_asset", map[string]string{"asset": "00000000-0000-0000-0000-0000000000a1"})
+	queueJob(bg, s.db, "index_track", map[string]string{"track": "00000000-0000-0000-0000-0000000000b1"})
+	defer s.db.Exec(bg, `DELETE FROM jobs WHERE payload->>'asset' = '00000000-0000-0000-0000-0000000000a1' OR payload->>'track' = '00000000-0000-0000-0000-0000000000b1'`)
+	if _, err := s.runOneJob(bg, musicJobKinds); err != nil {
+		t.Fatal(err)
+	}
+	var photo, song int
+	s.db.QueryRow(bg, `SELECT (SELECT attempts FROM jobs WHERE payload->>'asset' = '00000000-0000-0000-0000-0000000000a1'),
+		(SELECT attempts FROM jobs WHERE payload->>'track' = '00000000-0000-0000-0000-0000000000b1')`).Scan(&photo, &song)
+	if photo != 0 || song != 1 {
+		t.Fatalf("photo attempts %d, song attempts %d", photo, song)
 	}
 }
 

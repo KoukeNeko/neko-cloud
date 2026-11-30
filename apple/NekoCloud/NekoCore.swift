@@ -465,6 +465,7 @@ struct BackupCheckItem: Codable, Sendable, Hashable {
 
 struct BackupCheckReply: Codable, Sendable, Hashable {
     var done: [Bool]? = nil
+    var assets: [String]? = nil
     var contentChecked: Bool? = nil
     var verified: Bool? = nil
 }

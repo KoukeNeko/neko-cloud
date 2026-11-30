@@ -218,21 +218,22 @@ func (s *Server) checkBackup(w http.ResponseWriter, r *http.Request) error {
 			in.Items[i].SHA256 = strings.ToLower(it.SHA256)
 		}
 	}
-	rows, err := s.db.Query(r.Context(), `SELECT t.n, l.id::text, l.path, i.path, coalesce(i.sha256, '')
+	rows, err := s.db.Query(r.Context(), `SELECT t.n, l.id::text, l.path, i.path, coalesce(i.sha256, ''), coalesce(a.id::text, '')
 		FROM unnest($2::text[], $3::bigint[]) WITH ORDINALITY AS t(source, size, n)
 		JOIN backup_items i ON i.device_id=$1::uuid AND i.source=t.source AND i.size=t.size
 		JOIN libraries l ON l.id=coalesce(i.library_id, $4::uuid)
+		LEFT JOIN assets a ON a.library_id=l.id AND a.rel_path=i.path AND a.deleted_at IS NULL
 		WHERE `+canSee(r, "l.id"), d.ID, src, size, d.Library)
 	if err != nil {
 		return err
 	}
 	type receipt struct {
-		n                           int64
-		library, root, path, digest string
+		n                                  int64
+		library, root, path, digest, asset string
 	}
 	have, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (receipt, error) {
 		var v receipt
-		err := row.Scan(&v.n, &v.library, &v.root, &v.path, &v.digest)
+		err := row.Scan(&v.n, &v.library, &v.root, &v.path, &v.digest, &v.asset)
 		return v, err
 	})
 	if err != nil {
@@ -246,7 +247,7 @@ func (s *Server) checkBackup(w http.ResponseWriter, r *http.Request) error {
 			}
 		}
 	}()
-	done := make([]bool, len(in.Items))
+	done, assets := make([]bool, len(in.Items)), make([]string, len(in.Items))
 	for _, v := range have {
 		if err := r.Context().Err(); err != nil {
 			return err
@@ -273,9 +274,9 @@ func (s *Server) checkBackup(w http.ResponseWriter, r *http.Request) error {
 				continue
 			}
 		}
-		done[i] = true
+		done[i], assets[i] = true, v.asset
 	}
-	writeJSON(w, 200, map[string]any{"done": done, "contentChecked": true, "verified": in.Verify})
+	writeJSON(w, 200, map[string]any{"done": done, "assets": assets, "contentChecked": true, "verified": in.Verify})
 	return nil
 }
 

@@ -417,6 +417,7 @@
       "name": "BackupCheckReply",
       "fields": [
         { "name": "done", "type": "bool[]", "default": [], "wireOptional": true },
+        { "name": "assets", "type": "string[]", "default": [], "wireOptional": true },
         { "name": "contentChecked", "type": "bool", "default": false, "wireOptional": true },
         { "name": "verified", "type": "bool", "default": false, "wireOptional": true }
       ]

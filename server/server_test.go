@@ -764,6 +764,11 @@ func TestEndToEnd(t *testing.T) {
 		t.Fatalf("same photo under another name: %v", r)
 	}
 	c.do("GET", "/api/files/stat?lib="+lib+"&path=Phones/Ming/copy-of-1.jpg", nil, 404)
+	// Both sources name the one indexed asset, so the app can tell this device has it.
+	chk = c.do("POST", dev+"/check", map[string]any{"items": []map[string]any{{"source": "ms:1", "size": len(p1)}, {"source": "ms:7", "size": len(p1)}}}, 200)
+	if ids := chk["assets"].([]any); fmt.Sprint(chk["done"]) != "[true true]" || ids[0] == "" || ids[0] != ids[1] {
+		t.Fatalf("check assets: %v", chk)
+	}
 	digest := func(content string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(content))) }
 	checkRevision := func(verify bool, sha, want string) {
 		t.Helper()

@@ -456,6 +456,7 @@ export interface BackupCheckItem {
 
 export interface BackupCheckReply {
   done?: boolean[];
+  assets?: string[];
   contentChecked?: boolean;
   verified?: boolean;
 }

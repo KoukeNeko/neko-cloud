@@ -507,6 +507,7 @@ data class BackupCheckItem(
 @Serializable
 data class BackupCheckReply(
     val done: List<Boolean> = emptyList(),
+    val assets: List<String> = emptyList(),
     val contentChecked: Boolean = false,
     val verified: Boolean = false,
 )

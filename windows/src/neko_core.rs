@@ -682,6 +682,8 @@ pub struct BackupCheckReply {
     #[serde(default, deserialize_with = "null_as_default")]
     pub done: Vec<bool>,
     #[serde(default, deserialize_with = "null_as_default")]
+    pub assets: Vec<String>,
+    #[serde(default, deserialize_with = "null_as_default")]
     pub content_checked: bool,
     #[serde(default, deserialize_with = "null_as_default")]
     pub verified: bool,

@@ -135,7 +135,9 @@ struct MusicScreen: View {
             Task { await rescanAndLoad(); await runSearch() }
         }
         .task {
-            if cache.summary == nil || albums.isEmpty { await rescanAndLoad() }
+            guard cache.summary == nil || albums.isEmpty else { return }
+            if cache.summary == nil { await Api.$storedOnly.withValue(true) { await load() } } // last visit's lists, at once
+            await rescanAndLoad()
         }
         // Listening changes while the app runs, so 最近播放 and 最常播放 are fetched each time the page shows.
         .task { await loadPlays() }

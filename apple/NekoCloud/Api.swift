@@ -324,11 +324,19 @@ enum Api {
         didSet { if offline && !oldValue { Toast.shared.show("無法連線到 NAS，顯示上次載入的內容") } }
     }
 
+    /** While set, `get` answers only from the disk copy, so a page can show its last contents before the NAS replies. */
+    @TaskLocal static var storedOnly = false
+
     /** Every answer is kept on disk (per sign-in), and shown again when the NAS cannot be reached. */
     static func get<T: Decodable>(_ path: String, _ q: [String: String?] = [:], libs: [String] = []) async throws -> T {
         let u = try url(path, q, libs: libs)
         let key = (Auth.shared.session?.token ?? "") + u.absoluteString
         let file = offlineDir.appending(path: SHA256.hash(data: Data(key.utf8)).map { String(format: "%02x", $0) }.joined())
+        if storedOnly {
+            // No copy yet is not an error the page should show; the network load follows.
+            guard let data = try? Data(contentsOf: file), let value = try? JSONDecoder().decode(T.self, from: data) else { throw CancellationError() }
+            return value
+        }
         do {
             let data = try await call(request(u))
             let value = try JSONDecoder().decode(T.self, from: data)

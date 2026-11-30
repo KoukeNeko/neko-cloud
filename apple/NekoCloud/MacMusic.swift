@@ -120,7 +120,7 @@ struct MacMusicHome: View {
     private var quickTiles: some View {
         let playlists = cache.playlists.prefix(3).map { QuickTile(id: "p" + $0.id, title: $0.name, cover: $0.coverId, route: .playlist($0.id), albumId: nil) }
         let albums = uniqueAlbums(cache.recentPlays).map { QuickTile(id: "a" + $0.albumId, title: $0.album, cover: $0.coverId, route: .musicAlbum($0.albumId), albumId: $0.albumId) }
-        let tiles = Array((playlists + albums).prefix(7))
+        let tiles = Array((playlists + albums).prefix(6))
         return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 4), spacing: 10) {
             NavigationLink(value: Route.musicTracks(.favorites)) {
                 quickTile("喜好項目", playing: false) {
@@ -129,6 +129,16 @@ struct MacMusicHome: View {
                         .foregroundStyle(.white)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .background(macLovedGradient)
+                }
+            }
+            .buttonStyle(.plain)
+            NavigationLink(value: Route.musicTracks(.lossless)) {
+                quickTile("高解析度與無損", playing: false) {
+                    Image(systemName: "waveform")
+                        .font(.system(size: 20, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(LinearGradient(colors: [.indigo, .black], startPoint: .topLeading, endPoint: .bottomTrailing))
                 }
             }
             .buttonStyle(.plain)
@@ -180,19 +190,23 @@ struct MacMusicHome: View {
 struct MacAlbumsPage: View {
     @State private var cache = MusicCache.shared
     @AppStorage("macAlbumsSort") private var sort = "added"
+    @State private var format = AudioFormatFilter.all
 
     var body: some View {
+        let formats = AudioFormatFilter.allCases.filter { f in f == .all || cache.albums.contains { f.matches(codec: $0.codec, bitDepth: $0.bitDepth, sampleRate: $0.sampleRate) } }
+        let shown = format == .all ? cache.albums : cache.albums.filter { format.matches(codec: $0.codec, bitDepth: $0.bitDepth, sampleRate: $0.sampleRate) }
         let albums: [MusicAlbum] = switch sort {
-        case "title": cache.albums.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
-        case "artist": cache.albums.sorted { ($0.artist, $0.year) < ($1.artist, $1.year) }
-        case "year": cache.albums.sorted { $0.year > $1.year }
-        default: cache.albums.sorted { $0.addedAt > $1.addedAt }
+        case "title": shown.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+        case "artist": shown.sorted { ($0.artist, $0.year) < ($1.artist, $1.year) }
+        case "year": shown.sorted { $0.year > $1.year }
+        default: shown.sorted { $0.addedAt > $1.addedAt }
         }
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: .firstTextBaseline) {
-                    MacMusicHeading(title: "專輯", count: cache.albums.isEmpty ? nil : "\(cache.albums.count) 張")
+                    MacMusicHeading(title: "專輯", count: albums.isEmpty ? nil : "\(albums.count) 張")
                     Spacer()
+                    MacFormatMenu(selection: $format, options: formats, trailing: 12)
                     MacSortChips(selection: $sort, options: [("added", "最近加入"), ("title", "標題"), ("artist", "演出者"), ("year", "年份")])
                 }
                 MacCoverGrid {
@@ -322,6 +336,26 @@ private struct MacArtistLink: View {
 }
 
 /** Music.app's sort pills beside a page title. */
+/** The phone's format chips as one menu: 全部, 高解析度, 無損 and the codecs the list has. */
+private struct MacFormatMenu: View {
+    @Binding var selection: AudioFormatFilter
+    let options: [AudioFormatFilter]
+    var trailing = macMargin
+
+    var body: some View {
+        if options.count > 1 {
+            Picker("格式", selection: $selection) {
+                ForEach(options) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.menu)
+            .labelsHidden()
+            .fixedSize()
+            .padding(.trailing, trailing)
+            .help("格式")
+        }
+    }
+}
+
 private struct MacSortChips: View {
     @Binding var selection: String
     let options: [(String, String)]
@@ -669,16 +703,28 @@ struct MacSongsPage: View {
         case .all: page("歌曲", \.tracks) { try await Api.tracks() }
         case .top: page("最常播放", \.topPlays) { try await Api.tracks(played: "top") }
         case .played: page("最近播放", \.recentPlays) { try await Api.tracks(played: "recent") }
+        case .lossless: page("高解析度與無損", \.tracks, keep: { isLosslessCodec($0.codec) }) { try await Api.tracks() }
         default: TrackListScreen(kind: kind)
         }
     }
 
-    private func page(_ title: String, _ list: ReferenceWritableKeyPath<MusicCache, [Track]>, _ fetch: @escaping () async throws -> [Track]) -> some View {
-        let tracks = cache[keyPath: list]
+    @State private var format = AudioFormatFilter.all
+
+    private func page(_ title: String, _ list: ReferenceWritableKeyPath<MusicCache, [Track]>, keep: (Track) -> Bool = { _ in true }, _ fetch: @escaping () async throws -> [Track]) -> some View {
+        let all = cache[keyPath: list].filter(keep)
+        let formats = AudioFormatFilter.allCases.filter { f in
+            f == .all || (kind != .lossless || f != .lossless) && all.contains { f.matches(codec: $0.codec, bitDepth: $0.bitDepth, sampleRate: $0.sampleRate) }
+        }
+        let tracks = format == .all ? all : all.filter { format.matches(codec: $0.codec, bitDepth: $0.bitDepth, sampleRate: $0.sampleRate) }
+        let sortable = kind == .all || kind == .lossless
         return ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                MacMusicHeading(title: title, count: tracks.isEmpty ? nil : "\(tracks.count) 首")
-                MacTrackTable(tracks: tracks, number: kind == .all ? .none : .index, showPlays: tracks.contains { $0.plays != nil }, showAdded: kind == .all, source: title, sortable: kind == .all)
+                HStack(alignment: .firstTextBaseline) {
+                    MacMusicHeading(title: title, count: tracks.isEmpty ? nil : "\(tracks.count) 首")
+                    Spacer()
+                    MacFormatMenu(selection: $format, options: formats)
+                }
+                MacTrackTable(tracks: tracks, number: sortable ? .none : .index, showPlays: tracks.contains { $0.plays != nil }, showAdded: sortable, source: title, sortable: sortable)
             }
             .padding(.bottom, 24)
         }
@@ -772,7 +818,8 @@ struct MacPlaylistPage: View {
                         .fixedSize()
                         .accessibilityLabel("更多")
                     }
-                    MacTrackTable(tracks: d.tracks, number: .index, showArtist: false, showAdded: true, artistUnder: true, source: p.name, playlistId: id) { await load() }
+                    MacTrackTable(tracks: d.tracks, number: .index, showArtist: false, showAdded: true, artistUnder: true, source: p.name, playlistId: id,
+                                  changed: { await load() }, move: reorder)
                     let recs = recommendations(d.tracks)
                     if !recs.isEmpty {
                         MacSectionHeading(title: "推薦歌曲")
@@ -821,6 +868,15 @@ struct MacPlaylistPage: View {
             .filter { !have.contains($0.id) && (artists.contains($0.artistId) || genres.contains($0.genre.lowercased())) }
             .sorted { ($0.plays ?? 0) > ($1.plays ?? 0) }
             .prefix(5).map { $0 }
+    }
+
+    /** Moves a song in the playlist at once, then saves the order and reads the playlist back. */
+    private func reorder(_ from: Int, _ to: Int) {
+        guard let d = detail else { return }
+        var tracks = d.tracks
+        tracks.move(fromOffsets: [from], toOffset: from < to ? to + 1 : to)
+        detail = PlaylistDetail(playlist: d.playlist, tracks: tracks)
+        Task { await attempt { try await Api.reorderPlaylist(id, tracks.compactMap(\.itemId)) }; await load() }
     }
 
     private func load() async {
@@ -1088,6 +1144,8 @@ private struct MacTrackTable: View {
     var changed: () async -> Void = {}
     /** The column titles sort the table, as Music.app's 歌曲 list does. */
     var sortable = false
+    /** Set on a playlist's table: a row dragged onto another moves there (from, to). */
+    var move: ((Int, Int) -> Void)?
     @State private var music = Music.shared
     @State private var selected: Int?
     @State private var hovered: Int?
@@ -1122,7 +1180,17 @@ private struct MacTrackTable: View {
             .padding(.bottom, 8)
             .overlay(alignment: .bottom) { Rectangle().fill(.separator).frame(height: 0.5) }
             ForEach(Array(rows.enumerated()), id: \.offset) { i, t in
-                trackRow(t, at: i)
+                if let move, sort == nil {
+                    trackRow(t, at: i)
+                        .draggable(String(i)) { Text(t.title).padding(8).background(.regularMaterial, in: .rect(cornerRadius: 8)) }
+                        .dropDestination(for: String.self) { items, _ in
+                            guard let from = items.first.flatMap(Int.init), from != i else { return false }
+                            move(from, i)
+                            return true
+                        }
+                } else {
+                    trackRow(t, at: i)
+                }
             }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
@@ -1440,6 +1508,7 @@ func reloadMacMusic() async {
 
 /** The toolbar's search field: while it holds text, matching artists, albums and songs cover the page. */
 private struct MacMusicSearch: ViewModifier {
+    @State private var importing = false
     @State private var query = ""
     @State private var songs: [Track] = []
     @State private var cache = MusicCache.shared
@@ -1452,6 +1521,19 @@ private struct MacMusicSearch: ViewModifier {
             }
             // In the page's own toolbar, so 正在播放 beside it keeps its top for itself.
             .searchable(text: $query, placement: .toolbarPrincipal, prompt: "搜尋歌曲、專輯、演出者")
+            .reloadable {
+                // Look again for files added on the NAS first, as the phone's pull does; it skips libraries scanned a minute ago.
+                try? await Api.rescan(libs: LibScope.music.libs)
+                await reloadMacMusic()
+            }
+            .toolbar {
+                if cache.summary?.uploadLib != nil {
+                    ToolbarItem { Button("上傳音樂", systemImage: "square.and.arrow.up") { importing = true }.help("上傳音樂") }
+                }
+            }
+            .fileImporter(isPresented: $importing, allowedContentTypes: musicUploadTypes, allowsMultipleSelection: true) { r in
+                if case .success(let urls) = r { Task { await uploadMusicFiles(urls) { await reloadMacMusic() } } }
+            }
             .task(id: q) {
                 guard !q.isEmpty else { songs = []; return }
                 try? await Task.sleep(for: .milliseconds(250)) // typing: wait for a pause before asking the NAS
@@ -1558,6 +1640,8 @@ struct MacPlayerCapsule: View {
                 Divider().frame(height: 22).padding(.horizontal, 4)
                 toggle(.lyrics, "歌詞", "quote.bubble")
                 toggle(.queue, "待播清單", "list.bullet")
+                control("訊號路徑與音質", "slider.horizontal.3", on: music.playbackRate != 1 || music.hasActiveSleepTimer || music.hasActiveABLoop) { signal.toggle() }
+                    .popover(isPresented: $signal, arrowEdge: .top) { MacSignalPath(track: t) }
                 MacRoutePicker().frame(width: 30, height: 30).help("輸出裝置")
                 control("音量", music.volume == 0 ? "speaker.slash.fill" : "speaker.wave.2.fill") { volume.toggle() }
                     .popover(isPresented: $volume, arrowEdge: .top) {
@@ -1594,7 +1678,6 @@ struct MacPlayerCapsule: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("訊號路徑與音質")
-            .popover(isPresented: $signal, arrowEdge: .top) { MacSignalPath(track: t) }
         }
         // Gives up width before the controls do, so the capsule fits beside the side column.
         .frame(minWidth: 140, idealWidth: 280, maxWidth: 280, minHeight: 42, maxHeight: 42)
@@ -1660,7 +1743,46 @@ private struct MacSignalPath: View {
                 row("輸出裝置", music.audioRoute.sampleRate > 0 ? "\(music.audioRoute.portName)・\(formatKHz(music.audioRoute.sampleRate))" : music.audioRoute.portName, music.audioRoute.portKind.icon, .green)
             }
             Section {
+                Toggle(isOn: $music.gapless) {
+                    Text("無縫播放（Gapless）")
+                    Text("預先載入下一首歌曲，讓現場錄音與古典樂章無間隙銜接。")
+                }
                 Toggle("對齊外接 DAC 取樣率", isOn: $music.sampleRateMatching)
+                Picker("播放速度", selection: $music.playbackRate) {
+                    Text("0.75x").tag(Float(0.75))
+                    Text("1.0x").tag(Float(1.0))
+                    Text("1.25x").tag(Float(1.25))
+                    Text("1.5x").tag(Float(1.5))
+                }
+                LabeledContent("睡眠定時器") {
+                    Menu(sleepState) {
+                        Button("播完這首停止") { music.setSleepAfterCurrentTrack() }
+                        Button("15 分鐘") { music.setSleepTimer(minutes: 15) }
+                        Button("30 分鐘") { music.setSleepTimer(minutes: 30) }
+                        Button("60 分鐘") { music.setSleepTimer(minutes: 60) }
+                        if music.hasActiveSleepTimer {
+                            Divider()
+                            Button("關閉定時器") { music.clearSleepTimer() }
+                        }
+                    }
+                    .fixedSize()
+                }
+            }
+            Section {
+                LabeledContent("A-B 段落循環") {
+                    if let a = music.abStart {
+                        Text(music.abEnd.map { "\(clock(a)) → \(clock($0))" } ?? "起點 \(clock(a))").monospacedDigit()
+                    }
+                }
+                HStack {
+                    Button(music.abStart == nil ? "設定起點 A" : "重設 A") { music.setLoopA() }
+                    Button(music.abEnd == nil ? "設定終點 B" : "重設 B") { music.setLoopB() }.disabled(music.abStart == nil)
+                    if music.hasActiveABLoop { Button("取消 A-B 循環") { music.clearLoop() } }
+                }
+                HStack {
+                    Button("-5 秒", systemImage: "gobackward.5") { music.nudge(by: -5) }
+                    Button("+5 秒", systemImage: "goforward.5") { music.nudge(by: 5) }
+                }
             }
         }
         .formStyle(.grouped)
@@ -1670,6 +1792,14 @@ private struct MacSignalPath: View {
         .frame(width: 340)
         .fixedSize(horizontal: false, vertical: true)
     }
+
+    private var sleepState: String {
+        if music.sleepAfterTrack { return "播完這首停止" }
+        if music.sleepEndDate != nil { return "剩餘 \(fmtDuration(Int64(music.sleepRemaining) * 1000))" }
+        return "關閉"
+    }
+
+    private func clock(_ s: Double) -> String { fmtDuration(Int64(s * 1000)) }
 
     private func formatKHz(_ hz: Double) -> String {
         (hz / 1000).formatted(.number.precision(.fractionLength(0...1))) + " kHz"
@@ -1812,7 +1942,8 @@ struct MacPlayerPane: View {
             let cur = l.current(at: music.elapsed)
             let i = l.lines.firstIndex { $0.id == cur } ?? 0
             card("歌詞", "顯示全部", to: .lyrics) {
-                ForEach(l.lines[max(0, i - 1)..<min(l.lines.count, i + 2)]) { line in
+                let from = max(0, min(i - 1, l.lines.count - 6))
+                ForEach(l.lines[from..<min(l.lines.count, from + 6)]) { line in
                     VStack(alignment: .leading, spacing: 2) {
                         Text(line.text.isEmpty ? "♪" : line.text).font(.system(size: 16, weight: .bold))
                         if let tr = line.translation, !tr.isEmpty { Text(tr).font(.system(size: 11.5)) }
@@ -1864,6 +1995,7 @@ struct MacPlayerPane: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 22) {
+                        if l.synced && cur == nil { InterludeIndicator(running: music.playing) }
                         ForEach(Array(l.lines.enumerated()), id: \.element.id) { i, line in
                             let on = !l.synced || line.id == cur
                             // Lines further below blur more, as Music.app's do.
@@ -1874,9 +2006,13 @@ struct MacPlayerPane: View {
                                 if ruby.isEmpty, style != .off, let kana = line.katakana, !kana.isEmpty {
                                     Text(style.text(kana)).font(.system(size: 11, weight: .semibold))
                                 }
-                                macRubyLine(line, ruby, style)
-                                    .font(.system(size: 22, weight: .heavy))
-                                    .modifier(RubyLayout(on: !ruby.isEmpty, kanaSize: 10, opacity: 1, color: on ? .white : .white.opacity(0.4)))
+                                if l.synced, line.id == cur, line.text.isEmpty {
+                                    InterludeIndicator(running: music.playing)
+                                } else {
+                                    macRubyLine(line, ruby, style)
+                                        .font(.system(size: 22, weight: .heavy))
+                                        .modifier(RubyLayout(on: !ruby.isEmpty, kanaSize: 10, opacity: 1, color: on ? .white : .white.opacity(0.4)))
+                                }
                                 if let tr = line.translation, !tr.isEmpty { Text(tr).font(.system(size: 13, weight: .semibold)).opacity(on ? 0.62 : 0.28) }
                             }
                             .foregroundStyle(on ? Color.white : Color.white.opacity(0.4))
@@ -1893,7 +2029,13 @@ struct MacPlayerPane: View {
                     .padding(.bottom, 120)
                 }
                 .scrollIndicators(.hidden)
-                .overlay(alignment: .topTrailing) { expand.padding(12) }
+                .overlay(alignment: .topTrailing) {
+                    HStack(spacing: 12) {
+                        MacLyricSourceMenu { Image(systemName: "text.quote").foregroundStyle(.secondary) }
+                        expand
+                    }
+                    .padding(12)
+                }
                 .onChange(of: cur) { withAnimation { proxy.scrollTo(cur, anchor: .center) } }
                 .onAppear { proxy.scrollTo(cur, anchor: .center) }
             }
@@ -1979,6 +2121,32 @@ private func macRubyLine(_ line: Lyrics.Line, _ ruby: [Lyrics.Ruby], _ style: Ja
     }
 }
 
+/** 歌詞來源: which of the song's lyric versions shows, when the NAS found several. */
+private struct MacLyricSourceMenu<L: View>: View {
+    @ViewBuilder let label: () -> L
+    @State private var music = Music.shared
+
+    var body: some View {
+        if music.lyricVersions.count > 1 {
+            Menu {
+                Picker("歌詞來源", selection: $music.selectedLyrics) {
+                    // Each version carried into its row: re-read by index, a stale row crashes once the next song empties the list.
+                    ForEach(Array(music.lyricVersions.enumerated()), id: \.offset) { i, v in Text(v.sourceName ?? "歌詞版本 \(i + 1)").tag(i) }
+                }
+                .pickerStyle(.inline)
+            } label: {
+                label()
+            }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help("歌詞來源")
+            .accessibilityLabel("歌詞來源")
+        }
+    }
+}
+
 // MARK: - Full-screen lyrics
 
 /**
@@ -2027,7 +2195,14 @@ struct MacLyricsStage: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 28) {
-                        ForEach(l.lines) { line in lyricLine(line, on: !l.synced || line.id == cur) }
+                        if l.synced && cur == nil { InterludeIndicator(running: music.playing).scaleEffect(1.4, anchor: .leading) }
+                        ForEach(l.lines) { line in
+                            if l.synced, line.id == cur, line.text.isEmpty {
+                                InterludeIndicator(running: music.playing).scaleEffect(1.4, anchor: .leading).id(line.id)
+                            } else {
+                                lyricLine(line, on: !l.synced || line.id == cur)
+                            }
+                        }
                     }
                     .padding(.vertical, 320) // room for the first and last lines to reach the reading height
                     .animation(.spring(response: 0.45, dampingFraction: 0.86), value: cur)
@@ -2068,6 +2243,7 @@ struct MacLyricsStage: View {
 
     private var topBar: some View {
         HStack(spacing: 8) {
+            MacLyricSourceMenu { roundIcon("text.quote", on: false) }
             if music.lyrics?.hasKatakana == true {
                 Menu {
                     Picker("日文讀音", selection: Binding(get: { style }, set: { reading = $0.rawValue })) {

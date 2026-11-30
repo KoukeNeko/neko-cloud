@@ -6,7 +6,7 @@ import AppKit
 
 enum TrackListKind: Hashable { case all, recent, favorites, lossless, played, top }
 
-private enum AudioFormatFilter: String, CaseIterable, Identifiable {
+enum AudioFormatFilter: String, CaseIterable, Identifiable {
     case all = "全部"
     case hiRes = "高解析度"
     case lossless = "無損"
@@ -576,33 +576,38 @@ struct MusicScreen: View {
 
     /** The web's pickMusicUpload: songs and .lrc lyrics go to the folder the server picks for music. */
     private func uploadMusic(_ urls: [URL]) async {
-        guard let lib = cache.summary?.uploadLib else { return }
-        let dir = cache.summary?.uploadDir ?? ""
-        var done = 0
-        for (i, u) in urls.enumerated() {
-            Toast.shared.show("正在上傳 \(i + 1) / \(urls.count)：\(u.lastPathComponent)")
-            let ok = u.startAccessingSecurityScopedResource()
-            defer { if ok { u.stopAccessingSecurityScopedResource() } }
-            do {
-                _ = try await Api.upload(lib, dir.isEmpty ? u.lastPathComponent : "\(dir)/\(u.lastPathComponent)", file: u, rename: true)
-                done += 1
-            } catch {
-                Toast.shared.show("無法上傳「\(u.lastPathComponent)」：\(error.localizedDescription)")
-                return
-            }
+        await uploadMusicFiles(urls) { await load() }
+    }
+}
+
+/** Puts audio files where the summary says uploads go, then reloads twice while the NAS reads their tags. */
+func uploadMusicFiles(_ urls: [URL], reload: () async -> Void) async {
+    guard let lib = MusicCache.shared.summary?.uploadLib else { return }
+    let dir = MusicCache.shared.summary?.uploadDir ?? ""
+    var done = 0
+    for (i, u) in urls.enumerated() {
+        Toast.shared.show("正在上傳 \(i + 1) / \(urls.count)：\(u.lastPathComponent)")
+        let ok = u.startAccessingSecurityScopedResource()
+        defer { if ok { u.stopAccessingSecurityScopedResource() } }
+        do {
+            _ = try await Api.upload(lib, dir.isEmpty ? u.lastPathComponent : "\(dir)/\(u.lastPathComponent)", file: u, rename: true)
+            done += 1
+        } catch {
+            Toast.shared.show("無法上傳「\(u.lastPathComponent)」：\(error.localizedDescription)")
+            return
         }
-        guard done > 0 else { return }
-        Toast.shared.show("已上傳 \(done) 個檔案，正在讀取歌曲資訊…")
-        // The NAS reads tags in the background; look again once it has had a moment.
-        for s in [3, 8] {
-            try? await Task.sleep(for: .seconds(s))
-            await load()
-        }
+    }
+    guard done > 0 else { return }
+    Toast.shared.show("已上傳 \(done) 個檔案，正在讀取歌曲資訊…")
+    // The NAS reads tags in the background; look again once it has had a moment.
+    for s in [3, 8] {
+        try? await Task.sleep(for: .seconds(s))
+        await reload()
     }
 }
 
 /** Audio files and .lrc lyrics, for the music upload picker. */
-private let musicUploadTypes: [UTType] = [.audio] + [UTType(filenameExtension: "lrc")].compactMap { $0 }
+let musicUploadTypes: [UTType] = [.audio] + [UTType(filenameExtension: "lrc")].compactMap { $0 }
 
 // MARK: - Apple Music Editorial & Shelf Cards
 

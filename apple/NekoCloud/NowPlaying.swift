@@ -1281,7 +1281,7 @@ private struct IOSAirPlayPicker: UIViewRepresentable {
 
 /** An instrumental break, drawn like the Material 3 Expressive loading indicator: one shape that
  morphs through soft burst, cookie, pentagon, pill, sunny, four-sided cookie and oval as it turns. */
-private struct InterludeIndicator: View {
+struct InterludeIndicator: View {
     let running: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 

@@ -146,7 +146,24 @@ struct AlbumsScreen: View {
         await attempt { people = (try await Api.people().people ?? []).filter { !$0.hidden && !$0.name.isEmpty } }
         await attempt { libs = try await Api.libraries().filter(\.photos) }
         await memories.load()
+        await AlbumsCache.shared.prefetch((albums ?? []).map(\.id))
     }
+}
+
+/** Album pages kept in memory, fetched ahead from the Albums tab so an album opens with its photos already there. */
+final class AlbumsCache {
+    static let shared = AlbumsCache()
+    var pages: [String: AlbumPage] = [:]
+
+    /** One at a time: this runs behind the tab, not ahead of what the user opens. */
+    func prefetch(_ ids: [String], limit: Int = 8) async {
+        for id in ids.prefix(limit) where pages[id] == nil {
+            if Task.isCancelled { return }
+            if let p = try? await Api.album(id) { pages[id] = p }
+        }
+    }
+
+    func reset() { pages = [:] }
 }
 
 /** Which sections are folded, kept across launches. */
@@ -389,6 +406,11 @@ struct AlbumScreen: View {
     @State private var members = false
     @AppStorage("albumOrder") private var order = "desc"
 
+    init(id: String) {
+        self.id = id
+        _page = State(initialValue: AlbumsCache.shared.pages[id])
+    }
+
     private var album: AlbumDetail? { page?.detail }
     private var me: String { Auth.shared.session?.username ?? "" }
 
@@ -491,7 +513,12 @@ struct AlbumScreen: View {
         }
     }
 
-    private func load() async { await attempt { page = try await Api.album(id) } }
+    private func load() async {
+        await attempt {
+            page = try await Api.album(id)
+            AlbumsCache.shared.pages[id] = page
+        }
+    }
 
     private func rename() async {
         let n = draft.trimmingCharacters(in: .whitespaces)
@@ -508,6 +535,7 @@ struct AlbumScreen: View {
         let mine = album?.mine != false
         await attempt {
             try await Api.deleteAlbum(id)
+            AlbumsCache.shared.pages[id] = nil
             Toast.shared.show(mine ? "已刪除相簿" : "已離開相簿")
             dismiss()
         }

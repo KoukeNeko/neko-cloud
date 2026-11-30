@@ -147,6 +147,7 @@ struct DuplicateReply: Codable, Sendable, Hashable {
         Marks.shared.reset()
         Memories.shared.reset()
         FilesCache.shared.reset()
+        AlbumsCache.shared.reset()
         MusicCache.shared.reset()
         Home.shared.reset()
         session = s

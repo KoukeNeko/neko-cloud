@@ -185,6 +185,7 @@ struct MacRoot: View {
                         Spacer()
                         MacSourceMenu()
                     }
+                    .padding(.trailing, 10)
                 }
                 Section(isExpanded: $musicOpen) {
                     playlistRow("喜好項目", "\(music.favs.count) 首", .route(.musicTracks(.favorites))) {
@@ -202,6 +203,7 @@ struct MacRoot: View {
                             .labelStyle(.iconOnly)
                             .buttonStyle(.plain)
                     }
+                    .padding(.trailing, 10)
                 }
             case .files:
                 Section("檔案") {

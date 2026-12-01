@@ -1475,6 +1475,7 @@ struct MacSourceMenu: View {
         if !scope.offered.isEmpty {
             Menu { LibScopeSection(scope: scope, unit: "首") } label: {
                 HStack(spacing: 3) {
+                    Image(systemName: "externaldrive")
                     Text(name).lineLimit(1)
                     Image(systemName: "chevron.up.chevron.down").imageScale(.small)
                 }

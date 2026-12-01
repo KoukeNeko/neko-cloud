@@ -316,7 +316,8 @@ function genSwift(c) {
   for (const m of c.models) {
     const protos = ["Codable", "Sendable", "Hashable"];
     if (m.identifiable) protos.push("Identifiable");
-    lines.push(`struct ${m.name}: ${protos.join(", ")} {`);
+    // nonisolated: plain data, so the app can decode replies off the main actor.
+    lines.push(`nonisolated struct ${m.name}: ${protos.join(", ")} {`);
     for (const f of m.fields) {
       const isOpt = Boolean(f.nullable || f.wireOptional);
       const t = swType(f.type) + (isOpt ? "?" : "");
@@ -344,12 +345,16 @@ function genSwift(c) {
   }
 
   lines.push(
-    `nonisolated func parseDate(_ s: String) -> Date? {`,
+    `// Built once: ISO8601DateFormatter is thread-safe, and making one per call dominated sorting long lists.`,
+    `nonisolated(unsafe) private let isoFractional: ISO8601DateFormatter = {`,
     `    let f = ISO8601DateFormatter()`,
     `    f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]`,
-    `    if let d = f.date(from: s) { return d }`,
-    `    f.formatOptions = [.withInternetDateTime]`,
-    `    return f.date(from: s)`,
+    `    return f`,
+    `}()`,
+    `nonisolated(unsafe) private let isoPlain = ISO8601DateFormatter()`,
+    ``,
+    `nonisolated func parseDate(_ s: String) -> Date? {`,
+    `    isoFractional.date(from: s) ?? isoPlain.date(from: s)`,
     `}`,
     ``,
     `/** True for loopback, RFC1918 private IPs, CGNAT, .local/.lan/.home.arpa, or single-label hostnames. */`,

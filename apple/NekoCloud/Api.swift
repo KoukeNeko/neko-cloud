@@ -12,16 +12,16 @@ import UIKit
 /** Who can open a library; owner nil means only admins own it. Not in the contract yet, so hand-written. */
 struct ApiError: LocalizedError { let message: String; var code = 0; var errorDescription: String? { message } }
 
-struct FileSearchReply: Codable, Sendable, Hashable {
+nonisolated struct FileSearchReply: Codable, Sendable, Hashable {
     var entries: [Entry]? = nil
     var truncated: Bool? = nil
 }
 
-struct TrashListing: Codable, Sendable, Hashable {
+nonisolated struct TrashListing: Codable, Sendable, Hashable {
     var entries: [TrashItem]? = nil
 }
 
-struct SharedFileItem: Codable, Sendable, Hashable, Identifiable {
+nonisolated struct SharedFileItem: Codable, Sendable, Hashable, Identifiable {
     let kind: String // library, item, or album
     var lib: String? = nil
     var libName: String? = nil
@@ -38,11 +38,11 @@ struct SharedFileItem: Codable, Sendable, Hashable, Identifiable {
     var id: String { "\(kind):\(lib ?? ""):\(path ?? ""):\(album ?? ""):\(name)" }
 }
 
-struct SharedListing: Codable, Sendable, Hashable {
+nonisolated struct SharedListing: Codable, Sendable, Hashable {
     var entries: [SharedFileItem]? = nil
 }
 
-struct FileActivityItem: Codable, Sendable, Hashable, Identifiable {
+nonisolated struct FileActivityItem: Codable, Sendable, Hashable, Identifiable {
     let by: String
     var mine: Bool = false
     let action: String
@@ -54,24 +54,24 @@ struct FileActivityItem: Codable, Sendable, Hashable, Identifiable {
     var id: String { "\(at)-\(action)-\(by)-\(path)" }
 }
 
-struct FileActivityListing: Codable, Sendable, Hashable {
+nonisolated struct FileActivityListing: Codable, Sendable, Hashable {
     var entries: [FileActivityItem]? = nil
 }
 
-struct ItemLibraryUser: Codable, Sendable, Hashable, Identifiable {
+nonisolated struct ItemLibraryUser: Codable, Sendable, Hashable, Identifiable {
     let username: String
     var canEdit: Bool = false
     var id: String { username }
 }
 
-struct ItemShareMember: Codable, Sendable, Hashable, Identifiable {
+nonisolated struct ItemShareMember: Codable, Sendable, Hashable, Identifiable {
     let id: String
     let username: String
     var by: String = ""
     var at: String = ""
 }
 
-struct ItemMembersReply: Codable, Sendable, Hashable {
+nonisolated struct ItemMembersReply: Codable, Sendable, Hashable {
     var owner: String? = nil
     var library: String? = nil
     var libraryUsers: [ItemLibraryUser]? = nil
@@ -79,7 +79,7 @@ struct ItemMembersReply: Codable, Sendable, Hashable {
 }
 
 /** An album with who added each photo (asset id → username), which the contract's AlbumDetail leaves out. */
-struct AlbumPage: Decodable, Sendable, Hashable {
+nonisolated struct AlbumPage: Decodable, Sendable, Hashable {
     let detail: AlbumDetail
     let addedBy: [String: String]
     private enum Keys: String, CodingKey { case addedBy }
@@ -90,7 +90,7 @@ struct AlbumPage: Decodable, Sendable, Hashable {
 }
 
 /** A face found in a photo; box is x, y, w, h as fractions of the image. */
-struct PhotoFace: Codable, Sendable, Hashable, Identifiable {
+nonisolated struct PhotoFace: Codable, Sendable, Hashable, Identifiable {
     let id: String
     var person: String? = nil
     var name: String? = nil
@@ -98,14 +98,14 @@ struct PhotoFace: Codable, Sendable, Hashable, Identifiable {
 }
 
 /** The viewer's info: the faces in a photo and the albums (of this user) it is in. */
-struct PhotoInfo: Codable, Sendable, Hashable {
+nonisolated struct PhotoInfo: Codable, Sendable, Hashable {
     var faces: [PhotoFace]? = nil
     var albums: [IdReply]? = nil
     var folder: String? = nil
 }
 
 /** One person's page: since when, and who they appear with most (count = photos together). */
-struct PersonDetail: Codable, Sendable, Hashable {
+nonisolated struct PersonDetail: Codable, Sendable, Hashable {
     let id: String
     var name: String? = nil
     var count: Int? = nil
@@ -114,7 +114,7 @@ struct PersonDetail: Codable, Sendable, Hashable {
 }
 
 /** Duplicate groups and, per group, "same" (identical files) or "similar". */
-struct DuplicateReply: Codable, Sendable, Hashable {
+nonisolated struct DuplicateReply: Codable, Sendable, Hashable {
     var groups: [[Asset]]? = nil
     var kinds: [String]? = nil
 }
@@ -327,24 +327,35 @@ enum Api {
     /** While set, `get` answers only from the disk copy, so a page can show its last contents before the NAS replies. */
     @TaskLocal static var storedOnly = false
 
+    /** Decodes off the main thread: a large folder listing or timeline should not stall a frame. */
+    @concurrent nonisolated static func decode<T: Decodable & Sendable>(_ type: T.Type, from data: Data) async throws -> T {
+        try JSONDecoder().decode(T.self, from: data)
+    }
+
+    /** The disk copy of an answer, read and decoded off the main thread; nil when there is none. */
+    @concurrent nonisolated private static func stored<T: Decodable & Sendable>(_ type: T.Type, at file: URL) async -> T? {
+        guard let data = try? Data(contentsOf: file) else { return nil }
+        return try? JSONDecoder().decode(T.self, from: data)
+    }
+
     /** Every answer is kept on disk (per sign-in), and shown again when the NAS cannot be reached. */
-    static func get<T: Decodable>(_ path: String, _ q: [String: String?] = [:], libs: [String] = []) async throws -> T {
+    static func get<T: Decodable & Sendable>(_ path: String, _ q: [String: String?] = [:], libs: [String] = []) async throws -> T {
         let u = try url(path, q, libs: libs)
         let key = (Auth.shared.session?.token ?? "") + u.absoluteString
         let file = offlineDir.appending(path: SHA256.hash(data: Data(key.utf8)).map { String(format: "%02x", $0) }.joined())
         if storedOnly {
             // No copy yet is not an error the page should show; the network load follows.
-            guard let data = try? Data(contentsOf: file), let value = try? JSONDecoder().decode(T.self, from: data) else { throw CancellationError() }
+            guard let value = await stored(T.self, at: file) else { throw CancellationError() }
             return value
         }
         do {
             let data = try await call(request(u))
-            let value = try JSONDecoder().decode(T.self, from: data)
+            let value = try await decode(T.self, from: data)
             Task.detached(priority: .utility) { try? data.write(to: file) }
             offline = false
             return value
         } catch let e as ApiError where e.code == 0 { // no connection; server errors keep their code
-            guard let data = try? Data(contentsOf: file), let value = try? JSONDecoder().decode(T.self, from: data) else { throw e }
+            guard let value = await stored(T.self, at: file) else { throw e }
             offline = true
             return value
         }

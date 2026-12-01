@@ -152,13 +152,13 @@ enum ApiPaths {
     nonisolated static func playlistRemoveItem(_ id: String, _ item: String) -> String { "/music/playlists/\(id)/items/\(item)" }
 }
 
-struct User: Codable, Sendable, Hashable, Identifiable {
+nonisolated struct User: Codable, Sendable, Hashable, Identifiable {
     var id: String = ""
     let username: String
     var isAdmin: Bool? = nil
 }
 
-struct Session: Codable, Sendable, Hashable {
+nonisolated struct Session: Codable, Sendable, Hashable {
     let server: String
     let token: String
     let username: String
@@ -166,7 +166,7 @@ struct Session: Codable, Sendable, Hashable {
     var lanServer: String? = nil
 }
 
-struct HealthStatus: Codable, Sendable, Hashable {
+nonisolated struct HealthStatus: Codable, Sendable, Hashable {
     let status: String
     var version: String? = nil
     var serverId: String? = nil
@@ -174,7 +174,7 @@ struct HealthStatus: Codable, Sendable, Hashable {
     var wan: String? = nil
 }
 
-struct ServerUpdateStatus: Codable, Sendable, Hashable {
+nonisolated struct ServerUpdateStatus: Codable, Sendable, Hashable {
     let current: String
     let latest: String
     let available: Bool
@@ -184,13 +184,13 @@ struct ServerUpdateStatus: Codable, Sendable, Hashable {
     var background: String? = nil
 }
 
-struct SetupStatus: Codable, Sendable, Hashable {
+nonisolated struct SetupStatus: Codable, Sendable, Hashable {
     let needsSetup: Bool
     var version: String? = nil
     var requiresToken: Bool? = nil
 }
 
-struct LoginReply: Codable, Sendable, Hashable {
+nonisolated struct LoginReply: Codable, Sendable, Hashable {
     let token: String
     var expiresAt: String? = nil
     let user: User
@@ -198,7 +198,7 @@ struct LoginReply: Codable, Sendable, Hashable {
     var lanServer: String? = nil
 }
 
-struct SessionInfo: Codable, Sendable, Hashable, Identifiable {
+nonisolated struct SessionInfo: Codable, Sendable, Hashable, Identifiable {
     let id: String
     var userId: String? = nil
     var username: String? = nil
@@ -212,7 +212,7 @@ struct SessionInfo: Codable, Sendable, Hashable, Identifiable {
     var current: Bool? = nil
 }
 
-struct PairCreateReply: Codable, Sendable, Hashable, Identifiable {
+nonisolated struct PairCreateReply: Codable, Sendable, Hashable, Identifiable {
     let id: String
     let code: String
     let uri: String
@@ -222,7 +222,7 @@ struct PairCreateReply: Codable, Sendable, Hashable, Identifiable {
     var requireApproval: Bool? = nil
 }
 
-struct PairClaimReply: Codable, Sendable, Hashable {
+nonisolated struct PairClaimReply: Codable, Sendable, Hashable {
     let status: String
     var id: String? = nil
     var verifyCode: String? = nil
@@ -235,7 +235,7 @@ struct PairClaimReply: Codable, Sendable, Hashable {
     var lanServer: String? = nil
 }
 
-struct PairStatusReply: Codable, Sendable, Hashable, Identifiable {
+nonisolated struct PairStatusReply: Codable, Sendable, Hashable, Identifiable {
     let id: String
     let status: String
     var username: String? = nil
@@ -247,13 +247,13 @@ struct PairStatusReply: Codable, Sendable, Hashable, Identifiable {
     var expiresAt: String? = nil
 }
 
-struct PairLink: Codable, Sendable, Hashable {
+nonisolated struct PairLink: Codable, Sendable, Hashable {
     var wan: String = ""
     var lan: String = ""
     let code: String
 }
 
-struct Library: Codable, Sendable, Hashable, Identifiable {
+nonisolated struct Library: Codable, Sendable, Hashable, Identifiable {
     let id: String
     let name: String
     var path: String? = nil
@@ -263,24 +263,24 @@ struct Library: Codable, Sendable, Hashable, Identifiable {
     var role: String? = nil
 }
 
-struct PhotoIndexStatus: Codable, Sendable, Hashable {
+nonisolated struct PhotoIndexStatus: Codable, Sendable, Hashable {
     let indexed: Int
     var total: Int? = nil
     var scanning: Bool = false
 }
 
-struct LibraryMember: Codable, Sendable, Hashable, Identifiable {
+nonisolated struct LibraryMember: Codable, Sendable, Hashable, Identifiable {
     let id: String
     let username: String
     var canEdit: Bool = false
 }
 
-struct LibraryMembers: Codable, Sendable, Hashable {
+nonisolated struct LibraryMembers: Codable, Sendable, Hashable {
     var owner: String? = nil
     var members: [LibraryMember]? = nil
 }
 
-struct Entry: Codable, Sendable, Hashable {
+nonisolated struct Entry: Codable, Sendable, Hashable {
     let name: String
     let path: String
     var dir: Bool = false
@@ -294,7 +294,7 @@ struct Entry: Codable, Sendable, Hashable {
     var shared: Bool? = nil
 }
 
-struct TrashItem: Codable, Sendable, Hashable {
+nonisolated struct TrashItem: Codable, Sendable, Hashable {
     let name: String
     let path: String
     var dir: Bool = false
@@ -305,12 +305,12 @@ struct TrashItem: Codable, Sendable, Hashable {
     let deletedAt: String
 }
 
-struct Listing: Codable, Sendable, Hashable {
+nonisolated struct Listing: Codable, Sendable, Hashable {
     var path: String? = nil
     var entries: [Entry]? = nil
 }
 
-struct Asset: Codable, Sendable, Hashable, Identifiable {
+nonisolated struct Asset: Codable, Sendable, Hashable, Identifiable {
     let id: String
     var libraryId: String = ""
     let path: String
@@ -335,18 +335,18 @@ struct Asset: Codable, Sendable, Hashable, Identifiable {
     var day: Date? { date.map { Calendar.current.startOfDay(for: $0) } }
 }
 
-struct Timeline: Codable, Sendable, Hashable {
+nonisolated struct Timeline: Codable, Sendable, Hashable {
     var assets: [Asset]? = nil
     var next: String? = nil
 }
 
-struct Month: Codable, Sendable, Hashable {
+nonisolated struct Month: Codable, Sendable, Hashable {
     let month: String
     var count: Int = 0
     let cursor: String
 }
 
-struct Album: Codable, Sendable, Hashable, Identifiable {
+nonisolated struct Album: Codable, Sendable, Hashable, Identifiable {
     let id: String
     let name: String
     var count: Int = 0
@@ -360,7 +360,7 @@ struct Album: Codable, Sendable, Hashable, Identifiable {
     var members: [String]? = nil
 }
 
-struct SmartCollection: Codable, Sendable, Hashable {
+nonisolated struct SmartCollection: Codable, Sendable, Hashable {
     var count: Int = 0
     var coverId: String? = nil
     var names: [String]? = nil
@@ -368,14 +368,14 @@ struct SmartCollection: Codable, Sendable, Hashable {
     var spots: [[Double]]? = nil
 }
 
-struct Collections: Codable, Sendable, Hashable {
+nonisolated struct Collections: Codable, Sendable, Hashable {
     var favorites: SmartCollection = SmartCollection()
     var videos: SmartCollection = SmartCollection()
     var places: SmartCollection = SmartCollection()
     var people: SmartCollection = SmartCollection()
 }
 
-struct AlbumDetail: Codable, Sendable, Hashable, Identifiable {
+nonisolated struct AlbumDetail: Codable, Sendable, Hashable, Identifiable {
     let id: String
     let name: String
     var assets: [Asset]? = nil
@@ -384,24 +384,24 @@ struct AlbumDetail: Codable, Sendable, Hashable, Identifiable {
     var members: [String]? = nil
 }
 
-struct Person: Codable, Sendable, Hashable, Identifiable {
+nonisolated struct Person: Codable, Sendable, Hashable, Identifiable {
     let id: String
     var name: String = ""
     var count: Int = 0
     var hidden: Bool = false
 }
 
-struct People: Codable, Sendable, Hashable {
+nonisolated struct People: Codable, Sendable, Hashable {
     var people: [Person]? = nil
     var enabled: Bool = false
 }
 
-struct SearchResult: Codable, Sendable, Hashable {
+nonisolated struct SearchResult: Codable, Sendable, Hashable {
     var assets: [Asset]? = nil
     var smart: Bool? = nil
 }
 
-struct Share: Codable, Sendable, Hashable, Identifiable {
+nonisolated struct Share: Codable, Sendable, Hashable, Identifiable {
     let token: String
     let title: String
     var albumId: String? = nil
@@ -418,7 +418,7 @@ struct Share: Codable, Sendable, Hashable, Identifiable {
     var id: String { token }
 }
 
-struct PublicAsset: Codable, Sendable, Hashable, Identifiable {
+nonisolated struct PublicAsset: Codable, Sendable, Hashable, Identifiable {
     let id: String
     let name: String
     let kind: String
@@ -429,23 +429,23 @@ struct PublicAsset: Codable, Sendable, Hashable, Identifiable {
     var place: String? = nil
 }
 
-struct PublicShare: Codable, Sendable, Hashable {
+nonisolated struct PublicShare: Codable, Sendable, Hashable {
     let title: String
     var assets: [PublicAsset]? = nil
 }
 
-struct Memory: Codable, Sendable, Hashable {
+nonisolated struct Memory: Codable, Sendable, Hashable {
     let kind: String
     let title: String
     let subtitle: String
     var assets: [Asset]? = nil
 }
 
-struct Duplicates: Codable, Sendable, Hashable {
+nonisolated struct Duplicates: Codable, Sendable, Hashable {
     var groups: [[Asset]]? = nil
 }
 
-struct BackupDeviceInfo: Codable, Sendable, Hashable, Identifiable {
+nonisolated struct BackupDeviceInfo: Codable, Sendable, Hashable, Identifiable {
     let id: String
     let name: String
     let platform: String
@@ -458,39 +458,43 @@ struct BackupDeviceInfo: Codable, Sendable, Hashable, Identifiable {
     var items: Int = 0
 }
 
-struct BackupCheckItem: Codable, Sendable, Hashable {
+nonisolated struct BackupCheckItem: Codable, Sendable, Hashable {
     let source: String
     let size: Int64
     var sha256: String? = nil
 }
 
-struct BackupCheckReply: Codable, Sendable, Hashable {
+nonisolated struct BackupCheckReply: Codable, Sendable, Hashable {
     var done: [Bool]? = nil
     var assets: [String]? = nil
     var contentChecked: Bool? = nil
     var verified: Bool? = nil
 }
 
-struct BackupUploadReply: Codable, Sendable, Hashable {
+nonisolated struct BackupUploadReply: Codable, Sendable, Hashable {
     let path: String
     var skipped: Bool = false
 }
 
-struct IdReply: Codable, Sendable, Hashable {
+nonisolated struct IdReply: Codable, Sendable, Hashable {
     let id: String
     var name: String? = nil
 }
 
-struct ApiErrorBody: Codable, Sendable, Hashable {
+nonisolated struct ApiErrorBody: Codable, Sendable, Hashable {
     let error: String
 }
 
-nonisolated func parseDate(_ s: String) -> Date? {
+// Built once: ISO8601DateFormatter is thread-safe, and making one per call dominated sorting long lists.
+nonisolated(unsafe) private let isoFractional: ISO8601DateFormatter = {
     let f = ISO8601DateFormatter()
     f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-    if let d = f.date(from: s) { return d }
-    f.formatOptions = [.withInternetDateTime]
-    return f.date(from: s)
+    return f
+}()
+nonisolated(unsafe) private let isoPlain = ISO8601DateFormatter()
+
+nonisolated func parseDate(_ s: String) -> Date? {
+    isoFractional.date(from: s) ?? isoPlain.date(from: s)
 }
 
 /** True for loopback, RFC1918 private IPs, CGNAT, .local/.lan/.home.arpa, or single-label hostnames. */

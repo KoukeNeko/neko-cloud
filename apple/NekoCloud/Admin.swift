@@ -3,7 +3,7 @@ import CoreImage.CIFilterBuiltins
 
 // MARK: - Models (the /api/admin/* contract, hand-written like the other admin-only shapes)
 
-struct AdminStore: Codable, Sendable, Hashable, Identifiable {
+nonisolated struct AdminStore: Codable, Sendable, Hashable, Identifiable {
     let id: String
     let name: String
     let path: String
@@ -18,11 +18,11 @@ struct AdminStore: Codable, Sendable, Hashable, Identifiable {
     var fraction: Double { total > 0 ? Double(used) / Double(total) : 0 }
 }
 
-struct AdminCounts: Codable, Sendable, Hashable {
+nonisolated struct AdminCounts: Codable, Sendable, Hashable {
     var users = 0, libraries = 0, assets = 0, missing = 0
 }
 
-struct AdminSystem: Codable, Sendable, Hashable {
+nonisolated struct AdminSystem: Codable, Sendable, Hashable {
     var version = "", os = "", startedAt = "", database = ""
     var counts = AdminCounts()
     var jobs: [String: Int] = [:]
@@ -34,7 +34,7 @@ struct AdminSystem: Codable, Sendable, Hashable {
     var problems: Int { offline.count + (failed > 0 ? 1 : 0) }
 }
 
-struct AdminUser: Codable, Sendable, Hashable, Identifiable {
+nonisolated struct AdminUser: Codable, Sendable, Hashable, Identifiable {
     let id: String
     let username: String
     var isAdmin = false
@@ -42,7 +42,7 @@ struct AdminUser: Codable, Sendable, Hashable, Identifiable {
     var lastLogin: String? = nil
 }
 
-struct AdminJob: Codable, Sendable, Hashable, Identifiable {
+nonisolated struct AdminJob: Codable, Sendable, Hashable, Identifiable {
     let id: Int64
     var kind = ""
     var status = ""
@@ -51,7 +51,7 @@ struct AdminJob: Codable, Sendable, Hashable, Identifiable {
     var updatedAt = ""
 }
 
-struct AdminSession: Codable, Sendable, Hashable, Identifiable {
+nonisolated struct AdminSession: Codable, Sendable, Hashable, Identifiable {
     let id: String
     var username = ""
     var deviceName = ""
@@ -60,7 +60,7 @@ struct AdminSession: Codable, Sendable, Hashable, Identifiable {
     var current = false
 }
 
-struct AdminConnect: Codable, Sendable, Hashable {
+nonisolated struct AdminConnect: Codable, Sendable, Hashable {
     var mode = "standard"
     var funnelUrl = "", wanUrl = "", lanUrl = ""
     var requireApproval = true
@@ -68,17 +68,17 @@ struct AdminConnect: Codable, Sendable, Hashable {
     var publicURL: String { mode == "funnel" ? funnelUrl : wanUrl }
 }
 
-struct AdminFunnel: Codable, Sendable, Hashable {
+nonisolated struct AdminFunnel: Codable, Sendable, Hashable {
     var tailscale = "", dnsName = "", funnel = "", publicDns = "", https = "", error = ""
 }
 
-struct AdminPairCreated: Codable, Sendable, Hashable {
+nonisolated struct AdminPairCreated: Codable, Sendable, Hashable {
     let id: String
     let uri: String
     var expiresAt = ""
 }
 
-struct AdminPair: Codable, Sendable, Hashable, Identifiable {
+nonisolated struct AdminPair: Codable, Sendable, Hashable, Identifiable {
     let id: String
     var status = ""
     var username = ""
@@ -90,8 +90,8 @@ struct AdminPair: Codable, Sendable, Hashable, Identifiable {
     var spacedCode: String { verifyCode.count == 6 ? "\(verifyCode.prefix(3)) \(verifyCode.suffix(3))" : verifyCode }
 }
 
-private struct Probe: Decodable { var ok = false, error = "", latencyMs = 0 }
-private struct Retried: Decodable { var retried = 0 }
+private nonisolated struct Probe: Decodable { var ok = false, error = "", latencyMs = 0 }
+private nonisolated struct Retried: Decodable { var retried = 0 }
 
 // MARK: - Model
 
@@ -757,8 +757,8 @@ private struct AddStoreSheet: View {
 
 /** Browses folders on the server (the setup wizard's /admin/folders) to fill in a library path. */
 private struct ServerFolderPicker: View {
-    private struct Listing: Decodable {
-        struct Dir: Decodable { let name: String; let path: String; var library: String? }
+    private nonisolated struct Listing: Decodable {
+        nonisolated struct Dir: Decodable { let name: String; let path: String; var library: String? }
         let path: String
         let parent: String
         var library: String?

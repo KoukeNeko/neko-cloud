@@ -4,7 +4,7 @@ import MediaPlayer
 
 // Music models; hand-written until the contract generator covers them.
 
-struct Track: Codable, Sendable, Hashable, Identifiable {
+nonisolated struct Track: Codable, Sendable, Hashable, Identifiable {
     let id: String
     let title: String
     let artist: String
@@ -34,7 +34,7 @@ struct Track: Codable, Sendable, Hashable, Identifiable {
     var coverId: String? { hasCover ? id : nil }
 }
 
-struct MusicAlbum: Codable, Sendable, Hashable, Identifiable {
+nonisolated struct MusicAlbum: Codable, Sendable, Hashable, Identifiable {
     let id: String
     let title: String
     let artist: String
@@ -50,7 +50,7 @@ struct MusicAlbum: Codable, Sendable, Hashable, Identifiable {
     let addedAt: String
 }
 
-struct MusicArtist: Codable, Sendable, Hashable, Identifiable {
+nonisolated struct MusicArtist: Codable, Sendable, Hashable, Identifiable {
     let id: String
     let name: String
     let albums: Int
@@ -58,7 +58,7 @@ struct MusicArtist: Codable, Sendable, Hashable, Identifiable {
     var coverId: String? = nil
 }
 
-struct Playlist: Codable, Sendable, Hashable, Identifiable {
+nonisolated struct Playlist: Codable, Sendable, Hashable, Identifiable {
     let id: String
     let name: String
     let tracks: Int
@@ -67,7 +67,7 @@ struct Playlist: Codable, Sendable, Hashable, Identifiable {
     let updatedAt: String
 }
 
-struct MusicSummary: Codable, Sendable, Hashable {
+nonisolated struct MusicSummary: Codable, Sendable, Hashable {
     let albums: Int
     let tracks: Int
     let artists: Int
@@ -91,7 +91,7 @@ struct MusicSummary: Codable, Sendable, Hashable {
     var musicLibs: [String]? = nil
 }
 
-struct MusicLibrary: Codable, Sendable, Hashable { let id: String; let name: String; let tracks: Int }
+nonisolated struct MusicLibrary: Codable, Sendable, Hashable { let id: String; let name: String; let tracks: Int }
 
 /**
  * One of each song: the same file kept in two libraries (a backup of the music folder, say) is listed once,
@@ -118,12 +118,12 @@ extension MusicSummary {
     var sources: [LibScope.Offer] { (libraries ?? []).map { LibScope.Offer(id: $0.id, name: $0.name, count: $0.tracks) } }
 }
 
-struct MusicAlbumDetail: Codable, Sendable, Hashable { let album: MusicAlbum; let tracks: [Track] }
-struct MusicArtistDetail: Codable, Sendable, Hashable { let artist: MusicArtist; let albums: [MusicAlbum] }
-struct PlaylistDetail: Codable, Sendable, Hashable { let playlist: Playlist; let tracks: [Track] }
-private struct LyricsReply: Codable {
-    struct Word: Codable { let t: Double; let d: Double; let text: String; var bg: Bool? = nil }
-    struct Line: Codable {
+nonisolated struct MusicAlbumDetail: Codable, Sendable, Hashable { let album: MusicAlbum; let tracks: [Track] }
+nonisolated struct MusicArtistDetail: Codable, Sendable, Hashable { let artist: MusicArtist; let albums: [MusicAlbum] }
+nonisolated struct PlaylistDetail: Codable, Sendable, Hashable { let playlist: Playlist; let tracks: [Track] }
+private nonisolated struct LyricsReply: Codable {
+    nonisolated struct Word: Codable { let t: Double; let d: Double; let text: String; var bg: Bool? = nil }
+    nonisolated struct Line: Codable {
         let t: Double
         var end: Double? = nil
         let text: String
@@ -443,8 +443,8 @@ enum TrackCache {
 
 // MARK: - Lyrics
 
-struct Lyrics: Codable, Sendable {
-    struct Word: Codable, Sendable, Hashable {
+nonisolated struct Lyrics: Codable, Sendable {
+    nonisolated struct Word: Codable, Sendable, Hashable {
         let time: Double
         let duration: Double
         let text: String
@@ -452,11 +452,11 @@ struct Lyrics: Codable, Sendable {
         var background = false
     }
     /** A piece of a line's text; kana is the katakana reading of a kanji piece. */
-    struct Ruby: Codable, Sendable {
+    nonisolated struct Ruby: Codable, Sendable {
         let text: String
         var kana: String? = nil
     }
-    struct Line: Identifiable, Codable, Sendable {
+    nonisolated struct Line: Identifiable, Codable, Sendable {
         let id: Int
         let time: Double?
         let text: String

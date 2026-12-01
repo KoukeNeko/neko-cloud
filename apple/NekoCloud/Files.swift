@@ -110,7 +110,7 @@ import UniformTypeIdentifiers
 // MARK: - 最近 and 首頁 data
 
 /** A 最近 row: the item as it is now, with its latest action (the server's recentItem). */
-struct RecentItem: Codable, Sendable, Hashable, Identifiable {
+nonisolated struct RecentItem: Codable, Sendable, Hashable, Identifiable {
     var name: String
     var path: String
     var dir: Bool = false
@@ -135,7 +135,7 @@ struct RecentItem: Codable, Sendable, Hashable, Identifiable {
     var id: String { "\(lib ?? ""):\(path)" }
 }
 
-struct RecentListing: Codable, Sendable, Hashable {
+nonisolated struct RecentListing: Codable, Sendable, Hashable {
     var entries: [RecentItem]? = nil
 }
 

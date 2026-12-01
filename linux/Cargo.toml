@@ -1,0 +1,16 @@
+[package]
+name = "neko-cloud"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+adw = { package = "libadwaita", version = "0.9", features = ["v1_8"] }
+gtk = { package = "gtk4", version = "0.11", features = ["v4_16"] }
+gst = { package = "gstreamer", version = "0.25" }
+libsecret = "0.9"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ureq = { version = "2", features = ["json"] }
+
+[build-dependencies]
+glib-build-tools = "0.22"

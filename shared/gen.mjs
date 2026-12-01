@@ -824,6 +824,7 @@ const outputs = [
   { rel: "android/app/src/main/java/cloud/neko/app/NekoCore.kt", content: genKotlin(contract) },
   { rel: "apple/NekoCloud/NekoCore.swift", content: genSwift(contract) },
   { rel: "windows/src/neko_core.rs", content: genRust(contract) },
+  { rel: "linux/src/neko_core.rs", content: genRust(contract) },
   { rel: "shared/web/contract.js", content: genWebContractJs(contract) },
   { rel: "shared/web/contract.d.ts", content: genWebContractDts(contract) },
   { rel: "server/web/contract.js", content: genWebContractJs(contract) }, // the embedded web app imports it

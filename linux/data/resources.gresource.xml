@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<gresources>
+  <gresource prefix="/cloud/neko/NekoCloud/icons/scalable/actions">
+    <file preprocess="xml-stripblanks" alias="nc-heart-symbolic.svg">icons/scalable/actions/nc-heart-symbolic.svg</file>
+    <file preprocess="xml-stripblanks" alias="nc-heart-filled-symbolic.svg">icons/scalable/actions/nc-heart-filled-symbolic.svg</file>
+    <file preprocess="xml-stripblanks" alias="nc-lyrics-symbolic.svg">icons/scalable/actions/nc-lyrics-symbolic.svg</file>
+    <file preprocess="xml-stripblanks" alias="nc-upload-symbolic.svg">icons/scalable/actions/nc-upload-symbolic.svg</file>
+    <file preprocess="xml-stripblanks" alias="nc-waveform-symbolic.svg">icons/scalable/actions/nc-waveform-symbolic.svg</file>
+    <file preprocess="xml-stripblanks" alias="nc-sliders-symbolic.svg">icons/scalable/actions/nc-sliders-symbolic.svg</file>
+    <file preprocess="xml-stripblanks" alias="nc-backup-symbolic.svg">icons/scalable/actions/nc-backup-symbolic.svg</file>
+    <file preprocess="xml-stripblanks" alias="nc-radio-symbolic.svg">icons/scalable/actions/nc-radio-symbolic.svg</file>
+    <file preprocess="xml-stripblanks" alias="nc-quote-symbolic.svg">icons/scalable/actions/nc-quote-symbolic.svg</file>
+    <file preprocess="xml-stripblanks" alias="nc-translate-symbolic.svg">icons/scalable/actions/nc-translate-symbolic.svg</file>
+    <file preprocess="xml-stripblanks" alias="nc-cast-symbolic.svg">icons/scalable/actions/nc-cast-symbolic.svg</file>
+  </gresource>
+  <gresource prefix="/cloud/neko/NekoCloud/icons/scalable/apps">
+    <file preprocess="xml-stripblanks">cloud.neko.NekoCloud.svg</file>
+  </gresource>
+</gresources>

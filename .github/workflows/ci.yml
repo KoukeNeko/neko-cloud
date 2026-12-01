@@ -163,6 +163,32 @@ jobs:
             windows/target/release/*.pri
           if-no-files-found: error
 
+  # GTK 4 + libadwaita 1.8; Ubuntu's runner image ships an older libadwaita, so this builds in Fedora.
+  linux:
+    name: Linux
+    runs-on: ubuntu-latest
+    container: fedora:43
+    defaults:
+      run:
+        working-directory: linux
+    steps:
+      # git and tar for checkout and the cache; the en_US locale for the file-name collation test.
+      # Runs before checkout, so not from linux/.
+      - run: dnf install -y -q git tar gcc pkgconf-pkg-config gtk4-devel libadwaita-devel gstreamer1-devel libsecret-devel glibc-langpack-en
+        working-directory: /
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: linux
+      - run: cargo test
+      - run: cargo build --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: neko-cloud-linux
+          path: linux/target/release/neko-cloud
+          if-no-files-found: error
+
   # Images: every push to master is `latest`; a v1.2.3 tag adds `1.2.3` and `1.2`. Pull requests only build.
   image:
     name: Container images

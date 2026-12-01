@@ -1,0 +1,16 @@
+/* Loaded above the user's theme: rules a theme for ordinary widgets would otherwise reshape. */
+
+/* A theme may stretch a slider's line into its padding; progress lines have none. */
+scale.progress-line > trough { margin: 0; }
+
+/* The format menu sits among the sort chips as one of them, not as a form field. */
+dropdown.format-menu > button {
+  min-height: 24px;
+  padding: 0 6px 0 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: normal;
+  box-shadow: none;
+  background-color: color-mix(in srgb, currentColor 10%, transparent);
+}
+dropdown.format-menu arrow { -gtk-icon-size: 12px; }

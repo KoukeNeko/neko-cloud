@@ -1,0 +1,1263 @@
+//! What is playing: the queue, favourites and lyrics, played by GStreamer's playbin3 straight from the
+//! NAS (souphttpsrc sends the session's bearer token). One per app, as the Mac's Music.shared.
+
+use super::model::{Lyrics, LyricsReply, Track};
+use crate::api::{self, Session};
+use crate::ui::{self, Listeners};
+use gst::prelude::*;
+use gtk::glib;
+use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
+use std::rc::Rc;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Repeat {
+    Off,
+    All,
+    One,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Quality {
+    BitPerfect,
+    Lossless,
+    Bluetooth,
+    Lossy,
+}
+
+impl Quality {
+    pub fn title(self) -> &'static str {
+        match self {
+            Quality::BitPerfect => "無損直通",
+            Quality::Lossless => "無損",
+            Quality::Bluetooth => "藍牙壓縮傳輸",
+            Quality::Lossy => "標準音質",
+        }
+    }
+}
+
+pub struct State {
+    pub favs: HashSet<String>,
+    pub queue: Vec<Track>,
+    /// The queue as it was given, to go back to when shuffle is turned off.
+    given: Vec<Track>,
+    pub index: usize,
+    /// How many songs right after the current one were added with 插播下一首.
+    pub hand_queued: usize,
+    /// The album, playlist, artist or station the queue came from, for 來自「…」.
+    pub source: Option<String>,
+    pub playing: bool,
+    pub elapsed: f64,
+    pub duration: f64,
+    counted: Option<String>,
+    pub shuffle: bool,
+    pub repeat: Repeat,
+    pub autoplay: bool,
+    pub lyrics: Vec<Lyrics>,
+    pub selected_lyrics: usize,
+    /// None while loading.
+    pub lyrics_loaded: bool,
+    /// Every version has been asked for, and whether that answer is in.
+    lyrics_full: bool,
+    lyrics_full_loaded: bool,
+    /// Bumped whenever `lyrics` is replaced, so views know to redraw.
+    pub lyrics_rev: u64,
+    pub gapless: bool,
+    /// 對齊外接 DAC 取樣率: ask the sound server for each song's own sample rate.
+    pub match_rate: bool,
+    pub rate: f64,
+    pub ab: (Option<f64>, Option<f64>),
+    pub sleep_end: Option<Instant>,
+    pub sleep_after: bool,
+    pub volume: f64,
+    /// The chosen output device's name; None is the system default.
+    pub output: Option<String>,
+    pub output_bluetooth: bool,
+    /// Every song in the library, for 自動播放.
+    pub library: Vec<Track>,
+}
+
+impl State {
+    fn reset_lyrics(&mut self) {
+        self.lyrics = vec![];
+        self.selected_lyrics = 0;
+        self.lyrics_loaded = false;
+        self.lyrics_full = false;
+        self.lyrics_full_loaded = false;
+        self.lyrics_rev += 1;
+    }
+
+    pub fn current(&self) -> Option<&Track> {
+        self.queue.get(self.index)
+    }
+
+    pub fn up_next(&self) -> &[Track] {
+        if self.queue.is_empty() {
+            &[]
+        } else {
+            &self.queue[self.index + 1..]
+        }
+    }
+
+    pub fn lyrics(&self) -> Option<&Lyrics> {
+        self.lyrics.get(self.selected_lyrics)
+    }
+
+    pub fn has_sleep(&self) -> bool {
+        self.sleep_after || self.sleep_end.is_some()
+    }
+
+    /// Moving on uses up the songs added by hand; going back leaves none ahead of the rest.
+    fn set_index(&mut self, i: usize) {
+        if i > self.index {
+            self.hand_queued = self.hand_queued.saturating_sub(i - self.index);
+        } else if i < self.index {
+            self.hand_queued = 0;
+        }
+        self.index = i;
+    }
+
+    pub fn quality(&self, t: &Track) -> Quality {
+        if !super::model::is_lossless(&t.codec) {
+            Quality::Lossy
+        } else if self.output_bluetooth {
+            Quality::Bluetooth
+        } else if self.rate != 1.0 {
+            Quality::Lossless
+        } else {
+            Quality::BitPerfect
+        }
+    }
+}
+
+/// Shows a toast with the text.
+pub type Notify = Box<dyn Fn(&str)>;
+
+pub struct Player {
+    pub st: RefCell<State>,
+    /// The queue, the song, play/pause, favourites or a setting changed.
+    pub changed: Listeners,
+    /// The position moved (every 150 ms while playing).
+    pub tick: Listeners,
+    /// A toast to show; the music view shows these.
+    pub notify: RefCell<Option<Notify>>,
+    session: RefCell<Option<Session>>,
+    playbin: gst::Element,
+    token: Arc<Mutex<String>>,
+    gapless_next: Arc<Mutex<Option<GaplessNext>>>,
+    /// What `request_rate` asks for now, for sinks playbin adds later.
+    wanted_rate: Arc<AtomicU32>,
+    /// Bumped on every load, so a late stream URL for an earlier song is dropped.
+    generation: Cell<u64>,
+    _bus: RefCell<Option<gst::bus::BusWatchGuard>>,
+}
+
+thread_local! {
+    static PLAYER: Rc<Player> = Player::new();
+}
+
+pub fn player() -> Rc<Player> {
+    PLAYER.with(|p| p.clone())
+}
+
+/// The song playbin moves on to by itself when the current one ends (gapless).
+struct GaplessNext {
+    id: String,
+    uri: String,
+    /// The sample rate to ask the sound server for, or 0 (see `request_rate`).
+    rate: u32,
+    /// about-to-finish has handed the URL to playbin.
+    handed: bool,
+}
+
+/// Asks the sound server to run at `rate` (PipeWire's `node.rate`, honoured when the rate is in
+/// its allowed-rates), or with 0 holds the rate it already runs at: pipewire-pulse would otherwise
+/// follow each stream's rate. A sink reads this when it next opens a stream.
+fn request_rate(sink: &gst::Element, rate: u32) {
+    if sink.has_property("stream-properties") {
+        let props = gst::Structure::builder("props");
+        let props = if rate > 0 {
+            props.field("node.rate", format!("1/{rate}"))
+        } else {
+            // A string: pulsesink drops non-string properties.
+            props.field("node.lock-rate", "true")
+        };
+        sink.set_property("stream-properties", props.build());
+    }
+}
+
+fn request_rate_everywhere(playbin: &gst::Element, rate: u32) {
+    if let Some(bin) = playbin.downcast_ref::<gst::Bin>() {
+        for e in bin.iterate_recurse().into_iter().flatten() {
+            request_rate(&e, rate);
+        }
+    }
+}
+
+impl Player {
+    fn new() -> Rc<Player> {
+        let playbin = gst::ElementFactory::make("playbin3")
+            .build()
+            .or_else(|_| gst::ElementFactory::make("playbin").build())
+            .expect("GStreamer playbin");
+        // Keeps the pitch when the speed changes.
+        if let Ok(f) = gst::ElementFactory::make("scaletempo").build() {
+            playbin.set_property("audio-filter", &f);
+        }
+        // Audio only: no video window for files with cover art streams.
+        playbin.set_property_from_str("flags", "audio+soft-volume");
+        let token: Arc<Mutex<String>> = Arc::default();
+        let t2 = token.clone();
+        playbin.connect("source-setup", false, move |args| {
+            let src = args[1].get::<gst::Element>().ok()?;
+            if src.has_property("extra-headers") {
+                let headers = gst::Structure::builder("headers")
+                    .field("Authorization", format!("Bearer {}", t2.lock().unwrap()))
+                    .build();
+                src.set_property("extra-headers", &headers);
+            }
+            None
+        });
+        let gapless_next: Arc<Mutex<Option<GaplessNext>>> = Arc::default();
+        let wanted_rate: Arc<AtomicU32> = Arc::default();
+        let (g2, w2) = (gapless_next.clone(), wanted_rate.clone());
+        // Runs on a streaming thread: hands playbin the next song's URL before this one runs out.
+        playbin.connect("about-to-finish", false, move |args| {
+            let pb = args[0].get::<gst::Element>().ok()?;
+            if let Some(next) = g2.lock().unwrap().as_mut() {
+                pb.set_property("uri", &next.uri);
+                next.handed = true;
+                w2.store(next.rate, Ordering::Relaxed);
+                request_rate_everywhere(&pb, next.rate);
+            }
+            None
+        });
+        let w2 = wanted_rate.clone();
+        playbin.connect("deep-element-added", false, move |args| {
+            let e = args[2].get::<gst::Element>().ok()?;
+            request_rate(&e, w2.load(Ordering::Relaxed));
+            None
+        });
+        let st = State {
+            favs: HashSet::new(),
+            queue: vec![],
+            given: vec![],
+            index: 0,
+            hand_queued: 0,
+            source: None,
+            playing: false,
+            elapsed: 0.0,
+            duration: 0.0,
+            counted: None,
+            shuffle: false,
+            repeat: Repeat::Off,
+            autoplay: true,
+            lyrics: vec![],
+            selected_lyrics: 0,
+            lyrics_loaded: false,
+            lyrics_full: false,
+            lyrics_full_loaded: false,
+            lyrics_rev: 0,
+            gapless: true,
+            match_rate: false,
+            rate: 1.0,
+            ab: (None, None),
+            sleep_end: None,
+            sleep_after: false,
+            volume: 1.0,
+            output: None,
+            output_bluetooth: false,
+            library: vec![],
+        };
+        let p = Rc::new(Player {
+            st: RefCell::new(st),
+            changed: Listeners::default(),
+            tick: Listeners::default(),
+            notify: RefCell::new(None),
+            session: RefCell::new(None),
+            playbin,
+            token,
+            gapless_next,
+            wanted_rate,
+            generation: Cell::new(0),
+            _bus: RefCell::new(None),
+        });
+        let weak = Rc::downgrade(&p);
+        let guard = p
+            .playbin
+            .bus()
+            .expect("bus")
+            .add_watch_local(move |_, msg| {
+                if let Some(p) = weak.upgrade() {
+                    p.on_message(msg);
+                }
+                glib::ControlFlow::Continue
+            })
+            .expect("bus watch");
+        *p._bus.borrow_mut() = Some(guard);
+        let weak = Rc::downgrade(&p);
+        glib::timeout_add_local(Duration::from_millis(150), move || {
+            let Some(p) = weak.upgrade() else {
+                return glib::ControlFlow::Break;
+            };
+            p.on_tick();
+            glib::ControlFlow::Continue
+        });
+        p
+    }
+
+    pub fn set_session(&self, s: &Session) {
+        *self.token.lock().unwrap() = s.token.clone();
+        *self.session.borrow_mut() = Some(s.clone());
+    }
+
+    pub(super) fn session(&self) -> Option<Session> {
+        self.session.borrow().clone()
+    }
+
+    fn toast(&self, text: &str) {
+        match self.notify.borrow().as_ref() {
+            Some(f) => f(text),
+            None => eprintln!("{text}"),
+        }
+    }
+
+    // ---- GStreamer ----
+
+    fn on_message(self: &Rc<Self>, msg: &gst::Message) {
+        use gst::MessageView;
+        match msg.view() {
+            MessageView::Eos(_) => {
+                if self.st.borrow().sleep_after {
+                    return self.finish_sleep();
+                }
+                self.advance(true);
+            }
+            MessageView::Error(e) => {
+                eprintln!("playback: {} ({:?})", e.error(), e.debug());
+                self.playbin.set_state(gst::State::Null).ok();
+                self.st.borrow_mut().playing = false;
+                self.changed.emit();
+                self.toast("無法播放這首歌曲。");
+            }
+            MessageView::StateChanged(s) if s.src() == Some(self.playbin.upcast_ref()) => {
+                let on = s.current() == gst::State::Playing;
+                if self.st.borrow().playing != on {
+                    self.st.borrow_mut().playing = on;
+                    self.changed.emit();
+                }
+            }
+            MessageView::StreamStart(_) => {
+                // GStreamer moved on to the preloaded song by itself. The first song's own
+                // StreamStart arrives after the next one is lined up, so only a handed-over URL counts.
+                let next = {
+                    let mut g = self.gapless_next.lock().unwrap();
+                    if g.as_ref().is_some_and(|n| n.handed) {
+                        g.take()
+                    } else {
+                        None
+                    }
+                };
+                if let Some(next) = next {
+                    self.gapless_advanced(&next.id);
+                }
+            }
+            MessageView::DurationChanged(_) => {
+                if let Some(d) = self.playbin.query_duration::<gst::ClockTime>() {
+                    self.st.borrow_mut().duration = d.seconds_f64();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn on_tick(self: &Rc<Self>) {
+        let (playing, sleep_end) = {
+            let st = self.st.borrow();
+            (st.playing, st.sleep_end)
+        };
+        if let Some(end) = sleep_end {
+            if Instant::now() >= end {
+                self.finish_sleep();
+            } else {
+                self.tick.emit();
+            }
+        }
+        if !playing {
+            return;
+        }
+        let Some(pos) = self.playbin.query_position::<gst::ClockTime>() else {
+            return;
+        };
+        let sec = pos.seconds_f64();
+        self.st.borrow_mut().elapsed = sec;
+        self.count_play(sec);
+        let ab = self.st.borrow().ab;
+        if let (Some(a), Some(b)) = ab
+            && b > a + 0.4
+            && sec >= b
+        {
+            self.seek(a);
+        }
+        self.tick.emit();
+    }
+
+    /// A listen counts after 30 seconds, or halfway through a shorter song.
+    fn count_play(&self, sec: f64) {
+        let id = {
+            let mut st = self.st.borrow_mut();
+            let Some(t) = st.current() else { return };
+            let id = t.id.clone();
+            if st.counted.as_deref() == Some(id.as_str())
+                || st.duration <= 0.0
+                || sec < 30f64.min(st.duration / 2.0)
+            {
+                return;
+            }
+            st.counted = Some(id.clone());
+            id
+        };
+        let Some(s) = self.session() else { return };
+        // A lost count only thins 最近播放; not worth interrupting the music for.
+        ui::spawn(
+            move || s.send("POST", &api::paths::music_play(&id), &[], None),
+            |r| {
+                if let Err(e) = r {
+                    eprintln!("play count: {e}");
+                }
+            },
+        );
+    }
+
+    /// Plays the current song from the start.
+    fn load(self: &Rc<Self>) {
+        let Some(t) = self.st.borrow().current().cloned() else {
+            return;
+        };
+        let Some(s) = self.session() else { return };
+        {
+            let mut st = self.st.borrow_mut();
+            st.ab = (None, None);
+            st.elapsed = 0.0;
+            st.counted = None;
+            st.duration = t.duration_ms as f64 / 1000.0;
+            st.reset_lyrics();
+        }
+        *self.gapless_next.lock().unwrap() = None;
+        self.generation.set(self.generation.get() + 1);
+        let generation = self.generation.get();
+        self.changed.emit();
+        let p = self.clone();
+        let id = t.id.clone();
+        let rate = self.rate_for(&t);
+        // The URL can mean a LAN probe, so it is worked out off the main thread.
+        ui::spawn(
+            move || s.url(&api::paths::music_stream(&id)),
+            move |uri| {
+                if p.generation.get() != generation {
+                    return;
+                }
+                p.playbin.set_state(gst::State::Null).ok();
+                p.request_rate(rate);
+                p.playbin.set_property("uri", &uri);
+                p.playbin.set_property("volume", p.st.borrow().volume);
+                p.playbin.set_state(gst::State::Playing).ok();
+                if p.st.borrow().rate != 1.0 {
+                    p.apply_rate_when_ready();
+                }
+                p.sync_gapless();
+            },
+        );
+        self.fetch_lyrics(&t.id, true);
+    }
+
+    // ---- favourites ----
+
+    pub fn load_favs(self: &Rc<Self>) {
+        let Some(s) = self.session() else { return };
+        let p = self.clone();
+        ui::spawn(
+            move || s.get::<Vec<Track>>(api::paths::MUSIC_TRACKS, &[("fav", "1")]),
+            move |r| match r {
+                Ok(list) => {
+                    let favs: HashSet<String> = list.into_iter().map(|t| t.id).collect();
+                    if favs != p.st.borrow().favs {
+                        p.st.borrow_mut().favs = favs;
+                        p.changed.emit();
+                    }
+                }
+                Err(e) => eprintln!("favourites: {e}"),
+            },
+        );
+    }
+
+    pub fn is_fav(&self, id: &str) -> bool {
+        self.st.borrow().favs.contains(id)
+    }
+
+    pub fn toggle_fav(self: &Rc<Self>, id: &str) {
+        let on = !self.is_fav(id);
+        self.set_fav(id, on);
+    }
+
+    pub fn set_fav(self: &Rc<Self>, id: &str, on: bool) {
+        let Some(s) = self.session() else { return };
+        {
+            let mut st = self.st.borrow_mut();
+            if on {
+                st.favs.insert(id.to_string())
+            } else {
+                st.favs.remove(id)
+            };
+        }
+        self.changed.emit();
+        let (p, id) = (self.clone(), id.to_string());
+        let path = if on {
+            api::paths::music_favorite_put(&id)
+        } else {
+            api::paths::music_favorite_delete(&id)
+        };
+        ui::spawn(
+            move || s.send(if on { "PUT" } else { "DELETE" }, &path, &[], None),
+            move |r| {
+                if let Err(e) = r {
+                    let mut st = p.st.borrow_mut();
+                    if on {
+                        st.favs.remove(&id)
+                    } else {
+                        st.favs.insert(id.clone())
+                    };
+                    drop(st);
+                    p.changed.emit();
+                    p.toast(&e);
+                }
+            },
+        );
+    }
+
+    // ---- queue ----
+
+    /// With `shuffled`, `at` (when given) still plays first: the song the user just picked.
+    pub fn play(
+        self: &Rc<Self>,
+        tracks: &[Track],
+        at: Option<usize>,
+        shuffled: bool,
+        source: Option<&str>,
+    ) {
+        if tracks.is_empty() {
+            return;
+        }
+        {
+            let mut st = self.st.borrow_mut();
+            st.given = tracks.to_vec();
+            st.source = source.map(str::to_string);
+            st.hand_queued = 0;
+            if shuffled {
+                let mut q = tracks.to_vec();
+                shuffle(&mut q);
+                if let Some(id) = at.and_then(|i| tracks.get(i)).map(|t| t.id.clone())
+                    && let Some(j) = q.iter().position(|t| t.id == id)
+                {
+                    q.swap(0, j);
+                }
+                st.queue = q;
+                st.index = 0;
+                st.shuffle = true;
+            } else {
+                st.queue = tracks.to_vec();
+                st.index = at.unwrap_or(0).min(tracks.len() - 1);
+                st.shuffle = false;
+            }
+        }
+        self.load();
+    }
+
+    pub fn toggle(&self) {
+        if self.st.borrow().current().is_none() {
+            return;
+        }
+        let playing = self.st.borrow().playing;
+        self.playbin
+            .set_state(if playing {
+                gst::State::Paused
+            } else {
+                gst::State::Playing
+            })
+            .ok();
+    }
+
+    pub fn next(self: &Rc<Self>) {
+        self.advance(false);
+    }
+
+    /// Back to the start of the song, or to the one before when it has only just begun.
+    pub fn previous(self: &Rc<Self>) {
+        let (elapsed, index, repeat, len) = {
+            let st = self.st.borrow();
+            (st.elapsed, st.index, st.repeat, st.queue.len())
+        };
+        if len == 0 {
+            return;
+        }
+        if elapsed > 3.0 || (index == 0 && repeat != Repeat::All) {
+            return self.seek(0.0);
+        }
+        self.st
+            .borrow_mut()
+            .set_index(if index == 0 { len - 1 } else { index - 1 });
+        self.load();
+    }
+
+    pub fn seek(&self, t: f64) {
+        let clamped = t.clamp(0.0, self.st.borrow().duration.max(0.0));
+        self.st.borrow_mut().elapsed = clamped;
+        let rate = self.st.borrow().rate;
+        let pos = gst::ClockTime::from_nseconds((clamped * 1e9) as u64);
+        let flags = gst::SeekFlags::FLUSH | gst::SeekFlags::ACCURATE;
+        let r = if rate == 1.0 {
+            self.playbin.seek_simple(flags, pos)
+        } else {
+            self.playbin.seek(
+                rate,
+                flags,
+                gst::SeekType::Set,
+                pos,
+                gst::SeekType::None,
+                gst::ClockTime::NONE,
+            )
+        };
+        if let Err(e) = r {
+            eprintln!("seek: {e}");
+        }
+        self.tick.emit();
+    }
+
+    pub fn nudge(&self, by: f64) {
+        let e = self.st.borrow().elapsed;
+        self.seek(e + by);
+    }
+
+    pub fn set_volume(&self, v: f64) {
+        self.st.borrow_mut().volume = v;
+        self.playbin.set_property("volume", v);
+    }
+
+    pub fn set_rate(&self, rate: f64) {
+        self.st.borrow_mut().rate = rate;
+        let e = self.st.borrow().elapsed;
+        self.seek(e);
+        self.changed.emit();
+    }
+
+    /// A rate seek only takes once the stream is prerolled.
+    fn apply_rate_when_ready(self: &Rc<Self>) {
+        let p = self.clone();
+        let generation = self.generation.get();
+        glib::timeout_add_local(Duration::from_millis(100), move || {
+            if p.generation.get() != generation {
+                return glib::ControlFlow::Break;
+            }
+            let (_, cur, _) = p.playbin.state(gst::ClockTime::ZERO);
+            if cur < gst::State::Paused {
+                return glib::ControlFlow::Continue;
+            }
+            p.seek(p.st.borrow().elapsed);
+            glib::ControlFlow::Break
+        });
+    }
+
+    pub fn set_shuffle(&self, on: bool) {
+        {
+            let mut st = self.st.borrow_mut();
+            let Some(cur) = st.current().cloned() else {
+                return;
+            };
+            if on == st.shuffle {
+                return;
+            }
+            st.shuffle = on;
+            st.hand_queued = 0;
+            if on {
+                let index = st.index;
+                let mut rest: Vec<Track> = st
+                    .queue
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, _)| *i != index)
+                    .map(|(_, t)| t.clone())
+                    .collect();
+                shuffle(&mut rest);
+                st.queue = std::iter::once(cur).chain(rest).collect();
+                st.index = 0;
+            } else {
+                // Back to the given order, without the songs removed meanwhile.
+                let kept: HashSet<String> = st.queue.iter().map(|t| t.id.clone()).collect();
+                st.queue = st
+                    .given
+                    .iter()
+                    .filter(|t| kept.contains(&t.id))
+                    .cloned()
+                    .collect();
+                st.index = st.queue.iter().position(|t| t.id == cur.id).unwrap_or(0);
+            }
+        }
+        self.sync_gapless();
+        self.changed.emit();
+    }
+
+    pub fn cycle_repeat(&self) {
+        {
+            let mut st = self.st.borrow_mut();
+            st.repeat = match st.repeat {
+                Repeat::Off => Repeat::All,
+                Repeat::All => Repeat::One,
+                Repeat::One => Repeat::Off,
+            };
+        }
+        self.sync_gapless();
+        self.changed.emit();
+    }
+
+    /// Inserts `t` right after the playing song.
+    pub fn play_next(self: &Rc<Self>, t: &Track) {
+        if self.st.borrow().queue.is_empty() {
+            return self.play(std::slice::from_ref(t), None, false, None);
+        }
+        {
+            let mut st = self.st.borrow_mut();
+            let at = (st.index + 1).min(st.queue.len());
+            st.queue.insert(at, t.clone());
+            st.hand_queued += 1;
+        }
+        self.sync_gapless();
+        self.changed.emit();
+        self.toast("已設為下一首播放");
+    }
+
+    /// `offset` counts from the first song after the current one.
+    pub fn remove_up_next(&self, offsets: std::ops::Range<usize>) {
+        {
+            let mut st = self.st.borrow_mut();
+            let hand = st.hand_queued;
+            st.hand_queued -= offsets.clone().filter(|o| *o < hand).count();
+            let base = st.index + 1;
+            st.queue.drain(base + offsets.start..base + offsets.end);
+        }
+        self.sync_gapless();
+        self.changed.emit();
+    }
+
+    /// Moves one song of Up Next from `from` to `to` (both counted after the current song).
+    pub fn move_up_next(&self, from: usize, to: usize) {
+        {
+            let mut st = self.st.borrow_mut();
+            let base = st.index + 1;
+            if base + from >= st.queue.len() || base + to >= st.queue.len() {
+                return;
+            }
+            // Dropped inside the 插播下一首 group, a song joins it; moved out of it, it leaves.
+            let hand = st.hand_queued;
+            if from < hand && to >= hand {
+                st.hand_queued -= 1;
+            } else if from >= hand && to < hand {
+                st.hand_queued += 1;
+            }
+            let t = st.queue.remove(base + from);
+            st.queue.insert(base + to, t);
+        }
+        self.sync_gapless();
+        self.changed.emit();
+    }
+
+    pub fn jump_up_next(self: &Rc<Self>, offset: usize) {
+        let i = self.st.borrow().index + offset + 1;
+        self.st.borrow_mut().set_index(i);
+        self.load();
+    }
+
+    pub fn set_autoplay(&self, on: bool) {
+        self.st.borrow_mut().autoplay = on;
+        self.changed.emit();
+    }
+
+    pub fn stop(&self) {
+        self.generation.set(self.generation.get() + 1);
+        self.playbin.set_state(gst::State::Null).ok();
+        *self.gapless_next.lock().unwrap() = None;
+        {
+            let mut st = self.st.borrow_mut();
+            st.queue.clear();
+            st.given.clear();
+            st.index = 0;
+            st.hand_queued = 0;
+            st.source = None;
+            st.elapsed = 0.0;
+            st.duration = 0.0;
+            st.playing = false;
+            st.lyrics.clear();
+            st.ab = (None, None);
+            st.sleep_end = None;
+            st.sleep_after = false;
+            st.favs.clear();
+            st.library.clear();
+        }
+        self.session.borrow_mut().take();
+        self.token.lock().unwrap().clear();
+        self.changed.emit();
+    }
+
+    fn advance(self: &Rc<Self>, auto: bool) {
+        let (repeat, index, len, autoplay) = {
+            let st = self.st.borrow();
+            (st.repeat, st.index, st.queue.len(), st.autoplay)
+        };
+        if auto && repeat == Repeat::One {
+            self.seek(0.0);
+            self.playbin.set_state(gst::State::Playing).ok();
+            return;
+        }
+        if index + 1 < len {
+            self.st.borrow_mut().set_index(index + 1);
+            return self.load();
+        }
+        if repeat != Repeat::Off && len > 0 {
+            self.st.borrow_mut().set_index(0);
+            return self.load();
+        }
+        if autoplay {
+            let extra: Vec<Track> = {
+                let st = self.st.borrow();
+                let played: HashSet<&str> = st.queue.iter().map(|t| t.id.as_str()).collect();
+                let mut pool: Vec<Track> = st
+                    .library
+                    .iter()
+                    .filter(|t| !played.contains(t.id.as_str()))
+                    .cloned()
+                    .collect();
+                shuffle(&mut pool);
+                pool.truncate(15);
+                pool
+            };
+            if !extra.is_empty() {
+                {
+                    let mut st = self.st.borrow_mut();
+                    st.queue.extend(extra.iter().cloned());
+                    st.given.extend(extra);
+                    st.set_index(index + 1);
+                }
+                return self.load();
+            }
+        }
+        self.playbin.set_state(gst::State::Paused).ok();
+        self.seek(0.0);
+    }
+
+    // ---- gapless ----
+
+    fn next_for_gapless(&self) -> Option<Track> {
+        let st = self.st.borrow();
+        if !st.gapless || st.sleep_after || st.repeat == Repeat::One {
+            return None;
+        }
+        st.queue
+            .get(st.index + 1)
+            .or(if st.repeat == Repeat::All {
+                st.queue.first()
+            } else {
+                None
+            })
+            .cloned()
+    }
+
+    /// Tells playbin's about-to-finish which song follows, whenever the queue or settings change.
+    fn sync_gapless(&self) {
+        {
+            let mut g = self.gapless_next.lock().unwrap();
+            // Already handed to playbin: it will play next whatever the queue says now.
+            if g.as_ref().is_some_and(|n| n.handed) {
+                return;
+            }
+            *g = None;
+        }
+        let (Some(next), Some(s)) = (self.next_for_gapless(), self.session()) else {
+            return;
+        };
+        let slot = self.gapless_next.clone();
+        let id = next.id.clone();
+        let rate = self.rate_for(&next);
+        let generation = self.generation.get();
+        let me = player();
+        ui::spawn(
+            move || s.url(&api::paths::music_stream(&id)),
+            move |uri| {
+                if me.generation.get() == generation
+                    && me.next_for_gapless().is_some_and(|t| t.id == next.id)
+                {
+                    *slot.lock().unwrap() = Some(GaplessNext {
+                        id: next.id,
+                        uri,
+                        rate,
+                        handed: false,
+                    });
+                }
+            },
+        );
+    }
+
+    /// The preloaded song started: move the queue along as if it had been picked.
+    fn gapless_advanced(self: &Rc<Self>, id: &str) {
+        {
+            let mut st = self.st.borrow_mut();
+            let next = if st.index + 1 < st.queue.len() {
+                st.index + 1
+            } else {
+                0
+            };
+            if st.queue.get(next).map(|t| t.id.as_str()) != Some(id) {
+                return;
+            }
+            st.set_index(next);
+            st.elapsed = 0.0;
+            st.counted = None;
+            st.ab = (None, None);
+            st.duration = st.queue[next].duration_ms as f64 / 1000.0;
+            st.reset_lyrics();
+        }
+        self.generation.set(self.generation.get() + 1);
+        self.changed.emit();
+        self.sync_gapless();
+        self.fetch_lyrics(id, true);
+    }
+
+    pub fn set_gapless(&self, on: bool) {
+        self.st.borrow_mut().gapless = on;
+        self.sync_gapless();
+        self.changed.emit();
+    }
+
+    // ---- sample rate ----
+
+    /// The song's own rate when 對齊外接 DAC 取樣率 is on; 0 holds the rate the sound server runs at.
+    fn rate_for(&self, t: &Track) -> u32 {
+        if self.st.borrow().match_rate && t.sample_rate > 0 {
+            t.sample_rate as u32
+        } else {
+            0
+        }
+    }
+
+    fn request_rate(&self, rate: u32) {
+        self.wanted_rate.store(rate, Ordering::Relaxed);
+        request_rate_everywhere(&self.playbin, rate);
+    }
+
+    /// The output is shared by every app, so like the Mac this is off until turned on.
+    /// shortcut: takes effect from the next song (the sink reads it when it opens a stream); reopen the stream here if that matters.
+    pub fn set_match_rate(&self, on: bool) {
+        self.st.borrow_mut().match_rate = on;
+        let rate = self.st.borrow().current().map_or(0, |t| self.rate_for(t));
+        self.request_rate(rate);
+        // The preloaded song carries its own rate; line it up again.
+        let unhanded = self
+            .gapless_next
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|n| !n.handed);
+        if unhanded {
+            self.sync_gapless();
+        }
+        self.changed.emit();
+    }
+
+    // ---- A-B loop ----
+
+    pub fn set_loop_a(&self) {
+        let mut st = self.st.borrow_mut();
+        let now = st.elapsed;
+        st.ab.0 = Some(now);
+        if st.ab.1.is_some_and(|b| b <= now + 0.4) {
+            st.ab.1 = None;
+        }
+        drop(st);
+        self.changed.emit();
+    }
+
+    pub fn set_loop_b(&self) {
+        let (now, a) = {
+            let st = self.st.borrow();
+            (st.elapsed, st.ab.0)
+        };
+        match a {
+            Some(a) if now > a + 0.4 => {
+                self.st.borrow_mut().ab.1 = Some(now);
+                self.seek(a);
+            }
+            _ => self.st.borrow_mut().ab = (Some(now), None),
+        }
+        self.changed.emit();
+    }
+
+    pub fn clear_loop(&self) {
+        self.st.borrow_mut().ab = (None, None);
+        self.changed.emit();
+    }
+
+    // ---- sleep timer ----
+
+    pub fn set_sleep_minutes(&self, m: u64) {
+        {
+            let mut st = self.st.borrow_mut();
+            st.sleep_after = false;
+            st.sleep_end = Some(Instant::now() + Duration::from_secs(m * 60));
+        }
+        self.sync_gapless();
+        self.changed.emit();
+        self.toast(&format!("已設定在 {m} 分鐘後停止播放"));
+    }
+
+    pub fn set_sleep_after_track(&self) {
+        {
+            let mut st = self.st.borrow_mut();
+            st.sleep_end = None;
+            st.sleep_after = true;
+        }
+        self.sync_gapless();
+        self.changed.emit();
+        self.toast("已設定在這首歌播完後停止播放");
+    }
+
+    pub fn clear_sleep(&self) {
+        {
+            let mut st = self.st.borrow_mut();
+            st.sleep_end = None;
+            st.sleep_after = false;
+        }
+        self.sync_gapless();
+        self.changed.emit();
+    }
+
+    fn finish_sleep(&self) {
+        self.clear_sleep();
+        self.playbin.set_state(gst::State::Paused).ok();
+        self.toast("已依睡眠定時器停止播放");
+    }
+
+    // ---- output ----
+
+    /// The sound outputs GStreamer can see, by name, with whether each is a Bluetooth device.
+    pub fn outputs() -> Vec<(gst::Device, String, bool)> {
+        let monitor = gst::DeviceMonitor::new();
+        monitor.add_filter(Some("Audio/Sink"), None);
+        if monitor.start().is_err() {
+            return vec![];
+        }
+        let list = monitor
+            .devices()
+            .into_iter()
+            .map(|d| {
+                let props = d.properties().map(|p| p.to_string()).unwrap_or_default();
+                let name = d.display_name().to_string();
+                (
+                    d,
+                    name,
+                    props.contains("bluez") || props.contains("bluetooth"),
+                )
+            })
+            .collect();
+        monitor.stop();
+        list
+    }
+
+    /// Switches the output; None is the system default. playbin takes a new sink only when stopped.
+    pub fn set_output(self: &Rc<Self>, device: Option<(&gst::Device, &str, bool)>) {
+        let sink = match device {
+            Some((d, ..)) => match d.create_element(None) {
+                Ok(e) => Some(e),
+                Err(e) => return self.toast(&format!("無法切換輸出裝置：{e}")),
+            },
+            None => None,
+        };
+        let (was_playing, at) = {
+            let st = self.st.borrow();
+            (st.playing, st.elapsed)
+        };
+        let (_, cur, _) = self.playbin.state(gst::ClockTime::ZERO);
+        self.playbin.set_state(gst::State::Null).ok();
+        self.playbin.set_property("audio-sink", sink.as_ref());
+        {
+            let mut st = self.st.borrow_mut();
+            st.output = device.map(|(_, n, _)| n.to_string());
+            st.output_bluetooth = device.is_some_and(|(_, _, bt)| bt);
+        }
+        if cur >= gst::State::Paused {
+            self.playbin
+                .set_state(if was_playing {
+                    gst::State::Playing
+                } else {
+                    gst::State::Paused
+                })
+                .ok();
+            let p = self.clone();
+            glib::timeout_add_local_once(Duration::from_millis(300), move || p.seek(at));
+        }
+        self.changed.emit();
+    }
+
+    // ---- lyrics ----
+
+    /// `quick` asks only what the NAS already has; the full list (asking the providers) comes when
+    /// the lyrics are shown.
+    fn fetch_lyrics(self: &Rc<Self>, id: &str, quick: bool) {
+        if quick && let Some(saved) = lyrics_cache::read(id) {
+            let mut st = self.st.borrow_mut();
+            st.lyrics = vec![saved];
+            st.selected_lyrics = 0;
+            st.lyrics_loaded = true;
+            st.lyrics_rev += 1;
+            drop(st);
+            self.changed.emit();
+            return;
+        }
+        let Some(s) = self.session() else { return };
+        let (p, id) = (self.clone(), id.to_string());
+        let path = api::paths::music_lyrics(&id);
+        ui::spawn(
+            move || {
+                let mut q = vec![("kana", "1"), ("sources", "1")];
+                if quick {
+                    q.push(("quick", "1"));
+                }
+                s.get::<LyricsReply>(&path, &q)
+            },
+            move |r| {
+                if p.st.borrow().current().map(|t| t.id.as_str()) != Some(id.as_str()) {
+                    return;
+                }
+                let mut st = p.st.borrow_mut();
+                match r {
+                    // The quick answer can land after the full one; it has nothing to add then.
+                    Ok(reply) if reply.quick && st.lyrics_full_loaded => return,
+                    Ok(reply) => {
+                        let was_quick = reply.quick;
+                        let mut versions = reply.versions();
+                        if !was_quick {
+                            // The version kept for this song stays; otherwise word-by-word timing
+                            // wins over line timing.
+                            let saved = lyrics_cache::read(&id);
+                            if let Some(saved) = &saved
+                                && !versions.iter().any(|v| v.source == saved.source)
+                            {
+                                versions.insert(0, saved.clone());
+                            }
+                            st.selected_lyrics = saved
+                                .and_then(|s| versions.iter().position(|v| v.source == s.source))
+                                .or_else(|| versions.iter().position(|v| v.words))
+                                .unwrap_or(0);
+                            st.lyrics = versions;
+                            st.lyrics_full_loaded = true;
+                            st.lyrics_rev += 1;
+                            if let Some(l) = st.lyrics() {
+                                lyrics_cache::write(&id, l);
+                            }
+                        } else if versions.first().is_some_and(|v| !v.lines.is_empty()) {
+                            st.selected_lyrics = 0;
+                            st.lyrics = versions;
+                            st.lyrics_rev += 1;
+                        }
+                        st.lyrics_loaded = !st.lyrics.is_empty() || !was_quick;
+                    }
+                    Err(e) => {
+                        eprintln!("lyrics: {e}");
+                        st.lyrics_loaded = true;
+                    }
+                }
+                drop(st);
+                p.changed.emit();
+            },
+        );
+    }
+
+    /// Every version of the playing song's lyrics, once something shows them.
+    pub fn load_lyric_versions(self: &Rc<Self>) {
+        let id = {
+            let st = self.st.borrow();
+            if st.lyrics_full {
+                return;
+            }
+            let Some(t) = st.current() else { return };
+            t.id.clone()
+        };
+        self.st.borrow_mut().lyrics_full = true;
+        self.fetch_lyrics(&id, false);
+    }
+
+    pub fn select_lyrics(&self, i: usize) {
+        self.st.borrow_mut().selected_lyrics = i;
+        {
+            let st = self.st.borrow();
+            if let (Some(t), Some(l)) = (st.current(), st.lyrics()) {
+                lyrics_cache::write(&t.id, l);
+            }
+        }
+        self.changed.emit();
+    }
+}
+
+/// The lyrics version kept for each song, as the Mac's LyricsCache: it shows at once next time
+/// and stays chosen when every version comes in.
+mod lyrics_cache {
+    use super::Lyrics;
+    use gtk::glib;
+    use std::path::PathBuf;
+
+    fn file(id: &str) -> Option<PathBuf> {
+        // Track ids name the file, so anything that could leave the folder is not cached.
+        if id.is_empty()
+            || !id
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        {
+            return None;
+        }
+        Some(
+            glib::user_cache_dir()
+                .join("neko-cloud")
+                .join("lyrics")
+                .join(id),
+        )
+    }
+
+    pub fn read(id: &str) -> Option<Lyrics> {
+        let bytes = std::fs::read(file(id)?).ok()?;
+        serde_json::from_slice(&bytes).ok()
+    }
+
+    pub fn write(id: &str, l: &Lyrics) {
+        let Some(path) = file(id) else { return };
+        if l.lines.is_empty() {
+            return;
+        }
+        let result = (|| -> std::io::Result<()> {
+            std::fs::create_dir_all(path.parent().unwrap())?;
+            let tmp = path.with_extension("tmp");
+            std::fs::write(&tmp, serde_json::to_vec(l)?)?;
+            std::fs::rename(tmp, &path)
+        })();
+        if let Err(e) = result {
+            eprintln!("lyrics cache: {e}");
+        }
+    }
+}
+
+/// Fisher–Yates with GLib's random numbers.
+pub fn shuffle<T>(v: &mut [T]) {
+    for i in (1..v.len()).rev() {
+        let j = glib::random_int_range(0, i as i32 + 1) as usize;
+        v.swap(i, j);
+    }
+}

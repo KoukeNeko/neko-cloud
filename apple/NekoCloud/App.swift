@@ -275,7 +275,11 @@ struct RouteView: View {
                        feed: Feed { try await Api.timeline(cursor: $0, place: name) })
         case .folder(let lib, let dir, let title): FolderScreen(lib: lib, dir: dir, title: title)
         case .drive(let lib, let dir): DriveScreen(lib: lib, dir: dir, path: $path)
+        #if os(macOS)
+        case .filesHome: MacFilesHome(path: $path)
+        #else
         case .filesHome: FilesHomeScreen(path: $path)
+        #endif
         case .filesRecent: RecentFilesScreen(path: $path)
         case .filesShared: SharedFilesScreen()
         case .filesTrash: FileTrashScreen()

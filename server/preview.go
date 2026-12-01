@@ -223,6 +223,10 @@ func (s *Server) servePreview(w http.ResponseWriter, r *http.Request, t previewT
 	q := r.URL.Query()
 	ext := strings.ToLower(path.Ext(t.info.Name()))
 
+	if q.Get("probe") == "audio" {
+		return s.serveAudioMeta(w, r, t)
+	}
+
 	if q.Get("probe") == "1" {
 		info, err := s.probeMediaDetail(r.Context(), t.full)
 		if err != nil {
@@ -274,6 +278,8 @@ func (s *Server) servePreview(w http.ResponseWriter, r *http.Request, t previewT
 		return s.serveVideoPreview(w, r, t, q.Get("t"))
 	case "audio":
 		return s.serveAudioPreview(w, r, t, q.Get("t"))
+	case "peaks":
+		return s.serveAudioPeaks(w, r, t)
 	case "pdf":
 		return s.serveOfficePDFPreview(w, r, t)
 	default:
@@ -431,6 +437,137 @@ func (s *Server) serveAudioPreview(w http.ResponseWriter, r *http.Request, t pre
 	_, _ = io.Copy(w, stdout)
 	_ = cmd.Wait()
 	return nil
+}
+
+// audioMeta is what the audio preview shows beside the waveform; tags the file lacks stay empty.
+type audioMeta struct {
+	Title       string  `json:"title,omitempty"`
+	Artist      string  `json:"artist,omitempty"`
+	Album       string  `json:"album,omitempty"`
+	Codec       string  `json:"codec,omitempty"`
+	SampleRate  int     `json:"sampleRate,omitempty"`
+	BitDepth    int     `json:"bitDepth,omitempty"`
+	Bitrate     int     `json:"bitrate,omitempty"`
+	DurationSec float64 `json:"durationSec,omitempty"`
+	HasCover    bool    `json:"hasCover"`
+}
+
+func (s *Server) serveAudioMeta(w http.ResponseWriter, r *http.Request, t previewTarget) error {
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	raw, err := exec.CommandContext(ctx, s.cfg.FFprobe,
+		"-v", "error", "-print_format", "json", "-show_format", "-show_streams", t.full).Output()
+	if err != nil {
+		return httpError{422, "無法讀取音訊資訊"}
+	}
+	// The file name tells AIFF from WAV; the title and album parseProbe guesses from the names are dropped below.
+	name := t.info.Name()
+	m := parseProbe(raw, name)
+	if m.Title == strings.TrimSuffix(name, path.Ext(name)) {
+		m.Title = ""
+	}
+	out := audioMeta{
+		Title: m.Title, Artist: m.Artist, Album: m.Album, Codec: m.Codec,
+		SampleRate: m.SampleRate, BitDepth: m.BitDepth, Bitrate: m.Bitrate,
+		DurationSec: float64(m.DurationMs) / 1000, HasCover: m.HasPic,
+	}
+	if out.Artist == unknownArtist {
+		out.Artist = ""
+	}
+	if out.Album == unknownAlbum {
+		out.Album = ""
+	}
+	w.Header().Set("Cache-Control", "private, max-age=3600")
+	writeJSON(w, 200, out)
+	return nil
+}
+
+const audioPeakBars = 200
+
+// serveAudioPeaks decodes the file once into a coarse waveform and caches it next to the other previews.
+func (s *Server) serveAudioPeaks(w http.ResponseWriter, r *http.Request, t previewTarget) error {
+	dst := s.previewCachePath(previewCacheKey(t, "peaks"), ".json")
+	if _, err := os.Stat(dst); err != nil {
+		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+			return err
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, s.cfg.FFmpeg, "-v", "error", "-i", t.full,
+			"-vn", "-ac", "1", "-ar", "4000", "-f", "s16le", "pipe:1")
+		stdout, err := cmd.StdoutPipe()
+		if err != nil {
+			return err
+		}
+		var stderr strings.Builder
+		cmd.Stderr = &stderr
+		if err := cmd.Start(); err != nil {
+			return httpError{500, "無法啟動音訊解碼：" + err.Error()}
+		}
+		peaks, perr := audioPeaks(stdout, audioPeakBars)
+		if werr := cmd.Wait(); werr != nil || perr != nil {
+			return httpError{415, "無法分析這個音訊檔案：" + strings.TrimSpace(stderr.String())}
+		}
+		body, _ := json.Marshal(peaks)
+		tmp := fmt.Sprintf("%s.tmp.%d", dst, time.Now().UnixNano())
+		if err := os.WriteFile(tmp, body, 0o644); err != nil {
+			return err
+		}
+		if err := os.Rename(tmp, dst); err != nil {
+			os.Remove(tmp)
+			return err
+		}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "private, max-age=86400")
+	http.ServeFile(w, r, dst)
+	return nil
+}
+
+// audioPeaks reads mono s16le PCM and returns n bars of peak amplitude scaled to 0–100 against the loudest bar.
+func audioPeaks(rd io.Reader, n int) ([]int, error) {
+	const chunk = 400 // 0.1 s at 4 kHz
+	var chunks []int
+	buf := make([]byte, chunk*2)
+	for {
+		k, err := io.ReadFull(rd, buf)
+		if k >= 2 {
+			peak := 0
+			for i := 0; i+1 < k; i += 2 {
+				v := int(int16(uint16(buf[i]) | uint16(buf[i+1])<<8))
+				if v < 0 {
+					v = -v
+				}
+				peak = max(peak, v)
+			}
+			chunks = append(chunks, peak)
+		}
+		if err == io.EOF || err == io.ErrUnexpectedEOF {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	out := make([]int, n)
+	if len(chunks) == 0 {
+		return out, nil
+	}
+	loudest := 0
+	for b := range out {
+		lo, hi := b*len(chunks)/n, (b+1)*len(chunks)/n
+		hi = max(hi, lo+1)
+		for _, v := range chunks[min(lo, len(chunks)-1):min(hi, len(chunks))] {
+			out[b] = max(out[b], v)
+		}
+		loudest = max(loudest, out[b])
+	}
+	if loudest > 0 {
+		for b := range out {
+			out[b] = out[b] * 100 / loudest
+		}
+	}
+	return out, nil
 }
 
 func (s *Server) serveOfficePDFPreview(w http.ResponseWriter, r *http.Request, t previewTarget) error {

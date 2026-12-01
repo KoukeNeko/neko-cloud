@@ -95,6 +95,7 @@ folder_off
 folder_open
 folder_shared
 folder_zip
+forward_10
 function
 gate
 gif
@@ -214,6 +215,7 @@ remove_circle_outline
 reorder
 repeat
 repeat_one
+replay_10
 resize
 restore
 room

@@ -118,6 +118,12 @@ func (s *Server) trackAudio(ctx context.Context, libID, rel string, info fs.File
 	return s.enqueue(ctx, "index_track", map[string]string{"track": id})
 }
 
+// Placeholders parseProbe uses when a file has no artist or album tag.
+const (
+	unknownArtist = "未知的演出者"
+	unknownAlbum  = "未知的專輯"
+)
+
 type trackMeta struct {
 	Title, Artist, AlbumArtist, Album, Genre, Codec, Lyrics, Released string
 	Track, Disc, Year, DurationMs, SampleRate, BitDepth, Bitrate      int
@@ -198,13 +204,13 @@ func parseProbe(out []byte, rel string) trackMeta {
 	base := path.Base(rel)
 	m.Title = firstNonEmpty(get("title"), strings.TrimSuffix(base, path.Ext(base)))
 	m.Artist = get("artist", "performer", "album_artist", "albumartist")
-	m.AlbumArtist = firstNonEmpty(get("album_artist", "albumartist", "album artist", "band"), m.Artist, "未知的演出者")
+	m.AlbumArtist = firstNonEmpty(get("album_artist", "albumartist", "album artist", "band"), m.Artist, unknownArtist)
 	m.Artist = firstNonEmpty(m.Artist, m.AlbumArtist)
 	dir := path.Base(path.Dir(rel))
 	if dir == "." {
 		dir = ""
 	}
-	m.Album = firstNonEmpty(get("album"), dir, "未知的專輯")
+	m.Album = firstNonEmpty(get("album"), dir, unknownAlbum)
 	m.Genre = get("genre")
 	m.Track, m.Disc = atoiLead(get("track", "tracknumber")), atoiLead(get("disc", "discnumber"))
 	date := get("date", "year", "originaldate", "tdor")

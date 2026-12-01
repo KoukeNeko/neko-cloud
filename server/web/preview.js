@@ -709,6 +709,12 @@ async function renderPDF(stage, url, name, options, controller, onClean, signal)
   buildPages();
 }
 
+const fmtSec = (s) => {
+  s = Math.max(0, Math.floor(s));
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+  return h ? `${h}:${String(m).padStart(2, "0")}:${String(sec).padStart(2, "0")}` : `${m}:${String(sec).padStart(2, "0")}`;
+};
+
 // ---- 3. Video & Audio (native + seamless ffmpeg transcode fallback + subtitles + lyrics) ----
 
 async function renderVideo(stage, source, info, options, controller, onClean, signal) {
@@ -773,12 +779,6 @@ async function renderVideo(stage, source, info, options, controller, onClean, si
     }
   };
 
-  const fmtSec = (s) => {
-    s = Math.max(0, Math.floor(s));
-    const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
-    return h ? `${h}:${String(m).padStart(2, "0")}:${String(sec).padStart(2, "0")}` : `${m}:${String(sec).padStart(2, "0")}`;
-  };
-
   const paintSeekBar = () => {
     if (!probe?.durationSec) return;
     bar.innerHTML = `<span class="pvx-badge">轉碼串流</span>
@@ -821,39 +821,194 @@ async function renderVideo(stage, source, info, options, controller, onClean, si
   }));
 }
 
+const AUDIO_BARS = 200; // matches the server's audioPeakBars
+const AUDIO_RATES = [0.75, 1, 1.25, 1.5, 2];
+
 async function renderAudio(stage, source, info, options, controller, onClean, signal) {
   let useTranscode = info.mode === "audio-transcode";
-  let lyrics = "";
-  if (source.lyricsUrl) {
-    lyrics = await fetch(source.lyricsUrl, { signal }).then((r) => (r.ok ? r.text() : "")).catch(() => "");
-    if (signal.aborted) return;
-  }
+  let seekOffset = 0, duration = 0, rateIdx = AUDIO_RATES.indexOf(1);
+  const ext = (source.name.includes(".") ? source.name.split(".").pop() : "").toUpperCase();
+  const bars = Array.from({ length: AUDIO_BARS }, () => "<i></i>").join("");
 
-  stage.innerHTML = `<div class="pvx-card pvx-audio">
-    ${icon("graphic_eq", "pvx-big")}
-    <b>${esc(source.name)}</b>
-    <span class="pvx-dim">${fmtBytes(source.size)}${useTranscode ? " · 伺服器轉碼串流" : ""}</span>
-    <audio id="pvxAud" controls autoplay></audio>
-    <div class="pvx-rates">${[0.75, 1, 1.25, 1.5, 2].map((r) => `<button type="button" class="pvx-chip-btn ${r === 1 ? "on" : ""}" data-rate="${r}">${r}x</button>`).join("")}</div>
-    ${lyrics ? `<pre class="pvx-lyrics">${esc(lyrics)}</pre>` : ""}
+  stage.innerHTML = `<div class="pvx-audio">
+    <div class="pvx-au-head">
+      <div class="pvx-au-cover">${icon("graphic_eq")}</div>
+      <div class="pvx-au-meta">
+        <div class="pvx-au-tags">${ext ? `<span class="pvx-au-tag">${esc(ext)}</span>` : ""}${useTranscode ? `<span class="pvx-au-tag">轉碼</span>` : ""}</div>
+      </div>
+    </div>
+    <div class="pvx-wave" tabindex="0" role="slider" aria-label="播放位置" aria-valuemin="0" aria-valuenow="0">
+      <div class="pvx-wave-bars">${bars}</div>
+      <div class="pvx-wave-bars pvx-wave-played" aria-hidden="true">${bars}</div>
+      <span class="pvx-wave-head"></span>
+      <span class="pvx-wave-tip num" hidden></span>
+    </div>
+    <div class="pvx-au-times num"><span data-cur>0:00</span><span data-left></span></div>
+    <div class="pvx-au-ctrl">
+      <div class="pvx-au-vol">
+        <button type="button" class="pvx-au-ib" data-mute title="靜音">${icon("volume_up")}</button>
+        <input type="range" min="0" max="1" step="0.01" value="1" aria-label="音量" data-vol>
+      </div>
+      <div class="pvx-au-mid">
+        <button type="button" class="pvx-au-ib" data-back title="倒轉 10 秒">${icon("replay_10")}</button>
+        <button type="button" class="pvx-au-play" data-play title="播放">${icon("play_arrow")}</button>
+        <button type="button" class="pvx-au-ib" data-fwd title="快轉 10 秒">${icon("forward_10")}</button>
+      </div>
+      <button type="button" class="pvx-au-rate num" data-rate title="播放速度">1×</button>
+    </div>
+    <audio autoplay preload="metadata"></audio>
   </div>`;
 
-  const aud = stage.querySelector("#pvxAud");
+  const root = stage.querySelector(".pvx-audio");
+  const aud = root.querySelector("audio");
+  const wave = root.querySelector(".pvx-wave");
+  const tip = root.querySelector(".pvx-wave-tip");
+  const playBtn = root.querySelector("[data-play]");
   onClean(() => { aud.pause(); aud.removeAttribute("src"); aud.load(); });
+
+  const now = () => seekOffset + (aud.currentTime || 0);
+  const paint = (t = now()) => {
+    const p = duration ? Math.min(1, t / duration) : 0;
+    wave.style.setProperty("--p", p);
+    wave.setAttribute("aria-valuenow", Math.floor(t));
+    wave.setAttribute("aria-valuetext", fmtSec(t));
+    root.querySelector("[data-cur]").textContent = fmtSec(t);
+    root.querySelector("[data-left]").textContent = duration ? "-" + fmtSec(duration - t) : "";
+  };
+  const setDuration = (d) => {
+    if (!(d > 0) || duration) return;
+    duration = d;
+    wave.setAttribute("aria-valuemax", Math.floor(d));
+    paint();
+  };
+  // A transcoded stream can't seek, so seeking restarts it from the server at that position.
+  const startStream = (t = 0) => {
+    seekOffset = t;
+    aud.src = useTranscode && source.previewUrl
+      ? withParams(source.previewUrl, { kind: "audio", ...(t > 0 ? { t: t.toFixed(1) } : {}) })
+      : source.rawUrl;
+  };
+  const seek = (t) => {
+    t = Math.max(0, Math.min(duration || Infinity, t));
+    if (useTranscode) startStream(t);
+    else aud.currentTime = t;
+    paint(t);
+  };
+  const toggle = () => (aud.paused ? aud.play().catch(() => {}) : aud.pause());
+
+  aud.onloadedmetadata = () => { if (!useTranscode && Number.isFinite(aud.duration)) setDuration(aud.duration); };
+  aud.ontimeupdate = () => paint();
+  aud.onplay = aud.onpause = () => {
+    playBtn.innerHTML = icon(aud.paused ? "play_arrow" : "pause");
+    playBtn.title = aud.paused ? "播放" : "暫停";
+  };
   aud.onerror = () => {
     if (!useTranscode && source.previewUrl) {
       useTranscode = true;
-      aud.src = withParams(source.previewUrl, { kind: "audio" });
+      startStream(seekOffset);
       return;
     }
     stage.innerHTML = fallbackHTML(source.name, source.size, "瀏覽器無法播放這個音訊格式。", source.allowDownload !== false);
     stage.querySelector("[data-pvx-dl]")?.addEventListener("click", () => options.onDownload?.());
   };
-  aud.src = useTranscode && source.previewUrl ? withParams(source.previewUrl, { kind: "audio" }) : source.rawUrl;
-  stage.querySelectorAll("[data-rate]").forEach((b) => (b.onclick = () => {
-    aud.playbackRate = Number(b.dataset.rate);
-    stage.querySelectorAll("[data-rate]").forEach((x) => x.classList.toggle("on", x === b));
-  }));
+
+  playBtn.onclick = toggle;
+  root.querySelector("[data-back]").onclick = () => seek(now() - 10);
+  root.querySelector("[data-fwd]").onclick = () => seek(now() + 10);
+  root.querySelector("[data-rate]").onclick = (e) => {
+    rateIdx = (rateIdx + 1) % AUDIO_RATES.length;
+    aud.playbackRate = aud.defaultPlaybackRate = AUDIO_RATES[rateIdx]; // the default survives a restarted stream
+    e.currentTarget.textContent = AUDIO_RATES[rateIdx] + "×";
+  };
+  const muteBtn = root.querySelector("[data-mute]"), vol = root.querySelector("[data-vol]");
+  const paintVol = () => {
+    muteBtn.innerHTML = icon(aud.muted || aud.volume === 0 ? "volume_off" : "volume_up");
+    muteBtn.title = aud.muted ? "取消靜音" : "靜音";
+    vol.value = aud.muted ? 0 : aud.volume;
+  };
+  muteBtn.onclick = () => { aud.muted = !aud.muted; paintVol(); };
+  vol.oninput = () => { aud.volume = Number(vol.value); aud.muted = aud.volume === 0; paintVol(); };
+
+  const at = (ev) => {
+    const r = wave.getBoundingClientRect();
+    return Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width)) * duration;
+  };
+  let dragging = false;
+  wave.onpointerdown = (ev) => {
+    if (!duration) return;
+    dragging = true;
+    wave.setPointerCapture(ev.pointerId);
+    paint(at(ev));
+  };
+  wave.onpointermove = (ev) => {
+    if (!duration) return;
+    const t = at(ev);
+    tip.hidden = false;
+    tip.textContent = fmtSec(t);
+    tip.style.left = (t / duration) * 100 + "%";
+    if (dragging) paint(t);
+  };
+  wave.onpointerup = (ev) => { if (dragging) { dragging = false; seek(at(ev)); } };
+  wave.onpointerleave = () => { if (!dragging) tip.hidden = true; };
+  wave.onkeydown = (ev) => {
+    const d = { ArrowLeft: -5, ArrowRight: 5 }[ev.key];
+    if (!d || !duration) return;
+    ev.preventDefault();
+    ev.stopPropagation(); // the host's arrow keys switch files
+    seek(now() + d);
+  };
+  controller.handleKey = (ev) => {
+    if (ev.key !== " " || ev.target.closest?.("input,textarea,button,select")) return false;
+    ev.preventDefault();
+    toggle();
+    return true;
+  };
+
+  startStream(0);
+  paint();
+
+  if (source.previewUrl) {
+    fetch(withParams(source.previewUrl, { probe: "audio" }), { signal })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((m) => m && !signal.aborted && fillMeta(m))
+      .catch(() => {}); // the player works without tags; the bare format tag stays
+    fetch(withParams(source.previewUrl, { kind: "peaks" }), { signal })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((peaks) => {
+        if (!Array.isArray(peaks) || signal.aborted) return;
+        root.querySelectorAll(".pvx-wave-bars").forEach((row) => {
+          [...row.children].forEach((b, k) => (b.style.height = Math.max(6, peaks[k] ?? 0) + "%"));
+        });
+        wave.classList.add("ready");
+      })
+      .catch(() => {}); // without peaks the scrubber stays a flat line and still seeks
+  }
+  if (source.lyricsUrl) {
+    fetch(source.lyricsUrl, { signal }).then((r) => (r.ok ? r.text() : "")).then((text) => {
+      if (text && !signal.aborted) root.insertAdjacentHTML("beforeend", `<pre class="pvx-lyrics">${esc(text)}</pre>`);
+    }).catch(() => {});
+  }
+
+  function fillMeta(m) {
+    setDuration(m.durationSec);
+    const tags = [
+      m.codec || ext,
+      m.sampleRate && `${+(m.sampleRate / 1000).toFixed(1)} kHz`,
+      m.bitDepth ? `${m.bitDepth}-bit` : m.bitrate && `${m.bitrate} kbps`,
+      useTranscode && "轉碼",
+    ].filter(Boolean);
+    const sub = [m.artist, m.album].filter(Boolean).join(" · ");
+    root.querySelector(".pvx-au-meta").innerHTML = `
+      ${m.title ? `<div class="pvx-au-title">${esc(m.title)}</div>` : ""}
+      ${sub ? `<div class="pvx-au-sub">${esc(sub)}</div>` : ""}
+      <div class="pvx-au-tags">${tags.map((t) => `<span class="pvx-au-tag">${esc(t)}</span>`).join("")}</div>`;
+    if (m.hasCover) {
+      const img = new Image();
+      img.alt = "";
+      img.onload = () => root.querySelector(".pvx-au-cover").replaceChildren(img);
+      img.src = withParams(source.previewUrl, { kind: "image" });
+    }
+  }
 }
 
 // ---- 4. Word / ODT / RTF / Legacy DOC & PPT / iWork ----

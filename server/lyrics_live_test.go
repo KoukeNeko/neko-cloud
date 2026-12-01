@@ -10,7 +10,7 @@ import (
 // TestLyricsLive asks the real providers; run with NEKO_LYRICS_LIVE=1 to check they still answer.
 func TestLyricsLive(t *testing.T) {
 	if os.Getenv("NEKO_LYRICS_LIVE") == "" {
-		t.Skip("set NEKO_LYRICS_LIVE=1 to query KuGou, NetEase and LRCLIB")
+		t.Skip("set NEKO_LYRICS_LIVE=1 to query the lyric sites")
 	}
 	q := lyricQuery{Title: "藍二乗", Artist: "ヨルシカ", Album: "だから僕は音楽を辞めた", DurationMs: 246000}
 	for _, p := range lyricProviders {

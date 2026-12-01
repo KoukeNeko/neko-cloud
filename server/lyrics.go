@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"reflect"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -56,7 +57,7 @@ type lyricLine struct {
 }
 
 type lyricsDoc struct {
-	Source   string      `json:"source"` // local, kugou, netease, lrclib; "" when nothing matched
+	Source   string      `json:"source"` // local or a lyricProviders name; "" when nothing matched
 	Lines    []lyricLine `json:"lines,omitempty"`
 	Plain    string      `json:"plain,omitempty"`
 	Synced   bool        `json:"synced"`
@@ -558,11 +559,15 @@ func fetchLrclib(ctx context.Context, q lyricQuery) (lyricsDoc, error) {
 	return best, nil
 }
 
-// lyricProviders run together; on a tie in kind, the earlier one wins.
+// lyricProviders run together; on a tie in kind, the earlier one wins, so Apple Music's word timing
+// (Better Lyrics, LyricsPlus) comes before BiniLyrics' and the Chinese sites'.
 var lyricProviders = []struct {
 	name  string
 	fetch func(context.Context, lyricQuery) (lyricsDoc, error)
-}{{"kugou", fetchKugou}, {"qq", fetchQQ}, {"netease", fetchNetease}, {"lrclib", fetchLrclib}}
+}{
+	{"betterlyrics", fetchBetterLyrics}, {"lyricsplus", fetchLyricsPlus}, {"binilyrics", fetchBiniLyrics},
+	{"kugou", fetchKugou}, {"qq", fetchQQ}, {"netease", fetchNetease}, {"lrclib", fetchLrclib},
+}
 
 //go:embed s2t.txt
 var s2tTable string
@@ -626,6 +631,25 @@ type cachedLyrics struct {
 	lyricsDoc
 	Options []lyricsDoc `json:"options"`
 	Partial bool        `json:"partial,omitempty"`
+	Asked   []string    `json:"asked,omitempty"` // the providers that were asked
+}
+
+// askedAll says no provider was added since the row was written; a new one is asked once.
+func (c cachedLyrics) askedAll() bool {
+	for _, p := range lyricProviders {
+		if !slices.Contains(c.Asked, p.name) {
+			return false
+		}
+	}
+	return true
+}
+
+func providerNames() []string {
+	names := make([]string, len(lyricProviders))
+	for i, p := range lyricProviders {
+		names[i] = p.name
+	}
+	return names
 }
 
 func (s *Server) readCachedLyrics(ctx context.Context, trackID string) (cached cachedLyrics, fetched time.Time, legacy bool) {
@@ -646,7 +670,7 @@ func (s *Server) readCachedLyrics(ctx context.Context, trackID string) (cached c
 func (s *Server) onlineLyrics(ctx context.Context, trackID string, q lyricQuery, discover, refresh bool) []lyricsDoc {
 	cached, fetched, legacy := s.readCachedLyrics(ctx, trackID)
 	age := time.Since(fetched)
-	if !refresh && (!legacy || !discover) {
+	if !refresh && (!legacy || !discover) && cached.askedAll() {
 		if (!cached.Partial && (len(cached.Options) > 0 || age < 72*time.Hour)) ||
 			(cached.Partial && age < 15*time.Minute) {
 			return cached.Options
@@ -675,7 +699,7 @@ func (s *Server) onlineLyrics(ctx context.Context, trackID string, q lyricQuery,
 	if len(options) > 0 {
 		best = options[0]
 	}
-	if body, err := json.Marshal(cachedLyrics{lyricsDoc: best, Options: matches, Partial: failed}); err == nil {
+	if body, err := json.Marshal(cachedLyrics{lyricsDoc: best, Options: matches, Partial: failed, Asked: providerNames()}); err == nil {
 		s.db.Exec(ctx, `INSERT INTO track_lyrics (track_id, source, body) VALUES ($1::uuid, $2, $3)
 			ON CONFLICT (track_id) DO UPDATE SET source = EXCLUDED.source, body = EXCLUDED.body, fetched_at = now()`, trackID, best.Source, body)
 	}

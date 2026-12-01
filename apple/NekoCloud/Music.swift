@@ -503,6 +503,9 @@ nonisolated struct Lyrics: Codable, Sendable {
     var sourceName: String? {
         switch source {
         case "local": "本機歌詞"
+        case "betterlyrics": "Better Lyrics"
+        case "lyricsplus": "LyricsPlus"
+        case "binilyrics": "BiniLyrics"
         case "kugou": "酷狗音樂"
         case "qq": "QQ 音樂"
         case "netease": "網易雲音樂"

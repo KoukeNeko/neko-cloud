@@ -332,7 +332,7 @@ struct MusicScreen: View {
                 if !mixes.isEmpty {
                     homeShelf("為你精選") {
                         ForEach(Array(mixes.enumerated()), id: \.offset) { i, mix in
-                            MixCard(number: i + 1, tracks: mix) { playStation(mix) }
+                            MixCard(number: i + 1, tracks: mix) { cover in playStation(mix, first: cover) }
                         }
                     }
                 }
@@ -340,7 +340,7 @@ struct MusicScreen: View {
                 if !radios.isEmpty {
                     homeShelf("演出者電台") {
                         ForEach(radios, id: \.artist.id) { radio in
-                            ArtistRadioCard(artist: radio.artist, related: radio.related) { playStation(radio.tracks) }
+                            ArtistRadioCard(artist: radio.artist, related: radio.related) { playStation(radio.tracks, first: radio.artist.coverId) }
                         }
                     }
                 }
@@ -436,8 +436,9 @@ struct MusicScreen: View {
         }
     }
 
-    private func playStation(_ tracks: [Track]) {
-        music.play(tracks, shuffled: true)
+    /** [first] is the cover's track id: starting there shows the cover already on the device instead of a random song's. */
+    private func playStation(_ tracks: [Track], first: String? = nil) {
+        music.play(tracks, at: tracks.firstIndex { $0.id == first }, shuffled: true)
         music.showNowPlaying = true
     }
 
@@ -706,7 +707,7 @@ private func artistsLine(_ tracks: [Track]) -> String {
 private struct MixCard: View {
     let number: Int
     let tracks: [Track]
-    let action: () -> Void
+    let action: (String?) -> Void
 
     private var cover: String? {
         let covered = tracks.filter(\.hasCover)
@@ -716,7 +717,7 @@ private struct MixCard: View {
     }
 
     var body: some View {
-        Button(action: action) {
+        Button { action(cover) } label: {
             VStack(alignment: .leading, spacing: 6) {
                 CoverArt(id: cover, radius: 12, maxPixel: 400)
                     .frame(width: 158, height: 158)

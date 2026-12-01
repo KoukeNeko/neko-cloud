@@ -726,15 +726,17 @@ nonisolated func parseLRC(_ s: String) -> [Lyrics.Line] {
 
     // ---- queue ----
 
-    func play(_ tracks: [Track], at i: Int = 0, shuffled: Bool = false, from source: String? = nil) {
+    /** With [shuffled], [i] (when given) still plays first: the song whose cover the user just tapped. */
+    func play(_ tracks: [Track], at i: Int? = nil, shuffled: Bool = false, from source: String? = nil) {
         guard !tracks.isEmpty else { return }
         given = tracks
         self.source = source
         handQueued = 0
         if shuffled {
             queue = tracks.shuffled(); index = 0; shuffle = true
+            if let i, let j = queue.firstIndex(where: { $0.id == tracks[safe: i]?.id }) { queue.swapAt(0, j) }
         } else {
-            queue = tracks; index = min(max(i, 0), tracks.count - 1); shuffle = false
+            queue = tracks; index = min(max(i ?? 0, 0), tracks.count - 1); shuffle = false
         }
         load()
     }

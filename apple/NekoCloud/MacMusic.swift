@@ -1637,9 +1637,7 @@ struct MacPlayerCapsule: View {
                 control(music.playing ? "暫停" : "播放", music.playing ? "pause.fill" : "play.fill", size: 17) { music.toggle() }
                 control("下一首", "forward.fill") { music.next() }
                 control("重複播放", music.repeatMode == .one ? "repeat.1" : "repeat", on: music.repeatMode != .off) { music.cycleRepeat() }
-                Spacer(minLength: 0)
                 display(t).padding(.horizontal, 6)
-                Spacer(minLength: 0)
                 Divider().frame(height: 22).padding(.horizontal, 4)
                 toggle(.lyrics, "歌詞", "quote.bubble")
                 toggle(.queue, "待播清單", "list.bullet")
@@ -1682,8 +1680,8 @@ struct MacPlayerCapsule: View {
             .buttonStyle(.plain)
             .accessibilityLabel("訊號路徑與音質")
         }
-        // Gives up width before the controls do, so the capsule fits beside the side column.
-        .frame(minWidth: 140, idealWidth: 280, maxWidth: 280, minHeight: 42, maxHeight: 42)
+        // Takes the capsule's spare width, and gives it up before the controls do.
+        .frame(minWidth: 140, maxWidth: .infinity, minHeight: 42, maxHeight: 42)
         .overlay(alignment: .bottom) { progress.padding(.leading, 44).padding(.trailing, 4) }
     }
 

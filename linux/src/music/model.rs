@@ -1,7 +1,6 @@
 //! Music models (hand-written, as the Apple app's are, until the contract covers them) and the
 //! library logic the Mac app runs on them: badges, 為你製作 mixes, stations and duplicate songs.
 
-use gtk::glib;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
@@ -573,17 +572,10 @@ pub fn unique_albums(tracks: &[Track]) -> Vec<Track> {
 }
 
 /// Shuffles the same way all day, so 為你製作 stays put until tomorrow (SplitMix64 on the day).
-pub struct DailyShuffle(u64);
+/// Holds the local day number; each app works it out with its own clock (shared with Windows).
+pub struct DailyShuffle(pub u64);
 
 impl DailyShuffle {
-    pub fn today() -> Self {
-        let days = glib::DateTime::now_local()
-            .map(|d| d.to_unix() + d.utc_offset().as_seconds())
-            .unwrap_or(0)
-            / 86400;
-        DailyShuffle(days as u64)
-    }
-
     fn next(&mut self) -> u64 {
         self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
         let mut z = self.0;

@@ -16,6 +16,10 @@ path = "src/photos_app.rs"
 name = "neko-drive"
 path = "src/drive_app.rs"
 
+[[bin]]
+name = "neko-music"
+path = "src/music_app.rs"
+
 [dependencies]
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
@@ -26,6 +30,9 @@ windows-collections = "0.3.2"
 # Cloud Files API (File Explorer sync root) for neko-drive.
 windows = { version = "0.62.2", features = [
     "Foundation",
+    "Media",
+    "Media_Core",
+    "Media_Playback",
     "Storage",
     "Storage_FileProperties",
     "Storage_Provider",

@@ -1,0 +1,900 @@
+<!doctype html>
+<html lang="zh-Hant" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Neko 音樂 Windows</title>
+<style>
+/* WinUI 3 (Fluent 2) theme resources, approximated. Mica is faked with a flat base + a soft tint. */
+:root, :root[data-theme="dark"] {
+  --base: #202020;
+  --mica-tint: radial-gradient(1200px 600px at 10% -10%, rgba(80, 92, 120, .22), transparent 60%);
+  --layer: rgba(58, 58, 58, .30);
+  --layer-stroke: rgba(0, 0, 0, .10);
+  --card: rgba(255, 255, 255, .0512);
+  --card-hover: rgba(255, 255, 255, .0837);
+  --card-stroke: rgba(255, 255, 255, .0698);
+  --ctl: rgba(255, 255, 255, .0605);
+  --ctl-hover: rgba(255, 255, 255, .0837);
+  --ctl-stroke: rgba(255, 255, 255, .0698);
+  --subtle-hover: rgba(255, 255, 255, .0605);
+  --subtle-press: rgba(255, 255, 255, .0419);
+  --text: #ffffff;
+  --text-2: rgba(255, 255, 255, .786);
+  --text-3: rgba(255, 255, 255, .544);
+  --divider: rgba(255, 255, 255, .0837);
+  --accent: #60cdff;
+  --accent-hover: #5abfee;
+  --on-accent: #000000;
+  --flyout: #2c2c2c;
+  --shadow: 0 8px 16px rgba(0, 0, 0, .26), 0 0 0 1px rgba(0, 0, 0, .2);
+  --transport: rgba(32, 32, 32, .92);
+  --ok: #6ccb5f;
+  color-scheme: dark;
+}
+:root[data-theme="light"] {
+  --base: #f3f3f3;
+  --mica-tint: radial-gradient(1200px 600px at 10% -10%, rgba(150, 170, 210, .25), transparent 60%);
+  --layer: rgba(255, 255, 255, .50);
+  --layer-stroke: rgba(0, 0, 0, .0578);
+  --card: rgba(255, 255, 255, .70);
+  --card-hover: rgba(249, 249, 249, .85);
+  --card-stroke: rgba(0, 0, 0, .0578);
+  --ctl: rgba(255, 255, 255, .70);
+  --ctl-hover: rgba(249, 249, 249, .50);
+  --ctl-stroke: rgba(0, 0, 0, .0803);
+  --subtle-hover: rgba(0, 0, 0, .0373);
+  --subtle-press: rgba(0, 0, 0, .0241);
+  --text: rgba(0, 0, 0, .896);
+  --text-2: rgba(0, 0, 0, .606);
+  --text-3: rgba(0, 0, 0, .446);
+  --divider: rgba(0, 0, 0, .0803);
+  --accent: #005fb8;
+  --accent-hover: #1a6fc0;
+  --on-accent: #ffffff;
+  --flyout: #fcfcfc;
+  --shadow: 0 8px 16px rgba(0, 0, 0, .14), 0 0 0 1px rgba(0, 0, 0, .06);
+  --transport: rgba(243, 243, 243, .92);
+  --ok: #0f7b0f;
+  color-scheme: light;
+}
+:root {
+  --font: "Segoe UI Variable Text", "Segoe UI", "Microsoft JhengHei UI", "Microsoft JhengHei", system-ui, sans-serif;
+  --display: "Segoe UI Variable Display", "Segoe UI", "Microsoft JhengHei UI", system-ui, sans-serif;
+  --icons: "Segoe Fluent Icons", "Segoe MDL2 Assets";
+  --r-ctl: 4px;
+  --r-card: 8px;
+  --nav-w: 288px;
+  --pane-w: 360px;
+  --bar-h: 92px;
+  --ease: cubic-bezier(0, 0, 0, 1);
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+body {
+  margin: 0;
+  background: var(--base);
+  background-image: var(--mica-tint);
+  color: var(--text);
+  font: 14px/20px var(--font);
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+}
+button { font: inherit; color: inherit; border: 0; background: none; cursor: default; padding: 0; }
+.i { font-family: var(--icons); font-style: normal; font-size: 16px; line-height: 1; display: inline-block; width: 16px; text-align: center; }
+img { display: block; }
+
+/* ---------- shell ---------- */
+.app { display: grid; grid-template-rows: 48px 1fr var(--bar-h); height: 100vh; }
+.titlebar { display: grid; grid-template-columns: var(--nav-w) 1fr 138px; align-items: center; }
+.tb-app { display: flex; align-items: center; gap: 12px; padding-left: 16px; font-size: 12px; }
+.tb-app img { width: 16px; height: 16px; border-radius: 3px; }
+.search { justify-self: center; width: min(520px, 100%); height: 32px; display: flex; align-items: center; gap: 8px;
+  padding: 0 10px 0 12px; border-radius: var(--r-ctl); background: var(--ctl); border: 1px solid var(--ctl-stroke); border-bottom-color: var(--text-3); color: var(--text-3); }
+.search span:first-child { flex: 1; }
+.caption { display: flex; justify-self: end; height: 48px; }
+.caption button { width: 46px; display: grid; place-items: center; font-family: var(--icons); font-size: 10px; }
+.caption button:hover { background: var(--subtle-hover); }
+
+.body { display: grid; grid-template-columns: var(--nav-w) 1fr auto; min-height: 0; }
+
+/* NavigationView (Left) */
+.nav { display: flex; flex-direction: column; padding: 4px 4px 8px; gap: 2px; min-height: 0; overflow: auto; }
+.nav-item { position: relative; display: flex; align-items: center; gap: 16px; height: 36px; padding: 0 12px; margin: 0 4px; border-radius: var(--r-ctl); color: var(--text); text-align: left; }
+.nav-item:hover { background: var(--subtle-hover); }
+.nav-item[aria-current="page"] { background: var(--subtle-hover); }
+.nav-item[aria-current="page"]::before { content: ""; position: absolute; left: 0; top: 10px; bottom: 10px; width: 3px; border-radius: 2px; background: var(--accent); animation: pill .25s var(--ease); }
+@keyframes pill { from { transform: scaleY(0); } }
+.nav-item .cover { width: 20px; height: 20px; border-radius: 3px; object-fit: cover; }
+.nav-head { font-size: 14px; font-weight: 600; padding: 16px 16px 6px; display: flex; justify-content: space-between; align-items: center; }
+.nav-head button { width: 28px; height: 28px; border-radius: var(--r-ctl); display: grid; place-items: center; color: var(--text-2); }
+.nav-head button:hover { background: var(--subtle-hover); }
+.nav-sep { height: 1px; background: var(--divider); margin: 6px 12px; }
+.nav-spacer { flex: 1; }
+
+/* content layer: the rounded surface WinUI puts behind page content */
+.content { min-width: 0; min-height: 0; overflow: auto; background: var(--layer); border: 1px solid var(--layer-stroke); border-right: 0; border-bottom: 0; border-top-left-radius: 8px; }
+.page { padding: 28px 40px 40px; animation: enter .3s var(--ease); }
+@keyframes enter { from { opacity: 0; transform: translateY(16px); } }
+.page[hidden] { display: none; }
+.h-title { font: 600 28px/36px var(--display); margin: 0; }
+.h-sub { font: 600 20px/28px var(--display); margin: 0; }
+.muted { color: var(--text-2); }
+.faint { color: var(--text-3); }
+.cap { font-size: 12px; line-height: 16px; }
+
+.row-head { display: flex; align-items: baseline; justify-content: space-between; margin: 32px 0 12px; }
+.link { color: var(--accent); font-size: 14px; }
+.link:hover { text-decoration: underline; }
+
+/* buttons */
+.btn { height: 32px; padding: 0 12px; border-radius: var(--r-ctl); display: inline-flex; align-items: center; gap: 8px; background: var(--ctl); border: 1px solid var(--ctl-stroke); }
+.btn:hover { background: var(--ctl-hover); }
+.btn.accent { background: var(--accent); color: var(--on-accent); border-color: transparent; }
+.btn.accent:hover { background: var(--accent-hover); }
+.btn:active { transform: scale(.98); }
+.icon-btn { width: 36px; height: 36px; border-radius: var(--r-ctl); display: grid; place-items: center; color: var(--text); }
+.icon-btn:hover { background: var(--subtle-hover); }
+.icon-btn[aria-pressed="true"] { color: var(--accent); }
+.icon-btn[aria-pressed="true"]::after { content: ""; position: absolute; }
+
+/* tiles */
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(152px, 1fr)); gap: 24px 20px; }
+.tiles.one-row { grid-auto-rows: 0; grid-template-rows: auto; overflow: hidden; row-gap: 0; }
+.tile { text-align: left; min-width: 0; }
+.art { position: relative; aspect-ratio: 1; border-radius: var(--r-card); overflow: hidden; background: var(--card); box-shadow: 0 2px 6px rgba(0,0,0,.18); }
+.art img { width: 100%; height: 100%; object-fit: cover; transition: transform .35s var(--ease); }
+.tile:hover .art img { transform: scale(1.03); }
+.art .play { position: absolute; right: 10px; bottom: 10px; width: 40px; height: 40px; border-radius: 50%; background: var(--accent); color: var(--on-accent);
+  display: grid; place-items: center; opacity: 0; transform: translateY(6px); transition: .2s var(--ease); box-shadow: 0 4px 12px rgba(0,0,0,.35); }
+.tile:hover .art .play, .tile:focus-visible .art .play { opacity: 1; transform: none; }
+.tile .t { margin-top: 8px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tile .s { color: var(--text-2); font-size: 12px; line-height: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.badge { display: inline-block; font-size: 11px; line-height: 14px; font-weight: 600; letter-spacing: .02em; padding: 1px 5px; border-radius: 3px; border: 1px solid var(--divider); color: var(--text-2); }
+.badge.hr { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
+
+/* continue card (home hero) */
+.resume { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px; margin-top: 20px; }
+.resume button { display: flex; align-items: center; gap: 12px; padding: 8px 12px 8px 8px; border-radius: var(--r-card); background: var(--card); border: 1px solid var(--card-stroke); text-align: left; min-width: 0; }
+.resume button:hover { background: var(--card-hover); }
+.resume img { width: 56px; height: 56px; border-radius: 4px; object-fit: cover; flex: none; }
+.resume .t { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.resume .s { font-size: 12px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.resume .grow { min-width: 0; flex: 1; }
+.resume .i { color: var(--text-2); opacity: 0; }
+.resume button:hover .i { opacity: 1; }
+
+/* mixes */
+.mixes { display: grid; grid-template-columns: repeat(4, 1fr); gap: 20px; }
+.mix { position: relative; aspect-ratio: 4 / 3; border-radius: var(--r-card); overflow: hidden; text-align: left; }
+.mix img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; transition: transform .35s var(--ease); }
+.mix:hover img { transform: scale(1.03); }
+.mix::after { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, transparent 25%, rgba(0,0,0,.82)); }
+.mix .lbl { position: absolute; left: 14px; right: 14px; bottom: 12px; z-index: 1; color: #fff; }
+.mix .lbl b { display: block; font: 600 18px/24px var(--display); }
+.mix .lbl span { display: block; font-size: 12px; opacity: .85; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* album page */
+.album-head { display: grid; grid-template-columns: 232px 1fr; gap: 32px; align-items: end; }
+.album-head .art { box-shadow: 0 12px 32px rgba(0,0,0,.35); }
+.album-head h1 { font: 600 40px/52px var(--display); margin: 4px 0 4px; }
+.meta { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; color: var(--text-2); }
+.meta .dot { opacity: .5; }
+.actions { display: flex; gap: 8px; margin-top: 20px; }
+.back { display: inline-flex; align-items: center; gap: 8px; color: var(--text-2); margin-bottom: 16px; height: 28px; padding: 0 8px 0 4px; border-radius: var(--r-ctl); }
+.back:hover { background: var(--subtle-hover); color: var(--text); }
+
+.tracks { margin-top: 28px; }
+.tr { display: grid; grid-template-columns: 40px 1fr 120px 64px 36px; align-items: center; height: 48px; padding: 0 8px; border-radius: var(--r-ctl); }
+.tr.head { height: 32px; color: var(--text-3); font-size: 12px; border-bottom: 1px solid var(--divider); border-radius: 0; margin-bottom: 4px; }
+.tr:not(.head):hover { background: var(--subtle-hover); }
+.tr .n { color: var(--text-3); text-align: center; font-variant-numeric: tabular-nums; }
+.tr .n .i { display: none; }
+.tr:not(.head):hover .n span { display: none; }
+.tr:not(.head):hover .n .i { display: inline-block; color: var(--text); }
+.tr.now { color: var(--accent); }
+.tr.now .n span { display: none; }
+.tr.now .n::before { content: ""; display: inline-block; width: 12px; height: 12px;
+  background: linear-gradient(var(--accent), var(--accent)) 0 100%/3px 60% no-repeat, linear-gradient(var(--accent), var(--accent)) 4.5px 100%/3px 100% no-repeat, linear-gradient(var(--accent), var(--accent)) 9px 100%/3px 40% no-repeat;
+  animation: eq 1s ease-in-out infinite alternate; }
+.paused .tr.now .n::before { animation-play-state: paused; }
+@keyframes eq { 50% { background-size: 3px 100%, 3px 35%, 3px 80%; } 100% { background-size: 3px 45%, 3px 75%, 3px 100%; } }
+.tr .title { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tr .fmt { color: var(--text-3); font-size: 12px; }
+.tr .dur { color: var(--text-2); text-align: right; font-variant-numeric: tabular-nums; }
+.tr .more { opacity: 0; }
+.tr:hover .more { opacity: 1; }
+
+/* albums toolbar */
+.toolbar { display: flex; align-items: center; gap: 8px; margin: 20px 0 24px; }
+.seg { display: inline-flex; gap: 4px; }
+.seg button { height: 32px; padding: 0 12px; border-radius: 16px; color: var(--text-2); border: 1px solid transparent; }
+.seg button:hover { background: var(--subtle-hover); color: var(--text); }
+.seg button[aria-pressed="true"] { background: var(--ctl); border-color: var(--ctl-stroke); color: var(--text); font-weight: 600; }
+.toolbar .grow { flex: 1; }
+.combo { height: 32px; min-width: 132px; padding: 0 10px 0 12px; display: inline-flex; align-items: center; justify-content: space-between; gap: 12px; border-radius: var(--r-ctl); background: var(--ctl); border: 1px solid var(--ctl-stroke); }
+.combo .i { font-size: 12px; color: var(--text-2); }
+
+/* radio */
+.hero-radio { position: relative; display: grid; grid-template-columns: 1fr auto; align-items: end; gap: 24px; width: 100%; min-height: 220px; margin-top: 20px; padding: 28px; border-radius: var(--r-card); overflow: hidden; text-align: left; color: #fff; }
+.hero-radio img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; transition: transform .5s var(--ease); }
+.hero-radio:hover img { transform: scale(1.02); }
+.hero-radio::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, rgba(0,0,0,.78), rgba(0,0,0,.2) 75%); }
+.hero-radio > span { position: relative; z-index: 1; }
+.hero-radio .lbl { display: grid; gap: 6px; max-width: 460px; }
+.hero-radio .lbl .cap { opacity: .8; font-weight: 600; }
+.hero-radio .lbl b { font: 600 28px/36px var(--display); }
+.hero-radio .lbl span:last-child { opacity: .85; }
+.hero-radio .btn.accent { --accent: #fff; --on-accent: #000; background: #fff; color: #000; }
+.round .art { border-radius: 50%; }
+.round .t, .round .s { text-align: center; }
+.round .art .play { right: 14%; bottom: 6%; }
+.tr.now .n .i { display: none !important; }
+.step .dotp.off { background: var(--subtle-hover); color: var(--text-3); }
+.sig .led.lossy { background: var(--text-3); box-shadow: none; }
+.tr .fav { font-size: 12px; width: 12px; vertical-align: -1px; }
+.no-lyrics { padding: 40% 0; text-align: center; color: var(--text-3); }
+.moods { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; }
+.mood { display: flex; align-items: center; gap: 12px; height: 64px; padding: 0 16px; border-radius: var(--r-card); background: var(--card); border: 1px solid var(--card-stroke); text-align: left; }
+.mood:hover { background: var(--card-hover); }
+.mood .i { font-size: 20px; width: 20px; color: var(--accent); }
+.mood b { display: block; font-weight: 600; }
+.mood span { font-size: 12px; color: var(--text-2); }
+
+/* artist */
+.artist-head { display: grid; grid-template-columns: 200px 1fr; gap: 32px; align-items: center; }
+.artist-head .art { border-radius: 50%; box-shadow: 0 12px 32px rgba(0,0,0,.35); }
+.artist-head h1 { font: 600 40px/52px var(--display); margin: 4px 0; }
+
+/* songs table: title cell carries the cover thumb */
+.songs .tr { grid-template-columns: 40px minmax(0, 2fr) minmax(0, 1.2fr) 112px 56px 36px; height: 56px; }
+.songs .tr.head { height: 32px; }
+.cell-title { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.cell-title img { width: 40px; height: 40px; border-radius: 4px; object-fit: cover; flex: none; }
+.cell-title div { min-width: 0; }
+.cell-title .t, .cell-title .s, .tr .alb { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cell-title .s { font-size: 12px; color: var(--text-2); }
+.tr.now .cell-title .s { color: inherit; opacity: .8; }
+.tr .alb { color: var(--text-2); }
+.tr .fav { color: var(--accent); }
+.empty { display: grid; justify-items: center; gap: 8px; padding: 80px 0; color: var(--text-2); text-align: center; }
+.empty .i { font-size: 40px; width: 40px; color: var(--text-3); margin-bottom: 8px; }
+
+/* ---------- right pane ---------- */
+.pane { width: var(--pane-w); display: flex; flex-direction: column; min-height: 0; border-left: 1px solid var(--layer-stroke); background: var(--layer); position: relative; overflow: hidden; }
+.pane[hidden] { display: none; }
+.pane-bg { position: absolute; inset: -40px; background-size: cover; background-position: center; filter: blur(60px) saturate(1.4); opacity: .28; pointer-events: none; }
+.pane > * { position: relative; }
+.pivot { display: flex; gap: 20px; padding: 14px 20px 0; }
+.pivot button { position: relative; height: 36px; color: var(--text-2); font-weight: 600; }
+.pivot button:hover { color: var(--text); }
+.pivot button[aria-selected="true"] { color: var(--text); }
+.pivot button[aria-selected="true"]::after { content: ""; position: absolute; left: 50%; bottom: 2px; width: 16px; height: 3px; margin-left: -8px; border-radius: 2px; background: var(--accent); animation: pillx .25s var(--ease); }
+@keyframes pillx { from { transform: scaleX(0); } }
+.pane-body { flex: 1; min-height: 0; overflow: auto; padding: 8px 20px 20px; }
+.pane-body[hidden] { display: none; }
+#pane-lyr { mask-image: linear-gradient(transparent, #000 64px, #000 75%, transparent); padding-top: 0; }
+.pane .lyric-src { padding: 12px 20px 16px; border-top: 1px solid var(--divider); }
+.pane .lyric-src[hidden] { display: none; }
+
+.np-art { width: 100%; aspect-ratio: 1; border-radius: var(--r-card); overflow: hidden; box-shadow: 0 16px 40px rgba(0,0,0,.4); margin-top: 12px; }
+.np-art img { width: 100%; height: 100%; object-fit: cover; }
+.np-title { font: 600 20px/28px var(--display); margin: 16px 0 0; }
+.np-sub { color: var(--text-2); }
+.facts { margin-top: 20px; display: grid; grid-template-columns: auto 1fr; gap: 8px 16px; font-size: 12px; }
+.facts dt { color: var(--text-3); }
+.facts dd { margin: 0; color: var(--text-2); }
+
+.lyrics { padding: 40vh 0 40vh; }
+.lyric { font: 600 22px/1.45 var(--display); color: var(--text-3); margin: 0 0 18px; transition: color .3s, transform .3s var(--ease); transform-origin: left center; }
+.lyric.on { color: var(--text); transform: scale(1.04); }
+.lyric.past { color: color-mix(in srgb, var(--text-3) 70%, transparent); }
+.lyric rt { font-size: 11px; font-weight: 500; color: var(--text-3); letter-spacing: .04em; }
+.lyric.on rt { color: var(--text-2); }
+.lyric-src { display: flex; align-items: center; justify-content: space-between; color: var(--text-3); font-size: 12px; padding-top: 12px; }
+.lyric-src .btn { height: 28px; font-size: 12px; }
+
+.q-label { font-size: 12px; color: var(--text-3); margin: 16px 0 6px; font-weight: 600; }
+.q { display: grid; grid-template-columns: 40px 1fr auto; gap: 12px; align-items: center; padding: 6px 8px; border-radius: var(--r-ctl); }
+.q:hover { background: var(--subtle-hover); }
+.q img { width: 40px; height: 40px; border-radius: 4px; object-fit: cover; }
+.q .t { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.q .s { font-size: 12px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.q .d { font-size: 12px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.q.now .t { color: var(--accent); font-weight: 600; }
+
+/* ---------- transport ---------- */
+.transport { display: grid; grid-template-columns: minmax(260px, 1fr) minmax(420px, 640px) minmax(260px, 1fr); align-items: center; gap: 24px; padding: 0 20px; background: var(--transport); border-top: 1px solid var(--divider); }
+.t-now { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.t-now .cover { width: 60px; height: 60px; border-radius: 4px; overflow: hidden; flex: none; box-shadow: 0 2px 8px rgba(0,0,0,.25); }
+.t-now .cover img { width: 100%; height: 100%; object-fit: cover; }
+.t-now .txt { min-width: 0; }
+.t-now .t { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.t-now .s { font-size: 12px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.t-mid { display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.t-ctrls { display: flex; align-items: center; gap: 8px; }
+.t-ctrls .icon-btn { position: relative; }
+.t-ctrls .icon-btn[aria-pressed="true"]::after { content: ""; position: absolute; bottom: 3px; left: 50%; width: 4px; height: 4px; margin-left: -2px; border-radius: 50%; background: var(--accent); }
+.big-play { width: 44px; height: 44px; border-radius: 50%; background: var(--accent); color: var(--on-accent); display: grid; place-items: center; transition: transform .1s; }
+.big-play:hover { background: var(--accent-hover); }
+.big-play:active { transform: scale(.92); }
+.big-play .i { font-size: 18px; width: 18px; }
+.seek { display: grid; grid-template-columns: 44px 1fr 44px; align-items: center; gap: 10px; width: 100%; font-size: 12px; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.seek span:last-child { text-align: left; }
+.seek span:first-child { text-align: right; }
+.slider { position: relative; height: 20px; display: flex; align-items: center; }
+.slider .rail { position: absolute; left: 0; right: 0; height: 4px; border-radius: 2px; background: var(--text-3); opacity: .55; }
+.slider .fill { position: absolute; left: 0; height: 4px; border-radius: 2px; background: var(--accent); }
+.slider .thumb { position: absolute; width: 20px; height: 20px; margin-left: -10px; border-radius: 50%; background: var(--flyout); box-shadow: 0 0 0 1px var(--ctl-stroke), 0 1px 3px rgba(0,0,0,.3); display: grid; place-items: center; }
+.slider .thumb::after { content: ""; width: 12px; height: 12px; border-radius: 50%; background: var(--accent); transition: transform .15s; }
+.slider:hover .thumb::after { transform: scale(1.17); }
+.t-right { display: flex; align-items: center; justify-content: flex-end; gap: 4px; }
+.sig { white-space: nowrap; height: 32px; display: inline-flex; align-items: center; gap: 8px; padding: 0 10px; border-radius: var(--r-ctl); margin-right: 8px; font-size: 12px; color: var(--text-2); }
+.sig:hover { background: var(--subtle-hover); color: var(--text); }
+.sig .led { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 22%, transparent); }
+.sig b { color: var(--text); font-weight: 600; }
+.vol { width: 96px; }
+
+/* flyout */
+.flyout { position: fixed; right: 260px; bottom: calc(var(--bar-h) + 8px); width: 360px; background: var(--flyout); border-radius: var(--r-card); box-shadow: var(--shadow); padding: 16px; z-index: 10; animation: fly .2s var(--ease); }
+.flyout[hidden] { display: none; }
+@keyframes fly { from { opacity: 0; transform: translateY(12px); } }
+.flyout h3 { margin: 0 0 4px; font: 600 14px/20px var(--font); }
+.path { margin: 14px 0 6px; display: grid; gap: 0; }
+.step { display: grid; grid-template-columns: 20px 1fr; gap: 12px; position: relative; padding-bottom: 14px; }
+.step:not(:last-child)::before { content: ""; position: absolute; left: 9px; top: 22px; bottom: 2px; width: 2px; background: color-mix(in srgb, var(--ok) 55%, transparent); }
+.step .dotp { width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; background: color-mix(in srgb, var(--ok) 18%, transparent); color: var(--ok); font-family: var(--icons); font-size: 10px; }
+.step .k { font-size: 12px; color: var(--text-3); }
+.step .v { font-weight: 600; }
+.step .v small { font-weight: 400; color: var(--text-2); font-size: 12px; }
+.toggle-row { display: grid; grid-template-columns: 1fr auto; gap: 4px 16px; align-items: center; padding: 10px 0; border-top: 1px solid var(--divider); }
+.toggle-row p { margin: 0; font-size: 12px; color: var(--text-2); grid-column: 1; }
+.switch { width: 40px; height: 20px; border-radius: 10px; background: var(--accent); position: relative; grid-row: 1 / span 2; grid-column: 2; }
+.switch::after { content: ""; position: absolute; right: 4px; top: 4px; width: 12px; height: 12px; border-radius: 50%; background: var(--on-accent); transition: .2s var(--ease); }
+.switch[aria-checked="false"] { background: transparent; box-shadow: inset 0 0 0 1px var(--text-2); }
+.switch[aria-checked="false"]::after { right: 24px; background: var(--text-2); }
+
+/* ---------- full screen now playing ---------- */
+.full { position: fixed; inset: 0; z-index: 20; display: grid; grid-template-rows: 48px 1fr var(--bar-h); background: #111; color: #fff; animation: rise .35s var(--ease); }
+.full[hidden] { display: none; }
+@keyframes rise { from { opacity: 0; transform: translateY(32px); } }
+.full .bg { position: absolute; inset: -80px; background-size: cover; background-position: center; filter: blur(80px) saturate(1.5) brightness(.55); }
+.full > *:not(.bg) { position: relative; }
+.full .top { display: flex; align-items: center; justify-content: space-between; padding: 0 0 0 8px; }
+.full .top .icon-btn { color: #fff; }
+.full .top .icon-btn:hover { background: rgba(255,255,255,.08); }
+.full .stage { display: grid; grid-template-columns: minmax(320px, 440px) minmax(360px, 560px); justify-content: center; align-items: center; gap: 96px; padding: 0 64px; min-height: 0; }
+.full .art { box-shadow: 0 24px 64px rgba(0,0,0,.5); }
+.full h2 { font: 600 28px/36px var(--display); margin: 24px 0 2px; }
+.full .by { color: rgba(255,255,255,.75); }
+.full .lyr { position: relative; height: 560px; overflow: hidden; mask-image: linear-gradient(transparent, #000 22%, #000 70%, transparent); }
+.full .lyrics { padding: 0; transition: transform .5s var(--ease); }
+.full .lyric { font-size: 32px; color: rgba(255,255,255,.36); margin-bottom: 26px; }
+.full .lyric rt { font-size: 13px; color: rgba(255,255,255,.4); }
+.full .lyric.on { color: #fff; }
+.full .lyric.on rt { color: rgba(255,255,255,.75); }
+.full .transport { background: transparent; border-top: 0; --text: #fff; --text-2: rgba(255,255,255,.75); --text-3: rgba(255,255,255,.5); --subtle-hover: rgba(255,255,255,.08); --accent: #fff; --accent-hover: #e8e8e8; --on-accent: #000; --flyout: #fff; }
+
+/* theme switch (prototype only, not part of the app) */
+.proto { position: fixed; left: 16px; bottom: calc(var(--bar-h) + 12px); z-index: 15; font-size: 12px; }
+.proto button { height: 28px; padding: 0 10px; border-radius: 14px; background: var(--flyout); box-shadow: var(--shadow); color: var(--text-2); }
+
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="titlebar">
+    <div class="tb-app"><img src="../../windows/assets/neko-cloud.ico" alt="" onerror="this.style.display='none'"><span>Neko 音樂</span></div>
+    <div class="search" role="search"><span>搜尋歌曲、專輯或演出者</span><i class="i">&#xE721;</i></div>
+    <div class="caption" aria-hidden="true"><button>&#xE921;</button><button>&#xE922;</button><button>&#xE8BB;</button></div>
+  </header>
+
+  <div class="body">
+    <nav class="nav" aria-label="音樂">
+      <button class="nav-item" data-go="home" aria-current="page"><i class="i">&#xE80F;</i>首頁</button>
+      <button class="nav-item" data-go="radio"><i class="i">&#xE93E;</i>電台</button>
+      <div class="nav-sep"></div>
+      <button class="nav-item" data-go="albums"><i class="i">&#xE93C;</i>專輯</button>
+      <button class="nav-item" data-go="artists"><i class="i">&#xE77B;</i>演出者</button>
+      <button class="nav-item" data-go="songs"><i class="i">&#xEC4F;</i>歌曲</button>
+      <button class="nav-item" data-go="favorites"><i class="i">&#xEB51;</i>喜好項目</button>
+      <div class="nav-head">播放清單<button aria-label="新增播放清單"><i class="i">&#xE710;</i></button></div>
+      <button class="nav-item"><img class="cover" src="covers/vinyl.jpg" alt="">黑膠之夜</button>
+      <button class="nav-item"><img class="cover" src="covers/fog.jpg" alt="">讀書不分心</button>
+      <button class="nav-item"><img class="cover" src="covers/waves.jpg" alt="">週末早晨</button>
+      <div class="nav-spacer"></div>
+      <button class="nav-item"><i class="i">&#xE713;</i>設定</button>
+    </nav>
+
+    <main class="content" id="content">
+      <!-- HOME -->
+      <section class="page" id="p-home">
+        <h1 class="h-title" id="greet">晚安</h1>
+        <div class="resume" id="resume"></div>
+
+        <div class="row-head"><h2 class="h-sub">最近播放</h2><button class="link" data-go="albums">顯示全部</button></div>
+        <div class="tiles one-row" id="recent"></div>
+
+        <div class="row-head"><h2 class="h-sub">為你製作</h2><button class="link" data-go="radio">更多電台</button></div>
+        <div class="mixes" id="mixes"></div>
+
+        <div class="row-head"><h2 class="h-sub">高解析度與無損</h2><button class="link" data-go="albums" data-filter="hr">顯示全部</button></div>
+        <div class="tiles one-row" id="hires"></div>
+      </section>
+
+      <!-- ALBUMS -->
+      <section class="page" id="p-albums" hidden>
+        <h1 class="h-title">專輯</h1>
+        <div class="toolbar">
+          <div class="seg" id="fmt"></div>
+          <div class="grow"></div>
+          <span class="faint cap">排序</span>
+          <button class="combo">最近加入<i class="i">&#xE70D;</i></button>
+        </div>
+        <div class="tiles" id="all"></div>
+      </section>
+
+      <!-- ALBUM DETAIL -->
+      <section class="page" id="p-album" hidden></section>
+
+      <!-- RADIO -->
+      <section class="page" id="p-radio" hidden>
+        <h1 class="h-title">電台</h1>
+        <button class="hero-radio" data-radio="mine">
+          <img src="covers/vinyl.jpg" alt="">
+          <span class="lbl"><span class="cap">我的電台</span><b>從收藏延伸，不會中斷</b><span>混合你最常聽的 3,214 首與風格相近的歌，依當下時段調整節奏。</span></span>
+          <span class="btn accent"><i class="i">&#xE768;</i>開始播放</span>
+        </button>
+        <div class="row-head"><h2 class="h-sub">演出者電台</h2></div>
+        <div class="tiles one-row" id="radio-artists"></div>
+        <div class="row-head"><h2 class="h-sub">曲風電台</h2></div>
+        <div class="mixes" id="radio-genres"></div>
+        <div class="row-head"><h2 class="h-sub">心情與時段</h2></div>
+        <div class="moods" id="radio-moods"></div>
+      </section>
+
+      <!-- ARTISTS -->
+      <section class="page" id="p-artists" hidden>
+        <h1 class="h-title">演出者</h1>
+        <div class="toolbar"><span class="muted" id="artist-count"></span><div class="grow"></div><span class="faint cap">排序</span><button class="combo">名稱<i class="i">&#xE70D;</i></button></div>
+        <div class="tiles" id="artists"></div>
+      </section>
+
+      <!-- ARTIST DETAIL -->
+      <section class="page" id="p-artist" hidden></section>
+
+      <!-- SONGS / FAVORITES -->
+      <section class="page" id="p-songs" hidden>
+        <h1 class="h-title" id="songs-title">歌曲</h1>
+        <div class="toolbar">
+          <div class="seg" id="song-filter"></div>
+          <div class="grow"></div>
+          <span class="muted" id="song-count"></span>
+          <button class="btn" data-play-list><i class="i">&#xE8B1;</i>隨機播放</button>
+        </div>
+        <div class="songs" id="songs"></div>
+      </section>
+    </main>
+
+    <aside class="pane" id="pane" aria-label="正在播放">
+      <div class="pane-bg" id="pane-bg"></div>
+      <div class="pivot" role="tablist">
+        <button role="tab" data-tab="now" aria-selected="false">正在播放</button>
+        <button role="tab" data-tab="lyrics" aria-selected="true">歌詞</button>
+        <button role="tab" data-tab="queue" aria-selected="false">待播清單</button>
+      </div>
+      <div class="pane-body" data-body="now" hidden>
+        <div class="np-art"><img id="np-img" alt=""></div>
+        <p class="np-title" id="np-title"></p>
+        <div class="np-sub" id="np-sub"></div>
+        <dl class="facts" id="np-facts"></dl>
+      </div>
+      <div class="pane-body" data-body="lyrics" id="pane-lyr">
+        <div class="lyrics" id="lyrics"></div>
+      </div>
+      <div class="lyric-src" data-foot="lyrics"><span>歌詞來源・本機歌詞</span><button class="btn">日文讀音：平假名</button></div>
+      <div class="pane-body" data-body="queue" hidden>
+        <div class="q-label">正在播放</div>
+        <div id="q-now"></div>
+        <div class="q-label">接下來・來自「日本の歌」</div>
+        <div id="q-next"></div>
+      </div>
+    </aside>
+  </div>
+
+  <footer class="transport" id="transport"></footer>
+</div>
+
+<div class="flyout" id="flyout" hidden role="dialog" aria-label="訊號路徑與音質">
+  <h3>訊號路徑與音質</h3>
+  <div class="cap muted" id="sig-note"></div>
+  <div class="path" id="sig-path"></div>
+  <div class="toggle-row"><span>無縫播放（Gapless）</span><span class="switch" role="switch" aria-checked="true"></span><p>預先載入下一首，讓現場錄音與古典樂章無間隙銜接。</p></div>
+  <div class="toggle-row"><span>對齊外接 DAC 取樣率</span><span class="switch" role="switch" aria-checked="true"></span><p>每首歌切換 DAC 到檔案原本的取樣率。</p></div>
+</div>
+
+<div class="full" id="full" hidden>
+  <div class="bg" id="full-bg"></div>
+  <div class="top">
+    <button class="icon-btn" id="full-close" aria-label="結束全螢幕"><i class="i">&#xE73F;</i></button>
+    <div class="caption" aria-hidden="true" style="color:#fff"><button>&#xE921;</button><button>&#xE922;</button><button>&#xE8BB;</button></div>
+  </div>
+  <div class="stage">
+    <div>
+      <div class="art"><img id="full-img" alt=""></div>
+      <h2 id="full-title"></h2>
+      <div class="by" id="full-sub"></div>
+    </div>
+    <div class="lyr"><div class="lyrics" id="full-lyrics"></div></div>
+  </div>
+  <footer class="transport" id="full-transport"></footer>
+</div>
+
+<div class="proto"><button id="theme">切換淺色／深色（原型用）</button></div>
+
+<script>
+const A = [
+  { id: 'nihon', t: '日本の歌', a: 'さくら児童合唱団', y: 2021, f: 'FLAC', q: '24/96', hr: true, img: 'sunset', n: 14, len: '41 分鐘' },
+  { id: 'waltz', t: '圓舞曲集', a: 'Frédéric Chopin', y: 2019, f: 'FLAC', q: '24/96', hr: true, img: 'waltzes', n: 4, len: '15 分鐘' },
+  { id: 'noct', t: '夜曲集', a: 'Frédéric Chopin', y: 2018, f: 'MP3', q: '320 kbps', hr: false, img: 'chopin', n: 6, len: '29 分鐘' },
+  { id: 'bach', t: '平均律鍵盤曲集 第一冊', a: 'J. S. Bach', y: 2016, f: 'FLAC', q: '16/44.1', hr: false, img: 'bach', n: 48, len: '1 小時 52 分鐘' },
+  { id: 'night', t: '夜行バス', a: '灯ル', y: 2023, f: 'FLAC', q: '24/96', hr: true, img: 'neon', n: 10, len: '44 分鐘' },
+  { id: 'minato', t: 'Minato Lights', a: '新 けい', y: 2022, f: 'ALAC', q: '24/48', hr: true, img: 'tower', n: 9, len: '38 分鐘' },
+  { id: 'elgar', t: 'Elgar：大提琴協奏曲', a: 'Kronberg Festival Orchestra', y: 2020, f: 'DSD', q: 'DSD64', hr: true, img: 'cello', n: 4, len: '31 分鐘' },
+  { id: 'fog', t: '霧の森', a: '森下 葵', y: 2024, f: 'FLAC', q: '16/44.1', hr: false, img: 'fog', n: 11, len: '47 分鐘' },
+  { id: 'late', t: 'Late Set', a: 'The Harbour Trio', y: 2017, f: 'FLAC', q: '24/192', hr: true, img: 'jazz', n: 7, len: '52 分鐘' },
+  { id: 'lushan', t: '廬山雲霧', a: '林以青', y: 2015, f: 'WAV', q: '24/48', hr: true, img: 'lushan', n: 8, len: '36 分鐘' },
+  { id: 'hymn', t: 'Hymns at Dusk', a: 'Thomas Kirchel', y: 2021, f: 'ALAC', q: '16/44.1', hr: false, img: 'piano', n: 12, len: '45 分鐘' },
+  { id: 'tide', t: '潮騷', a: '海野 凪', y: 2025, f: 'FLAC', q: '24/96', hr: true, img: 'waves', n: 9, len: '40 分鐘' },
+];
+const byId = Object.fromEntries(A.map(a => [a.id, a]));
+const src = a => `covers/${a.img}.jpg`;
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+const TRACKS = {
+  nihon: [['さくら さくら', '3:12'], ['荒城の月', '4:05'], ['ふるさと', '3:28'], ['赤とんぼ', '2:56'], ['朧月夜', '3:40'], ['浜辺の歌', '3:18'], ['この道', '2:49'], ['早春賦', '3:33'], ['夏は来ぬ', '2:41'], ['紅葉', '2:58'], ['冬景色', '3:05'], ['仰げば尊し', '3:47'], ['故郷の空', '2:39'], ['蛍の光', '3:21']],
+  waltz: [['Waltz in D-flat major, Op. 64 No. 1 "Minute"', '1:52'], ['Waltz in G-flat major, Op. 70 No. 1', '2:04'], ['Waltz in E-flat major, B. 133', '2:31'], ['Waltz in A-flat major, B. 21', '3:12']],
+  noct: [['Nocturne in E-flat major, Op. 9 No. 2', '4:31'], ['Nocturne in F major, Op. 15 No. 1', '4:22'], ['Nocturne in C-sharp minor, Op. 27 No. 1', '5:04'], ['Nocturne in B major, Op. 32 No. 1', '4:48'], ['Nocturne in F minor, Op. 55 No. 1', '5:20'], ['Nocturne in C-sharp minor, B. 49', '4:02']],
+  bach: [['Prelude No. 1 in C major, BWV 846', '2:14'], ['Fugue No. 1 in C major, BWV 846', '1:55'], ['Prelude No. 2 in C minor, BWV 847', '1:38'], ['Fugue No. 2 in C minor, BWV 847', '1:42'], ['Prelude No. 3 in C-sharp major, BWV 848', '1:20'], ['Fugue No. 3 in C-sharp major, BWV 848', '2:31']],
+  night: [['終電のあと', '4:12'], ['夜行バス', '4:48'], ['高速の灯り', '3:56'], ['パーキングエリア', '3:21'], ['眠らない街', '4:30'], ['朝焼けの手前', '5:02']],
+  late: [['Harbour Lights', '7:12'], ['Second Set', '6:48'], ['Blue for Tulane', '8:05'], ['Slow Tide', '7:31'], ['Last Call', '6:20']],
+  fog: [['霧の森', '3:44'], ['朝露', '4:10'], ['木漏れ日', '3:58'], ['静かな湖', '4:36'], ['帰り道', '3:27']],
+  minato: [['Minato Lights', '4:18'], ['Shiba Park', '3:52'], ['333m', '4:05'], ['Night Ferry', '4:41'], ['Bayside', '3:36']],
+};
+const fallbackTracks = a => Array.from({ length: Math.min(a.n, 10) }, (_, i) => [`${a.t} ${['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X'][i]}`, `${3 + (i * 7) % 5}:${String((i * 23 + 11) % 60).padStart(2, '0')}`]);
+
+// Public-domain lyric (さくら さくら, 1888 version) with hiragana readings, as the app's 日文讀音 feature shows.
+const LYR = [
+  [0, 'さくら さくら'],
+  [9, '<ruby>弥生<rt>やよい</rt></ruby>の<ruby>空<rt>そら</rt></ruby>は'],
+  [17, '<ruby>見渡<rt>みわた</rt></ruby>す<ruby>限<rt>かぎ</rt></ruby>り'],
+  [25, '<ruby>霞<rt>かすみ</rt></ruby>か<ruby>雲<rt>くも</rt></ruby>か'],
+  [33, '<ruby>匂<rt>にお</rt></ruby>いぞ<ruby>出<rt>い</rt></ruby>ずる'],
+  [41, 'いざや いざや'],
+  [49, '<ruby>見<rt>み</rt></ruby>に<ruby>行<rt>ゆ</rt></ruby>かん'],
+  [60, 'さくら さくら'],
+  [69, '<ruby>野山<rt>のやま</rt></ruby>も<ruby>里<rt>さと</rt></ruby>も'],
+  [77, '<ruby>見渡<rt>みわた</rt></ruby>す<ruby>限<rt>かぎ</rt></ruby>り'],
+];
+
+const state = { album: 'nihon', track: 0, pos: 52, dur: 192, playing: true, shuffle: false, repeat: true, tab: 'lyrics', pane: true, fmt: 'all' };
+const fmt = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+
+function tile(a) {
+  return `<button class="tile" data-album="${a.id}">
+    <div class="art"><img src="${src(a)}" alt="" loading="lazy"><span class="play" data-play="${a.id}"><i class="i">&#xE768;</i></span></div>
+    <div class="t">${esc(a.t)}</div>
+    <div class="s">${esc(a.a)}</div>
+    <div style="margin-top:6px"><span class="badge ${a.hr ? 'hr' : ''}">${a.f} ${a.q}</span></div>
+  </button>`;
+}
+
+function renderHome() {
+  const h = new Date().getHours();
+  document.getElementById('greet').textContent = h >= 5 && h <= 10 ? '早安' : h <= 17 && h > 10 ? '午安' : '晚安';
+  const resume = [
+    ['nihon', '繼續播放・さくら さくら'],
+    ['late', '上次聽到第 3 首'],
+    ['fog', '昨天加入'],
+  ];
+  document.getElementById('resume').innerHTML = resume.map(([id, s]) => {
+    const a = byId[id];
+    return `<button data-album="${id}"><img src="${src(a)}" alt=""><span class="grow"><div class="t">${esc(a.t)}</div><div class="s">${esc(s)}</div></span><i class="i" data-play="${id}">&#xE768;</i></button>`;
+  }).join('');
+  document.getElementById('recent').innerHTML = ['waltz', 'night', 'bach', 'minato', 'elgar', 'noct', 'hymn', 'tide'].map(id => tile(byId[id])).join('');
+  const mixes = [['vinyl', '每日混音', '從你最近常聽的 50 首延伸'], ['neon', '深夜電台', '依播放紀錄挑選・晚上'], ['cello', '古典電台', '收藏裡的古典'], ['waves', '週末早晨', '輕柔、慢板、不中斷']];
+  document.getElementById('mixes').innerHTML = mixes.map(([img, t, s]) => `<button class="mix"><img src="covers/${img}.jpg" alt=""><span class="lbl"><b>${t}</b><span>${s}</span></span></button>`).join('');
+  document.getElementById('hires').innerHTML = A.filter(a => a.hr).map(tile).join('');
+}
+
+function renderAlbums() {
+  const F = [['all', '全部'], ['hr', '高解析度'], ['lossless', '無損'], ['FLAC', 'FLAC'], ['ALAC', 'ALAC'], ['pcm', 'WAV / AIFF'], ['DSD', 'DSD']];
+  document.getElementById('fmt').innerHTML = F.map(([k, l]) => `<button data-fmt="${k}" aria-pressed="${state.fmt === k}">${l}</button>`).join('');
+  const ok = a => state.fmt === 'all' || (state.fmt === 'hr' && a.hr) || (state.fmt === 'lossless' && a.f !== 'MP3') || (state.fmt === 'pcm' && a.f === 'WAV') || a.f === state.fmt;
+  document.getElementById('all').innerHTML = A.filter(ok).map(tile).join('');
+}
+
+function renderAlbum(id) {
+  const a = byId[id];
+  const tr = TRACKS[id] || fallbackTracks(a);
+  const playingHere = state.album === id;
+  document.getElementById('p-album').innerHTML = `
+    <button class="back" data-back><i class="i">&#xE72B;</i>專輯</button>
+    <div class="album-head">
+      <div class="art"><img src="${src(a)}" alt=""></div>
+      <div>
+        <div class="cap faint">專輯</div>
+        <h1>${esc(a.t)}</h1>
+        <div class="meta"><b style="color:var(--text)">${esc(a.a)}</b><span class="dot">・</span>${a.y}<span class="dot">・</span>${a.n} 首歌曲・${a.len}<span class="dot">・</span><span class="badge ${a.hr ? 'hr' : ''}">${a.f} ${a.q}</span></div>
+        <div class="actions">
+          <button class="btn accent" data-play="${id}"><i class="i">&#xE768;</i>播放</button>
+          <button class="btn" data-play="${id}"><i class="i">&#xE8B1;</i>隨機播放</button>
+          <button class="btn" aria-label="加入喜好項目"><i class="i">&#xEB51;</i></button>
+          <button class="btn" aria-label="更多"><i class="i">&#xE712;</i></button>
+        </div>
+      </div>
+    </div>
+    <div class="tracks">
+      <div class="tr head"><span class="n">#</span><span>標題</span><span>格式</span><span style="text-align:right">時間</span><span></span></div>
+      ${tr.map(([t, d], i) => `<div class="tr ${playingHere && i === state.track ? 'now' : ''}" data-track="${i}" data-of="${id}">
+        <span class="n"><span>${i + 1}</span><i class="i">&#xE768;</i></span>
+        <span class="title">${esc(t)}</span>
+        <span class="fmt">${a.f} ${a.q}</span>
+        <span class="dur">${d}</span>
+        <button class="icon-btn more" aria-label="更多"><i class="i">&#xE712;</i></button>
+      </div>`).join('')}
+    </div>`;
+}
+
+function transportHTML() {
+  const a = byId[state.album];
+  const tr = (TRACKS[a.id] || fallbackTracks(a))[state.track];
+  const pct = state.pos / state.dur * 100;
+  return `
+    <div class="t-now">
+      <button class="cover" data-full aria-label="全螢幕"><img src="${src(a)}" alt=""></button>
+      <div class="txt"><div class="t">${esc(tr[0])}</div><div class="s">${esc(a.a)}・${esc(a.t)}</div></div>
+      <button class="icon-btn" aria-label="加入喜好項目" aria-pressed="true"><i class="i">&#xEB52;</i></button>
+    </div>
+    <div class="t-mid">
+      <div class="t-ctrls">
+        <button class="icon-btn" data-act="shuffle" aria-label="隨機播放" aria-pressed="${state.shuffle}"><i class="i">&#xE8B1;</i></button>
+        <button class="icon-btn" data-act="prev" aria-label="上一首"><i class="i">&#xE892;</i></button>
+        <button class="big-play" data-act="play" aria-label="${state.playing ? '暫停' : '播放'}"><i class="i">${state.playing ? '&#xE769;' : '&#xE768;'}</i></button>
+        <button class="icon-btn" data-act="next" aria-label="下一首"><i class="i">&#xE893;</i></button>
+        <button class="icon-btn" data-act="repeat" aria-label="重複播放" aria-pressed="${state.repeat}"><i class="i">&#xE8EE;</i></button>
+      </div>
+      <div class="seek"><span>${fmt(state.pos)}</span><div class="slider" aria-label="播放進度"><span class="rail"></span><span class="fill" style="width:${pct}%"></span><span class="thumb" style="left:${pct}%"></span></div><span>${tr[1]}</span></div>
+    </div>
+    <div class="t-right">
+      <button class="sig" data-act="sig" aria-label="訊號路徑與音質"><span class="led ${a.f === 'MP3' ? 'lossy' : ''}"></span><b>${a.f} ${a.q}</b>${a.f === 'MP3' ? '標準音質' : '無損直通'}</button>
+      <button class="icon-btn" data-act="lyrics" aria-label="歌詞" aria-pressed="${state.pane && state.tab === 'lyrics'}"><i class="i">&#xE7F0;</i></button>
+      <button class="icon-btn" data-act="queue" aria-label="待播清單" aria-pressed="${state.pane && state.tab === 'queue'}"><i class="i">&#xE8FD;</i></button>
+      <button class="icon-btn" aria-label="音量"><i class="i">&#xE767;</i></button>
+      <div class="slider vol" aria-label="音量"><span class="rail"></span><span class="fill" style="width:72%"></span><span class="thumb" style="left:72%"></span></div>
+      <button class="icon-btn" data-full aria-label="全螢幕"><i class="i">&#xE740;</i></button>
+    </div>`;
+}
+
+// shortcut: only the demo song carries lyrics; every other track shows the empty state.
+const hasLyrics = () => state.album === 'nihon' && state.track === 0;
+
+// What the signal-path flyout says for the playing album's format.
+function signalPath(a) {
+  const lossy = a.f === 'MP3', dsd = a.f === 'DSD';
+  const [bits, khz] = lossy ? ['16', '44.1'] : dsd ? ['1', '2822.4'] : a.q.split('/');
+  const out = dsd ? '176.4 kHz（DoP）' : `${khz} kHz`;
+  const src = lossy ? `MP3 ${a.q}` : dsd ? 'DSD64・2.8224 MHz' : `${a.f} ${bits}-bit / ${khz} kHz`;
+  const dec = lossy ? '16-bit PCM <small>・有損壓縮，已失去的細節無法還原</small>'
+    : dsd ? 'DoP 封裝 <small>・原樣送進 DAC，不轉成 PCM</small>'
+    : `${bits}-bit PCM <small>・音量 100%，未經數位音量</small>`;
+  const step = (k, v, ok = true) => `<div class="step"><span class="dotp ${ok ? '' : 'off'}">${ok ? '&#xE73E;' : '&#xE7BA;'}</span><div><div class="k">${k}</div><div class="v">${v}</div></div></div>`;
+  return {
+    note: lossy ? '來源是有損壓縮；之後每一段都沒有再重新取樣。' : '從檔案到耳機，每一段都沒有重新取樣。',
+    html: step('來源檔案', `${src} <small>・NAS</small>`, !lossy) + step('解碼', dec) + step('輸出裝置', `FiiO K7 <small>・WASAPI 獨占・${out}</small>`),
+  };
+}
+
+function lyricHTML() {
+  if (!hasLyrics()) return '<p class="no-lyrics">這首歌沒有歌詞</p>';
+  let cur = 0;
+  LYR.forEach(([t], i) => { if (state.pos >= t) cur = i; });
+  return LYR.map(([, l], i) => `<p class="lyric ${i === cur ? 'on' : i < cur ? 'past' : ''}">${l}</p>`).join('');
+}
+
+function renderPlayer() {
+  const a = byId[state.album];
+  const tr = (TRACKS[a.id] || fallbackTracks(a))[state.track];
+  document.getElementById('transport').innerHTML = transportHTML();
+  document.getElementById('full-transport').innerHTML = transportHTML();
+  document.body.classList.toggle('paused', !state.playing);
+  for (const id of ['pane-bg', 'full-bg']) document.getElementById(id).style.backgroundImage = `url(${src(a)})`;
+  document.getElementById('np-img').src = document.getElementById('full-img').src = src(a);
+  document.getElementById('np-title').textContent = document.getElementById('full-title').textContent = tr[0];
+  document.getElementById('np-sub').textContent = `${a.a}・${a.t}`;
+  document.getElementById('full-sub').textContent = `${a.a}・${a.t}`;
+  document.getElementById('np-facts').innerHTML = [['格式', `${a.f} ${a.q}`], ['年份', a.y], ['曲目', `第 ${state.track + 1} 首，共 ${a.n} 首`], ['位置', `NAS・音樂/${a.a}/${a.t}`]].map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join('');
+  renderLyrics();
+  renderPane();
+  const sig = signalPath(a);
+  document.getElementById('sig-note').textContent = sig.note;
+  document.getElementById('sig-path').innerHTML = sig.html;
+  const list = TRACKS[a.id] || fallbackTracks(a);
+  const q = (t, i, now) => `<div class="q ${now ? 'now' : ''}"><img src="${src(a)}" alt=""><div style="min-width:0"><div class="t">${esc(t[0])}</div><div class="s">${esc(a.a)}</div></div><span class="d">${t[1]}</span></div>`;
+  document.getElementById('q-now').innerHTML = q(list[state.track], state.track, true);
+  document.getElementById('q-next').innerHTML = list.slice(state.track + 1).map((t, i) => q(t, i)).join('');
+  document.querySelectorAll('.tr[data-of]').forEach(r => r.classList.toggle('now', r.dataset.of === state.album && +r.dataset.track === state.track));
+}
+
+function renderLyrics() {
+  document.getElementById('lyrics').innerHTML = lyricHTML();
+  const fl = document.getElementById('full-lyrics');
+  fl.innerHTML = lyricHTML();
+  const on = fl.querySelector('.on');
+  fl.style.transform = on ? `translateY(${fl.parentElement.clientHeight * 0.42 - on.offsetTop - on.offsetHeight / 2}px)` : 'translateY(200px)';
+  const pl = document.getElementById('pane-lyr');
+  const pon = pl.querySelector('.lyric.on');
+  if (pon && !pl.hidden) pl.scrollTo({ top: pon.offsetTop - pl.clientHeight * 0.38, behavior: 'smooth' });
+}
+
+function renderPane() {
+  const pane = document.getElementById('pane');
+  pane.hidden = !state.pane;
+  pane.querySelectorAll('[role=tab]').forEach(b => b.setAttribute('aria-selected', b.dataset.tab === state.tab));
+  pane.querySelectorAll('[data-body],[data-foot]').forEach(b => b.hidden = (b.dataset.body || b.dataset.foot) !== state.tab || (b.dataset.foot && !hasLyrics()));
+}
+
+// Artists and songs are derived from the albums, the way the server's library summary groups them.
+const ARTISTS = Object.values(A.reduce((m, a) => {
+  const x = m[a.a] ||= { name: a.a, img: a.img, albums: [], songs: 0 };
+  x.albums.push(a.id); x.songs += a.n; return m;
+}, {})).sort((x, y) => x.name.localeCompare(y.name, 'ja'));
+const artistByName = Object.fromEntries(ARTISTS.map(x => [x.name, x]));
+const SONGS = A.flatMap(a => (TRACKS[a.id] || fallbackTracks(a)).map(([t, d], i) => ({ t, d, i, a })));
+SONGS.forEach((s, k) => { s.fav = k % 3 === 0; s.plays = (k * 37) % 61; s.recent = k % 5 === 1; });
+
+function round(x, sub, attr) {
+  return `<button class="tile round" ${attr}>
+    <div class="art"><img src="covers/${x.img}.jpg" alt="" loading="lazy"><span class="play" data-play="${x.albums[0]}"><i class="i">&#xE768;</i></span></div>
+    <div class="t">${esc(x.name)}</div><div class="s">${esc(sub)}</div>
+  </button>`;
+}
+
+function renderRadio() {
+  document.getElementById('radio-artists').innerHTML = [...ARTISTS].sort((x, y) => y.songs - x.songs).map(x => round(x, '混入風格相近的歌', `data-play="${x.albums[0]}"`)).join('');
+  const genres = [['cello', '古典', '收藏裡的古典・62 張專輯'], ['jazz', '爵士', '收藏裡的爵士・18 張專輯'], ['neon', 'City Pop', '收藏裡的 City Pop・24 張專輯'], ['fog', '鋼琴', '收藏裡的鋼琴・31 張專輯']];
+  document.getElementById('radio-genres').innerHTML = genres.map(([img, t, s]) => `<button class="mix" data-play="${A.find(a => a.img === img)?.id || 'nihon'}"><img src="covers/${img}.jpg" alt=""><span class="lbl"><b>${t} 電台</b><span>${s}</span></span></button>`).join('');
+  const moods = [['&#xE706;', '早晨', '明亮、輕快'], ['&#xE9CA;', '專注', '少人聲、節奏穩定'], ['&#xE708;', '晚上', '依播放紀錄挑選'], ['&#xE708;', '深夜', '低音量也聽得清楚'], ['&#xE787;', '週末', '收藏裡較少聽的歌']];
+  document.getElementById('radio-moods').innerHTML = moods.map(([ic, t, s]) => `<button class="mood" data-play="fog"><i class="i">${ic}</i><span><b>${t} 電台</b><span>${s}</span></span></button>`).join('');
+}
+
+function renderArtists() {
+  document.getElementById('artist-count').textContent = `${ARTISTS.length} 位`;
+  document.getElementById('artists').innerHTML = ARTISTS.map(x => round(x, `${x.songs} 首`, `data-artist="${esc(x.name)}"`)).join('');
+}
+
+function songRow(s, n) {
+  const now = state.album === s.a.id && state.track === s.i;
+  return `<div class="tr ${now ? 'now' : ''}" data-track="${s.i}" data-of="${s.a.id}">
+    <span class="n"><span>${n}</span><i class="i">&#xE768;</i></span>
+    <span class="cell-title"><img src="${src(s.a)}" alt="" loading="lazy"><div><div class="t">${esc(s.t)}</div><div class="s">${esc(s.a.a)}</div></div></span>
+    <span class="alb">${esc(s.a.t)}</span>
+    <span class="fmt">${s.fav ? '<i class="i fav" aria-label="喜好項目">&#xEB52;</i> ' : ''}${s.a.f} ${s.a.q}</span>
+    <span class="dur">${s.d}</span>
+    <button class="icon-btn more" aria-label="更多"><i class="i">&#xE712;</i></button>
+  </div>`;
+}
+
+function renderArtist(name) {
+  const x = artistByName[name];
+  const songs = SONGS.filter(s => s.a.a === name).sort((p, q) => q.plays - p.plays);
+  const similar = ARTISTS.filter(y => y !== x).slice(0, 4);
+  document.getElementById('p-artist').innerHTML = `
+    <button class="back" data-go="artists"><i class="i">&#xE72B;</i>演出者</button>
+    <div class="artist-head">
+      <div class="art"><img src="covers/${x.img}.jpg" alt=""></div>
+      <div>
+        <div class="cap faint">演出者</div>
+        <h1>${esc(x.name)}</h1>
+        <div class="meta">${x.songs} 首歌曲・${x.albums.length} 張專輯</div>
+        <div class="actions">
+          <button class="btn accent" data-play="${x.albums[0]}"><i class="i">&#xE768;</i>播放</button>
+          <button class="btn" data-play="${x.albums[0]}"><i class="i">&#xE8B1;</i>隨機播放</button>
+          <button class="btn" data-play="${x.albums[0]}"><i class="i">&#xE93E;</i>${esc(x.name)} 電台</button>
+        </div>
+      </div>
+    </div>
+    <div class="row-head"><h2 class="h-sub">熱門歌曲</h2><button class="link" data-go="songs">顯示全部</button></div>
+    <div class="songs">${songs.slice(0, 5).map((s, k) => songRow(s, k + 1)).join('')}</div>
+    <div class="row-head"><h2 class="h-sub">專輯</h2></div>
+    <div class="tiles">${x.albums.map(id => tile(byId[id])).join('')}</div>
+    <div class="row-head"><h2 class="h-sub">相似的演出者</h2></div>
+    <div class="tiles one-row">${similar.map(y => round(y, `${y.songs} 首`, `data-artist="${esc(y.name)}"`)).join('')}</div>`;
+}
+
+function renderSongs() {
+  const F = [['all', '全部'], ['lossless', '高解析度與無損'], ['fav', '喜好項目'], ['recent', '最近播放'], ['top', '最常播放']];
+  document.getElementById('songs-title').textContent = state.list === 'fav' ? '喜好項目' : '歌曲';
+  document.getElementById('song-filter').innerHTML = F.map(([k, l]) => `<button data-list="${k}" aria-pressed="${state.list === k}">${l}</button>`).join('');
+  let list = SONGS.filter(s => ({ all: true, lossless: s.a.f !== 'MP3', fav: s.fav, recent: s.recent, top: s.plays > 30 })[state.list]);
+  if (state.list === 'top') list = [...list].sort((p, q) => q.plays - p.plays);
+  document.getElementById('song-count').textContent = `${list.length} 首`;
+  document.getElementById('songs').innerHTML = list.length
+    ? `<div class="tr head"><span class="n">#</span><span>標題</span><span>專輯</span><span>格式</span><span style="text-align:right">時間</span><span></span></div>` + list.map((s, k) => songRow(s, k + 1)).join('')
+    : `<div class="empty"><i class="i">&#xEB51;</i><b>還沒有喜好項目</b><span>在歌曲上按愛心，就會收進這裡。</span></div>`;
+}
+
+function go(page, opts = {}) {
+  const pages = { home: 'p-home', albums: 'p-albums', album: 'p-album', radio: 'p-radio', artists: 'p-artists', artist: 'p-artist', songs: 'p-songs', favorites: 'p-songs' };
+  const id = pages[page];
+  document.querySelectorAll('.page').forEach(p => p.hidden = p.id !== id);
+  const navKey = { album: 'albums', artist: 'artists' }[page] || page;
+  document.querySelectorAll('.nav-item[data-go]').forEach(n => n.dataset.go === navKey ? n.setAttribute('aria-current', 'page') : n.removeAttribute('aria-current'));
+  if (opts.filter) state.fmt = opts.filter;
+  if (page === 'albums') renderAlbums();
+  if (page === 'album') renderAlbum(opts.id);
+  if (page === 'radio') renderRadio();
+  if (page === 'artists') renderArtists();
+  if (page === 'artist') renderArtist(opts.name);
+  if (page === 'songs' || page === 'favorites') { state.list = page === 'favorites' ? 'fav' : 'all'; renderSongs(); }
+  document.getElementById('content').scrollTop = 0;
+  const p = document.getElementById(id); p.style.animation = 'none'; p.offsetHeight; p.style.animation = '';
+}
+
+document.addEventListener('click', e => {
+  const t = e.target.closest('[data-play],[data-album],[data-artist],[data-list],[data-play-list],[data-go],[data-fmt],[data-back],[data-act],[data-full],[data-tab],[data-track],#full-close,#theme');
+  const fly = document.getElementById('flyout');
+  if (!e.target.closest('#flyout') && !(t && t.dataset.act === 'sig')) fly.hidden = true;
+  if (!t) return;
+  if (t.dataset.play) { e.stopPropagation(); state.album = t.dataset.play; state.track = 0; state.pos = 0; state.playing = true; renderPlayer(); return; }
+  if (t.dataset.track) { state.album = t.dataset.of; state.track = +t.dataset.track; state.pos = 0; state.playing = true; renderPlayer(); return; }
+  if (t.dataset.album) return go('album', { id: t.dataset.album });
+  if (t.dataset.artist) return go('artist', { name: t.dataset.artist });
+  if (t.dataset.list) { state.list = t.dataset.list; return renderSongs(); }
+  if ('playList' in t.dataset) { const s = document.querySelector('#songs .tr[data-track]'); if (s) { state.album = s.dataset.of; state.track = +s.dataset.track; state.pos = 0; state.playing = true; state.shuffle = true; renderPlayer(); } return; }
+  if (t.dataset.go) return go(t.dataset.go, { filter: t.dataset.filter });
+  if (t.dataset.fmt) { state.fmt = t.dataset.fmt; return renderAlbums(); }
+  if ('back' in t.dataset) return go('albums');
+  if (t.dataset.tab) { state.tab = t.dataset.tab; renderPane(); renderLyrics(); return; }
+  if ('full' in t.dataset) { document.getElementById('full').hidden = false; renderLyrics(); return; }
+  if (t.id === 'full-close') { document.getElementById('full').hidden = true; return; }
+  if (t.id === 'theme') { const r = document.documentElement; r.dataset.theme = r.dataset.theme === 'dark' ? 'light' : 'dark'; return; }
+  const act = t.dataset.act;
+  if (act === 'play') state.playing = !state.playing;
+  if (act === 'shuffle') state.shuffle = !state.shuffle;
+  if (act === 'repeat') state.repeat = !state.repeat;
+  if (act === 'next' || act === 'prev') { const n = (TRACKS[state.album] || fallbackTracks(byId[state.album])).length; state.track = (state.track + (act === 'next' ? 1 : n - 1)) % n; state.pos = 0; }
+  if (act === 'lyrics' || act === 'queue') { state.pane = !(state.pane && state.tab === act); state.tab = act; renderPane(); }
+  if (act === 'sig') { fly.hidden = !fly.hidden; return; }
+  renderPlayer();
+});
+document.addEventListener('keydown', e => { if (e.key === 'Escape') { document.getElementById('full').hidden = true; document.getElementById('flyout').hidden = true; } });
+
+setInterval(() => {
+  if (!state.playing) return;
+  state.pos = (state.pos + 1) % state.dur;
+  const a = byId[state.album];
+  const pct = state.pos / state.dur * 100;
+  document.querySelectorAll('.t-mid .seek').forEach(s => {
+    s.firstElementChild.textContent = fmt(state.pos);
+    s.querySelector('.fill').style.width = pct + '%';
+    s.querySelector('.thumb').style.left = pct + '%';
+  });
+  if (LYR.some(([t]) => t === state.pos)) renderLyrics();
+}, 1000);
+
+// Allow screenshots to open a given state: index.html#album=nihon, #full, #albums, #queue, #light
+const hash = new URLSearchParams(location.hash.slice(1));
+renderHome(); renderPane(); renderPlayer();
+if (hash.has('light')) document.documentElement.dataset.theme = 'light';
+if (hash.has('albums')) go('albums');
+if (hash.get('album')) go('album', { id: hash.get('album') });
+if (hash.has('queue')) { state.tab = 'queue'; renderPane(); }
+if (hash.has('nopane')) { state.pane = false; renderPane(); renderPlayer(); }
+if (hash.has('full')) { document.getElementById('full').hidden = false; renderLyrics(); }
+if (hash.has('sig')) document.getElementById('flyout').hidden = false;
+if (hash.has('proto')) {} else if (hash.size) document.querySelector('.proto').hidden = true;
+</script>
+</body>
+</html>

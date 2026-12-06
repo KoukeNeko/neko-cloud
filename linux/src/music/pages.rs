@@ -777,7 +777,11 @@ fn home(m: &M) -> gtk::Widget {
     }
     p.append(&tiles);
 
-    let mut mixes = daily_mixes(&c.tracks, &mut DailyShuffle::today());
+    let today = glib::DateTime::now_local()
+        .map(|d| d.to_unix() + d.utc_offset().as_seconds())
+        .unwrap_or(0)
+        / 86400;
+    let mut mixes = daily_mixes(&c.tracks, &mut DailyShuffle(today as u64));
     mixes.extend(c.years.iter().cloned());
     if !mixes.is_empty() {
         p.append(&section(m, "為你製作", None));

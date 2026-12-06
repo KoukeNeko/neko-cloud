@@ -1,0 +1,32 @@
+[
+  {
+    "file": "page-訊號路徑.png",
+    "state": null,
+    "size": "1440x900",
+    "zoom": 1,
+    "group": "訊號路徑",
+    "animationWaitMs": 0,
+    "issues": [],
+    "lint": []
+  },
+  {
+    "file": "page-訊號MP3.png",
+    "state": null,
+    "size": "1440x900",
+    "zoom": 1,
+    "group": "訊號MP3",
+    "animationWaitMs": 0,
+    "issues": [],
+    "lint": []
+  },
+  {
+    "file": "page-訊號DSD.png",
+    "state": null,
+    "size": "1440x900",
+    "zoom": 1,
+    "group": "訊號DSD",
+    "animationWaitMs": 0,
+    "issues": [],
+    "lint": []
+  }
+]

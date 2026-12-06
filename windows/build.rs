@@ -14,7 +14,7 @@ fn embed_windows_icon() {
     if rc_exe.is_none() {
         println!("cargo:warning=rc.exe not found; skipping .exe icon resource embedding");
     }
-    for (icon, bins) in [("neko-cloud", &["neko-cloud", "neko-drive"][..]), ("neko-photos", &["neko-photos"][..])] {
+    for (icon, bins) in [("neko-cloud", &["neko-cloud", "neko-drive", "neko-music"][..]), ("neko-photos", &["neko-photos"][..])] {
         embed_icon(icon, bins, rc_exe.as_deref());
     }
 }

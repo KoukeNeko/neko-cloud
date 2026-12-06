@@ -250,6 +250,15 @@ impl Session {
         Ok(b)
     }
 
+    /// A raw GET reply, passing `range` on, for relaying a stream (Neko Music's local player proxy).
+    pub fn get_raw(&self, path: &str, range: Option<&str>) -> R<ureq::Response> {
+        let mut r = self.req("GET", path, &[]);
+        if let Some(v) = range {
+            r = r.set("Range", v);
+        }
+        r.call().map_err(err)
+    }
+
     /// Sends JSON (or nothing) and ignores the reply body.
     pub fn send(&self, method: &str, path: &str, query: &[(&str, &str)], body: Option<serde_json::Value>) -> R<()> {
         let r = self.req(method, path, query);

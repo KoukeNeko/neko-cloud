@@ -174,19 +174,19 @@ impl Component for UpdateButton {
                 Button::new()
                     .style(ButtonStyle::Subtle)
                     .on_click(cx.message(Message::Open))
-                    .content("伺服器更新"),
+                    .content(t!("updates.dialog.title")),
                 ContentDialog::new()
                     .is_open(self.open)
-                    .title("伺服器更新")
-                    .close_button_text("關閉")
+                    .title(t!("updates.dialog.title"))
+                    .close_button_text(t!("common.close"))
                     .on_closed(cx.callback(|_: ContentDialogResult| Message::Close))
                     .content(
                         StackPanel::new().spacing(8.0).children((
-                            TextBlock::new().text(format!("目前版本 {current}")),
-                            TextBlock::new().text(format!("最新穩定版 {latest}")),
+                            TextBlock::new().text(t!("updates.version.current", version = current)),
+                            TextBlock::new().text(t!("updates.version.latest", version = latest)),
                             if split {
                                 TextBlock::new()
-                                    .text(format!("背景工作版本 {background}"))
+                                    .text(t!("updates.version.background", version = background))
                                     .into()
                             } else {
                                 View::empty()
@@ -197,7 +197,7 @@ impl Component for UpdateButton {
                             Button::new()
                                 .is_enabled(!self.busy && self.confirming.is_none())
                                 .on_click(cx.message(Message::Check))
-                                .content("檢查更新"),
+                                .content(t!("updates.dialog.check")),
                             action,
                         )),
                     ),
@@ -222,10 +222,10 @@ impl UpdateButton {
 
     fn label(scope: &str, split: bool) -> &'static str {
         match scope {
-            "api" => "只更新 API 與網頁",
-            "background" => "更新背景工作",
-            _ if split => "全部更新",
-            _ => "更新伺服器",
+            "api" => t!("updates.action.api"),
+            "background" => t!("updates.action.background"),
+            _ if split => t!("updates.action.all"),
+            _ => t!("updates.action.server"),
         }
     }
 
@@ -254,33 +254,33 @@ impl UpdateButton {
 
     fn message(&self) -> String {
         match self.confirming {
-            Some("api") => return "背景工作繼續執行舊版本，之後可在這裡更新。".into(),
-            Some("background") => return "進行中的掃描與索引會中斷，之後從頭開始。".into(),
+            Some("api") => return t!("updates.confirm.api").into(),
+            Some("background") => return t!("updates.confirm.background").into(),
             Some(_) if self.split() => {
-                return "會重新啟動 API、背景工作與 ML 服務，進行中的掃描會從頭開始。".into();
+                return t!("updates.confirm.all").into();
             }
-            Some(_) => return "更新期間，Neko Cloud 與 ML 服務可能暫時無法連線。".into(),
+            Some(_) => return t!("updates.confirm.server").into(),
             None => {}
         }
         if let Some(error) = &self.error {
             return if self.active() {
-                "正在等待伺服器重新啟動…".into()
+                t!("updates.status.restarting").into()
             } else {
                 error.clone()
             };
         }
         let Some(info) = &self.info else {
-            return "正在讀取…".into();
+            return t!("updates.status.reading").into();
         };
         match info.state.as_str() {
-            "queued" => format!("已排程更新至 v{}", info.target),
-            "running" => format!("正在更新至 v{}", info.target),
-            "done" => format!("已完成 v{} 更新", info.target),
-            "failed" => format!("更新至 v{} 失敗，請查看 updater 日誌。", info.target),
-            _ if !info.ready => "Compose 更新服務尚未啟用。".into(),
-            _ if info.available => format!("有可用更新 v{}", info.latest),
-            _ if self.behind() => format!("背景工作仍是 v{}", info.background),
-            _ if !info.latest.is_empty() => "沒有可直接套用的穩定版更新。".into(),
+            "queued" => t!("updates.status.queued", version = info.target),
+            "running" => t!("updates.status.running", version = info.target),
+            "done" => t!("updates.status.done", version = info.target),
+            "failed" => t!("updates.status.failed", version = info.target),
+            _ if !info.ready => t!("updates.status.not_ready").into(),
+            _ if info.available => t!("updates.status.available", version = info.latest),
+            _ if self.behind() => t!("updates.status.behind", version = info.background),
+            _ if !info.latest.is_empty() => t!("updates.status.up_to_date").into(),
             _ => String::new(),
         }
     }

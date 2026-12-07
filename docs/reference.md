@@ -80,14 +80,13 @@ Tests: `$env:NEKO_TEST_DATABASE_URL="postgres://postgres@localhost:5432/neko_tes
 
 ## Windows apps
 
-There are two apps, built from the same crate. Both sign in with a nekod address (e.g. `nas.local:8080`) and share the saved session.
+There is one app, Neko Cloud, which signs in with a nekod address (e.g. `nas.local:8080`).
 
 ```powershell
-cd windows; cargo run --release                  # Neko Cloud (NAS)
-cd windows; cargo run --release --bin neko-photos # Neko 相片
+cd windows; cargo run --release --bin neko-cloud
 ```
 
-**Neko Cloud** manages the NAS. Its 開啟相片 item opens `neko-photos.exe` from the same folder.
+A rail on the far left switches between 相片 (Photos), 音樂 (Music) and 檔案 (Files). The avatar at the foot of the rail opens 我的帳號 (server updates and sign out). Music keeps playing while another part is shown.
 
 - **Files**: browse, download, upload (drag files onto the window), create folders, move to trash.
 - **Backup**: copy a local folder to a library under this PC's name, following the backup rules below. Files the server already has are skipped, and nothing on the server is overwritten.

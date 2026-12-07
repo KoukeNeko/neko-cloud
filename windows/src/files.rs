@@ -4,8 +4,6 @@ use crate::api::{self, Entry, Library, Listing, R, Session};
 use std::path::PathBuf;
 use windows_reactor::*;
 
-const ROOT_LABEL: &str = "全部儲存空間";
-
 pub struct FilesPage {
     s: Session,
     libs: Vec<Library>,
@@ -104,7 +102,7 @@ impl Component for FilesPage {
                 }
             }
             Msg::Crumb(label) => {
-                if label == ROOT_LABEL {
+                if label == t!("files.page.root") {
                     self.lib = None;
                     self.path.clear();
                     self.entries.clear();
@@ -121,7 +119,7 @@ impl Component for FilesPage {
             }
             Msg::Up => {
                 if self.lib.is_some() && self.path.is_empty() {
-                    return self.update(Msg::Crumb(ROOT_LABEL.into()), cx);
+                    return self.update(Msg::Crumb(t!("files.page.root").into()), cx);
                 }
                 let parent = self.path.rsplit_once('/').map(|(p, _)| p.to_string()).unwrap_or_default();
                 self.go(parent, cx);
@@ -137,13 +135,13 @@ impl Component for FilesPage {
                 let name = self.new_folder.trim().to_string();
                 let Some(lib) = self.lib.clone() else { return };
                 if name.is_empty() || name.contains(['/', '\\']) {
-                    self.error = Some("資料夾名稱不能是空白，也不能有斜線。".into());
+                    self.error = Some(t!("files.folder.invalid_name").into());
                     return;
                 }
                 self.new_folder.clear();
                 let (s, path) = (self.s.clone(), join(&self.path, &name));
                 cx.spawn_background(move |_| {
-                    Msg::Done(s.send("POST", "/files/mkdir", &[], Some(serde_json::json!({ "lib": lib.id, "path": path }))).map(|_| format!("已建立資料夾「{name}」")))
+                    Msg::Done(s.send("POST", "/files/mkdir", &[], Some(serde_json::json!({ "lib": lib.id, "path": path }))).map(|_| t!("files.folder.created", name = name)))
                 });
             }
             Msg::Done(r) => {
@@ -155,7 +153,7 @@ impl Component for FilesPage {
             }
             Msg::Download => {
                 let (Some(lib), Some(e)) = (self.lib.clone(), self.selected.and_then(|i| self.entries.get(i)).cloned()) else { return };
-                self.info = Some(format!("正在下載「{}」…", e.name));
+                self.info = Some(t!("files.download.started", name = e.name));
                 let s = self.s.clone();
                 cx.spawn_background(move |_| {
                     let dest = unique_download_path(&e.name);
@@ -164,7 +162,7 @@ impl Component for FilesPage {
             }
             Msg::Downloaded(r) => match r {
                 Ok(p) => {
-                    self.info = Some(format!("已下載到 {p}"));
+                    self.info = Some(t!("files.download.done", path = p));
                     self.last_download = Some(p);
                 }
                 Err(e) => {
@@ -196,20 +194,20 @@ impl Component for FilesPage {
                 self.selected = None;
                 let s = self.s.clone();
                 cx.spawn_background(move |_| {
-                    Msg::Done(s.send("DELETE", "/files", &[("lib", &lib.id), ("path", &e.path)], None).map(|_| format!("「{}」已移到垃圾桶（.neko-trash）", e.name)))
+                    Msg::Done(s.send("DELETE", "/files", &[("lib", &lib.id), ("path", &e.path)], None).map(|_| t!("files.trash.done", name = e.name)))
                 });
             }
             Msg::Drop(DroppedData::StorageItems(items)) => {
                 let Some(lib) = self.lib.clone() else {
-                    self.error = Some("請先開啟一個儲存空間，再把檔案拖進來。".into());
+                    self.error = Some(t!("files.upload.no_library").into());
                     return;
                 };
                 let files: Vec<PathBuf> = items.into_iter().map(|i| PathBuf::from(i.path)).filter(|p| p.is_file()).collect();
                 if files.is_empty() {
-                    self.error = Some("只能上傳檔案。要上傳整個資料夾，請用「備份」。".into());
+                    self.error = Some(t!("files.upload.files_only").into());
                     return;
                 }
-                self.info = Some(format!("正在上傳 {} 個檔案…", files.len()));
+                self.info = Some(t!("files.upload.started", n = files.len()));
                 let (s, dir) = (self.s.clone(), self.path.clone());
                 cx.spawn_background(move |_| {
                     let (mut ok, mut skipped) = (0, 0);
@@ -218,10 +216,10 @@ impl Component for FilesPage {
                         match s.upload(&lib.id, &join(&dir, &name), f) {
                             Ok(true) => ok += 1,
                             Ok(false) => skipped += 1,
-                            Err(e) => return Msg::Done(Err(format!("「{name}」上傳失敗：{e}"))),
+                            Err(e) => return Msg::Done(Err(t!("files.upload.failed", name = name, error = e))),
                         }
                     }
-                    Msg::Done(Ok(if skipped > 0 { format!("已上傳 {ok} 個檔案，{skipped} 個同名檔案已存在，未覆寫") } else { format!("已上傳 {ok} 個檔案") }))
+                    Msg::Done(Ok(if skipped > 0 { t!("files.upload.done_with_skipped", n = ok, skipped = skipped) } else { t!("files.upload.done", n = ok) }))
                 });
             }
             Msg::Drop(_) => {}
@@ -233,7 +231,7 @@ impl Component for FilesPage {
     }
 
     fn view(&self, _: &Session, cx: &mut ViewContext<Self>) -> View {
-        let mut crumbs = vec![ROOT_LABEL.to_string()];
+        let mut crumbs = vec![t!("files.page.root").to_string()];
         if let Some(l) = &self.lib {
             crumbs.push(l.name.clone());
             crumbs.extend(self.path.split('/').filter(|p| !p.is_empty()).map(String::from));
@@ -241,19 +239,19 @@ impl Component for FilesPage {
         let sel = self.selected.and_then(|i| self.entries.get(i));
         let in_lib = self.lib.is_some();
         let toolbar = StackPanel::new().orientation(Orientation::Horizontal).spacing(8.0).children((
-            Button::new().is_enabled(in_lib).on_click(cx.message(Msg::Up)).content("上一層"),
-            Button::new().is_enabled(in_lib).on_click(cx.message(Msg::Refresh)).content("重新整理"),
-            Button::new().style(ButtonStyle::Accent).is_enabled(sel.is_some()).on_click(cx.message(Msg::Download)).content("下載"),
-            Button::new().is_enabled(sel.is_some()).on_click(cx.message(Msg::AskDelete)).content("移到垃圾桶"),
-            TextBox::new().width(180.0).is_enabled(in_lib).placeholder_text("新資料夾名稱").text(self.new_folder.clone()).on_text_changed(cx.callback(Msg::NewFolder)),
-            Button::new().is_enabled(in_lib && !self.new_folder.trim().is_empty()).on_click(cx.message(Msg::Mkdir)).content("建立資料夾"),
-            Button::new().on_click(cx.message(Msg::OpenExplorer)).automation_name("在檔案總管開啟").content("在檔案總管開啟"),
+            Button::new().is_enabled(in_lib).on_click(cx.message(Msg::Up)).content(t!("common.up")),
+            Button::new().is_enabled(in_lib).on_click(cx.message(Msg::Refresh)).content(t!("common.refresh")),
+            Button::new().style(ButtonStyle::Accent).is_enabled(sel.is_some()).on_click(cx.message(Msg::Download)).content(t!("files.download.action")),
+            Button::new().is_enabled(sel.is_some()).on_click(cx.message(Msg::AskDelete)).content(t!("files.trash.action")),
+            TextBox::new().width(180.0).is_enabled(in_lib).placeholder_text(t!("files.folder.new_placeholder")).text(self.new_folder.clone()).on_text_changed(cx.callback(Msg::NewFolder)),
+            Button::new().is_enabled(in_lib && !self.new_folder.trim().is_empty()).on_click(cx.message(Msg::Mkdir)).content(t!("files.folder.create")),
+            Button::new().on_click(cx.message(Msg::OpenExplorer)).automation_name(t!("files.explorer.open")).content(t!("files.explorer.open")),
         ));
         let notices = StackPanel::new().spacing(4.0).children((
             InfoBar::new()
                 .is_open(self.error.is_some())
                 .severity(InfoBarSeverity::Error)
-                .title("出了點問題")
+                .title(t!("common.error_title"))
                 .message(self.error.clone().unwrap_or_default())
                 .on_closed(cx.message(Msg::DismissInfo)),
             InfoBar::new()
@@ -261,8 +259,8 @@ impl Component for FilesPage {
                 .severity(InfoBarSeverity::Success)
                 .message(self.info.clone().unwrap_or_default())
                 .on_closed(cx.message(Msg::DismissInfo)),
-            if self.last_download.is_some() && self.info.as_deref().is_some_and(|i| i.starts_with("已下載")) {
-                HyperlinkButton::new().on_click(cx.message(Msg::Reveal)).content("在檔案總管中顯示").into()
+            if self.last_download.as_ref().is_some_and(|p| self.info.as_deref() == Some(t!("files.download.done", path = p).as_str())) {
+                HyperlinkButton::new().on_click(cx.message(Msg::Reveal)).content(t!("files.download.reveal")).into()
             } else {
                 View::empty()
             },
@@ -276,7 +274,7 @@ impl Component for FilesPage {
         let empty = rows.is_empty() && !self.loading;
         let list: View = if empty {
             TextBlock::new()
-                .text(if in_lib { "這個資料夾是空的。把檔案拖進這個視窗就能上傳。" } else { "沒有可用的儲存空間。請管理員在 Web 管理介面新增。" })
+                .text(if in_lib { t!("files.page.empty_folder") } else { t!("files.page.no_libraries") })
                 .margin(Thickness::xy(0.0, 12.0))
                 .into()
         } else {
@@ -293,22 +291,22 @@ impl Component for FilesPage {
             .row_spacing(crate::ui::GAP)
             .margin(crate::ui::band(crate::ui::TOP, crate::ui::BOTTOM))
             .children((
-                TextBlock::new().text("檔案").font_size(28.0).font_weight(FontWeight::SEMI_BOLD),
+                TextBlock::new().text(t!("files.page.title")).font_size(28.0).font_weight(FontWeight::SEMI_BOLD),
                 BreadcrumbBar::new().grid_row(1).items_source(crumbs).on_item_clicked(cx.callback(Msg::Crumb)),
                 Border::new().grid_row(2).content(toolbar),
                 Border::new().grid_row(3).content(notices),
                 Border::new().grid_row(4).content(list),
                 ContentDialog::new()
                     .is_open(self.confirm_delete)
-                    .title(format!("把「{}」移到垃圾桶？", sel.map(|e| e.name.as_str()).unwrap_or("")))
-                    .primary_button_text("移到垃圾桶")
-                    .close_button_text("取消")
+                    .title(t!("files.trash.confirm_title", name = sel.map(|e| e.name.as_str()).unwrap_or("")))
+                    .primary_button_text(t!("files.trash.action"))
+                    .close_button_text(t!("common.cancel"))
                     .on_closed(cx.callback(Msg::DeleteClosed))
-                    .content(TextBlock::new().text("項目會移到這個儲存空間的 .neko-trash 資料夾，之後仍可從那裡搬回來。").text_wrapping(TextWrapping::Wrap)),
+                    .content(TextBlock::new().text(t!("files.trash.confirm_body")).text_wrapping(TextWrapping::Wrap)),
             ));
         Border::new()
             .background(Color::transparent()) // transparent but hit-testable, so drops land anywhere
-            .drop_policy(DragDropPolicy::new().storage_items(DragDropAction::new(DragDropOperation::Copy).caption("上傳到這個資料夾")))
+            .drop_policy(DragDropPolicy::new().storage_items(DragDropAction::new(DragDropOperation::Copy).caption(t!("files.upload.drop_caption"))))
             .on_drop(cx.callback(Msg::Drop))
             .content(page)
     }

@@ -1,0 +1,17 @@
+{
+  "common.error_title": "出了點問題",
+  "common.sign_out": "登出",
+  "common.cancel": "取消",
+  "common.close": "關閉",
+  "common.back": "返回",
+  "common.forward": "前進",
+  "common.loading": "正在載入…",
+  "common.account": "{user} · {server}",
+  "common.refresh": "重新整理",
+  "common.up": "上一層",
+  "common.create": "建立",
+  "common.app.files": "檔案",
+  "common.app.photos": "相片",
+  "common.app.music": "音樂",
+  "common.app.account": "我的帳號"
+}

@@ -6,7 +6,9 @@ use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicI8, Ordering};
 use std::sync::{Arc, Mutex};
+use windows::Devices::Enumeration::DeviceInformation;
 use windows::Foundation::{TimeSpan, TypedEventHandler, Uri};
+use windows::Media::Devices::MediaDevice;
 use windows::Media::Core::MediaSource;
 use windows::Media::Playback::{MediaCommandEnablingRule, MediaPlaybackState, MediaPlayer};
 use windows::Media::MediaPlaybackType;
@@ -119,6 +121,13 @@ impl Player {
         let _ = self.mp.SetVolume(v.clamp(0.0, 1.0));
     }
 
+    /// 播放速度; a new source starts at 1x, so this is set again after each load.
+    pub fn set_rate(&self, r: f64) {
+        if let Ok(s) = self.mp.PlaybackSession() {
+            let _ = s.SetPlaybackRate(r);
+        }
+    }
+
     pub fn take_ended(&self) -> bool {
         self.ended.swap(false, Ordering::SeqCst)
     }
@@ -130,6 +139,26 @@ impl Player {
     pub fn take_error(&self) -> Option<String> {
         self.failed.lock().unwrap().take()
     }
+
+    /// 輸出裝置: plays through `d`, or the system default (following its changes) with None.
+    pub fn set_output(&self, d: Option<&DeviceInformation>) -> Result<(), String> {
+        self.mp.SetAudioDevice(d).map_err(|e| e.to_string())
+    }
+}
+
+/// The sound outputs Windows offers, as (id, name). Blocks, so call it in the background.
+pub fn outputs() -> Result<Vec<(String, String)>, String> {
+    let all = DeviceInformation::FindAllAsyncAqsFilter(&MediaDevice::GetAudioRenderSelector().map_err(|e| e.to_string())?).and_then(|a| a.join()).map_err(|e| e.to_string())?;
+    let mut v = vec![];
+    for d in all {
+        v.push((d.Id().map_err(|e| e.to_string())?.to_string(), d.Name().map_err(|e| e.to_string())?.to_string()));
+    }
+    Ok(v)
+}
+
+/// The output with this id, to hand to set_output. Blocks, so call it in the background.
+pub fn output(id: &str) -> Result<DeviceInformation, String> {
+    DeviceInformation::CreateFromIdAsync(&HSTRING::from(id)).and_then(|a| a.join()).map_err(|e| e.to_string())
 }
 
 fn secs(t: TimeSpan) -> f64 {

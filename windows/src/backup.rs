@@ -193,7 +193,7 @@ impl Component for BackupPage {
                 let invalid = raw.is_empty()
                     || raw.split('/').any(|seg| seg.is_empty() || seg.starts_with('.') || seg.contains(['\\', ':', '*', '?', '"', '<', '>', '|']));
                 if invalid {
-                    self.pick_err = Some("資料夾名稱不能空白、不能包含 \\ : * ? \" < > |，也不能以 . 開頭。".into());
+                    self.pick_err = Some(t!("backup.picker.invalid_name").into());
                     return;
                 }
                 let Some(lib) = self.lib_idx.and_then(|i| self.libs.get(i)).cloned() else { return };
@@ -221,11 +221,11 @@ impl Component for BackupPage {
             Msg::Start => {
                 let root = PathBuf::from(self.folder.trim());
                 if !root.is_dir() {
-                    self.error = Some("找不到這個資料夾，請確認路徑。".into());
+                    self.error = Some(t!("backup.folder.missing").into());
                     return;
                 }
                 let Some(lib) = self.lib_idx.and_then(|i| self.libs.get(i)).cloned() else {
-                    self.error = Some("請選擇要備份到哪個儲存空間。".into());
+                    self.error = Some(t!("backup.library.missing").into());
                     return;
                 };
                 if let Some(p) = name_problem(&self.device.name) {
@@ -244,7 +244,7 @@ impl Component for BackupPage {
                 self.root = root.clone();
                 self.error = None;
                 self.running = true;
-                self.status = Some("正在列出要備份的檔案…".into());
+                self.status = Some(t!("backup.run.scanning").into());
                 (self.total, self.uploaded, self.skipped) = (0, 0, 0);
                 self.failed.clear();
                 let s = self.s.clone();
@@ -279,7 +279,7 @@ impl Component for BackupPage {
             Msg::Stop => {
                 self.running = false;
                 self.queue.clear();
-                self.status = Some("已停止。下次會從還沒上傳的檔案繼續。".into());
+                self.status = Some(t!("backup.run.stopped").into());
             }
         }
     }
@@ -287,36 +287,36 @@ impl Component for BackupPage {
     fn view(&self, _: &Session, cx: &mut ViewContext<Self>) -> View {
         let done = self.uploaded + self.skipped + self.failed.len();
         let summary = if self.total > 0 {
-            format!("{done} / {} 個檔案 · 新上傳 {} · 已在 NAS 上 {} · 失敗 {}", self.total, self.uploaded, self.skipped, self.failed.len())
+            t!("backup.run.summary", done = done, n = self.total, uploaded = self.uploaded, skipped = self.skipped, failed = self.failed.len())
         } else {
             String::new()
         };
         let idle = !self.running;
-        let lib_name = self.lib_idx.and_then(|i| self.libs.get(i)).map(|l| l.name.clone()).unwrap_or_else(|| "（未選擇）".into());
+        let lib_name = self.lib_idx.and_then(|i| self.libs.get(i)).map(|l| l.name.clone()).unwrap_or_else(|| t!("backup.library.none_selected").into());
         let form = StackPanel::new().spacing(16.0).max_width(640.0).horizontal_alignment(HorizontalAlignment::Left).children((
             crate::login::labeled(
-                "要備份的資料夾（也可以把資料夾拖進這個視窗）",
-                TextBox::new().text(self.folder.clone()).placeholder_text(r"C:\Users\你\Pictures").is_enabled(idle).on_text_changed(cx.callback(Msg::Folder)),
+                t!("backup.folder.label"),
+                TextBox::new().text(self.folder.clone()).placeholder_text(t!("backup.folder.placeholder")).is_enabled(idle).on_text_changed(cx.callback(Msg::Folder)),
             ),
             crate::login::labeled(
-                "這台電腦的名稱（用在預設資料夾，方便在 NAS 上分辨是哪台裝置）",
+                t!("backup.device.label"),
                 TextBox::new().text(self.device.name.clone()).width(320.0).horizontal_alignment(HorizontalAlignment::Left).is_enabled(idle).on_text_changed(cx.callback(Msg::Name)),
             ),
             crate::login::labeled(
-                "備份到儲存空間",
+                t!("backup.library.label"),
                 ComboBox::new()
                     .width(320.0)
-                    .placeholder_text(if self.libs.is_empty() { "沒有可用的儲存空間" } else { "選擇儲存空間" })
+                    .placeholder_text(if self.libs.is_empty() { t!("backup.library.empty") } else { t!("backup.library.choose") })
                     .items_source(self.libs.iter().map(|l| l.name.clone()))
                     .selected_index(self.lib_idx)
                     .is_enabled(idle)
                     .on_selection_changed(cx.callback(Msg::PickLib)),
             ),
             crate::login::labeled(
-                "儲存空間裡的資料夾",
+                t!("backup.target.label"),
                 StackPanel::new().spacing(8.0).children((
                     RadioButtons::new()
-                        .items_source([format!("預設：{}", self.device.default_folder()), "自訂".to_string()])
+                        .items_source([t!("backup.target.default", folder = self.device.default_folder()), t!("backup.target.custom").to_string()])
                         .selected_index(Some(if self.custom { 1 } else { 0 }))
                         .on_selection_changed(cx.callback(Msg::FolderMode)),
                     if self.custom {
@@ -327,13 +327,13 @@ impl Component for BackupPage {
                                 TextBox::new()
                                     .width(260.0)
                                     .text(self.device.folder.clone())
-                                    .placeholder_text("例如 相片/工作室電腦")
+                                    .placeholder_text(t!("backup.target.custom_placeholder"))
                                     .is_enabled(idle)
                                     .on_text_changed(cx.callback(Msg::CustomFolder)),
                                 Button::new()
                                     .is_enabled(idle && self.lib_idx.is_some())
                                     .on_click(cx.message(Msg::OpenDirPicker))
-                                    .content("瀏覽資料夾…"),
+                                    .content(t!("backup.target.browse")),
                             ))
                             .into()
                     } else {
@@ -346,24 +346,24 @@ impl Component for BackupPage {
                 .is_on(self.device.by_month)
                 .is_enabled(idle)
                 .on_toggled(cx.callback(Msg::ByMonth))
-                .slots([SlotView::new(ToggleSwitchSlot::Header, TextBlock::new().text("自動建立年／月資料夾（依拍攝日期，取代原本的子資料夾）"))]),
+                .slots([SlotView::new(ToggleSwitchSlot::Header, TextBlock::new().text(t!("backup.option.by_month")))]),
             ToggleSwitch::new()
                 .is_on(self.device.rename)
                 .is_enabled(idle)
                 .on_toggled(cx.callback(Msg::Rename))
-                .slots([SlotView::new(ToggleSwitchSlot::Header, TextBlock::new().text("相片和影片依拍攝日期改名，例如 IMG_20261126_095412.jpg"))]),
+                .slots([SlotView::new(ToggleSwitchSlot::Header, TextBlock::new().text(t!("backup.option.rename")))]),
             InfoBar::new()
                 .is_open(true)
                 .severity(InfoBarSeverity::Informational)
-                .title("新檔案會存到")
-                .message(format!("{lib_name} › {}。更改只影響之後備份的檔案；Android 版也用相同的規則。", preview(&self.device)))
+                .title(t!("backup.preview.title"))
+                .message(t!("backup.preview.message", library = lib_name, path = preview(&self.device)))
                 .is_closable(false),
             StackPanel::new().orientation(Orientation::Horizontal).spacing(8.0).children((if self.running {
-                Button::new().on_click(cx.message(Msg::Stop)).content("停止")
+                Button::new().on_click(cx.message(Msg::Stop)).content(t!("backup.run.stop"))
             } else {
-                Button::new().style(ButtonStyle::Accent).is_enabled(!self.folder.trim().is_empty() && self.lib_idx.is_some()).on_click(cx.message(Msg::Start)).content("開始備份")
+                Button::new().style(ButtonStyle::Accent).is_enabled(!self.folder.trim().is_empty() && self.lib_idx.is_some()).on_click(cx.message(Msg::Start)).content(t!("backup.run.start"))
             },)),
-            InfoBar::new().is_open(self.error.is_some()).severity(InfoBarSeverity::Error).title("無法備份").message(self.error.clone().unwrap_or_default()).is_closable(false),
+            InfoBar::new().is_open(self.error.is_some()).severity(InfoBarSeverity::Error).title(t!("backup.run.error_title")).message(self.error.clone().unwrap_or_default()).is_closable(false),
             ProgressBar::new()
                 .minimum(0.0)
                 .maximum(self.total.max(1) as f64)
@@ -398,11 +398,11 @@ impl Component for BackupPage {
             .collect();
         let picker_content = StackPanel::new().spacing(10.0).min_width(420.0).children((
             StackPanel::new().orientation(Orientation::Horizontal).spacing(8.0).children((
-                Button::new().is_enabled(!self.pick_dir.is_empty()).on_click(cx.message(Msg::PickUp)).content("上一層"),
+                Button::new().is_enabled(!self.pick_dir.is_empty()).on_click(cx.message(Msg::PickUp)).content(t!("common.up")),
                 TextBlock::new().text(crumb).vertical_alignment(VerticalAlignment::Center).text_trimming(TextTrimming::CharacterEllipsis),
             )),
             if pick_rows.is_empty() {
-                View::from(TextBlock::new().text("沒有子資料夾").opacity(0.68).margin(Thickness::xy(0.0, 8.0)))
+                View::from(TextBlock::new().text(t!("backup.picker.empty")).opacity(0.68).margin(Thickness::xy(0.0, 8.0)))
             } else {
                 ListView::new()
                     .height(220.0)
@@ -412,35 +412,35 @@ impl Component for BackupPage {
                     .collection_slot(ListViewSlot::Items, pick_rows)
             },
             StackPanel::new().orientation(Orientation::Horizontal).spacing(8.0).children((
-                TextBox::new().width(280.0).text(self.pick_new.clone()).placeholder_text("新資料夾名稱（可用 / 建多層）").on_text_changed(cx.callback(Msg::PickNewChanged)),
-                Button::new().is_enabled(!self.pick_new.trim().is_empty()).on_click(cx.message(Msg::PickMkdir)).content("建立"),
+                TextBox::new().width(280.0).text(self.pick_new.clone()).placeholder_text(t!("backup.picker.new_placeholder")).on_text_changed(cx.callback(Msg::PickNewChanged)),
+                Button::new().is_enabled(!self.pick_new.trim().is_empty()).on_click(cx.message(Msg::PickMkdir)).content(t!("common.create")),
             )),
             if self.pick_dir.is_empty() {
-                View::from(TextBlock::new().text("請點進一個資料夾或先建立新資料夾作為備份位置。").opacity(0.72).text_wrapping(TextWrapping::Wrap))
+                View::from(TextBlock::new().text(t!("backup.picker.hint")).opacity(0.72).text_wrapping(TextWrapping::Wrap))
             } else {
                 View::from(StackPanel::new())
             },
             InfoBar::new().is_open(self.pick_err.is_some()).severity(InfoBarSeverity::Error).message(self.pick_err.clone().unwrap_or_default()).is_closable(false),
         ));
         let page = StackPanel::new().spacing(crate::ui::GAP).margin(crate::ui::band(crate::ui::TOP, crate::ui::BOTTOM)).children((
-            TextBlock::new().text("備份").font_size(28.0).font_weight(FontWeight::SEMI_BOLD),
+            TextBlock::new().text(t!("backup.page.title")).font_size(28.0).font_weight(FontWeight::SEMI_BOLD),
             TextBlock::new()
-                .text("把這台電腦的資料夾複製到 NAS。已經備份過的檔案會略過；NAS 上的檔案不會被覆寫，同名的新檔案會加上 _1、_2。")
+                .text(t!("backup.page.intro"))
                 .text_wrapping(TextWrapping::Wrap)
                 .margin(Thickness::new(0.0, 0.0, 0.0, crate::ui::GAP)),
             form,
             ContentDialog::new()
                 .is_open(self.picking_dir)
-                .title("選擇備份資料夾")
-                .primary_button_text("選擇")
+                .title(t!("backup.picker.title"))
+                .primary_button_text(t!("backup.picker.choose"))
                 .is_primary_button_enabled(!self.pick_dir.is_empty())
-                .close_button_text("取消")
+                .close_button_text(t!("common.cancel"))
                 .on_closed(cx.callback(Msg::PickClosed))
                 .content(picker_content),
         ));
         Border::new()
             .background(Color::transparent())
-            .drop_policy(DragDropPolicy::new().storage_items(DragDropAction::new(DragDropOperation::Link).caption("備份這個資料夾")))
+            .drop_policy(DragDropPolicy::new().storage_items(DragDropAction::new(DragDropOperation::Link).caption(t!("backup.page.drop_caption"))))
             .on_drop(cx.callback(Msg::Drop))
             .content(ScrollViewer::new().content(page))
     }
@@ -461,11 +461,11 @@ impl BackupPage {
         }
         if self.queue.is_empty() {
             self.running = false;
-            self.status = Some(if self.failed.is_empty() { "備份完成。".into() } else { format!("備份完成，有 {} 個檔案失敗，再按一次「開始備份」會重試。", self.failed.len()) });
+            self.status = Some(if self.failed.is_empty() { t!("backup.run.done").into() } else { t!("backup.run.done_with_failures", n = self.failed.len()) });
             return;
         }
         let chunk: Vec<PathBuf> = self.queue.drain(..self.queue.len().min(CHUNK)).collect();
-        self.status = chunk.first().map(|p| format!("正在處理 {}", p.display()));
+        self.status = chunk.first().map(|p| t!("backup.run.processing", path = p.display()));
         let (s, root, id) = (self.s.clone(), self.root.clone(), self.device.id.clone());
         cx.spawn_background(move |_| Msg::Step(chunk.iter().map(|p| backup_one(&s, &id, &root, p)).collect()));
     }
@@ -510,12 +510,12 @@ fn preview(d: &BackupDevice) -> String {
     if d.by_month {
         parts.extend([format!("{:04}", t.wYear), format!("{:02}", t.wMonth)]);
     } else {
-        parts.push("子資料夾".into());
+        parts.push(t!("backup.preview.subfolder").into());
     }
     parts.push(if d.rename {
         format!("IMG_{:04}{:02}{:02}_{:02}{:02}{:02}.jpg", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond)
     } else {
-        "原檔名.jpg".into()
+        t!("backup.preview.original_name").into()
     });
     parts.join(" › ")
 }

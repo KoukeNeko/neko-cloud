@@ -36,11 +36,11 @@ enum Kind {
     Video,
 }
 
-pub type Props = (Session, Callback<()>);
+/// Session, the size this app gets (the window less Neko Cloud's app rail), and whether it shows.
+pub type Props = (Session, WindowSize, bool);
 
 pub struct Gallery {
     s: Session,
-    logout: Callback<()>,
     section: Section,
     kind: Kind,
     query: String,
@@ -120,7 +120,6 @@ pub enum Msg {
     PlayVideo,
     Drop(DroppedData),
     DismissInfo,
-    Logout,
     Places(R<Timeline>),
     Tile((u32, u32, u32), R<Vec<u8>>),
     MapDown(PointerEventInfo),
@@ -139,7 +138,6 @@ impl Component for Gallery {
     fn create(p: &Props, cx: &ComponentContext<Self>) -> Self {
         let mut g = Gallery {
             s: p.0.clone(),
-            logout: p.1.clone(),
             section: Section::Library,
             kind: Kind::All,
             query: String::new(),
@@ -158,14 +156,14 @@ impl Component for Gallery {
             libs: vec![],
             months: vec![],
             subdirs: vec![],
-            width: 1280.0,
+            width: p.1.width,
             row_h: 190.0,
             viewer: None,
             original: None,
             pick_album: None,
             new_album: None,
             confirm_purge: false,
-            height: 900.0,
+            height: p.1.height,
             geo: vec![],
             geo_pts: vec![],
             clusters: vec![],
@@ -189,9 +187,11 @@ impl Component for Gallery {
         g
     }
 
-    fn input_changed(&mut self, p: &Props, _: &ComponentContext<Self>) {
+    fn input_changed(&mut self, p: &Props, cx: &ComponentContext<Self>) {
         self.s = p.0.clone();
-        self.logout = p.1.clone();
+        if (self.width, self.height) != (p.1.width, p.1.height) {
+            self.update(Msg::Size(p.1), cx);
+        }
     }
 
     fn update(&mut self, msg: Msg, cx: &ComponentContext<Self>) {
@@ -229,8 +229,8 @@ impl Component for Gallery {
             Msg::Nav(None) => {}
             Msg::Kind(t) => {
                 self.kind = match t.as_deref() {
-                    Some("相片") => Kind::Image,
-                    Some("影片") => Kind::Video,
+                    Some(k) if k == t!("gallery.kind.image") => Kind::Image,
+                    Some(k) if k == t!("gallery.kind.video") => Kind::Video,
                     _ => Kind::All,
                 };
                 self.load("", cx);
@@ -382,7 +382,7 @@ impl Component for Gallery {
                 let (aid, alid, alname) = (a.id.clone(), al.id.clone(), al.name.clone());
                 let s2 = s.clone();
                 cx.spawn_background(move |_| {
-                    Msg::Info(s2.send("POST", &format!("/albums/{alid}/assets"), &[], Some(serde_json::json!({ "ids": [aid] }))).map(|_| format!("已加入「{alname}」")))
+                    Msg::Info(s2.send("POST", &format!("/albums/{alid}/assets"), &[], Some(serde_json::json!({ "ids": [aid] }))).map(|_| t!("gallery.album.added", album = alname)))
                 });
             }
             Msg::Delete | Msg::Restore => {
@@ -391,9 +391,9 @@ impl Component for Gallery {
                 let s2 = s.clone();
                 cx.spawn_background(move |_| {
                     let r = if restore {
-                        s2.send("POST", &format!("/photos/{id}/restore"), &[], None).map(|_| "已復原到原來的資料夾".to_string())
+                        s2.send("POST", &format!("/photos/{id}/restore"), &[], None).map(|_| t!("gallery.viewer.restored").to_string())
                     } else {
-                        s2.send("DELETE", &format!("/photos/{id}"), &[], None).map(|_| "已移到「最近刪除」".to_string())
+                        s2.send("DELETE", &format!("/photos/{id}"), &[], None).map(|_| t!("gallery.viewer.deleted").to_string())
                     };
                     Msg::Removed(id, r)
                 });
@@ -408,7 +408,7 @@ impl Component for Gallery {
                 let id = a.id.clone();
                 let s2 = s.clone();
                 cx.spawn_background(move |_| {
-                    Msg::Removed(id.clone(), s2.send("DELETE", &format!("/photos/{id}"), &[("permanent", "1")], None).map(|_| "已永久刪除".to_string()))
+                    Msg::Removed(id.clone(), s2.send("DELETE", &format!("/photos/{id}"), &[("permanent", "1")], None).map(|_| t!("gallery.viewer.purged").to_string()))
                 });
             }
             Msg::Removed(id, r) => match r {
@@ -459,7 +459,7 @@ impl Component for Gallery {
             },
             Msg::PlayVideo => {
                 let Some(a) = self.current().cloned() else { return };
-                self.info = Some("正在下載影片…".into());
+                self.info = Some(t!("gallery.video.downloading").into());
                 let s2 = s.clone();
                 cx.spawn_background(move |_| {
                     let dest = std::env::temp_dir().join("NekoCloud").join(a.name());
@@ -469,7 +469,7 @@ impl Component for Gallery {
                         // explorer.exe opens a file with its default app.
                         let _ = std::process::Command::new("explorer.exe").arg(&dest).spawn();
                     }
-                    Msg::Info(r.map(|_| "已用預設播放器開啟".to_string()))
+                    Msg::Info(r.map(|_| t!("gallery.video.opened").to_string()))
                 });
             }
             Msg::Drop(DroppedData::StorageItems(items)) => {
@@ -478,17 +478,17 @@ impl Component for Gallery {
                     _ => match self.libs.first() {
                         Some(l) => (l.clone(), IMPORT_DIR.to_string()),
                         None => {
-                            self.error = Some("還沒有可放相片的儲存空間。請管理員在 Web 管理介面新增一個。".into());
+                            self.error = Some(t!("gallery.import.no_library").into());
                             return;
                         }
                     },
                 };
                 let files: Vec<PathBuf> = items.into_iter().map(|i| PathBuf::from(i.path)).filter(|p| p.is_file()).collect();
                 if files.is_empty() {
-                    self.error = Some("只能匯入檔案。整個資料夾請用 Neko Cloud 的「備份」。".into());
+                    self.error = Some(t!("gallery.import.files_only").into());
                     return;
                 }
-                self.info = Some(format!("正在匯入 {} 個檔案…", files.len()));
+                self.info = Some(t!("gallery.import.started", n = files.len()));
                 let s2 = s.clone();
                 cx.spawn_background(move |_| {
                     let (mut ok, mut same) = (0, 0);
@@ -498,21 +498,21 @@ impl Component for Gallery {
                         match s2.upload(&lib.id, &remote, f) {
                             Ok(true) => ok += 1,
                             Ok(false) => same += 1,
-                            Err(e) => return Msg::Info(Err(format!("「{name}」匯入失敗：{e}"))),
+                            Err(e) => return Msg::Info(Err(t!("gallery.import.failed", name = name, error = e))),
                         }
                     }
                     let place = if dir.is_empty() { lib.name.clone() } else { format!("{}/{}", lib.name, dir) };
-                    let extra = if same > 0 { format!("，{same} 個同名檔案已存在、未覆寫") } else { String::new() };
-                    Msg::Info(Ok(format!("已匯入 {ok} 個檔案到「{place}」{extra}。縮圖產生後按「重新整理」就會出現。")))
+                    Msg::Info(Ok(if same > 0 {
+                        t!("gallery.import.done_with_skipped", n = ok, place = place, skipped = same)
+                    } else {
+                        t!("gallery.import.done", n = ok, place = place)
+                    }))
                 });
             }
             Msg::Drop(_) => {}
             Msg::DismissInfo => {
                 self.info = None;
                 self.error = None;
-            }
-            Msg::Logout => {
-                let _ = self.logout.call(());
             }
             Msg::Places(r) => {
                 self.loading = false;
@@ -574,21 +574,21 @@ impl Component for Gallery {
         }
     }
 
-    fn view(&self, _: &Props, cx: &mut ViewContext<Self>) -> View {
-        cx.on_window_size(cx.callback(Msg::Size));
+    fn view(&self, p: &Props, cx: &mut ViewContext<Self>) -> View {
+        if !p.2 {
+            return View::empty(); // behind another app in Neko Cloud; the state stays
+        }
+        // Search heads the sidebar, as in the music app; the window's title bar belongs to Neko Cloud.
         let search = AutoSuggestBox::new()
-            .width(520.0)
-            .vertical_alignment(VerticalAlignment::Center)
-            .placeholder_text("搜尋檔名或資料夾，例如「京都」「IMG_0412」")
+            .width(PANE - 2.0 * ui::INSET)
+            .horizontal_alignment(HorizontalAlignment::Left)
+            .margin(Thickness::new(ui::INSET, 10.0, 0.0, 6.0))
+            .placeholder_text(t!("gallery.search.placeholder"))
             .text(self.query.clone())
             .on_text_changed(cx.callback(Msg::Query));
-        let title = TitleBar::new()
-            .preferred_height(WindowTitleBarHeight::Tall)
-            .title("Neko 相片")
-            .slots([SlotView::new(TitleBarSlot::Content, search)]);
         Grid::new()
             .rows([GridLength::Auto, GridLength::STAR])
-            .children((title, Border::new().grid_row(1).content(self.nav(cx))))
+            .children((search, Border::new().grid_row(1).content(self.nav(cx))))
             .into()
     }
 }
@@ -755,16 +755,11 @@ impl Gallery {
         let folder_root = KeyedView::new(
             "folders",
             NavigationViewItem::new().tag("folders").selects_on_invoked(false).is_expanded(true).slots([
-                SlotView::new(NavigationViewItemSlot::Content, "資料夾".to_string()),
+                SlotView::new(NavigationViewItemSlot::Content, t!("gallery.section.folders").to_string()),
                 SlotView::new(NavigationViewItemSlot::Icon, SymbolIcon::new().symbol(Symbol::Folder)),
                 SlotView::collection(NavigationViewItemSlot::MenuItems, folders),
             ]),
         );
-        let footer = StackPanel::new().spacing(6.0).margin(Thickness::new(ui::INSET, 8.0, ui::INSET, ui::INSET)).children((
-            TextBlock::new().text(format!("{} · {}", self.s.username, self.s.server.trim_start_matches("http://"))).text_trimming(TextTrimming::CharacterEllipsis).opacity(0.8),
-            View::component::<crate::updates::UpdateButton>(self.s.clone()),
-            Button::new().style(ButtonStyle::Subtle).on_click(cx.message(Msg::Logout)).content("登出"),
-        ));
         let page: View = match self.current() {
             Some(a) => self.viewer_view(a, cx),
             None if self.section == Section::Places => self.places_page(cx),
@@ -781,40 +776,39 @@ impl Gallery {
                 SlotView::collection(
                     NavigationViewSlot::MenuItems,
                     [
-                        item("library", "圖庫", Symbol::Pictures),
-                        item("favorites", "我的最愛", Symbol::Favorite),
-                        item("places", "地點", Symbol::MapPin),
-                        item("albums", "相簿", Symbol::Library),
+                        item("library", t!("gallery.section.library"), Symbol::Pictures),
+                        item("favorites", t!("gallery.section.favorites"), Symbol::Favorite),
+                        item("places", t!("gallery.section.places"), Symbol::MapPin),
+                        item("albums", t!("gallery.section.albums"), Symbol::Library),
                         folder_root,
-                        item("deleted", "最近刪除", Symbol::Delete),
+                        item("deleted", t!("gallery.section.deleted"), Symbol::Delete),
                     ],
                 ),
-                SlotView::new(NavigationViewSlot::PaneFooter, footer),
                 SlotView::new(NavigationViewSlot::Content, page),
             ])
     }
 
     fn page(&self, cx: &mut ViewContext<Self>) -> View {
         let title = match &self.section {
-            _ if !self.query.trim().is_empty() => format!("搜尋「{}」", self.query.trim()),
-            Section::Library => "圖庫".into(),
-            Section::Favorites => "我的最愛".into(),
-            Section::Places => "地點".into(),
-            Section::Albums => "相簿".into(),
+            _ if !self.query.trim().is_empty() => t!("gallery.search.title", query = self.query.trim()),
+            Section::Library => t!("gallery.section.library").into(),
+            Section::Favorites => t!("gallery.section.favorites").into(),
+            Section::Places => t!("gallery.section.places").into(),
+            Section::Albums => t!("gallery.section.albums").into(),
             Section::Album(_, n) => n.clone(),
             Section::Folder(l, _) => l.name.clone(),
-            Section::Deleted => "最近刪除".into(),
+            Section::Deleted => t!("gallery.section.deleted").into(),
         };
         let timeline_like = matches!(self.section, Section::Library | Section::Favorites | Section::Folder(..));
         let commands: View = match self.section {
-            Section::Albums => Button::new().style(ButtonStyle::Accent).on_click(cx.message(Msg::AskNewAlbum)).content("新增相簿").into(),
+            Section::Albums => Button::new().style(ButtonStyle::Accent).on_click(cx.message(Msg::AskNewAlbum)).content(t!("gallery.album.new")).into(),
             _ => StackPanel::new()
                 .orientation(Orientation::Horizontal)
                 .spacing(12.0)
                 .children((
-                    TextBlock::new().text("大小").vertical_alignment(VerticalAlignment::Center),
+                    TextBlock::new().text(t!("gallery.toolbar.size")).vertical_alignment(VerticalAlignment::Center),
                     Slider::new().width(120.0).minimum(120.0).maximum(320.0).step_frequency(10.0).value(self.row_h).on_value_changed(cx.callback(Msg::RowHeight)),
-                    Button::new().on_click(cx.message(Msg::Refresh)).content("重新整理"),
+                    Button::new().on_click(cx.message(Msg::Refresh)).content(t!("common.refresh")),
                 ))
                 .into(),
         };
@@ -844,12 +838,12 @@ impl Gallery {
                     .into()
             }
             Section::Library | Section::Favorites => self.kind_bar(cx),
-            Section::Deleted => TextBlock::new().text("相片會留在這裡，直到你復原或永久刪除。檔案暫存在儲存空間的 .neko-trash 資料夾。").opacity(0.75).into(),
-            Section::Album(..) => TextBlock::new().text(format!("{} 個項目", self.assets.len())).opacity(0.75).into(),
+            Section::Deleted => TextBlock::new().text(t!("gallery.deleted.note")).opacity(0.75).into(),
+            Section::Album(..) => TextBlock::new().text(t!("gallery.album.items", n = self.assets.len())).opacity(0.75).into(),
             Section::Albums | Section::Places => View::empty(),
         };
         let notices = StackPanel::new().spacing(4.0).children((
-            InfoBar::new().is_open(self.error.is_some()).severity(InfoBarSeverity::Error).title("出了點問題").message(self.error.clone().unwrap_or_default()).on_closed(cx.message(Msg::DismissInfo)),
+            InfoBar::new().is_open(self.error.is_some()).severity(InfoBarSeverity::Error).title(t!("common.error_title")).message(self.error.clone().unwrap_or_default()).on_closed(cx.message(Msg::DismissInfo)),
             InfoBar::new().is_open(self.info.is_some() && self.error.is_none()).severity(InfoBarSeverity::Success).title(self.info.clone().unwrap_or_default()).on_closed(cx.message(Msg::DismissInfo)),
         ));
         let body: View = if self.section == Section::Albums { self.albums_view(cx) } else { self.rows_view(timeline_like, cx) };
@@ -865,16 +859,16 @@ impl Gallery {
                 Border::new().grid_row(1).grid_column(1).grid_row_span(3).content(rail),
                 ContentDialog::new()
                     .is_open(self.new_album.is_some())
-                    .title("新增相簿")
-                    .primary_button_text("建立")
-                    .close_button_text("取消")
+                    .title(t!("gallery.album.new"))
+                    .primary_button_text(t!("common.create"))
+                    .close_button_text(t!("common.cancel"))
                     .is_primary_button_enabled(self.new_album.as_deref().is_some_and(|n| !n.trim().is_empty()))
                     .on_closed(cx.callback(Msg::NewAlbumClosed))
-                    .content(TextBox::new().placeholder_text("相簿名稱").text(self.new_album.clone().unwrap_or_default()).on_text_changed(cx.callback(Msg::NewAlbumName))),
+                    .content(TextBox::new().placeholder_text(t!("gallery.album.name_placeholder")).text(self.new_album.clone().unwrap_or_default()).on_text_changed(cx.callback(Msg::NewAlbumName))),
             ));
         Border::new()
             .background(Color::transparent()) // hit-testable, so drops land anywhere on the page
-            .drop_policy(DragDropPolicy::new().storage_items(DragDropAction::new(DragDropOperation::Copy).caption("匯入到 Neko 相片")))
+            .drop_policy(DragDropPolicy::new().storage_items(DragDropAction::new(DragDropOperation::Copy).caption(t!("gallery.import.drop_caption"))))
             .on_drop(cx.callback(Msg::Drop))
             .content(page)
             .into()
@@ -883,16 +877,16 @@ impl Gallery {
     fn places_page(&self, cx: &mut ViewContext<Self>) -> View {
         let total: u64 = self.months.iter().map(|m| m.count).sum();
         let note = if self.loading && self.geo.is_empty() {
-            "正在載入…".to_string()
+            t!("common.loading").to_string()
         } else {
-            format!("{} 項有位置資訊，另有 {} 項沒有", self.geo.len(), total.saturating_sub(self.geo.len() as u64))
+            t!("gallery.places.summary", n = self.geo.len(), missing = total.saturating_sub(self.geo.len() as u64))
         };
         let header = StackPanel::new()
             .orientation(Orientation::Horizontal)
             .spacing(16.0)
             .margin(band(ui::TOP, ui::GAP))
             .children((
-                TextBlock::new().text("地點").font_size(28.0).font_weight(FontWeight::SEMI_BOLD),
+                TextBlock::new().text(t!("gallery.section.places")).font_size(28.0).font_weight(FontWeight::SEMI_BOLD),
                 TextBlock::new().text(note).opacity(0.7).vertical_alignment(VerticalAlignment::Bottom).margin(Thickness::new(0.0, 0.0, 0.0, 6.0)),
             ));
         let notice = InfoBar::new()
@@ -911,12 +905,12 @@ impl Gallery {
             .vertical_alignment(VerticalAlignment::Bottom)
             .margin(Thickness::new(0.0, 0.0, ui::INSET, 32.0))
             .children((
-                zoom_btn("+", "放大", Msg::Zoom(1)),
-                zoom_btn("−", "縮小", Msg::Zoom(-1)),
-                zoom_btn("⤢", "顯示全部地點", Msg::FitAll),
+                zoom_btn("+", t!("gallery.places.zoom_in"), Msg::Zoom(1)),
+                zoom_btn("−", t!("gallery.places.zoom_out"), Msg::Zoom(-1)),
+                zoom_btn("⤢", t!("gallery.places.fit_all"), Msg::FitAll),
             ));
         let attribution = TextBlock::new()
-            .text("© OpenStreetMap 貢獻者")
+            .text(t!("gallery.places.attribution"))
             .font_size(11.0)
             .opacity(0.6)
             .horizontal_alignment(HorizontalAlignment::Right)
@@ -995,7 +989,7 @@ impl Gallery {
                     .height(s)
                     .horizontal_content_alignment(HorizontalAlignment::Stretch)
                     .vertical_content_alignment(VerticalAlignment::Stretch)
-                    .automation_name(format!("{label}，{} 項", c.members.len()))
+                    .automation_name(t!("gallery.places.cluster", place = label, n = c.members.len()))
                     .on_click(cx.message(Msg::PickPlace(ci)))
                     .canvas_left(sx - s / 2.0)
                     .canvas_top(sy - s / 2.0)
@@ -1051,9 +1045,9 @@ impl Gallery {
         };
         if self.place.is_none() || self.assets.is_empty() {
             return match () {
-                _ if self.loading && self.geo.is_empty() => hint("正在載入…"),
-                _ if self.geo.is_empty() => hint("還沒有含位置資訊的相片。用手機或開了 GPS 的相機拍的相片，掃描完就會出現在地圖上。"),
-                _ => hint("點地圖上的相片，看看在那裡拍了些什麼。"),
+                _ if self.loading && self.geo.is_empty() => hint(t!("common.loading")),
+                _ if self.geo.is_empty() => hint(t!("gallery.places.none")),
+                _ => hint(t!("gallery.places.hint")),
             };
         }
         let day = |a: &Asset| a.taken_at.as_deref().unwrap_or("").get(..10).unwrap_or("").replace('-', "/");
@@ -1063,9 +1057,9 @@ impl Gallery {
         let head = Grid::new().columns([GridLength::STAR, GridLength::Auto]).margin(Thickness::new(ui::PANEL, 20.0, 12.0, ui::GAP)).children((
             StackPanel::new().spacing(2.0).children((
                 TextBlock::new().text(title).font_size(20.0).font_weight(FontWeight::SEMI_BOLD).text_trimming(TextTrimming::CharacterEllipsis),
-                TextBlock::new().text(format!("{span} · {} 項", self.assets.len())).opacity(0.7).font_size(13.0),
+                TextBlock::new().text(t!("gallery.places.span", span = span, n = self.assets.len())).opacity(0.7).font_size(13.0),
             )),
-            Button::new().grid_column(1).style(ButtonStyle::Subtle).vertical_alignment(VerticalAlignment::Top).automation_name("關閉").on_click(cx.message(Msg::ClosePlace)).content("✕"),
+            Button::new().grid_column(1).style(ButtonStyle::Subtle).vertical_alignment(VerticalAlignment::Top).automation_name(t!("common.close")).on_click(cx.message(Msg::ClosePlace)).content("✕"),
         ));
         let mut groups: Vec<(String, Vec<usize>)> = vec![];
         for (i, a) in self.assets.iter().enumerate() {
@@ -1079,7 +1073,7 @@ impl Gallery {
         for (d, idx) in &groups {
             rows.push(KeyedView::new(
                 format!("h-{d}"),
-                TextBlock::new().text(format!("{}  ·  {} 項", api::day_label(d), idx.len())).font_weight(FontWeight::SEMI_BOLD).margin(Thickness::new(0.0, 10.0, 0.0, 8.0)),
+                TextBlock::new().text(t!("gallery.timeline.day", day = api::day_label(d), n = idx.len())).font_weight(FontWeight::SEMI_BOLD).margin(Thickness::new(0.0, 10.0, 0.0, 8.0)),
             ));
             let aspects: Vec<f64> = idx.iter().map(|&i| self.assets[i].aspect()).collect();
             for (r, (start, end, h)) in justify(&aspects, PLACE_PANEL - 2.0 * ui::PANEL, 96.0, 3.0).into_iter().enumerate() {
@@ -1100,9 +1094,9 @@ impl Gallery {
             .collection_slot(
                 SelectorBarSlot::Items,
                 [
-                    KeyedView::new("all", SelectorBarItem::new().text("全部").is_selected(self.kind == Kind::All)),
-                    KeyedView::new("image", SelectorBarItem::new().text("相片").is_selected(self.kind == Kind::Image)),
-                    KeyedView::new("video", SelectorBarItem::new().text("影片").is_selected(self.kind == Kind::Video)),
+                    KeyedView::new("all", SelectorBarItem::new().text(t!("gallery.kind.all")).is_selected(self.kind == Kind::All)),
+                    KeyedView::new("image", SelectorBarItem::new().text(t!("gallery.kind.image")).is_selected(self.kind == Kind::Image)),
+                    KeyedView::new("video", SelectorBarItem::new().text(t!("gallery.kind.video")).is_selected(self.kind == Kind::Video)),
                 ],
             )
             .into()
@@ -1111,13 +1105,13 @@ impl Gallery {
     fn rows_view(&self, timeline_like: bool, cx: &mut ViewContext<Self>) -> View {
         if self.assets.is_empty() {
             let text = match &self.section {
-                _ if self.loading => "正在載入…",
-                _ if !self.query.trim().is_empty() => "找不到符合的相片。目前可以用檔名或資料夾名稱搜尋。",
-                Section::Favorites => "還沒有我的最愛。開啟一張相片，按「加入我的最愛」。",
-                Section::Album(..) => "這本相簿還沒有相片。開啟一張相片，再選「加入相簿」。",
-                Section::Deleted => "最近沒有刪除任何相片。",
-                Section::Folder(..) => "這個資料夾裡沒有相片或影片。",
-                _ => "還沒有相片。把相片拖進這個視窗就能匯入，或請管理員在 Web 管理介面新增儲存空間。",
+                _ if self.loading => t!("common.loading"),
+                _ if !self.query.trim().is_empty() => t!("gallery.empty.search"),
+                Section::Favorites => t!("gallery.empty.favorites"),
+                Section::Album(..) => t!("gallery.empty.album"),
+                Section::Deleted => t!("gallery.empty.deleted"),
+                Section::Folder(..) => t!("gallery.empty.folder"),
+                _ => t!("gallery.empty.library"),
             };
             return TextBlock::new().text(text).text_wrapping(TextWrapping::Wrap).opacity(0.8).margin(band(16.0, 0.0)).into();
         }
@@ -1135,7 +1129,7 @@ impl Gallery {
         }
         let mut children: Vec<KeyedView> = vec![];
         for (day, idx) in &groups {
-            let label = format!("{}  ·  {} 項", api::day_label(day), idx.len());
+            let label = t!("gallery.timeline.day", day = api::day_label(day), n = idx.len());
             children.push(KeyedView::new(format!("h-{day}"), TextBlock::new().text(label).font_size(16.0).font_weight(FontWeight::SEMI_BOLD).margin(Thickness::new(0.0, 14.0, 0.0, 8.0))));
             let aspects: Vec<f64> = idx.iter().map(|&i| self.assets[i].aspect()).collect();
             for (r, (start, end, h)) in justify(&aspects, avail, self.row_h, GAP).into_iter().enumerate() {
@@ -1146,7 +1140,7 @@ impl Gallery {
         if !self.next.is_empty() {
             children.push(KeyedView::new(
                 "more",
-                Button::new().margin(Thickness::new(0.0, 16.0, 0.0, 0.0)).is_enabled(!self.loading).on_click(cx.message(Msg::LoadMore)).content("載入更早的相片"),
+                Button::new().margin(Thickness::new(0.0, 16.0, 0.0, 0.0)).is_enabled(!self.loading).on_click(cx.message(Msg::LoadMore)).content(t!("gallery.timeline.load_more")),
             ));
         }
         StackPanel::new().margin(Thickness::new(ui::EDGE, 0.0, right, ui::BOTTOM)).keyed_children(children).into()
@@ -1209,9 +1203,9 @@ impl Gallery {
                     .style(if on { ButtonStyle::Accent } else { ButtonStyle::Subtle })
                     .resource_overrides(ResourceOverrides::new().set("ButtonPadding", Thickness::xy(8.0, 2.0)))
                     .horizontal_alignment(HorizontalAlignment::Center)
-                    .automation_name(format!("{y} 年 {mo} 月，{} 項", m.count))
+                    .automation_name(t!("gallery.rail.month_name", year = y, month = mo, n = m.count))
                     .on_click(cx.message(Msg::Jump(m.cursor.clone())))
-                    .content(TextBlock::new().text(format!("{mo}月")).font_size(12.0)),
+                    .content(TextBlock::new().text(t!("gallery.rail.month", month = mo)).font_size(12.0)),
             ));
         }
         ScrollViewer::new()
@@ -1222,7 +1216,7 @@ impl Gallery {
 
     fn albums_view(&self, cx: &mut ViewContext<Self>) -> View {
         if self.albums.is_empty() {
-            return TextBlock::new().text("還沒有相簿。按「新增相簿」建立第一本。").opacity(0.8).margin(band(16.0, 0.0)).into();
+            return TextBlock::new().text(t!("gallery.album.none")).opacity(0.8).margin(band(16.0, 0.0)).into();
         }
         let cards: Vec<KeyedView> = self
             .albums
@@ -1243,7 +1237,7 @@ impl Gallery {
                     .content(StackPanel::new().spacing(4.0).children((
                         cover,
                         TextBlock::new().text(al.name.clone()).font_weight(FontWeight::SEMI_BOLD).text_trimming(TextTrimming::CharacterEllipsis),
-                        TextBlock::new().text(format!("{} 個項目", al.count)).opacity(0.7),
+                        TextBlock::new().text(t!("gallery.album.items", n = al.count)).opacity(0.7),
                     )));
                 KeyedView::new(al.id.clone(), card)
             })
@@ -1270,8 +1264,8 @@ impl Gallery {
                 .orientation(Orientation::Horizontal)
                 .spacing(8.0)
                 .children((
-                    Button::new().style(ButtonStyle::Accent).on_click(cx.message(Msg::Restore)).content("復原"),
-                    Button::new().on_click(cx.message(Msg::AskPurge)).content("永久刪除"),
+                    Button::new().style(ButtonStyle::Accent).on_click(cx.message(Msg::Restore)).content(t!("gallery.viewer.restore")),
+                    Button::new().on_click(cx.message(Msg::AskPurge)).content(t!("gallery.viewer.purge")),
                 ))
                 .into()
         } else {
@@ -1279,11 +1273,11 @@ impl Gallery {
                 .orientation(Orientation::Horizontal)
                 .spacing(8.0)
                 .children((
-                    if a.kind == "video" { Button::new().style(ButtonStyle::Accent).on_click(cx.message(Msg::PlayVideo)).content("播放影片").into() } else { View::empty() },
-                    Button::new().on_click(cx.message(Msg::ToggleFav)).content(if fav { "★ 已在我的最愛" } else { "☆ 加入我的最愛" }),
-                    ComboBox::new().width(180.0).placeholder_text("選擇相簿").items_source(self.albums.iter().map(|al| al.name.clone())).selected_index(self.pick_album).on_selection_changed(cx.callback(Msg::PickAlbum)),
-                    Button::new().is_enabled(self.pick_album.is_some()).on_click(cx.message(Msg::AddToAlbum)).content("加入相簿"),
-                    Button::new().on_click(cx.message(Msg::Delete)).content("刪除"),
+                    if a.kind == "video" { Button::new().style(ButtonStyle::Accent).on_click(cx.message(Msg::PlayVideo)).content(t!("gallery.viewer.play")).into() } else { View::empty() },
+                    Button::new().on_click(cx.message(Msg::ToggleFav)).content(if fav { t!("gallery.viewer.fav_on") } else { t!("gallery.viewer.fav_off") }),
+                    ComboBox::new().width(180.0).placeholder_text(t!("gallery.viewer.pick_album")).items_source(self.albums.iter().map(|al| al.name.clone())).selected_index(self.pick_album).on_selection_changed(cx.callback(Msg::PickAlbum)),
+                    Button::new().is_enabled(self.pick_album.is_some()).on_click(cx.message(Msg::AddToAlbum)).content(t!("gallery.viewer.add_to_album")),
+                    Button::new().on_click(cx.message(Msg::Delete)).content(t!("gallery.viewer.delete")),
                 ))
                 .into()
         };
@@ -1292,9 +1286,9 @@ impl Gallery {
             .column_spacing(8.0)
             .margin(band(ui::TOP - 8.0, ui::GAP)) // 32px buttons sit where a 36px page title would
             .children((
-                Button::new().on_click(cx.message(Msg::Close)).content("← 返回"),
-                Button::new().grid_column(1).is_enabled(i > 0).automation_name("上一張").on_click(cx.message(Msg::Step(-1))).content("‹"),
-                Button::new().grid_column(2).is_enabled(i + 1 < self.assets.len()).automation_name("下一張").on_click(cx.message(Msg::Step(1))).content("›"),
+                Button::new().on_click(cx.message(Msg::Close)).content(format!("← {}", t!("common.back"))),
+                Button::new().grid_column(1).is_enabled(i > 0).automation_name(t!("gallery.viewer.prev")).on_click(cx.message(Msg::Step(-1))).content("‹"),
+                Button::new().grid_column(2).is_enabled(i + 1 < self.assets.len()).automation_name(t!("gallery.viewer.next")).on_click(cx.message(Msg::Step(1))).content("›"),
                 Border::new().grid_column(3).margin(Thickness::new(8.0, 0.0, 8.0, 0.0)).content(info),
                 Border::new().grid_column(4).content(actions),
             ));
@@ -1317,11 +1311,11 @@ impl Gallery {
                 Border::new().grid_row(2).margin(band(0.0, ui::BOTTOM)).content(big),
                 ContentDialog::new()
                     .is_open(self.confirm_purge)
-                    .title(format!("永久刪除「{}」？", a.name()))
-                    .primary_button_text("永久刪除")
-                    .close_button_text("取消")
+                    .title(t!("gallery.viewer.purge_title", name = a.name()))
+                    .primary_button_text(t!("gallery.viewer.purge"))
+                    .close_button_text(t!("common.cancel"))
                     .on_closed(cx.callback(Msg::PurgeClosed))
-                    .content(TextBlock::new().text("檔案會從 NAS 上刪除，無法復原。").text_wrapping(TextWrapping::Wrap)),
+                    .content(TextBlock::new().text(t!("gallery.viewer.purge_body")).text_wrapping(TextWrapping::Wrap)),
             ))
             .into()
     }

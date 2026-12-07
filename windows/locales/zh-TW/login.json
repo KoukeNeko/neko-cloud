@@ -1,0 +1,21 @@
+{
+  "login.blurb.cloud": "連線到你的 NAS，管理檔案、備份這台電腦。",
+  "login.form.server_label": "伺服器位址",
+  "login.form.server_placeholder": "my-neko.duckdns.org 或 nas.local:8080",
+  "login.form.username": "帳號",
+  "login.form.password": "密碼",
+  "login.form.missing_fields": "請填寫伺服器位址、帳號與密碼。",
+  "login.form.error_title": "無法登入",
+  "login.form.submit": "登入",
+  "login.form.busy": "登入中…",
+  "login.form.use_pair": "改用網頁配對連結登入",
+  "login.pair.link_label": "配對連結（從網頁「掃碼配對新裝置」複製）",
+  "login.pair.missing_link": "請貼上從網頁複製的配對連結（nekocloud://pair?...）。",
+  "login.pair.error_title": "無法配對",
+  "login.pair.submit": "使用配對連結登入",
+  "login.pair.busy": "配對中…",
+  "login.pair.use_password": "改用帳號密碼登入",
+  "login.pair.waiting_title": "等待網頁核准中",
+  "login.pair.verify": "請在電腦網頁確認核對碼為  {code}  並點擊「核准並登入」。",
+  "login.pair.timeout": "等待網頁核准逾時，請重新產生配對連結。"
+}

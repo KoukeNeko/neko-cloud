@@ -1,0 +1,20 @@
+{
+  "api.error.status": "伺服器回應 {code}",
+  "api.error.unreachable": "連不上伺服器：{error}",
+  "api.error.cleartext": "拒絕以未加密的 http:// 連線外網位址，請改用 https://",
+  "api.pair.invalid_link": "配對連結格式無效，請從網頁重新複製",
+  "api.pair.no_token": "伺服器未回傳登入憑證",
+  "api.pair.no_user": "伺服器未回傳使用者資訊",
+  "api.pair.rejected": "配對請求已在網頁上被拒絕",
+  "api.pair.expired": "配對碼已過期，請在網頁重新產生",
+  "api.pair.unknown_status": "未知的配對狀態：{status}",
+  "api.date.unknown": "日期不明",
+  "api.date.day": "{year}年{month}月{day}日 {weekday}",
+  "api.weekday.sun": "星期日",
+  "api.weekday.mon": "星期一",
+  "api.weekday.tue": "星期二",
+  "api.weekday.wed": "星期三",
+  "api.weekday.thu": "星期四",
+  "api.weekday.fri": "星期五",
+  "api.weekday.sat": "星期六"
+}

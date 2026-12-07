@@ -67,7 +67,7 @@ fn register(s: &Session) -> windows::core::Result<()> {
     info.SetProtectionMode(StorageProviderProtectionMode::Personal)?;
     let def = StorageProviderItemPropertyDefinition::new()?;
     def.SetId(NOT_UPLOADED)?;
-    def.SetDisplayNameResource(&HSTRING::from("無法上傳"))?;
+    def.SetDisplayNameResource(&HSTRING::from(t!("drive.status.not_uploaded")))?;
     info.StorageProviderItemPropertyDefinitions()?.Append(&def)?;
     StorageProviderSyncRootManager::Register(&info)
 }
@@ -101,7 +101,7 @@ fn set_autostart(on: bool) {
 
 // ---- engine ----
 
-const VIEW_ONLY: &str = "你只能檢視這個儲存空間";
+const VIEW_ONLY: &str = "你只能檢視這個儲存空間"; // log/error text only; Explorer shows drive.status.view_only_not_uploaded
 const NOT_UPLOADED: i32 = 1; // custom state id registered with the sync root
 
 /// Shows (on) or clears a red X with the reason in Explorer's Status column. Set on the plain local
@@ -117,7 +117,7 @@ fn set_not_uploaded(p: &Path, dir: bool, on: bool) -> windows::core::Result<()> 
     }
     let prop = StorageProviderItemProperty::new()?;
     prop.SetId(NOT_UPLOADED)?;
-    prop.SetValue(&HSTRING::from(format!("{VIEW_ONLY}，這個檔案不會上傳")))?;
+    prop.SetValue(&HSTRING::from(t!("drive.status.view_only_not_uploaded")))?;
     let sysroot = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
     prop.SetIconResource(&HSTRING::from(format!(r"{sysroot}\System32\imageres.dll,-1402")))?; // the stock cloud "sync error" X
     StorageProviderItemProperties::SetAsync(&item, &windows_collections::IIterable::from(vec![Some(prop)]))?.join()

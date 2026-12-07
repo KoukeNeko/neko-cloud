@@ -28,8 +28,8 @@ fn err(e: ureq::Error) -> String {
         ureq::Error::Status(code, resp) => resp
             .into_json::<ApiErrorBody>()
             .map(|e| e.error)
-            .unwrap_or_else(|_| format!("伺服器回應 {code}")),
-        ureq::Error::Transport(t) => format!("連不上伺服器：{t}"),
+            .unwrap_or_else(|_| t!("api.error.status", code = code)),
+        ureq::Error::Transport(t) => t!("api.error.unreachable", error = t),
     }
 }
 
@@ -45,7 +45,7 @@ fn check_cleartext(base: &str) -> R<()> {
         Some(v6) => v6.split(']').next().unwrap_or(v6),
         None => auth.split(':').next().unwrap_or(auth),
     };
-    if is_local_host(host) { Ok(()) } else { Err("拒絕以未加密的 http:// 連線外網位址，請改用 https://".into()) }
+    if is_local_host(host) { Ok(()) } else { Err(t!("api.error.cleartext").into()) }
 }
 
 /// The WAN address a proven server offers, if it is new and safe to switch to.
@@ -113,7 +113,7 @@ pub enum PairOutcome {
 
 /// Claims a `nekocloud://pair?...` URI copied from Web Admin.
 pub fn claim_pair_uri(raw: &str) -> R<PairOutcome> {
-    let link = parse_pair_uri(raw).ok_or_else(|| "配對連結格式無效，請從網頁重新複製".to_string())?;
+    let link = parse_pair_uri(raw).ok_or_else(|| t!("api.pair.invalid_link").to_string())?;
     let base = pick_best_server(&link.wan, &link.lan, "");
     check_cleartext(&base)?;
     let reply: PairClaimReply = agent()
@@ -145,8 +145,8 @@ fn pair_reply_to_outcome(base: String, fallback_wan: &str, fallback_lan: &str, r
     let lan = if !reply.lan_server.is_empty() { reply.lan_server } else { fallback_lan.to_string() };
     match reply.status.as_str() {
         "approved" => {
-            let token = reply.token.ok_or_else(|| "伺服器未回傳登入憑證".to_string())?;
-            let user = reply.user.ok_or_else(|| "伺服器未回傳使用者資訊".to_string())?;
+            let token = reply.token.ok_or_else(|| t!("api.pair.no_token").to_string())?;
+            let user = reply.user.ok_or_else(|| t!("api.pair.no_user").to_string())?;
             // Save WAN as the canonical address; Session::base() switches to LAN while at home.
             Ok(PairOutcome::Approved(Session {
                 server: if !wan.is_empty() { wan } else if !lan.is_empty() { lan.clone() } else { base },
@@ -164,9 +164,9 @@ fn pair_reply_to_outcome(base: String, fallback_wan: &str, fallback_lan: &str, r
             wan,
             lan,
         }),
-        "rejected" => Err("配對請求已在網頁上被拒絕".into()),
-        "expired" => Err("配對碼已過期，請在網頁重新產生".into()),
-        other => Err(format!("未知的配對狀態：{other}")),
+        "rejected" => Err(t!("api.pair.rejected").into()),
+        "expired" => Err(t!("api.pair.expired").into()),
+        other => Err(t!("api.pair.unknown_status", status = other)),
     }
 }
 
@@ -587,12 +587,21 @@ pub fn fmt_time(s: &str) -> String {
 /// "2026-11-26T..." -> "2026年11月26日 星期四"
 pub fn day_label(s: &str) -> String {
     let p = |a: usize, b: usize| s.get(a..b).and_then(|v| v.parse::<i64>().ok());
-    let (Some(y), Some(m), Some(d)) = (p(0, 4), p(5, 7), p(8, 10)) else { return "日期不明".into() };
+    let (Some(y), Some(m), Some(d)) = (p(0, 4), p(5, 7), p(8, 10)) else { return t!("api.date.unknown").into() };
     // Sakamoto's day-of-week, 0 = Sunday.
     const T: [i64; 12] = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4];
     let yy = if m < 3 { y - 1 } else { y };
     let w = (yy + yy / 4 - yy / 100 + yy / 400 + T[(m - 1) as usize] + d).rem_euclid(7);
-    format!("{y}年{m}月{d}日 星期{}",["日", "一", "二", "三", "四", "五", "六"][w as usize])
+    let weekday = [
+        t!("api.weekday.sun"),
+        t!("api.weekday.mon"),
+        t!("api.weekday.tue"),
+        t!("api.weekday.wed"),
+        t!("api.weekday.thu"),
+        t!("api.weekday.fri"),
+        t!("api.weekday.sat"),
+    ][w as usize];
+    t!("api.date.day", year = y, month = m, day = d, weekday = weekday)
 }
 
 #[cfg(test)]

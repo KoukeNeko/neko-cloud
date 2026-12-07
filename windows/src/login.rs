@@ -83,7 +83,7 @@ impl Component for LoginPage {
                     return;
                 }
                 if self.server.trim().is_empty() || self.username.trim().is_empty() || self.password.is_empty() {
-                    self.error = Some("請填寫伺服器位址、帳號與密碼。".into());
+                    self.error = Some(t!("login.form.missing_fields").into());
                     return;
                 }
                 self.busy = true;
@@ -96,7 +96,7 @@ impl Component for LoginPage {
                     return;
                 }
                 if self.pair_uri.trim().is_empty() {
-                    self.error = Some("請貼上從網頁複製的配對連結（nekocloud://pair?...）。".into());
+                    self.error = Some(t!("login.pair.missing_link").into());
                     return;
                 }
                 self.busy = true;
@@ -123,7 +123,7 @@ impl Component for LoginPage {
                             Err(e) => return Msg::Done(Err(e)),
                         }
                     }
-                    Msg::Done(Err("等待網頁核准逾時，請重新產生配對連結。".into()))
+                    Msg::Done(Err(t!("login.pair.timeout").into()))
                 });
             }
             Msg::Done(r) => {
@@ -152,10 +152,10 @@ impl Component for LoginPage {
         ];
 
         if let Some(code) = &self.pending_code {
-            items.push(TextBlock::new().text("等待網頁核准中").font_size(18.0).font_weight(FontWeight::SEMI_BOLD).into());
+            items.push(TextBlock::new().text(t!("login.pair.waiting_title")).font_size(18.0).font_weight(FontWeight::SEMI_BOLD).into());
             items.push(
                 TextBlock::new()
-                    .text(format!("請在電腦網頁確認核對碼為  {code}  並點擊「核准並登入」。"))
+                    .text(t!("login.pair.verify", code = code))
                     .text_wrapping(TextWrapping::Wrap)
                     .into(),
             );
@@ -163,12 +163,12 @@ impl Component for LoginPage {
                 Button::new()
                     .horizontal_alignment(HorizontalAlignment::Stretch)
                     .on_click(cx.message(Msg::CancelPending))
-                    .content("取消")
+                    .content(t!("common.cancel"))
                     .into(),
             );
         } else if self.pair_mode {
             items.push(labeled(
-                "配對連結（從網頁「掃碼配對新裝置」複製）",
+                t!("login.pair.link_label"),
                 TextBox::new()
                     .text(self.pair_uri.clone())
                     .placeholder_text("nekocloud://pair?...")
@@ -178,7 +178,7 @@ impl Component for LoginPage {
                 InfoBar::new()
                     .is_open(self.error.is_some())
                     .severity(InfoBarSeverity::Error)
-                    .title("無法配對")
+                    .title(t!("login.pair.error_title"))
                     .message(self.error.clone().unwrap_or_default())
                     .is_closable(false)
                     .into(),
@@ -189,7 +189,7 @@ impl Component for LoginPage {
                     .is_enabled(!self.busy)
                     .horizontal_alignment(HorizontalAlignment::Stretch)
                     .on_click(cx.message(Msg::PairSubmit))
-                    .content(if self.busy { "配對中…" } else { "使用配對連結登入" })
+                    .content(if self.busy { t!("login.pair.busy") } else { t!("login.pair.submit") })
                     .into(),
             );
             items.push(
@@ -197,24 +197,24 @@ impl Component for LoginPage {
                     .is_enabled(!self.busy)
                     .horizontal_alignment(HorizontalAlignment::Stretch)
                     .on_click(cx.message(Msg::ToggleMode))
-                    .content("改用帳號密碼登入")
+                    .content(t!("login.pair.use_password"))
                     .into(),
             );
         } else {
             items.push(labeled(
-                "伺服器位址",
+                t!("login.form.server_label"),
                 TextBox::new()
                     .text(self.server.clone())
-                    .placeholder_text("my-neko.duckdns.org 或 nas.local:8080")
+                    .placeholder_text(t!("login.form.server_placeholder"))
                     .on_text_changed(cx.callback(Msg::Server)),
             ));
-            items.push(labeled("帳號", TextBox::new().text(self.username.clone()).on_text_changed(cx.callback(Msg::Username))));
-            items.push(labeled("密碼", PasswordBox::new().password(self.password.clone()).on_password_changed(cx.callback(Msg::Password))));
+            items.push(labeled(t!("login.form.username"), TextBox::new().text(self.username.clone()).on_text_changed(cx.callback(Msg::Username))));
+            items.push(labeled(t!("login.form.password"), PasswordBox::new().password(self.password.clone()).on_password_changed(cx.callback(Msg::Password))));
             items.push(
                 InfoBar::new()
                     .is_open(self.error.is_some())
                     .severity(InfoBarSeverity::Error)
-                    .title("無法登入")
+                    .title(t!("login.form.error_title"))
                     .message(self.error.clone().unwrap_or_default())
                     .is_closable(false)
                     .into(),
@@ -225,7 +225,7 @@ impl Component for LoginPage {
                     .is_enabled(!self.busy)
                     .horizontal_alignment(HorizontalAlignment::Stretch)
                     .on_click(cx.message(Msg::Submit))
-                    .content(if self.busy { "登入中…" } else { "登入" })
+                    .content(if self.busy { t!("login.form.busy") } else { t!("login.form.submit") })
                     .into(),
             );
             items.push(
@@ -233,7 +233,7 @@ impl Component for LoginPage {
                     .is_enabled(!self.busy)
                     .horizontal_alignment(HorizontalAlignment::Stretch)
                     .on_click(cx.message(Msg::ToggleMode))
-                    .content("改用網頁配對連結登入")
+                    .content(t!("login.form.use_pair"))
                     .into(),
             );
         }

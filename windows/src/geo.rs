@@ -109,7 +109,7 @@ pub fn place_label<'a>(paths: impl Iterator<Item = &'a str>) -> String {
             _ => Some(d),
         })
         .map(String::from)
-        .unwrap_or_else(|| "這個地點".into())
+        .unwrap_or_else(|| t!("geo.place.unknown").into())
 }
 
 #[cfg(test)]

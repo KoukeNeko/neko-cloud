@@ -40,7 +40,7 @@ struct MacRoot: View {
                 Divider()
                 sidebar
             }
-            .navigationSplitViewColumnWidth(min: 350, ideal: 360, max: 460)
+            .navigationSplitViewColumnWidth(min: 260, ideal: 330, max: 440)
         } detail: {
             NavigationStack(path: $path) {
                 root.navigationDestination(for: Route.self) { RouteView(route: $0, path: $path) }
@@ -60,28 +60,30 @@ struct MacRoot: View {
             }
         }
         .inspector(isPresented: Binding(get: { playerPane != nil }, set: { if !$0 { playerPane = nil } })) {
-            MacPlayerPane(kind: $playerPane).inspectorColumnWidth(min: 300, ideal: 340, max: 460)
+            MacPlayerPane(kind: $playerPane).inspectorColumnWidth(min: 240, ideal: 320, max: 440)
         }
+        // Defined before the player overlay so detailFrame.minX shares the overlay's origin.
+        .coordinateSpace(.named(Self.window))
         // The player floats over the page, as Music.app's does. It sits over the whole window, placed
         // on the detail column, because pushed pages draw above anything layered inside that column.
         .overlay(alignment: .bottomLeading) {
             if music.current != nil, detailFrame.width > 0 {
                 // Only the column's x and width: on pushed pages its frame runs past the window's bottom.
-                MacPlayerCapsule(pane: $playerPane)
-                    .padding(.horizontal, 16)
-                    .frame(width: detailFrame.width)
-                    .offset(x: detailFrame.minX)
+                let horizontalInset: CGFloat = detailFrame.width < 460 ? 10 : 16
+                let capsuleWidth = max(detailFrame.width - horizontalInset * 2, 0)
+                MacPlayerCapsule(pane: $playerPane, availableWidth: capsuleWidth)
+                    .frame(width: capsuleWidth)
+                    .offset(x: detailFrame.minX + horizontalInset)
                     .padding(.bottom, 16)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
         .animation(.spring(response: 0.35, dampingFraction: 0.86), value: music.current == nil)
-        .coordinateSpace(.named(Self.window))
         // 全螢幕歌詞 covers the window, its toolbar included.
         .toolbar(music.showNowPlaying ? .hidden : .automatic, for: .windowToolbar)
         // The design keeps 正在播放 beside the page while something plays; closing it keeps it closed.
         .onChange(of: music.current == nil) { playerPane = music.current == nil ? nil : playerPane ?? .nowPlaying }
-        .frame(minWidth: 760, minHeight: 520)
+        .frame(minWidth: 820, minHeight: 520)
         .onChange(of: page) { path = opening.map { [$0] } ?? []; opening = nil; forward = [] }
         .onChange(of: path) { old, new in trackForward(&forward, old: old, new: new) }
         .onAppear { RootNav.current = nav }
@@ -133,7 +135,7 @@ struct MacRoot: View {
         }
         .padding(.top, 6)
         // Wide enough that the window's three buttons sit inside the rail, not over the sidebar.
-        .frame(width: 96)
+        .frame(width: 84)
         .frame(maxHeight: .infinity)
         // Darker than the sidebar beside it, so the three parts read apart from the pages.
         .background(Self.railColor.ignoresSafeArea())

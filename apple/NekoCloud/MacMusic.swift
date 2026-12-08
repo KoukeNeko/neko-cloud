@@ -1,4 +1,5 @@
 #if os(macOS)
+import AppKit
 import AVKit
 import SwiftUI
 
@@ -1079,34 +1080,61 @@ private struct MacMusicHeader<Art: View, More: View>: View {
     @ViewBuilder var more: More
 
     var body: some View {
-        HStack(alignment: .bottom, spacing: 28) {
-            art.frame(width: artSize, height: artSize).shadow(color: .black.opacity(0.45), radius: 20, y: 18)
+        ViewThatFits(in: .horizontal) {
+            headerLayout(artSide: artSize, gap: 28, titleSize: 34, sideMargin: macMargin, compactButtons: false)
+            headerLayout(artSide: min(artSize, 180), gap: 20, titleSize: 28, sideMargin: 24, compactButtons: true)
+            headerLayout(artSide: min(artSize, 136), gap: 16, titleSize: 24, sideMargin: 16, compactButtons: true)
+        }
+    }
+
+    private func headerLayout(
+        artSide: CGFloat,
+        gap: CGFloat,
+        titleSize: CGFloat,
+        sideMargin: CGFloat,
+        compactButtons: Bool
+    ) -> some View {
+        HStack(alignment: .bottom, spacing: gap) {
+            art.frame(width: artSide, height: artSide).shadow(color: .black.opacity(0.45), radius: 20, y: 18)
             VStack(alignment: .leading, spacing: 0) {
                 if let kind { Text(kind).font(.system(size: 11.5, weight: .bold)).kerning(0.5).foregroundStyle(.secondary) }
-                Text(title).font(.system(size: 34, weight: .bold)).lineLimit(2).padding(.top, 4)
+                Text(title).font(.system(size: titleSize, weight: .bold)).lineLimit(2).padding(.top, 4)
                 if case let (name, route)? = by {
                     Group {
                         if let route { NavigationLink(name, value: route).buttonStyle(.plain) } else { Text(name) }
                     }
-                    .font(.system(size: 19, weight: .medium))
+                    .font(.system(size: compactButtons ? 17 : 19, weight: .medium))
                     .foregroundStyle(Color.musicAccent)
                     .padding(.top, 2)
                 }
-                if !meta.isEmpty { Text(meta).font(.system(size: 12.5)).foregroundStyle(.secondary).padding(.top, 6) }
-                HStack(spacing: 10) {
-                    Button { Music.shared.play(tracks, from: title) } label: { Label("播放", systemImage: "play.fill") }
-                        .buttonStyle(MacHeaderButton(filled: true))
-                    Button { Music.shared.play(tracks, shuffled: true, from: title) } label: { Label("隨機播放", systemImage: "shuffle") }
-                        .buttonStyle(MacHeaderButton())
-                    more.buttonStyle(MacHeaderButton(round: true))
+                if !meta.isEmpty {
+                    Text(meta).font(.system(size: 12.5)).foregroundStyle(.secondary).lineLimit(2).padding(.top, 6)
+                }
+                Group {
+                    if compactButtons {
+                        actions(compact: true).labelStyle(.iconOnly)
+                    } else {
+                        actions(compact: false)
+                    }
                 }
                 .disabled(tracks.isEmpty)
                 .padding(.top, 18)
             }
         }
-        .padding(.horizontal, macMargin)
+        .padding(.horizontal, sideMargin)
         .padding(.top, 6)
         .padding(.bottom, 26)
+    }
+
+    private func actions(compact: Bool) -> some View {
+        HStack(spacing: 10) {
+            Button { Music.shared.play(tracks, from: title) } label: { Label("播放", systemImage: "play.fill") }
+                .buttonStyle(MacHeaderButton(filled: true, round: compact))
+            Button { Music.shared.play(tracks, shuffled: true, from: title) } label: { Label("隨機播放", systemImage: "shuffle") }
+                .buttonStyle(MacHeaderButton(round: compact))
+            more.buttonStyle(MacHeaderButton(round: true))
+        }
+        .fixedSize()
     }
 }
 
@@ -1624,41 +1652,159 @@ private func fill<T: Equatable>(_ key: ReferenceWritableKeyPath<MusicCache, T?>,
  * lyrics, queue, output and volume. The cover opens 正在播放 beside the page, the title the signal path.
  */
 struct MacPlayerCapsule: View {
+    private enum Layout {
+        static let fullThreshold: CGFloat = 520
+        static let compactThreshold: CGFloat = 435
+        static let fullButtonSize: CGFloat = 32
+        static let compactButtonSize: CGFloat = 27
+        static let fullRouteSize: CGFloat = 30
+        static let compactRouteSize: CGFloat = 26
+        static let fullDisplayMinWidth: CGFloat = 140
+        static let compactDisplayMinWidth: CGFloat = 100
+        static let narrowDisplayMinWidth: CGFloat = 68
+        static let fullArtworkSize: CGFloat = 34
+        static let narrowArtworkSize: CGFloat = 32
+        static let capsuleHeight: CGFloat = 54
+    }
+
+    private enum Tier {
+        case full, compact, narrow
+
+        init(width: CGFloat) {
+            if width >= Layout.fullThreshold {
+                self = .full
+            } else if width >= Layout.compactThreshold {
+                self = .compact
+            } else {
+                self = .narrow
+            }
+        }
+
+        var buttonSize: CGFloat { self == .full ? Layout.fullButtonSize : Layout.compactButtonSize }
+        var iconScale: CGFloat { self == .full ? 13 : 12 }
+        var playScale: CGFloat { self == .full ? 17 : 15 }
+        var spacing: CGFloat { self == .full ? 2 : 1 }
+        var outerPadding: CGFloat { self == .full ? 8 : 6 }
+        var routeSize: CGFloat { self == .full ? Layout.fullRouteSize : Layout.compactRouteSize }
+        var displayMinWidth: CGFloat {
+            switch self {
+            case .full: Layout.fullDisplayMinWidth
+            case .compact: Layout.compactDisplayMinWidth
+            case .narrow: Layout.narrowDisplayMinWidth
+            }
+        }
+        var artworkSize: CGFloat { self == .narrow ? Layout.narrowArtworkSize : Layout.fullArtworkSize }
+    }
+
     @Binding var pane: MacPlayerPane.Kind?
+    var availableWidth: CGFloat = 600
     @State private var music = Music.shared
     @State private var signal = false
     @State private var volume = false
+    @State private var overflowMenu = false
+
+    private var hasActiveOverflowOption: Bool {
+        music.shuffle || music.repeatMode != .off || music.playbackRate != 1 || music.hasActiveSleepTimer || music.hasActiveABLoop
+    }
 
     var body: some View {
         if let t = music.current {
-            HStack(spacing: 2) {
-                control("隨機播放", "shuffle", on: music.shuffle) { music.setShuffle(!music.shuffle) }
-                control("上一首", "backward.fill") { music.previous() }
-                control(music.playing ? "暫停" : "播放", music.playing ? "pause.fill" : "play.fill", size: 17) { music.toggle() }
-                control("下一首", "forward.fill") { music.next() }
-                control("重複播放", music.repeatMode == .one ? "repeat.1" : "repeat", on: music.repeatMode != .off) { music.cycleRepeat() }
-                display(t).padding(.horizontal, 6)
-                Divider().frame(height: 22).padding(.horizontal, 4)
-                toggle(.lyrics, "歌詞", "quote.bubble")
-                toggle(.queue, "待播清單", "list.bullet")
-                control("訊號路徑與音質", "slider.horizontal.3", on: music.playbackRate != 1 || music.hasActiveSleepTimer || music.hasActiveABLoop) { signal.toggle() }
+            let tier = Tier(width: availableWidth)
+            HStack(spacing: tier.spacing) {
+                if tier != .narrow {
+                    control("隨機播放", "shuffle", tier: tier, on: music.shuffle) { music.setShuffle(!music.shuffle) }
+                }
+                control("上一首", "backward.fill", tier: tier) { music.previous() }
+                control(music.playing ? "暫停" : "播放", music.playing ? "pause.fill" : "play.fill", size: tier.playScale, tier: tier) { music.toggle() }
+                control("下一首", "forward.fill", tier: tier) { music.next() }
+                if tier != .narrow {
+                    control("重複播放", music.repeatMode == .one ? "repeat.1" : "repeat", tier: tier, on: music.repeatMode != .off) { music.cycleRepeat() }
+                }
+                display(t, tier: tier)
+                    .padding(.horizontal, tier == .full ? 6 : 4)
                     .popover(isPresented: $signal, arrowEdge: .top) { MacSignalPath(track: t) }
-                MacRoutePicker().frame(width: 30, height: 30).help("輸出裝置")
-                control("音量", music.volume == 0 ? "speaker.slash.fill" : "speaker.wave.2.fill") { volume.toggle() }
+                Divider().frame(height: 22).padding(.horizontal, tier == .full ? 4 : 2)
+                toggle(.lyrics, "歌詞", "quote.bubble", tier: tier)
+                toggle(.queue, "待播清單", "list.bullet", tier: tier)
+                if tier != .narrow {
+                    control("訊號路徑與音質", "slider.horizontal.3", tier: tier, on: music.playbackRate != 1 || music.hasActiveSleepTimer || music.hasActiveABLoop) { signal.toggle() }
+                    MacRoutePicker().frame(width: tier.routeSize, height: tier.routeSize).help("輸出裝置")
+                }
+                control("音量", music.volume == 0 ? "speaker.slash.fill" : "speaker.wave.2.fill", tier: tier) { volume.toggle() }
                     .popover(isPresented: $volume, arrowEdge: .top) {
                         Slider(value: $music.volume, in: 0...1).frame(width: 160).padding(14).accessibilityLabel("音量")
                     }
+                if tier == .narrow {
+                    control("更多控制", "ellipsis", tier: tier, on: hasActiveOverflowOption ? true : nil) { overflowMenu.toggle() }
+                        .popover(isPresented: $overflowMenu, arrowEdge: .top) { overflowPopover }
+                }
             }
-            .padding(.horizontal, 8)
-            .frame(height: 54)
+            .padding(.horizontal, tier.outerPadding)
+            .frame(height: Layout.capsuleHeight)
             .modifier(CapsuleGlass())
         }
     }
 
-    private func display(_ t: Track) -> some View {
-        HStack(spacing: 10) {
+    private var overflowPopover: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Button {
+                music.setShuffle(!music.shuffle)
+            } label: {
+                Label("隨機播放", systemImage: "shuffle")
+                    .foregroundStyle(music.shuffle ? Color.musicAccent : .primary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.vertical, 4)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                music.cycleRepeat()
+            } label: {
+                let repeatTitle = switch music.repeatMode {
+                case .off: "重複播放：關閉"
+                case .all: "重複播放：全部"
+                case .one: "重複播放：單曲"
+                }
+                Label(repeatTitle, systemImage: music.repeatMode == .one ? "repeat.1" : "repeat")
+                    .foregroundStyle(music.repeatMode != .off ? Color.musicAccent : .primary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.vertical, 4)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                overflowMenu = false
+                signal = true
+            } label: {
+                let activeSignal = music.playbackRate != 1 || music.hasActiveSleepTimer || music.hasActiveABLoop
+                Label("訊號路徑與音質", systemImage: "slider.horizontal.3")
+                    .foregroundStyle(activeSignal ? Color.musicAccent : .primary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.vertical, 4)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+
+            Divider()
+
+            HStack(spacing: 8) {
+                Text("輸出裝置").font(.system(size: 12.5)).foregroundStyle(.secondary)
+                Spacer()
+                MacRoutePicker().frame(width: 26, height: 26)
+            }
+        }
+        .font(.system(size: 13))
+        .padding(12)
+        .frame(width: 196)
+    }
+
+    private func display(_ t: Track, tier: Tier) -> some View {
+        let artSide = tier.artworkSize
+        return HStack(spacing: tier == .narrow ? 8 : 10) {
             Button { pane = pane == .nowPlaying ? nil : .nowPlaying } label: {
-                CoverArt(id: t.coverId, radius: 6, maxPixel: 102).frame(width: 34, height: 34)
+                CoverArt(id: t.coverId, radius: 6, maxPixel: 102).frame(width: artSide, height: artSide)
             }
             .buttonStyle(.plain)
             .help("正在播放")
@@ -1681,13 +1827,16 @@ struct MacPlayerCapsule: View {
             .accessibilityLabel("訊號路徑與音質")
         }
         // Takes the capsule's spare width, and gives it up before the controls do.
-        .frame(minWidth: 140, maxWidth: .infinity, minHeight: 42, maxHeight: 42)
-        .overlay(alignment: .bottom) { progress.padding(.leading, 44).padding(.trailing, 4) }
+        .frame(minWidth: tier.displayMinWidth, maxWidth: .infinity, minHeight: 42, maxHeight: 42)
+        .overlay(alignment: .bottom) { progress.padding(.leading, artSide + (tier == .narrow ? 8 : 10)).padding(.trailing, 4) }
     }
 
-    private func control(_ title: String, _ icon: String, size: CGFloat = 13, on: Bool? = nil, _ action: @escaping () -> Void) -> some View {
+    private func control(_ title: String, _ icon: String, size: CGFloat? = nil, tier: Tier, on: Bool? = nil, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: icon).font(.system(size: size, weight: .medium)).frame(width: 32, height: 32).contentShape(.circle)
+            Image(systemName: icon)
+                .font(.system(size: size ?? tier.iconScale, weight: .medium))
+                .frame(width: tier.buttonSize, height: tier.buttonSize)
+                .contentShape(.circle)
         }
         .buttonStyle(.plain)
         .foregroundStyle(on == nil ? AnyShapeStyle(.primary) : on! ? AnyShapeStyle(Color.musicAccent) : AnyShapeStyle(.tertiary))
@@ -1695,8 +1844,8 @@ struct MacPlayerCapsule: View {
         .accessibilityLabel(title)
     }
 
-    private func toggle(_ k: MacPlayerPane.Kind, _ title: String, _ icon: String) -> some View {
-        control(title, icon, on: pane == k) { pane = pane == k ? nil : k }
+    private func toggle(_ k: MacPlayerPane.Kind, _ title: String, _ icon: String, tier: Tier) -> some View {
+        control(title, icon, tier: tier, on: pane == k) { pane = pane == k ? nil : k }
     }
 
     /** A thin line that seeks where it is clicked or dragged. */
@@ -1848,21 +1997,18 @@ struct MacPlayerPane: View {
         }
     }
 
-    /** The cover, blurred and darkened, as the room the lyrics sit in. */
+    /** The cover, blurred and gently drifting behind the lyrics. */
     private var coverBackdrop: some View {
-        Color.black
-            .overlay {
-                CoverArt(id: music.current?.coverId, radius: 0, maxPixel: 120)
-                    .aspectRatio(1, contentMode: .fill)
-                    .scaleEffect(1.6)
-                    .blur(radius: 60)
-                    .saturation(1.3)
-                    .opacity(0.5)
-            }
-            // Pale covers would otherwise wash out the white lyrics.
-            .overlay(Color.black.opacity(0.45))
-            .clipped()
-            .ignoresSafeArea()
+        MacLyricsAmbientBackdrop(
+            coverId: music.current?.coverId,
+            baseTint: .black,
+            isPlaying: music.playing && !music.showNowPlaying,
+            scrimOpacity: 0.44
+        )
+    }
+
+    private var lyricReadingStyle: JapaneseLyricReading {
+        JapaneseLyricReading(rawValue: reading) ?? (hadKatakana ? .katakana : .off)
     }
 
     private var expand: some View {
@@ -1908,6 +2054,8 @@ struct MacPlayerPane: View {
                         Text(detailedAudioSpec(t))
                             .font(.system(size: 11.5, weight: .medium))
                             .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
                             .padding(.horizontal, 10).padding(.vertical, 5)
                             .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 6))
                             .padding(.top, 12)
@@ -1950,6 +2098,7 @@ struct MacPlayerPane: View {
                         if let tr = line.translation, !tr.isEmpty { Text(tr).font(.system(size: 11.5)) }
                     }
                     .foregroundStyle(line.id == cur ? .primary : .tertiary)
+                    .animation(.easeInOut(duration: 0.3), value: cur)
                 }
             }
         }
@@ -1990,60 +2139,18 @@ struct MacPlayerPane: View {
     }
 
     @ViewBuilder private var lyrics: some View {
-        if let l = music.lyrics, !l.lines.isEmpty {
-            let cur = l.current(at: music.elapsed)
-            let curIndex = l.lines.firstIndex { $0.id == cur } ?? 0
-            ScrollViewReader { proxy in
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 22) {
-                        if l.synced && cur == nil { InterludeIndicator(running: music.playing) }
-                        ForEach(Array(l.lines.enumerated()), id: \.element.id) { i, line in
-                            let on = !l.synced || line.id == cur
-                            // Lines further below blur more, as Music.app's do.
-                            let ahead = l.synced ? max(0, i - curIndex - 2) : 0
-                            let style = JapaneseLyricReading(rawValue: reading) ?? (hadKatakana ? .katakana : .off)
-                            let ruby = style != .off && line.ruby.map(\.text).joined() == line.text ? line.ruby : []
-                            VStack(alignment: .leading, spacing: 2) {
-                                if ruby.isEmpty, style != .off, let kana = line.katakana, !kana.isEmpty {
-                                    Text(style.text(kana)).font(.system(size: 11, weight: .semibold))
-                                }
-                                if l.synced, line.id == cur, line.text.isEmpty {
-                                    InterludeIndicator(running: music.playing)
-                                } else {
-                                    macRubyLine(line, ruby, style)
-                                        .font(.system(size: 22, weight: .heavy))
-                                        .modifier(RubyLayout(on: !ruby.isEmpty, kanaSize: 10, opacity: 1, color: on ? .white : .white.opacity(0.4)))
-                                }
-                                if let tr = line.translation, !tr.isEmpty { Text(tr).font(.system(size: 13, weight: .semibold)).opacity(on ? 0.62 : 0.28) }
-                            }
-                            .foregroundStyle(on ? Color.white : Color.white.opacity(0.4))
-                            .blur(radius: min(Double(ahead) * 0.7, 2.8))
-                            .animation(.easeOut(duration: 0.35), value: cur)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .contentShape(.rect)
-                            .onTapGesture { if let time = line.time { music.seek(to: time) } }
-                            .id(line.id)
-                        }
-                    }
-                    .padding(.horizontal, 22)
-                    .padding(.top, 20)
-                    .padding(.bottom, 120)
-                }
-                .scrollIndicators(.hidden)
-                .overlay(alignment: .topTrailing) {
-                    HStack(spacing: 12) {
-                        MacLyricSourceMenu { Image(systemName: "text.quote").foregroundStyle(.secondary) }
-                        expand
-                    }
-                    .padding(12)
-                }
-                .onChange(of: cur) { withAnimation { proxy.scrollTo(cur, anchor: .center) } }
-                .onAppear { proxy.scrollTo(cur, anchor: .center) }
+        MacAppleMusicLyricsView(
+            style: .sidebar,
+            readingStyle: lyricReadingStyle,
+            showTranslation: true,
+            isActiveSurface: !music.showNowPlaying
+        )
+        .overlay(alignment: .topTrailing) {
+            HStack(spacing: 12) {
+                MacLyricSourceMenu { Image(systemName: "text.quote").foregroundStyle(.secondary) }
+                expand
             }
-        } else {
-            Text(music.lyrics == nil ? "正在載入歌詞…" : "沒有歌詞")
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding(12)
         }
     }
 
@@ -2113,12 +2220,1862 @@ struct MacPlayerPane: View {
         .contentShape(.rect)
     }
 }
-/** The line with each kanji run marked with its reading, which RubyLayout draws above it. */
-private func macRubyLine(_ line: Lyrics.Line, _ ruby: [Lyrics.Ruby], _ style: JapaneseLyricReading) -> Text {
-    guard !ruby.isEmpty else { return Text(line.text.isEmpty ? "♪" : line.text) }
-    return ruby.enumerated().reduce(Text("")) { text, piece in
-        let (i, p) = piece
-        return text + (p.kana.map { Text(p.text).customAttribute(RubyMark(id: i, kana: style.text($0))) } ?? Text(p.text))
+
+// MARK: - Apple Music Lyrics Engine (Pure Logic)
+
+/** Centralized timing, opacity, blur, and stagger constants for macOS Apple Music lyrics animations. */
+nonisolated enum MacLyricsAnimationSpec {
+    static let introInterludeMinSeconds: Double = 3.0
+    static let midInterludeMinGapSeconds: Double = 4.5
+    static let interludePreCollapseSeconds: Double = 0.15
+    static let interludeDotEndShrinkWindow: Double = 0.35
+    static let fallbackInterludeDurationSeconds: Double = 4.0
+    static let scrollAnticipationSeconds: Double = 0.18
+    static let minimumWordDuration: Double = 0.08
+    static let fallbackZeroDurationCap: Double = 0.55
+    static let sustainedWordThreshold: Double = 0.65
+    static let sustainedWordFullStrengthDuration: Double = 1.75
+    static let wordLiftAnticipationSeconds: Double = 0.04
+    static let staggerStepSeconds: Double = 0.042
+    static let maxStaggerSteps: Int = 6
+    static let largeJumpLineThreshold: Int = 6
+    static let manualBrowseResumeDelaySeconds: Double = 3.5
+    static let rubberBandFactor: Double = 0.32
+    static let pastLineOpacity: Double = 0.28
+    static let upcomingLineOpacity: Double = 0.38
+    static let unsyncedLineOpacity: Double = 0.90
+    static let hoveredLineOpacity: Double = 0.82
+    static let lineGlowOpacity: Double = 0.24
+    static let activePostFadeGraceSeconds: Double = 0.55
+    static let postFadeHandoffBufferSeconds: Double = 0.06
+    static let timelineCapSleepSeconds: Double = 0.10
+    static let timelineMinSleepSeconds: Double = 0.016
+    static let seekOverrideDurationSeconds: Double = 0.28
+}
+
+/** Minimal ruby run input decoupled from app-level model types so timeline logic stays pure. */
+nonisolated struct MacLyricRubyInput: Sendable, Hashable {
+    let text: String
+    let kana: String?
+}
+
+/** Minimal word timing input decoupled from app-level model types so timeline logic stays pure. */
+nonisolated struct MacLyricWordInput: Sendable, Hashable {
+    let time: Double
+    let duration: Double
+    let text: String
+    let isBackground: Bool
+}
+
+/** Minimal lyric line input decoupled from app-level model types so timeline logic stays pure. */
+nonisolated struct MacLyricSourceLine: Sendable {
+    let id: Int
+    let time: Double?
+    let end: Double?
+    let text: String
+    let words: [MacLyricWordInput]
+    let translation: String?
+    let romanization: String?
+    let katakana: String?
+    let ruby: [MacLyricRubyInput]
+    let duet: Bool
+}
+
+/** Normalized timed word/syllable segment used by the TextRenderer sweep and background vocals. */
+nonisolated struct MacLyricWordSegment: Sendable, Hashable {
+    let wordIndex: Int
+    let start: Double
+    let duration: Double
+    let text: String
+    let isBackground: Bool
+}
+
+/** Displayable lyric line payload with pre-split main and background vocal timing segments. */
+nonisolated struct MacLyricLinePayload: Sendable {
+    let lineIndex: Int
+    let lineId: Int
+    let start: Double?
+    let end: Double?
+    let text: String
+    let duet: Bool
+    let mainWords: [MacLyricWordSegment]
+    let backgroundWords: [MacLyricWordSegment]
+    let translation: String?
+    let romanization: String?
+    let katakana: String?
+    let ruby: [MacLyricRubyInput]
+}
+
+/** Timeline element in the lyrics list: either a sung/unsynced lyric line or an instrumental interlude. */
+nonisolated struct MacLyricItem: Identifiable, Sendable {
+    enum Kind: Sendable {
+        case line(MacLyricLinePayload)
+        case interlude(start: Double, end: Double)
+    }
+
+    let id: Int
+    let kind: Kind
+
+    var startTime: Double? {
+        switch kind {
+        case .line(let payload): return payload.start
+        case .interlude(let start, _): return start
+        }
+    }
+
+    var endTime: Double? {
+        switch kind {
+        case .line(let payload): return payload.end
+        case .interlude(_, let end): return end
+        }
+    }
+
+    var isInterlude: Bool {
+        if case .interlude = kind { return true }
+        return false
+    }
+}
+
+/** Builds a unified lyric + interlude timeline from raw source lines. */
+nonisolated enum MacLyricTimeline {
+    static func build(lines: [MacLyricSourceLine], synced: Bool) -> [MacLyricItem] {
+        guard !lines.isEmpty else { return [] }
+        if !synced {
+            return lines.enumerated().map { index, line in
+                MacLyricItem(
+                    id: line.id,
+                    kind: .line(MacLyricLinePayload(
+                        lineIndex: index,
+                        lineId: line.id,
+                        start: nil,
+                        end: nil,
+                        text: line.text,
+                        duet: line.duet,
+                        mainWords: [],
+                        backgroundWords: [],
+                        translation: line.translation,
+                        romanization: line.romanization,
+                        katakana: line.katakana,
+                        ruby: line.ruby
+                    ))
+                )
+            }
+        }
+
+        var items: [MacLyricItem] = []
+
+        // Prepend an intro interlude when vocals begin late enough for a musical prelude.
+        if let firstNonEmpty = lines.first(where: { !isLineEmpty($0) }),
+           let firstVocalStart = firstNonEmpty.time,
+           firstVocalStart >= MacLyricsAnimationSpec.introInterludeMinSeconds {
+            let introEnd = lines.first.flatMap { isLineEmpty($0) ? $0.time : nil } ?? firstVocalStart
+            if introEnd >= MacLyricsAnimationSpec.introInterludeMinSeconds {
+                appendInterlude(start: 0, end: introEnd, id: -1, into: &items)
+            }
+        }
+
+        for (index, line) in lines.enumerated() {
+            let nextLineTime = (index + 1 < lines.count) ? lines[index + 1].time : nil
+            let lineStart = line.time ?? 0
+
+            if isLineEmpty(line) {
+                let rawEnd = line.end.flatMap { $0 > lineStart ? $0 : nil }
+                    ?? nextLineTime
+                    ?? (lineStart + MacLyricsAnimationSpec.fallbackInterludeDurationSeconds)
+                appendInterlude(start: lineStart, end: max(lineStart, rawEnd), id: -(1000 + index), into: &items)
+                continue
+            }
+
+            let explicitEnd = line.end.flatMap { $0 > lineStart ? $0 : nil }
+            let mainWords = normalizeWordGroup(
+                line.words.filter { !$0.isBackground },
+                isBackground: false,
+                lineEnd: explicitEnd ?? nextLineTime
+            )
+            let backgroundWords = normalizeWordGroup(
+                line.words.filter { $0.isBackground },
+                isBackground: true,
+                lineEnd: explicitEnd ?? nextLineTime
+            )
+
+            let wordsEnd = [
+                mainWords.last.map { $0.start + $0.duration },
+                backgroundWords.last.map { $0.start + $0.duration }
+            ].compactMap { $0 }.max()
+
+            let effectiveEnd: Double? = {
+                let candidate = max(explicitEnd ?? 0, wordsEnd ?? 0)
+                return candidate > lineStart ? candidate : nil
+            }()
+
+            let payload = MacLyricLinePayload(
+                lineIndex: index,
+                lineId: line.id,
+                start: line.time,
+                end: effectiveEnd,
+                text: line.text,
+                duet: line.duet,
+                mainWords: mainWords,
+                backgroundWords: backgroundWords,
+                translation: line.translation,
+                romanization: line.romanization,
+                katakana: line.katakana,
+                ruby: line.ruby
+            )
+            items.append(MacLyricItem(id: line.id, kind: .line(payload)))
+
+            if index + 1 < lines.count {
+                let nextLine = lines[index + 1]
+                if !isLineEmpty(nextLine),
+                   let gapStart = effectiveEnd,
+                   let gapEnd = nextLine.time,
+                   gapEnd - gapStart >= MacLyricsAnimationSpec.midInterludeMinGapSeconds {
+                    appendInterlude(start: gapStart, end: gapEnd, id: -(2000 + index), into: &items)
+                }
+            }
+        }
+
+        return items
+    }
+
+    private static func isLineEmpty(_ line: MacLyricSourceLine) -> Bool {
+        let trimmedText = line.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasWords = line.words.contains { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        return trimmedText.isEmpty && !hasWords
+    }
+
+    /** Prevents adjacent blank lines or gaps from creating back-to-back interlude bubbles. */
+    private static func appendInterlude(start: Double, end: Double, id: Int, into items: inout [MacLyricItem]) {
+        guard end > start else { return }
+        if let last = items.last, case .interlude(let prevStart, let prevEnd) = last.kind {
+            items[items.count - 1] = MacLyricItem(id: last.id, kind: .interlude(start: prevStart, end: max(prevEnd, end)))
+            return
+        }
+        items.append(MacLyricItem(id: id, kind: .interlude(start: start, end: end)))
+    }
+
+    /** Infers sensible sweep durations when a source omits word durations (duration <= 0). */
+    private static func normalizeWordGroup(
+        _ words: [MacLyricWordInput],
+        isBackground: Bool,
+        lineEnd: Double?
+    ) -> [MacLyricWordSegment] {
+        guard !words.isEmpty else { return [] }
+        return words.enumerated().map { index, word in
+            let safeDuration: Double
+            if word.duration.isFinite, word.duration > 0 {
+                safeDuration = max(word.duration, MacLyricsAnimationSpec.minimumWordDuration)
+            } else {
+                let nextStart = (index + 1 < words.count) ? words[index + 1].time : lineEnd
+                let rawGap = nextStart.map { $0 - word.time } ?? MacLyricsAnimationSpec.fallbackZeroDurationCap
+                let clamped = min(max(rawGap, MacLyricsAnimationSpec.minimumWordDuration), MacLyricsAnimationSpec.fallbackZeroDurationCap)
+                safeDuration = clamped.isFinite ? clamped : MacLyricsAnimationSpec.minimumWordDuration
+            }
+            return MacLyricWordSegment(
+                wordIndex: index,
+                start: word.time.isFinite ? word.time : 0,
+                duration: safeDuration,
+                text: word.text,
+                isBackground: isBackground
+            )
+        }
+    }
+}
+
+/** Snapshot of active overlapping vocals, focal scroll line, and next scheduled transition time. */
+nonisolated struct MacLyricPlaybackSnapshot: Equatable, Sendable {
+    let focalItemIndex: Int?
+    let activeItemIDs: Set<Int>
+    let trailingGlowItemIDs: Set<Int>
+    let nextTransitionTime: Double?
+
+    static let empty = MacLyricPlaybackSnapshot(
+        focalItemIndex: nil,
+        activeItemIDs: [],
+        trailingGlowItemIDs: [],
+        nextTransitionTime: nil
+    )
+
+    static func evaluate(items: [MacLyricItem], synced: Bool, playbackTime: Double) -> MacLyricPlaybackSnapshot {
+        guard synced, !items.isEmpty, playbackTime.isFinite else { return .empty }
+
+        let scrollTime = playbackTime + MacLyricsAnimationSpec.scrollAnticipationSeconds
+        var activeIDs: Set<Int> = []
+        var trailingIDs: Set<Int> = []
+        var latestActiveIndex: Int?
+        var latestScrollStartedIndex: Int?
+        var nextCandidateTime: Double?
+
+        func recordNext(_ candidate: Double?) {
+            guard let candidate, candidate.isFinite, candidate > playbackTime + 0.0001 else { return }
+            if let current = nextCandidateTime {
+                if candidate < current { nextCandidateTime = candidate }
+            } else {
+                nextCandidateTime = candidate
+            }
+        }
+
+        for (index, item) in items.enumerated() {
+            let nextItemStart = (index + 1 < items.count) ? items[index + 1].startTime : nil
+            switch item.kind {
+            case .interlude(let start, let end):
+                let collapseAt = max(start, end - MacLyricsAnimationSpec.interludePreCollapseSeconds)
+                recordNext(start)
+                recordNext(collapseAt)
+                recordNext(end)
+                if playbackTime >= start && playbackTime < collapseAt {
+                    activeIDs.insert(item.id)
+                    latestActiveIndex = index
+                }
+                if scrollTime >= start && playbackTime < collapseAt {
+                    latestScrollStartedIndex = index
+                }
+
+            case .line(let payload):
+                let start = payload.start ?? 0
+                let effectiveEnd = payload.end ?? nextItemStart ?? Double.infinity
+
+                let trailingEnd = effectiveEnd + MacLyricsAnimationSpec.activePostFadeGraceSeconds + MacLyricsAnimationSpec.postFadeHandoffBufferSeconds
+                recordNext(start)
+                recordNext(start - MacLyricsAnimationSpec.scrollAnticipationSeconds)
+                if effectiveEnd.isFinite {
+                    recordNext(effectiveEnd)
+                    recordNext(trailingEnd)
+                }
+
+                if playbackTime >= start && playbackTime < effectiveEnd {
+                    activeIDs.insert(item.id)
+                    latestActiveIndex = index
+                } else if effectiveEnd.isFinite && playbackTime >= effectiveEnd && playbackTime < trailingEnd {
+                    trailingIDs.insert(item.id)
+                }
+
+                if scrollTime >= start {
+                    latestScrollStartedIndex = index
+                }
+            }
+        }
+
+        // Prefer an active vocal/interlude; otherwise anticipate an imminent next line or hold the most recent line during brief breath pauses.
+        let focalIndex: Int?
+        if let scrollIndex = latestScrollStartedIndex,
+           let start = items[scrollIndex].startTime,
+           playbackTime < start {
+            focalIndex = scrollIndex
+        } else if let latestActiveIndex {
+            focalIndex = latestActiveIndex
+        } else {
+            focalIndex = latestScrollStartedIndex
+        }
+
+        return MacLyricPlaybackSnapshot(
+            focalItemIndex: focalIndex,
+            activeItemIDs: activeIDs,
+            trailingGlowItemIDs: trailingIDs,
+            nextTransitionTime: nextCandidateTime
+        )
+    }
+}
+
+/** Per-word progress, vertical lift, sustained-note glow, and subtle scale bloom. */
+nonisolated struct MacLyricWordMetrics: Equatable, Sendable {
+    let progress: Double
+    let liftY: Double
+    let glowOpacity: Double
+    let scale: Double
+
+    static let idle = MacLyricWordMetrics(progress: 0, liftY: 0, glowOpacity: 0, scale: 1.0)
+
+    static func evaluate(
+        time: Double,
+        start: Double,
+        duration: Double,
+        maxLift: Double,
+        reduceMotion: Bool
+    ) -> MacLyricWordMetrics {
+        guard time.isFinite, start.isFinite, duration.isFinite, maxLift.isFinite else { return .idle }
+
+        let effectiveDuration = max(duration, MacLyricsAnimationSpec.minimumWordDuration)
+        let progress = min(max((time - start) / effectiveDuration, 0), 1)
+
+        let liftLeadStart = start - MacLyricsAnimationSpec.wordLiftAnticipationSeconds
+        let liftSpan = max(effectiveDuration * 0.78, 0.16)
+        let liftProgress = min(max((time - liftLeadStart) / liftSpan, 0), 1)
+        let easedLift = 1.0 - pow(1.0 - liftProgress, 3.0)
+        let liftY = reduceMotion ? 0.0 : -max(0, maxLift) * easedLift
+
+        let sweepGlow = sin(progress * .pi) * 0.22
+        let glowOpacity: Double
+        let scale: Double
+
+        if duration >= MacLyricsAnimationSpec.sustainedWordThreshold {
+            let sustainEnvelope = pow(max(sin(progress * .pi), 0), 0.75)
+            let sustainRange = MacLyricsAnimationSpec.sustainedWordFullStrengthDuration - MacLyricsAnimationSpec.sustainedWordThreshold
+            let sustainStrength = sustainRange > 0
+                ? min(max((duration - MacLyricsAnimationSpec.sustainedWordThreshold) / sustainRange, 0), 1)
+                : 1.0
+            glowOpacity = min(0.72, sweepGlow + sustainEnvelope * (0.28 + 0.36 * sustainStrength))
+            scale = reduceMotion ? 1.0 : 1.0 + sustainEnvelope * (0.025 + 0.03 * sustainStrength)
+        } else {
+            glowOpacity = sweepGlow
+            scale = 1.0
+        }
+
+        return MacLyricWordMetrics(progress: progress, liftY: liftY, glowOpacity: glowOpacity, scale: scale)
+    }
+
+    /** Smoothstep 0...1 progress after a line ends so brightness, lift, and glow settle seamlessly into the past-line state. */
+    static func exitFadeProgress(time: Double, lineEnd: Double?, fadeDuration: Double) -> Double {
+        guard let lineEnd, time.isFinite, lineEnd.isFinite, fadeDuration.isFinite, fadeDuration > 0 else { return 0 }
+        guard time > lineEnd else { return 0 }
+        let linear = min(max((time - lineEnd) / fadeDuration, 0), 1)
+        return linear * linear * (3.0 - 2.0 * linear)
+    }
+}
+
+/** Per-dot opacity, scale, and vertical breathing motion for Apple Music's 3-dot interlude indicator. */
+nonisolated struct MacLyricInterludeDotMetrics: Equatable, Sendable {
+    struct Dot: Equatable, Sendable {
+        let opacity: Double
+        let scale: Double
+        let offsetY: Double
+    }
+
+    let dots: [Dot]
+    let containerScale: Double
+
+    static func evaluate(
+        time: Double,
+        start: Double,
+        end: Double,
+        isPlaying: Bool,
+        reduceMotion: Bool
+    ) -> MacLyricInterludeDotMetrics {
+        guard time.isFinite, start.isFinite, end.isFinite else {
+            return MacLyricInterludeDotMetrics(
+                dots: Array(repeating: Dot(opacity: 0.3, scale: 1, offsetY: 0), count: 3),
+                containerScale: 1
+            )
+        }
+
+        let total = max(end - start, 0.5)
+        let normalized = min(max((time - start) / total, 0), 1)
+        let remaining = max(end - time, 0)
+        let shrinkWindow = min(MacLyricsAnimationSpec.interludeDotEndShrinkWindow, total * 0.25)
+        let containerScale = shrinkWindow > 0 ? min(max(remaining / shrinkWindow, 0), 1) : 1
+
+        let dots: [Dot] = (0..<3).map { dotIndex in
+            let thirdStart = Double(dotIndex) / 3.0
+            let thirdWidth = 1.0 / 3.0
+            let fill = min(max((normalized - thirdStart) / thirdWidth, 0), 1)
+            let breathWave = (isPlaying && !reduceMotion)
+                ? sin(time * 3.1 - Double(dotIndex) * 0.85)
+                : 0.0
+            let activePeak = sin(fill * .pi)
+            let opacity = min(max(0.28 + 0.62 * fill + 0.10 * max(0, breathWave), 0.22), 1.0)
+            let scale = reduceMotion ? 1.0 : (0.94 + 0.16 * fill + 0.10 * activePeak + 0.06 * breathWave)
+            let offsetY = reduceMotion ? 0.0 : (-1.6 * breathWave - 1.2 * activePeak)
+            return Dot(opacity: opacity, scale: scale, offsetY: offsetY)
+        }
+
+        return MacLyricInterludeDotMetrics(dots: dots, containerScale: containerScale)
+    }
+}
+
+/** Staggered elastic wave delay so lines never collide while rippling into their new scroll offsets. */
+nonisolated enum MacLyricScrollStagger {
+    static func delay(
+        itemIndex: Int,
+        focalIndex: Int,
+        previousFocalIndex: Int?,
+        reduceMotion: Bool
+    ) -> Double {
+        guard !reduceMotion, let previousFocalIndex else { return 0 }
+        let delta = focalIndex - previousFocalIndex
+        guard delta != 0, abs(delta) <= MacLyricsAnimationSpec.largeJumpLineThreshold else { return 0 }
+
+        if delta > 0 {
+            // Moving forward: active and earlier lines clear out at 0ms so below lines cascade after them without colliding.
+            guard itemIndex > focalIndex else { return 0 }
+            let distanceBelow = itemIndex - focalIndex
+            guard distanceBelow <= MacLyricsAnimationSpec.maxStaggerSteps else { return 0 }
+            return Double(distanceBelow) * MacLyricsAnimationSpec.staggerStepSeconds
+        } else {
+            // Seeking backward: active and below lines move at 0ms while lines above follow in mirror stagger.
+            guard itemIndex < focalIndex else { return 0 }
+            let distanceAbove = focalIndex - itemIndex
+            guard distanceAbove <= MacLyricsAnimationSpec.maxStaggerSteps else { return 0 }
+            return Double(distanceAbove) * MacLyricsAnimationSpec.staggerStepSeconds
+        }
+    }
+}
+
+/** Depth-of-field blur radius applied symmetrically around the focal line unless hovering or browsing. */
+nonisolated enum MacLyricBlurMetrics {
+    static func blurRadius(
+        distance: Int,
+        maxBlur: Double,
+        isSynced: Bool,
+        isUserBrowsing: Bool,
+        isHovered: Bool
+    ) -> Double {
+        guard isSynced, !isUserBrowsing, !isHovered, distance != 0, maxBlur > 0 else { return 0 }
+        return min(Double(abs(distance)) * (maxBlur / 3.2), maxBlur)
+    }
+}
+
+/** Aligns kanji ruby pieces with timed words even when word tokens carry trailing spaces. */
+nonisolated enum MacLyricRubyWordAligner {
+    nonisolated struct AlignedSpan: Equatable, Sendable {
+        let text: String
+        let rubyId: Int?
+        let kana: String?
+        let wordIndex: Int?
+    }
+
+    static func align(
+        text: String,
+        ruby: [MacLyricRubyInput],
+        words: [MacLyricWordSegment]
+    ) -> [AlignedSpan]? {
+        guard !ruby.isEmpty else { return nil }
+
+        struct RubyScalarOwner {
+            let scalar: Unicode.Scalar
+            let rubyId: Int
+            let kana: String?
+        }
+
+        var rubyNonWhitespace: [RubyScalarOwner] = []
+        for (rubyIndex, piece) in ruby.enumerated() {
+            for scalar in piece.text.unicodeScalars where !CharacterSet.whitespacesAndNewlines.contains(scalar) {
+                rubyNonWhitespace.append(RubyScalarOwner(scalar: scalar, rubyId: rubyIndex, kana: piece.kana))
+            }
+        }
+
+        if words.isEmpty {
+            return ruby.enumerated().map { rubyIndex, piece in
+                AlignedSpan(text: piece.text, rubyId: piece.kana != nil ? rubyIndex : nil, kana: piece.kana, wordIndex: nil)
+            }
+        }
+
+        var wordNonWhitespaceScalars: [Unicode.Scalar] = []
+        for word in words {
+            for scalar in word.text.unicodeScalars where !CharacterSet.whitespacesAndNewlines.contains(scalar) {
+                wordNonWhitespaceScalars.append(scalar)
+            }
+        }
+
+        guard rubyNonWhitespace.count == wordNonWhitespaceScalars.count else { return nil }
+        for index in rubyNonWhitespace.indices where rubyNonWhitespace[index].scalar != wordNonWhitespaceScalars[index] {
+            return nil
+        }
+
+        struct ScalarTag: Equatable {
+            let rubyId: Int?
+            let kana: String?
+            let wordIndex: Int
+        }
+
+        var taggedScalars: [(scalar: Unicode.Scalar, tag: ScalarTag)] = []
+        var rubyCursor = 0
+
+        for word in words {
+            for scalar in word.text.unicodeScalars {
+                if CharacterSet.whitespacesAndNewlines.contains(scalar) {
+                    taggedScalars.append((scalar, ScalarTag(rubyId: nil, kana: nil, wordIndex: word.wordIndex)))
+                } else {
+                    let owner = rubyNonWhitespace[rubyCursor]
+                    rubyCursor += 1
+                    taggedScalars.append((
+                        scalar,
+                        ScalarTag(rubyId: owner.kana != nil ? owner.rubyId : nil, kana: owner.kana, wordIndex: word.wordIndex)
+                    ))
+                }
+            }
+        }
+
+        guard !taggedScalars.isEmpty else { return nil }
+
+        var spans: [AlignedSpan] = []
+        var runStart = 0
+        while runStart < taggedScalars.count {
+            var runEnd = runStart + 1
+            while runEnd < taggedScalars.count && taggedScalars[runEnd].tag == taggedScalars[runStart].tag {
+                runEnd += 1
+            }
+            let slice = taggedScalars[runStart..<runEnd].map(\.scalar)
+            let textPiece = String(String.UnicodeScalarView(slice))
+            let tag = taggedScalars[runStart].tag
+            spans.append(AlignedSpan(text: textPiece, rubyId: tag.rubyId, kana: tag.kana, wordIndex: tag.wordIndex))
+            runStart = runEnd
+        }
+        return spans
+    }
+}
+
+// MARK: - Apple Music Lyrics Engine (Pure Logic End)
+
+private extension MacLyricSourceLine {
+    init(from line: Lyrics.Line) {
+        self.init(
+            id: line.id,
+            time: line.time,
+            end: line.end,
+            text: line.text,
+            words: line.words.map {
+                MacLyricWordInput(time: $0.time, duration: $0.duration, text: $0.text, isBackground: $0.background)
+            },
+            translation: line.translation,
+            romanization: line.romanization,
+            katakana: line.katakana,
+            ruby: line.ruby.map { MacLyricRubyInput(text: $0.text, kana: $0.kana) },
+            duet: line.duet
+        )
+    }
+}
+
+// MARK: - Apple Music Lyrics Rendering & Interaction
+
+/** Marks a timed word or syllable inside a SwiftUI Text run for feathered sweep, lift, and glow. */
+struct MacLyricWordMark: TextAttribute {
+    let wordIndex: Int
+    let start: Double
+    let duration: Double
+}
+
+/**
+ * Renders per-syllable horizontal feathered sweep, upward float wave, sustained-note bloom,
+ * and integrated Japanese furigana readings inside a single Text layout pass.
+ */
+private struct MacAppleMusicLyricRenderer: TextRenderer {
+    let playbackTime: Double
+    let lineEnd: Double?
+    let unsungOpacity: Double
+    let exitTargetOpacity: Double
+    let exitFadeDuration: Double
+    let maxLift: CGFloat
+    let featherWidth: CGFloat
+    let glowRadius: CGFloat
+    let hasRuby: Bool
+    let kanaSize: CGFloat
+    let rubyOpacity: Double
+    let reduceMotion: Bool
+
+    var displayPadding: EdgeInsets {
+        EdgeInsets(
+            top: (hasRuby ? kanaSize + 4 : 0) + maxLift + glowRadius,
+            leading: 0,
+            bottom: glowRadius,
+            trailing: 0
+        )
+    }
+
+    private struct RunEntry {
+        let run: Text.Layout.Run
+        let wordMark: MacLyricWordMark?
+        let offsetInWord: CGFloat
+    }
+
+    private struct RowLayoutData {
+        let entries: [RunEntry]
+    }
+
+    private struct FadeState {
+        let litOpacity: Double
+        let dimOpacity: Double
+        let activeWeight: Double
+    }
+
+    func draw(layout: Text.Layout, in context: inout GraphicsContext) {
+        let (wordTotalWidths, rowLayouts) = precomputeWordWidths(layout: layout)
+        let textBounds = hasRuby ? layout.reduce(CGRect.null) { $0.union($1.typographicBounds.rect) } : .null
+        let exitFade = MacLyricWordMetrics.exitFadeProgress(
+            time: playbackTime,
+            lineEnd: lineEnd,
+            fadeDuration: exitFadeDuration
+        )
+        let fadeState = FadeState(
+            litOpacity: 1.0 + (exitTargetOpacity - 1.0) * exitFade,
+            dimOpacity: unsungOpacity + (exitTargetOpacity - unsungOpacity) * exitFade,
+            activeWeight: 1.0 - exitFade
+        )
+
+        for row in rowLayouts {
+            drawRowEntries(row.entries, wordTotalWidths: wordTotalWidths, fadeState: fadeState, in: &context)
+            if hasRuby && !textBounds.isNull {
+                drawRubyReadings(for: row.entries, bounds: textBounds, fadeState: fadeState, in: &context)
+            }
+        }
+    }
+
+    private func precomputeWordWidths(layout: Text.Layout) -> ([Int: CGFloat], [RowLayoutData]) {
+        var totalWidths: [Int: CGFloat] = [:]
+        var rows: [RowLayoutData] = []
+        rows.reserveCapacity(layout.count)
+
+        for row in layout {
+            var entries: [RunEntry] = []
+            entries.reserveCapacity(row.count)
+            for run in row {
+                let mark = run[MacLyricWordMark.self]
+                let width = run.typographicBounds.rect.width
+                let offset: CGFloat
+                if let mark {
+                    offset = totalWidths[mark.wordIndex, default: 0]
+                    totalWidths[mark.wordIndex] = offset + width
+                } else {
+                    offset = 0
+                }
+                entries.append(RunEntry(run: run, wordMark: mark, offsetInWord: offset))
+            }
+            rows.append(RowLayoutData(entries: entries))
+        }
+        return (totalWidths, rows)
+    }
+
+    private func drawRowEntries(
+        _ entries: [RunEntry],
+        wordTotalWidths: [Int: CGFloat],
+        fadeState: FadeState,
+        in context: inout GraphicsContext
+    ) {
+        var index = 0
+        while index < entries.count {
+            let entry = entries[index]
+            guard let mark = entry.wordMark else {
+                var unmarkedContext = context
+                unmarkedContext.opacity = fadeState.dimOpacity
+                unmarkedContext.draw(entry.run)
+                index += 1
+                continue
+            }
+
+            var groupEnd = index + 1
+            while groupEnd < entries.count, entries[groupEnd].wordMark?.wordIndex == mark.wordIndex {
+                groupEnd += 1
+            }
+
+            let group = entries[index..<groupEnd]
+            let totalWidth = wordTotalWidths[mark.wordIndex] ?? group.reduce(0) { $0 + $1.run.typographicBounds.rect.width }
+            let rawMetrics = MacLyricWordMetrics.evaluate(
+                time: playbackTime,
+                start: mark.start,
+                duration: mark.duration,
+                maxLift: Double(maxLift),
+                reduceMotion: reduceMotion
+            )
+            let metrics = MacLyricWordMetrics(
+                progress: rawMetrics.progress,
+                liftY: rawMetrics.liftY * fadeState.activeWeight,
+                glowOpacity: rawMetrics.glowOpacity * fadeState.activeWeight,
+                scale: 1.0 + (rawMetrics.scale - 1.0) * fadeState.activeWeight
+            )
+            drawWordGroup(group, totalWidth: totalWidth, metrics: metrics, fadeState: fadeState, in: &context)
+            index = groupEnd
+        }
+    }
+
+    private func drawWordGroup(
+        _ group: ArraySlice<RunEntry>,
+        totalWidth: CGFloat,
+        metrics: MacLyricWordMetrics,
+        fadeState: FadeState,
+        in context: inout GraphicsContext
+    ) {
+        let groupRect = group.reduce(CGRect.null) { $0.union($1.run.typographicBounds.rect) }
+        guard !groupRect.isNull else { return }
+
+        if metrics.progress <= 0.001 && abs(metrics.liftY) < 0.01 {
+            var dimContext = context
+            dimContext.opacity = fadeState.dimOpacity
+            for entry in group {
+                dimContext.draw(entry.run)
+            }
+            return
+        }
+
+        let groupStartOffset = group.first?.offsetInWord ?? 0
+        let effectiveWidth = max(totalWidth, groupRect.width)
+        let leadingEdge = CGFloat(metrics.progress) * (effectiveWidth + featherWidth)
+        let trailingEdge = leadingEdge - featherWidth
+        let gradientStartX = groupRect.minX + (trailingEdge - groupStartOffset)
+        let gradientEndX = groupRect.minX + (leadingEdge - groupStartOffset)
+
+        let fullyDimOnRow = gradientEndX <= groupRect.minX
+        let fullyLitOnRow = gradientStartX >= groupRect.maxX || metrics.progress >= 0.999
+
+        if fullyDimOnRow {
+            var dimContext = context
+            if metrics.liftY != 0 {
+                dimContext.translateBy(x: 0, y: metrics.liftY)
+            }
+            dimContext.opacity = fadeState.dimOpacity
+            for entry in group {
+                dimContext.draw(entry.run)
+            }
+            return
+        }
+
+        if !reduceMotion && metrics.glowOpacity > 0.01 && glowRadius > 0 {
+            drawGlowLayer(
+                group,
+                groupRect: groupRect,
+                metrics: metrics,
+                fullyLitOnRow: fullyLitOnRow,
+                gradientStartX: gradientStartX,
+                gradientEndX: gradientEndX,
+                in: context
+            )
+        }
+
+        if fullyLitOnRow && abs(metrics.scale - 1.0) <= 0.0005 {
+            var litContext = context
+            if metrics.liftY != 0 {
+                litContext.translateBy(x: 0, y: metrics.liftY)
+            }
+            litContext.opacity = fadeState.litOpacity
+            for entry in group {
+                litContext.draw(entry.run)
+            }
+            return
+        }
+
+        context.drawLayer { layer in
+            applyTransform(to: &layer, rect: groupRect, metrics: metrics)
+            for entry in group {
+                layer.draw(entry.run)
+            }
+            // sourceIn masks glyph alpha directly to the horizontal gradient instead of leaving dst opaque.
+            layer.blendMode = .sourceIn
+            let maskRect = groupRect.insetBy(dx: -24, dy: -24)
+            if !fullyLitOnRow {
+                layer.fill(
+                    Path(maskRect),
+                    with: .linearGradient(
+                        Gradient(colors: [.white.opacity(fadeState.litOpacity), .white.opacity(fadeState.dimOpacity)]),
+                        startPoint: CGPoint(x: gradientStartX, y: groupRect.midY),
+                        endPoint: CGPoint(x: gradientEndX, y: groupRect.midY)
+                    )
+                )
+            } else {
+                layer.fill(Path(maskRect), with: .color(.white.opacity(fadeState.litOpacity)))
+            }
+        }
+    }
+
+    private func drawGlowLayer(
+        _ group: ArraySlice<RunEntry>,
+        groupRect: CGRect,
+        metrics: MacLyricWordMetrics,
+        fullyLitOnRow: Bool,
+        gradientStartX: CGFloat,
+        gradientEndX: CGFloat,
+        in context: GraphicsContext
+    ) {
+        var glowContext = context
+        glowContext.opacity = metrics.glowOpacity
+        glowContext.addFilter(.blur(radius: glowRadius))
+        glowContext.drawLayer { layer in
+            applyTransform(to: &layer, rect: groupRect, metrics: metrics)
+            for entry in group {
+                layer.draw(entry.run)
+            }
+            if !fullyLitOnRow {
+                layer.blendMode = .sourceIn
+                let maskRect = groupRect.insetBy(dx: -24, dy: -24)
+                layer.fill(
+                    Path(maskRect),
+                    with: .linearGradient(
+                        Gradient(colors: [.white, .clear]),
+                        startPoint: CGPoint(x: gradientStartX, y: groupRect.midY),
+                        endPoint: CGPoint(x: gradientEndX, y: groupRect.midY)
+                    )
+                )
+            }
+        }
+    }
+
+    private func applyTransform(to layer: inout GraphicsContext, rect: CGRect, metrics: MacLyricWordMetrics) {
+        if metrics.liftY != 0 {
+            layer.translateBy(x: 0, y: metrics.liftY)
+        }
+        if abs(metrics.scale - 1.0) > 0.0005 {
+            layer.translateBy(x: rect.midX, y: rect.midY)
+            layer.scaleBy(x: metrics.scale, y: metrics.scale)
+            layer.translateBy(x: -rect.midX, y: -rect.midY)
+        }
+    }
+
+    private func drawRubyReadings(
+        for entries: [RunEntry],
+        bounds: CGRect,
+        fadeState: FadeState,
+        in context: inout GraphicsContext
+    ) {
+        var order: [Int] = []
+        var pieces: [Int: (kana: String, rect: CGRect, maxProgress: Double, minLiftY: Double)] = [:]
+
+        for entry in entries {
+            guard let rubyMark = entry.run[RubyMark.self] else { continue }
+            let rect = entry.run.typographicBounds.rect
+            let wordMetrics = entry.wordMark.map {
+                MacLyricWordMetrics.evaluate(
+                    time: playbackTime,
+                    start: $0.start,
+                    duration: $0.duration,
+                    maxLift: Double(maxLift),
+                    reduceMotion: reduceMotion
+                )
+            }
+            let progress = wordMetrics?.progress ?? 1.0
+            let liftY = (wordMetrics?.liftY ?? 0.0) * fadeState.activeWeight
+
+            if let existing = pieces[rubyMark.id] {
+                pieces[rubyMark.id] = (
+                    kana: existing.kana,
+                    rect: existing.rect.union(rect),
+                    maxProgress: max(existing.maxProgress, progress),
+                    minLiftY: min(existing.minLiftY, liftY)
+                )
+            } else {
+                order.append(rubyMark.id)
+                pieces[rubyMark.id] = (rubyMark.kana, rect, progress, liftY)
+            }
+        }
+
+        for id in order {
+            guard let piece = pieces[id] else { continue }
+            let litFraction = fadeState.dimOpacity + (fadeState.litOpacity - fadeState.dimOpacity) * piece.maxProgress
+            let readingText = Text(piece.kana)
+                .font(.system(size: kanaSize, weight: .semibold))
+                .foregroundStyle(Color.white.opacity(rubyOpacity * litFraction))
+            let resolved = context.resolve(readingText)
+            let width = resolved.measure(in: CGSize(width: CGFloat.infinity, height: .infinity)).width
+            let clampedWidth = min(width, piece.rect.width + kanaSize * 0.5)
+            let centerX = min(max(piece.rect.midX, bounds.minX + clampedWidth * 0.5), bounds.maxX - clampedWidth * 0.5)
+
+            var kanaContext = context
+            kanaContext.translateBy(x: centerX, y: piece.rect.minY + CGFloat(piece.minLiftY))
+            if width > clampedWidth && width > 0 {
+                kanaContext.scaleBy(x: clampedWidth / width, y: 1)
+            }
+            kanaContext.draw(resolved, at: .zero, anchor: .bottom)
+        }
+    }
+}
+
+/** Apple Music's 3-dot breathing instrumental break indicator that smoothly expands and collapses. */
+private struct MacAppleMusicInterludeDots: View {
+    let start: Double
+    let end: Double
+    let isActive: Bool
+    let isPlaying: Bool
+    let isActiveSurface: Bool
+    let dotSize: CGFloat
+    let playbackTimeProvider: () -> Double
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Group {
+            if isActive {
+                TimelineView(.animation(minimumInterval: 1 / 30, paused: !isActiveSurface || !isPlaying || reduceMotion)) { _ in
+                    let metrics = MacLyricInterludeDotMetrics.evaluate(
+                        time: playbackTimeProvider(),
+                        start: start,
+                        end: end,
+                        isPlaying: isPlaying,
+                        reduceMotion: reduceMotion
+                    )
+                    dotRow(metrics: metrics)
+                }
+            } else {
+                Color.clear.frame(height: 0)
+            }
+        }
+        .clipped()
+        .accessibilityLabel(isActive ? "間奏" : "")
+        .accessibilityHidden(!isActive)
+    }
+
+    private func dotRow(metrics: MacLyricInterludeDotMetrics) -> some View {
+        HStack(spacing: dotSize * 0.85) {
+            ForEach(0..<3, id: \.self) { index in
+                let dot = metrics.dots[index]
+                Circle()
+                    .fill(.white)
+                    .frame(width: dotSize, height: dotSize)
+                    .opacity(dot.opacity)
+                    .scaleEffect(dot.scale)
+                    .offset(y: dot.offsetY)
+            }
+        }
+        .padding(.vertical, dotSize * 0.65)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .scaleEffect(metrics.containerScale, anchor: .leading)
+        .opacity(metrics.containerScale)
+    }
+}
+
+/** Cached blurred cover layer so ambient motion transforms GPU textures without re-blurring per frame. */
+private struct MacAmbientArtworkLayer: View, Equatable {
+    let coverId: String?
+
+    static func == (lhs: MacAmbientArtworkLayer, rhs: MacAmbientArtworkLayer) -> Bool {
+        lhs.coverId == rhs.coverId
+    }
+
+    var body: some View {
+        CoverArt(id: coverId, radius: 0, maxPixel: 120)
+            .aspectRatio(1, contentMode: .fill)
+            .blur(radius: 72)
+            .saturation(1.45)
+            .opacity(0.55)
+    }
+}
+
+/** Slowly drifting dual-layer blurred album artwork behind macOS lyrics surfaces. */
+private struct MacLyricsAmbientBackdrop: View {
+    let coverId: String?
+    let baseTint: Color
+    let isPlaying: Bool
+    let scrimOpacity: Double
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        baseTint
+            .overlay {
+                TimelineView(.animation(minimumInterval: 1 / 20, paused: !isPlaying || reduceMotion)) { timeline in
+                    let elapsed = reduceMotion ? 0.0 : timeline.date.timeIntervalSinceReferenceDate
+                    let primaryAngle = Angle.degrees(elapsed * 7.5)
+                    let secondaryAngle = Angle.degrees(-elapsed * 5.2 + 95.0)
+                    let primaryOffset = CGSize(
+                        width: cos(elapsed * 0.22) * 34,
+                        height: sin(elapsed * 0.19) * 28
+                    )
+                    let secondaryOffset = CGSize(
+                        width: sin(elapsed * 0.17) * -40,
+                        height: cos(elapsed * 0.24) * 32
+                    )
+
+                    ZStack {
+                        MacAmbientArtworkLayer(coverId: coverId)
+                            .equatable()
+                            .scaleEffect(1.65)
+                            .rotationEffect(primaryAngle)
+                            .offset(primaryOffset)
+
+                        MacAmbientArtworkLayer(coverId: coverId)
+                            .equatable()
+                            .scaleEffect(1.45)
+                            .rotationEffect(secondaryAngle)
+                            .offset(secondaryOffset)
+                            .opacity(0.55)
+                            .blendMode(.plusLighter)
+                    }
+                }
+            }
+            .overlay(Color.black.opacity(scrimOpacity))
+            .clipped()
+            .animation(.easeInOut(duration: 0.9), value: coverId)
+            .ignoresSafeArea()
+    }
+}
+
+/** Captures trackpad and wheel scrolling inside the lyrics viewport for native rubber-band browsing. */
+private struct MacScrollWheelMonitor: NSViewRepresentable {
+    let isEnabled: Bool
+    let onScroll: (CGFloat, Bool, Bool) -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
+
+    func makeNSView(context: Context) -> NSView {
+        let hostView = NSView(frame: .zero)
+        context.coordinator.hostView = hostView
+        context.coordinator.update(isEnabled: isEnabled, onScroll: onScroll)
+        return hostView
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        context.coordinator.hostView = nsView
+        context.coordinator.update(isEnabled: isEnabled, onScroll: onScroll)
+    }
+
+    static func dismantleNSView(_ nsView: NSView, coordinator: Coordinator) {
+        coordinator.teardown()
+    }
+
+    final class Coordinator {
+        weak var hostView: NSView?
+        private var monitor: Any?
+        private var handler: ((CGFloat, Bool, Bool) -> Void)?
+
+        func update(isEnabled: Bool, onScroll: @escaping (CGFloat, Bool, Bool) -> Void) {
+            handler = onScroll
+            if isEnabled {
+                ensureMonitor()
+            } else {
+                teardown()
+            }
+        }
+
+        private func ensureMonitor() {
+            guard monitor == nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+                guard let self, let hostView = self.hostView, let handler = self.handler else { return event }
+                guard let window = hostView.window, event.window === window, !hostView.isHiddenOrHasHiddenAncestor else {
+                    return event
+                }
+                let localPoint = hostView.convert(event.locationInWindow, from: nil)
+                guard hostView.bounds.contains(localPoint) else { return event }
+
+                let deltaY = event.hasPreciseScrollingDeltas ? event.scrollingDeltaY : event.scrollingDeltaY * 14
+                guard abs(event.scrollingDeltaY) >= abs(event.scrollingDeltaX) * 0.6 else { return event }
+
+                let isDiscreteWheel = !event.hasPreciseScrollingDeltas && event.phase == [] && event.momentumPhase == []
+                let endedMainPhase = event.phase == .ended || event.phase == .cancelled
+                let endedMomentumPhase = event.momentumPhase == .ended || event.momentumPhase == .cancelled
+                let hasActiveMomentum = event.momentumPhase == .began || event.momentumPhase == .changed
+                let isEnded = (endedMainPhase && !hasActiveMomentum) || endedMomentumPhase
+
+                handler(deltaY, isDiscreteWheel, isEnded)
+                return nil
+            }
+        }
+
+        func teardown() {
+            if let monitor {
+                NSEvent.removeMonitor(monitor)
+                self.monitor = nil
+            }
+        }
+    }
+}
+
+private nonisolated struct MacLyricItemFrame: Equatable, Sendable {
+    let minY: CGFloat
+    let height: CGFloat
+    var midY: CGFloat { minY + height * 0.5 }
+}
+
+/** Single shared Apple Music lyrics surface backing both the inspector sidebar and full-screen stage. */
+private struct MacAppleMusicLyricsView: View {
+    struct Style {
+        let fontSize: CGFloat
+        let inactiveScale: CGFloat
+        let translationSize: CGFloat
+        let kanaSize: CGFloat
+        let backgroundVocalSize: CGFloat
+        let lineSpacing: CGFloat
+        let horizontalPadding: CGFloat
+        let maxContentWidth: CGFloat?
+        let anchorFraction: CGFloat
+        let maxBlur: Double
+        let maxLift: CGFloat
+        let featherWidth: CGFloat
+        let glowRadius: CGFloat
+        let interludeDotSize: CGFloat
+        let topFadeStop: Double
+        let bottomFadeStop: Double
+        let topInset: CGFloat
+        let bottomInset: CGFloat
+
+        static let sidebar = Style(
+            fontSize: 23,
+            inactiveScale: 0.94,
+            translationSize: 13.5,
+            kanaSize: 10.5,
+            backgroundVocalSize: 16,
+            lineSpacing: 22,
+            horizontalPadding: 20,
+            maxContentWidth: nil,
+            anchorFraction: 0.28,
+            maxBlur: 3.6,
+            maxLift: 2.2,
+            featherWidth: 18,
+            glowRadius: 8,
+            interludeDotSize: 9,
+            topFadeStop: 0.10,
+            bottomFadeStop: 0.86,
+            topInset: 44,
+            bottomInset: 96
+        )
+
+        static let stage = Style(
+            fontSize: 36,
+            inactiveScale: 0.85,
+            translationSize: 18,
+            kanaSize: 14,
+            backgroundVocalSize: 22,
+            lineSpacing: 28,
+            horizontalPadding: 14,
+            maxContentWidth: 760,
+            anchorFraction: 0.34,
+            maxBlur: 4.2,
+            maxLift: 3.2,
+            featherWidth: 28,
+            glowRadius: 12,
+            interludeDotSize: 12,
+            topFadeStop: 0.16,
+            bottomFadeStop: 0.84,
+            topInset: 36,
+            bottomInset: 80
+        )
+    }
+
+    let style: Style
+    let readingStyle: JapaneseLyricReading
+    let showTranslation: Bool
+    let isActiveSurface: Bool
+
+    @State private var music = Music.shared
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    @State private var items: [MacLyricItem] = []
+    @State private var snapshot: MacLyricPlaybackSnapshot = .empty
+    @State private var itemFrames: [Int: MacLyricItemFrame] = [:]
+    @State private var contentHeight: CGFloat = 0
+    @State private var viewportSize: CGSize = .zero
+    @State private var autoScrollY: CGFloat = 0
+    @State private var manualScrollOffset: CGFloat = 0
+    @State private var previousFocalIndex: Int?
+    @State private var allowAnimatedScroll = false
+    @State private var hasSnappedInitialScroll = false
+    @State private var isUserBrowsing = false
+    @State private var hoveredItemID: Int?
+    @State private var browseResumeTask: Task<Void, Never>?
+    @State private var pendingSeek: (time: Double, expiresAt: Date)?
+
+    private static let contentSpace = "macLyricsContentSpace"
+
+    private var timelineSignature: String {
+        "\(music.lyricRevision)-\(music.selectedLyrics)-\(music.lyrics?.source ?? "")-\(music.lyrics?.lines.count ?? -1)-\(music.lyrics?.synced == true)"
+    }
+
+    private var syncLoopKey: String {
+        "\(isActiveSurface)-\(music.playing)-\(timelineSignature)"
+    }
+
+    var body: some View {
+        if let lyrics = music.lyrics, !lyrics.lines.isEmpty {
+            Color.clear
+                .overlay(alignment: .topLeading) {
+                    lyricsColumn(lyrics: lyrics)
+                        .frame(width: max(viewportSize.width, 1), alignment: .leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .contentShape(.rect)
+                .clipped()
+                .background {
+                    MacScrollWheelMonitor(isEnabled: isActiveSurface) { deltaY, isDiscrete, isEnded in
+                        handleScrollWheel(deltaY: deltaY, isDiscrete: isDiscrete, isEnded: isEnded, synced: lyrics.synced)
+                    }
+                }
+                .onGeometryChange(for: CGSize.self) { proxy in
+                    proxy.size
+                } action: { newSize in
+                    viewportSize = newSize
+                    syncAutoScrollTarget(animated: false)
+                }
+                .mask(edgeFadeMask)
+                .onAppear {
+                    rebuildTimeline()
+                    refreshSnapshot(animatedScroll: false)
+                }
+                .onChange(of: timelineSignature) {
+                    rebuildTimeline()
+                    refreshSnapshot(animatedScroll: false)
+                }
+                .onChange(of: readingStyle) {
+                    pinScrollDuringReflow()
+                }
+                .onChange(of: showTranslation) {
+                    pinScrollDuringReflow()
+                }
+                .onChange(of: music.elapsed) {
+                    refreshSnapshot(animatedScroll: true)
+                }
+                .onChange(of: isActiveSurface) {
+                    if isActiveSurface {
+                        refreshSnapshot(animatedScroll: false)
+                    }
+                }
+                .onDisappear {
+                    browseResumeTask?.cancel()
+                }
+                .task(id: syncLoopKey) {
+                    await runSyncLoop()
+                }
+        } else {
+            emptyLyricsState
+        }
+    }
+
+    private var emptyLyricsState: some View {
+        Text(music.lyrics == nil ? "正在載入歌詞…" : "沒有歌詞")
+            .font(.system(size: style.fontSize * 0.72, weight: .bold))
+            .foregroundStyle(.white.opacity(0.45))
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var edgeFadeMask: some View {
+        LinearGradient(
+            stops: [
+                .init(color: .clear, location: 0),
+                .init(color: .black, location: style.topFadeStop),
+                .init(color: .black, location: style.bottomFadeStop),
+                .init(color: .clear, location: 1)
+            ],
+            startPoint: .top,
+            endPoint: .bottom
+        )
+    }
+
+    private func lyricsColumn(lyrics: Lyrics) -> some View {
+        let focalIndex = snapshot.focalItemIndex
+        return VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(items.enumerated()), id: \.element.id) { itemIndex, item in
+                let isActive = !lyrics.synced || snapshot.activeItemIDs.contains(item.id)
+                let isTrailing = lyrics.synced && snapshot.trailingGlowItemIDs.contains(item.id)
+                let isFocal = focalIndex == itemIndex
+                let distance = focalIndex.map { itemIndex - $0 } ?? 0
+                let isPast = lyrics.synced && !isActive && distance < 0
+                let staggerDelay = allowAnimatedScroll
+                    ? MacLyricScrollStagger.delay(
+                        itemIndex: itemIndex,
+                        focalIndex: focalIndex ?? itemIndex,
+                        previousFocalIndex: previousFocalIndex,
+                        reduceMotion: reduceMotion
+                    )
+                    : 0
+                let scrollAnimation: Animation? = allowAnimatedScroll && !reduceMotion
+                    ? .spring(duration: 0.68, bounce: 0.12).delay(staggerDelay)
+                    : nil
+
+                MacAppleMusicLyricRow(
+                    item: item,
+                    style: style,
+                    readingStyle: readingStyle,
+                    showTranslation: showTranslation,
+                    isSynced: lyrics.synced,
+                    isActive: isActive,
+                    isTrailingGlow: isTrailing,
+                    isFocal: isFocal,
+                    isPast: isPast,
+                    blurDistance: isActive ? 0 : distance,
+                    isUserBrowsing: isUserBrowsing,
+                    isHovered: hoveredItemID == item.id,
+                    isPlaying: music.playing,
+                    isActiveSurface: isActiveSurface,
+                    playbackTimeProvider: { resolvedPlaybackTime() },
+                    onHoverChanged: { hovering in
+                        hoveredItemID = hovering ? item.id : (hoveredItemID == item.id ? nil : hoveredItemID)
+                    },
+                    onTapLine: {
+                        handleTap(on: item, synced: lyrics.synced)
+                    }
+                )
+                .offset(y: -(autoScrollY + manualScrollOffset))
+                .animation(scrollAnimation, value: autoScrollY)
+                .onGeometryChange(for: MacLyricItemFrame.self) { proxy in
+                    let frame = proxy.frame(in: .named(Self.contentSpace))
+                    return MacLyricItemFrame(minY: frame.minY, height: frame.height)
+                } action: { newFrame in
+                    itemFrames[item.id] = newFrame
+                    if isFocal && !isUserBrowsing {
+                        syncAutoScrollTarget(animated: false)
+                    }
+                }
+            }
+
+            if let sourceName = lyrics.sourceName {
+                Text("歌詞來源：\(sourceName)")
+                    .font(.footnote)
+                    .foregroundStyle(.white.opacity(0.42))
+                    .padding(.horizontal, style.horizontalPadding)
+                    .padding(.top, style.lineSpacing * 0.65)
+                    .offset(y: -(autoScrollY + manualScrollOffset))
+                    .animation(
+                        allowAnimatedScroll && !reduceMotion ? .spring(duration: 0.68, bounce: 0.12) : nil,
+                        value: autoScrollY
+                    )
+            }
+        }
+        .padding(.top, style.topInset)
+        .padding(.bottom, style.bottomInset)
+        .frame(maxWidth: style.maxContentWidth, alignment: .leading)
+        .coordinateSpace(.named(Self.contentSpace))
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            proxy.size.height
+        } action: { newHeight in
+            contentHeight = newHeight
+        }
+    }
+
+    private func resolvedPlaybackTime(now: Date = .now) -> Double {
+        let liveTime = music.playbackTime
+        if let pending = pendingSeek {
+            if now < pending.expiresAt && abs(liveTime - pending.time) > 0.25 {
+                return pending.time
+            }
+            if now >= pending.expiresAt || abs(liveTime - pending.time) <= 0.25 {
+                pendingSeek = nil
+            }
+        }
+        return liveTime
+    }
+
+    private func rebuildTimeline() {
+        browseResumeTask?.cancel()
+        isUserBrowsing = false
+        manualScrollOffset = 0
+        hoveredItemID = nil
+        previousFocalIndex = nil
+        allowAnimatedScroll = false
+        hasSnappedInitialScroll = false
+        autoScrollY = 0
+        itemFrames = [:]
+        if let lyrics = music.lyrics {
+            items = MacLyricTimeline.build(
+                lines: lyrics.lines.map(MacLyricSourceLine.init(from:)),
+                synced: lyrics.synced
+            )
+        } else {
+            items = []
+        }
+    }
+
+    /** Prevents furigana/translation row-height changes from triggering a full scroll-from-top animation. */
+    private func pinScrollDuringReflow() {
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            allowAnimatedScroll = false
+            previousFocalIndex = nil
+        }
+    }
+
+    private func runSyncLoop() async {
+        while !Task.isCancelled {
+            refreshSnapshot(animatedScroll: true)
+            guard isActiveSurface, music.playing, let lyrics = music.lyrics, lyrics.synced else { break }
+
+            let currentTime = resolvedPlaybackTime()
+            let playbackRate = max(Double(music.playbackRate), 0.25)
+            let sleepDuration: Double
+            if let nextBoundary = snapshot.nextTransitionTime {
+                let rawDelay = max((nextBoundary - currentTime) / playbackRate, 0)
+                sleepDuration = min(
+                    max(rawDelay + 0.004, MacLyricsAnimationSpec.timelineMinSleepSeconds),
+                    MacLyricsAnimationSpec.timelineCapSleepSeconds
+                )
+            } else {
+                sleepDuration = MacLyricsAnimationSpec.timelineCapSleepSeconds
+            }
+            try? await Task.sleep(for: .seconds(sleepDuration))
+        }
+    }
+
+    private func refreshSnapshot(animatedScroll: Bool) {
+        guard let lyrics = music.lyrics, !items.isEmpty else {
+            snapshot = .empty
+            return
+        }
+        let nextSnapshot = MacLyricPlaybackSnapshot.evaluate(
+            items: items,
+            synced: lyrics.synced,
+            playbackTime: resolvedPlaybackTime()
+        )
+        let focalChanged = nextSnapshot.focalItemIndex != snapshot.focalItemIndex
+        let oldFocal = snapshot.focalItemIndex
+        snapshot = nextSnapshot
+
+        if focalChanged && !isUserBrowsing {
+            let shouldAnimate = animatedScroll && hasSnappedInitialScroll && !itemFrames.isEmpty
+            previousFocalIndex = shouldAnimate ? oldFocal : nil
+            syncAutoScrollTarget(animated: shouldAnimate)
+        } else if (!animatedScroll || !hasSnappedInitialScroll) && !isUserBrowsing {
+            syncAutoScrollTarget(animated: false)
+        }
+    }
+
+    private func idealScrollY(for itemIndex: Int) -> CGFloat? {
+        guard itemIndex >= 0, itemIndex < items.count, viewportSize.height > 0 else { return nil }
+        let itemID = items[itemIndex].id
+        guard let frame = itemFrames[itemID] else { return nil }
+        return frame.midY - viewportSize.height * style.anchorFraction
+    }
+
+    private func syncAutoScrollTarget(animated: Bool) {
+        guard let lyrics = music.lyrics, lyrics.synced else {
+            allowAnimatedScroll = false
+            autoScrollY = 0
+            return
+        }
+        guard let focalIndex = snapshot.focalItemIndex, let target = idealScrollY(for: focalIndex) else { return }
+        hasSnappedInitialScroll = true
+        if animated {
+            allowAnimatedScroll = true
+            autoScrollY = target
+        } else {
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                allowAnimatedScroll = false
+                previousFocalIndex = nil
+                autoScrollY = target
+            }
+        }
+    }
+
+    private func scrollBounds(synced: Bool) -> (minTotal: CGFloat, maxTotal: CGFloat) {
+        let firstAnchor = synced ? (idealScrollY(for: 0) ?? 0) : 0
+        let lastAnchor = synced ? (idealScrollY(for: max(items.count - 1, 0)) ?? 0) : 0
+        let minTotal = min(0, firstAnchor)
+        let naturalMax = max(0, contentHeight - viewportSize.height)
+        let maxTotal = max(minTotal, max(naturalMax, lastAnchor))
+        return (minTotal, maxTotal)
+    }
+
+    private func handleScrollWheel(deltaY: CGFloat, isDiscrete: Bool, isEnded: Bool, synced: Bool) {
+        guard !items.isEmpty, viewportSize.height > 0 else { return }
+        let (minTotal, maxTotal) = scrollBounds(synced: synced)
+        let minManual = minTotal - autoScrollY
+        let maxManual = maxTotal - autoScrollY
+
+        let deltaOffset = -deltaY
+        var proposed = manualScrollOffset + deltaOffset
+        if !isDiscrete {
+            if proposed < minManual {
+                let excess = proposed - minManual
+                proposed = minManual + excess * MacLyricsAnimationSpec.rubberBandFactor
+            } else if proposed > maxManual {
+                let excess = proposed - maxManual
+                proposed = maxManual + excess * MacLyricsAnimationSpec.rubberBandFactor
+            }
+        } else {
+            proposed = min(max(proposed, minManual), maxManual)
+        }
+
+        manualScrollOffset = proposed
+        isUserBrowsing = true
+
+        if isEnded && (manualScrollOffset < minManual || manualScrollOffset > maxManual) {
+            let clamped = min(max(manualScrollOffset, minManual), maxManual)
+            withAnimation(.spring(duration: 0.42, bounce: 0.16)) {
+                manualScrollOffset = clamped
+            }
+        }
+
+        scheduleBrowseResume(synced: synced)
+    }
+
+    private func scheduleBrowseResume(synced: Bool) {
+        browseResumeTask?.cancel()
+        guard synced else { return }
+        browseResumeTask = Task {
+            try? await Task.sleep(for: .seconds(MacLyricsAnimationSpec.manualBrowseResumeDelaySeconds))
+            guard !Task.isCancelled else { return }
+            withAnimation(.spring(duration: 0.62, bounce: 0.12)) {
+                isUserBrowsing = false
+                manualScrollOffset = 0
+                previousFocalIndex = nil
+                syncAutoScrollTarget(animated: true)
+            }
+        }
+    }
+
+    private func handleTap(on item: MacLyricItem, synced: Bool) {
+        guard synced, case .line(let payload) = item.kind, let time = payload.start else { return }
+        browseResumeTask?.cancel()
+        pendingSeek = (
+            time: time,
+            expiresAt: Date().addingTimeInterval(MacLyricsAnimationSpec.seekOverrideDurationSeconds)
+        )
+        withAnimation(.spring(duration: 0.54, bounce: 0.12)) {
+            isUserBrowsing = false
+            manualScrollOffset = 0
+            previousFocalIndex = nil
+        }
+        music.seek(to: time)
+        refreshSnapshot(animatedScroll: true)
+    }
+}
+
+/** Renders a single lyric line or collapsing interlude with hover unblur, word sweep, and ruby readings. */
+private struct MacAppleMusicLyricRow: View {
+    let item: MacLyricItem
+    let style: MacAppleMusicLyricsView.Style
+    let readingStyle: JapaneseLyricReading
+    let showTranslation: Bool
+    let isSynced: Bool
+    let isActive: Bool
+    let isTrailingGlow: Bool
+    let isFocal: Bool
+    let isPast: Bool
+    let blurDistance: Int
+    let isUserBrowsing: Bool
+    let isHovered: Bool
+    let isPlaying: Bool
+    let isActiveSurface: Bool
+    let playbackTimeProvider: () -> Double
+    let onHoverChanged: (Bool) -> Void
+    let onTapLine: () -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private struct VisualState: Equatable {
+        let isActive: Bool
+        let isFocal: Bool
+        let isHovered: Bool
+        let isUserBrowsing: Bool
+        let blurDistance: Int
+    }
+
+    var body: some View {
+        switch item.kind {
+        case .interlude(let start, let end):
+            MacAppleMusicInterludeDots(
+                start: start,
+                end: end,
+                isActive: isActive,
+                isPlaying: isPlaying,
+                isActiveSurface: isActiveSurface,
+                dotSize: style.interludeDotSize,
+                playbackTimeProvider: playbackTimeProvider
+            )
+            .padding(.horizontal, style.horizontalPadding)
+            .padding(.vertical, isActive ? style.lineSpacing * 0.45 : 0)
+            .animation(.spring(duration: 0.48, bounce: 0.14), value: isActive)
+
+        case .line(let payload):
+            lyricLineRow(payload: payload)
+        }
+    }
+
+    private func lyricLineRow(payload: MacLyricLinePayload) -> some View {
+        let visualState = VisualState(
+            isActive: isActive,
+            isFocal: isFocal,
+            isHovered: isHovered,
+            isUserBrowsing: isUserBrowsing,
+            blurDistance: blurDistance
+        )
+
+        let highlighted = isActive || isFocal
+        let blurRadius = MacLyricBlurMetrics.blurRadius(
+            distance: blurDistance,
+            maxBlur: style.maxBlur,
+            isSynced: isSynced,
+            isUserBrowsing: isUserBrowsing,
+            isHovered: isHovered
+        )
+
+        let lineOpacity: Double = {
+            if !isSynced { return isHovered ? 1.0 : MacLyricsAnimationSpec.unsyncedLineOpacity }
+            if highlighted { return 1.0 }
+            if isHovered { return MacLyricsAnimationSpec.hoveredLineOpacity }
+            return isPast ? MacLyricsAnimationSpec.pastLineOpacity : MacLyricsAnimationSpec.upcomingLineOpacity
+        }()
+
+        let scaleValue: CGFloat = (isSynced && !highlighted) ? style.inactiveScale : 1.0
+        let alignment: HorizontalAlignment = payload.duet ? .trailing : .leading
+        let scaleAnchor: UnitPoint = payload.duet ? .trailing : .leading
+
+        let rubyPieces = (readingStyle != .off && payload.ruby.map(\.text).joined() == payload.text)
+            ? payload.ruby
+            : []
+        let alignedRubySpans: [MacLyricRubyWordAligner.AlignedSpan]? = (!rubyPieces.isEmpty && !payload.mainWords.isEmpty)
+            ? MacLyricRubyWordAligner.align(text: payload.text, ruby: rubyPieces, words: payload.mainWords)
+            : nil
+        let showFallbackLineKana = (rubyPieces.isEmpty || (!payload.mainWords.isEmpty && alignedRubySpans == nil))
+            && readingStyle != .off
+            && !(payload.katakana ?? "").isEmpty
+
+        let useWordTimeline = isSynced && (isActive || isFocal || isTrailingGlow) && !payload.mainWords.isEmpty
+
+        return VStack(alignment: alignment, spacing: 5) {
+            if showFallbackLineKana, let katakana = payload.katakana {
+                Text(readingStyle.text(katakana))
+                    .font(.system(size: style.kanaSize + 1, weight: .semibold))
+                    .foregroundStyle(.white.opacity(lineOpacity * 0.78))
+            }
+
+            mainLineContent(
+                payload: payload,
+                rubyPieces: rubyPieces,
+                alignedRubySpans: alignedRubySpans,
+                useWordTimeline: useWordTimeline,
+                lineOpacity: lineOpacity
+            )
+
+            if isSynced && (isActive || isTrailingGlow) && !payload.backgroundWords.isEmpty {
+                backgroundVocalLine(words: payload.backgroundWords)
+            }
+
+            if showTranslation, !payload.text.isEmpty, let translation = payload.translation, !translation.isEmpty {
+                Text(translation)
+                    .font(.system(size: style.translationSize, weight: .semibold))
+                    .foregroundStyle(.white.opacity(highlighted ? 0.72 : (isHovered ? 0.65 : lineOpacity * 0.75)))
+            }
+        }
+        .multilineTextAlignment(payload.duet ? .trailing : .leading)
+        .scaleEffect(scaleValue, anchor: scaleAnchor)
+        .frame(maxWidth: .infinity, alignment: payload.duet ? .trailing : .leading)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(.white.opacity(isHovered ? 0.085 : 0))
+        )
+        .padding(.horizontal, max(style.horizontalPadding - 10, 0))
+        .padding(.vertical, max(style.lineSpacing * 0.5 - 6, 2))
+        .blur(radius: blurRadius > 0.05 ? blurRadius : 0)
+        .animation(.spring(duration: 0.52, bounce: 0.10), value: visualState)
+        .contentShape(.rect)
+        .onHover(perform: onHoverChanged)
+        .onTapGesture(perform: onTapLine)
+        .modifier(MacLyricLinkPointer(enabled: isSynced && payload.start != nil))
+    }
+
+    @ViewBuilder
+    private func mainLineContent(
+        payload: MacLyricLinePayload,
+        rubyPieces: [MacLyricRubyInput],
+        alignedRubySpans: [MacLyricRubyWordAligner.AlignedSpan]?,
+        useWordTimeline: Bool,
+        lineOpacity: Double
+    ) -> some View {
+        let baseFont = Font.system(size: style.fontSize, weight: .heavy)
+        let effectiveLineEnd = payload.end ?? payload.mainWords.last.map { $0.start + $0.duration }
+        let exitOpacity = isHovered ? MacLyricsAnimationSpec.hoveredLineOpacity : MacLyricsAnimationSpec.pastLineOpacity
+
+        if useWordTimeline {
+            let hasInlineRuby = alignedRubySpans != nil
+            TimelineView(.animation(minimumInterval: 1 / 60, paused: !isActiveSurface || !isPlaying)) { _ in
+                wordTimedText(payload: payload, alignedRubySpans: alignedRubySpans)
+                    .font(baseFont)
+                    .foregroundStyle(.white)
+                    .lineSpacing(hasInlineRuby ? style.kanaSize + 4 : 0)
+                    .padding(.top, hasInlineRuby ? style.kanaSize + 4 : 0)
+                    .textRenderer(
+                        MacAppleMusicLyricRenderer(
+                            playbackTime: playbackTimeProvider(),
+                            lineEnd: effectiveLineEnd,
+                            unsungOpacity: MacLyricsAnimationSpec.upcomingLineOpacity,
+                            exitTargetOpacity: exitOpacity,
+                            exitFadeDuration: MacLyricsAnimationSpec.activePostFadeGraceSeconds,
+                            maxLift: style.maxLift,
+                            featherWidth: style.featherWidth,
+                            glowRadius: style.glowRadius,
+                            hasRuby: hasInlineRuby,
+                            kanaSize: style.kanaSize,
+                            rubyOpacity: 0.78,
+                            reduceMotion: reduceMotion || !isActiveSurface
+                        )
+                    )
+            }
+            .transition(.identity)
+        } else {
+            let hasInlineRuby = !rubyPieces.isEmpty
+            staticLineText(payload: payload, rubyPieces: rubyPieces)
+                .font(baseFont)
+                .foregroundStyle(.white.opacity(lineOpacity))
+                .modifier(RubyLayout(on: hasInlineRuby, kanaSize: style.kanaSize, opacity: 0.78, color: .white.opacity(lineOpacity)))
+                .shadow(
+                    color: (isSynced && isActive) ? .white.opacity(MacLyricsAnimationSpec.lineGlowOpacity) : .clear,
+                    radius: (isSynced && isActive) ? 10 : 0
+                )
+                .transition(.identity)
+        }
+    }
+
+    private func backgroundVocalLine(words: [MacLyricWordSegment]) -> some View {
+        let backingEnd = words.last.map { $0.start + $0.duration }
+        let exitOpacity = (isHovered ? MacLyricsAnimationSpec.hoveredLineOpacity : MacLyricsAnimationSpec.pastLineOpacity) * 0.34
+        return TimelineView(.animation(minimumInterval: 1 / 60, paused: !isActiveSurface || !isPlaying)) { _ in
+            words.reduce(Text("")) { combined, segment in
+                combined + Text(segment.text).customAttribute(
+                    MacLyricWordMark(wordIndex: segment.wordIndex, start: segment.start, duration: segment.duration)
+                )
+            }
+            .font(.system(size: style.backgroundVocalSize, weight: .semibold))
+            .foregroundStyle(.white)
+            .textRenderer(
+                MacAppleMusicLyricRenderer(
+                    playbackTime: playbackTimeProvider(),
+                    lineEnd: backingEnd,
+                    unsungOpacity: MacLyricsAnimationSpec.upcomingLineOpacity * 0.34,
+                    exitTargetOpacity: exitOpacity,
+                    exitFadeDuration: MacLyricsAnimationSpec.activePostFadeGraceSeconds,
+                    maxLift: style.maxLift * 0.65,
+                    featherWidth: style.featherWidth * 0.75,
+                    glowRadius: style.glowRadius * 0.7,
+                    hasRuby: false,
+                    kanaSize: style.kanaSize,
+                    rubyOpacity: 0,
+                    reduceMotion: reduceMotion || !isActiveSurface
+                )
+            )
+            .opacity(0.84)
+        }
+        .transition(.opacity.combined(with: .scale(scale: 0.94, anchor: .leading)))
+    }
+
+    private func wordTimedText(
+        payload: MacLyricLinePayload,
+        alignedRubySpans: [MacLyricRubyWordAligner.AlignedSpan]?
+    ) -> Text {
+        if let spans = alignedRubySpans {
+            return spans.reduce(Text("")) { combined, span in
+                var piece = Text(span.text)
+                if let rubyId = span.rubyId, let kana = span.kana {
+                    piece = piece.customAttribute(RubyMark(id: rubyId, kana: readingStyle.text(kana)))
+                }
+                if let wordIndex = span.wordIndex, wordIndex < payload.mainWords.count {
+                    let word = payload.mainWords[wordIndex]
+                    piece = piece.customAttribute(
+                        MacLyricWordMark(wordIndex: word.wordIndex, start: word.start, duration: word.duration)
+                    )
+                }
+                return combined + piece
+            }
+        }
+
+        return payload.mainWords.reduce(Text("")) { combined, segment in
+            combined + Text(segment.text).customAttribute(
+                MacLyricWordMark(wordIndex: segment.wordIndex, start: segment.start, duration: segment.duration)
+            )
+        }
+    }
+
+    private func staticLineText(payload: MacLyricLinePayload, rubyPieces: [MacLyricRubyInput]) -> Text {
+        guard !rubyPieces.isEmpty else {
+            return Text(payload.text.isEmpty ? "♪" : payload.text)
+        }
+        return rubyPieces.enumerated().reduce(Text("")) { combined, entry in
+            let (index, piece) = entry
+            if let kana = piece.kana {
+                return combined + Text(piece.text).customAttribute(RubyMark(id: index, kana: readingStyle.text(kana)))
+            }
+            return combined + Text(piece.text)
+        }
+    }
+}
+
+private struct MacLyricLinkPointer: ViewModifier {
+    let enabled: Bool
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content.pointerStyle(.link)
+        } else {
+            content
+        }
     }
 }
 
@@ -2167,7 +4124,12 @@ struct MacLyricsStage: View {
     var body: some View {
         GeometryReader { g in
             ZStack(alignment: .topLeading) {
-                tint.overlay(Color.black.opacity(0.35))
+                MacLyricsAmbientBackdrop(
+                    coverId: music.current?.coverId,
+                    baseTint: tint,
+                    isPlaying: music.playing,
+                    scrimOpacity: 0.38
+                )
                 if let t = music.current {
                     Color.clear
                         .frame(width: g.size.width * 0.5, height: g.size.height)
@@ -2175,10 +4137,16 @@ struct MacLyricsStage: View {
                         .clipped()
                         .mask { LinearGradient(stops: [.init(color: .black, location: 0.35), .init(color: .black.opacity(0.6), location: 0.65), .init(color: .black.opacity(0.18), location: 0.85), .init(color: .clear, location: 1)], startPoint: .leading, endPoint: .trailing) }
                 }
-                lyrics
-                    .padding(.leading, g.size.width * 0.44)
-                    .padding(.trailing, 56)
-                    .padding(.bottom, 70)
+                MacAppleMusicLyricsView(
+                    style: .stage,
+                    readingStyle: style,
+                    showTranslation: translate,
+                    isActiveSurface: true
+                )
+                .padding(.leading, g.size.width * 0.44)
+                .padding(.trailing, 42)
+                .padding(.top, 16)
+                .padding(.bottom, 64)
             }
         }
         .overlay(alignment: .topTrailing) { topBar.padding(.top, 14).padding(.trailing, 18) }
@@ -2188,58 +4156,6 @@ struct MacLyricsStage: View {
         .task(id: music.current?.coverId) { tint = await MusicCache.shared.ambientColor(for: music.current?.coverId) }
         .task(id: music.lyricRevision) { await music.loadLyricVersions() }
         .onChange(of: music.current == nil) { if music.current == nil { music.showNowPlaying = false } }
-    }
-
-    @ViewBuilder private var lyrics: some View {
-        if let l = music.lyrics, !l.lines.isEmpty {
-            let cur = l.current(at: music.elapsed)
-            ScrollViewReader { proxy in
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 28) {
-                        if l.synced && cur == nil { InterludeIndicator(running: music.playing).scaleEffect(1.4, anchor: .leading) }
-                        ForEach(l.lines) { line in
-                            if l.synced, line.id == cur, line.text.isEmpty {
-                                InterludeIndicator(running: music.playing).scaleEffect(1.4, anchor: .leading).id(line.id)
-                            } else {
-                                lyricLine(line, on: !l.synced || line.id == cur)
-                            }
-                        }
-                    }
-                    .padding(.vertical, 320) // room for the first and last lines to reach the reading height
-                    .animation(.spring(response: 0.45, dampingFraction: 0.86), value: cur)
-                }
-                .scrollIndicators(.hidden)
-                .mask(LinearGradient(stops: [.init(color: .clear, location: 0.02), .init(color: .black, location: 0.2), .init(color: .black, location: 0.82), .init(color: .clear, location: 0.98)], startPoint: .top, endPoint: .bottom))
-                .onChange(of: cur) { withAnimation(.spring(response: 0.55, dampingFraction: 0.9)) { proxy.scrollTo(cur, anchor: UnitPoint(x: 0, y: 0.4)) } }
-                .onAppear { proxy.scrollTo(cur, anchor: UnitPoint(x: 0, y: 0.4)) }
-            }
-        } else {
-            Text(music.lyrics == nil ? "正在載入歌詞…" : "沒有歌詞")
-                .font(.system(size: 24, weight: .bold))
-                .foregroundStyle(.white.opacity(0.45))
-                .frame(maxHeight: .infinity)
-        }
-    }
-
-    private func lyricLine(_ line: Lyrics.Line, on: Bool) -> some View {
-        let ruby = style != .off && line.ruby.map(\.text).joined() == line.text ? line.ruby : []
-        let color = Color.white.opacity(on ? 1 : 0.34)
-        return VStack(alignment: .leading, spacing: 6) {
-            if ruby.isEmpty, style != .off, let kana = line.katakana, !kana.isEmpty {
-                Text(style.text(kana)).font(.system(size: on ? 15 : 12, weight: .semibold)).opacity(0.75)
-            }
-            macRubyLine(line, ruby, style)
-                .font(.system(size: on ? 40 : 28, weight: .heavy))
-                .modifier(RubyLayout(on: !ruby.isEmpty, kanaSize: on ? 15 : 11, opacity: 0.75, color: color))
-            if translate, let tr = line.translation, !tr.isEmpty {
-                Text(tr).font(.system(size: on ? 19 : 15, weight: .semibold)).opacity(on ? 0.72 : 0.8)
-            }
-        }
-        .foregroundStyle(color)
-        .frame(maxWidth: 760, alignment: .leading)
-        .contentShape(.rect)
-        .onTapGesture { if let t = line.time { music.seek(to: t) } }
-        .id(line.id)
     }
 
     private var topBar: some View {

@@ -259,7 +259,7 @@ impl Music {
             .height(54.0)
             .corner_radius(CornerRadius::uniform(8.0)) // WinUI's overlay radius
             .padding(Thickness::xy(8.0, 0.0))
-            .background(if dark { Color::rgb(52, 53, 53) } else { Color::rgb(252, 252, 252) })
+            .background(ThemeBrush::AcrylicInApp) // the page shows blurred through it, as the Mac's material
             .border_thickness(Thickness::uniform(1.0))
             .border_brush(if dark { Color::argb(51, 0, 0, 0) } else { Color::argb(15, 0, 0, 0) })
             .content(row)

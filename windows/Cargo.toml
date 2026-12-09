@@ -55,3 +55,7 @@ windows = { version = "0.62.2", features = [
 
 [build-dependencies]
 windows-reactor-setup = "0.100.0"
+
+# windows-reactor 0.100.0 with one change: ThemeBrush::AcrylicInApp (the player pill's acrylic).
+[patch.crates-io]
+windows-reactor = { path = "vendor/windows-reactor" }

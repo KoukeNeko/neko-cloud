@@ -26,6 +26,11 @@ use windows_reactor::*;
 /// The app rail's width.
 const RAIL: f64 = 96.0;
 
+/// A button with no plate even on hover: the rail's tiles are round, and WinUI's plate is a square.
+fn bare() -> ResourceOverrides {
+    flat().set("ButtonBackgroundPointerOver", Color::transparent()).set("ButtonBackgroundPressed", Color::transparent())
+}
+
 fn main() {
     App::run_component::<Root>(()).unwrap();
 }
@@ -142,11 +147,12 @@ impl Root {
                 .corner_radius(CornerRadius::uniform(if on { 16.0 } else { 24.0 }))
                 .background(if on { tint } else if dark { Color::argb(20, 255, 255, 255) } else { Color::argb(20, 0, 0, 0) })
                 .content(FontIcon::new().glyph(glyph).horizontal_alignment(HorizontalAlignment::Center).vertical_alignment(VerticalAlignment::Center));
-            // The icon takes the button's foreground: white on the coloured tile, grey otherwise.
+            // The icon takes the button's foreground: white on the coloured tile, grey otherwise, full on hover.
             let fg = if on { Color::rgb(255, 255, 255) } else if dark { Color::argb(200, 255, 255, 255) } else { Color::argb(200, 0, 0, 0) };
+            let hot = if on || dark { Color::rgb(255, 255, 255) } else { Color::rgb(0, 0, 0) };
             let button = Button::new()
                 .horizontal_alignment(HorizontalAlignment::Center)
-                .resource_overrides(flat().set("ButtonForeground", fg).set("ButtonForegroundPointerOver", fg).set("ButtonForegroundPressed", fg))
+                .resource_overrides(bare().set("ButtonForeground", fg).set("ButtonForegroundPointerOver", hot).set("ButtonForegroundPressed", fg))
                 .automation_name(name.to_string())
                 .on_click(cx.message(Msg::App(app)))
                 .content(pad(0.0, 0.0, 0.0, 0.0, tile))
@@ -169,7 +175,7 @@ impl Root {
         let initial = s.username.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
         let account = Button::new()
             .horizontal_alignment(HorizontalAlignment::Center)
-            .resource_overrides(flat().set("ButtonForeground", Color::rgb(255, 255, 255)).set("ButtonForegroundPointerOver", Color::rgb(255, 255, 255)))
+            .resource_overrides(bare().set("ButtonForeground", Color::rgb(255, 255, 255)).set("ButtonForegroundPointerOver", Color::rgb(255, 255, 255)))
             .automation_name(t!("common.app.account"))
             .on_click(cx.message(Msg::App(Pick::Account)))
             .content(pad(

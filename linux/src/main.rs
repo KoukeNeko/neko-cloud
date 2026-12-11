@@ -44,11 +44,22 @@ fn main() -> glib::ExitCode {
         if let Some(w) = app.active_window() {
             return w.present();
         }
+        // Wide enough for the music page with its lyrics column beside it, but inside the screen.
+        let (width, height) = gdk::Display::default()
+            .and_then(|d| d.monitors().item(0))
+            .and_downcast::<gdk::Monitor>()
+            .map_or((1480, 920), |m| {
+                let g = m.geometry();
+                (
+                    (g.width() * 9 / 10).min(1480),
+                    (g.height() * 9 / 10).min(920),
+                )
+            });
         let win = adw::ApplicationWindow::builder()
             .application(app)
             .title("Neko Cloud")
-            .default_width(1180)
-            .default_height(780)
+            .default_width(width)
+            .default_height(height)
             .width_request(360)
             .height_request(320)
             .build();

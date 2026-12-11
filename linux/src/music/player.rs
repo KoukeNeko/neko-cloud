@@ -1,7 +1,7 @@
 //! What is playing: the queue, favourites and lyrics, played by GStreamer's playbin3 straight from the
 //! NAS (souphttpsrc sends the session's bearer token). One per app, as the Mac's Music.shared.
 
-use super::model::{Lyrics, LyricsReply, Track};
+use super::model::{LyricMode, LyricSetting, Lyrics, LyricsReply, Track};
 use crate::api::{self, Session};
 use crate::ui::{self, Listeners};
 use gst::prelude::*;
@@ -63,8 +63,12 @@ pub struct State {
     /// Every version has been asked for, and whether that answer is in.
     lyrics_full: bool,
     lyrics_full_loaded: bool,
-    /// Bumped whenever `lyrics` is replaced, so views know to redraw.
+    /// Bumped whenever `lyrics` is replaced or set otherwise, so views know to redraw.
     pub lyrics_rev: u64,
+    /// How the user set the chosen lyrics on this song: plain text, offset, alignment.
+    pub lyric_setting: LyricSetting,
+    /// Waiting for the user to tap the line being sung, to align another take's lyrics.
+    pub aligning: bool,
     pub gapless: bool,
     /// 對齊外接 DAC 取樣率: ask the sound server for each song's own sample rate.
     pub match_rate: bool,
@@ -88,6 +92,8 @@ impl State {
         self.lyrics_full = false;
         self.lyrics_full_loaded = false;
         self.lyrics_rev += 1;
+        self.lyric_setting = LyricSetting::default();
+        self.aligning = false;
     }
 
     pub fn current(&self) -> Option<&Track> {
@@ -104,6 +110,22 @@ impl State {
 
     pub fn lyrics(&self) -> Option<&Lyrics> {
         self.lyrics.get(self.selected_lyrics)
+    }
+
+    /// The playing song's length in seconds, as the NAS knows it.
+    pub fn length(&self) -> f64 {
+        self.current()
+            .map_or(0.0, |t| t.duration_ms as f64 / 1000.0)
+    }
+
+    pub fn lyric_mode(&self) -> Option<LyricMode> {
+        Some(self.lyrics()?.mode(self.length(), &self.lyric_setting))
+    }
+
+    /// The chosen lyrics' time at playback time `at`, when they follow playback.
+    pub fn lyric_time(&self, at: f64) -> Option<f64> {
+        self.lyrics()?
+            .lyric_time(at, self.length(), &self.lyric_setting)
     }
 
     pub fn has_sleep(&self) -> bool {
@@ -189,6 +211,43 @@ fn request_rate(sink: &gst::Element, rate: u32) {
     }
 }
 
+/// "MiniFuse 1 Pro · 32-bit / 192 kHz · 4 聲道": the device's name and the format it runs at,
+/// each part from the device where it gives one value, otherwise from what is `sent` to it (a
+/// device that takes a range runs at what the sound server picks).
+fn output_spec(device: Option<(String, Option<gst::Caps>)>, sent: Option<&gst::Caps>) -> String {
+    let (name, caps) = device.unwrap_or_else(|| ("系統預設輸出".into(), None));
+    let dev = caps.as_ref().and_then(|c| c.structure(0));
+    let sent = sent.and_then(|c| c.structure(0));
+    let pick = |field: &str| {
+        dev.and_then(|s| s.value(field).ok())
+            .filter(|v| v.type_().is_a(glib::Type::STRING) || v.type_().is_a(glib::Type::I32))
+            .or_else(|| sent.and_then(|s| s.value(field).ok()))
+    };
+    let format = pick("format").and_then(|v| v.get::<String>().ok());
+    let rate = pick("rate").and_then(|v| v.get::<i32>().ok());
+    let channels = pick("channels").and_then(|v| v.get::<i32>().ok());
+    // "S24_32LE" is 24-bit, "F32LE" 32-bit float.
+    let bits = format.and_then(|f| {
+        let n: String = f.chars().skip(1).take_while(char::is_ascii_digit).collect();
+        let float = if f.starts_with('F') { " 浮點" } else { "" };
+        (!n.is_empty()).then(|| format!("{n}-bit{float}"))
+    });
+    let mut parts = vec![name];
+    match (bits, rate) {
+        (Some(b), Some(r)) => parts.push(format!("{b} / {} kHz", super::model::khz(r as i64))),
+        (None, Some(r)) => parts.push(format!("{} kHz", super::model::khz(r as i64))),
+        (Some(b), None) => parts.push(b),
+        (None, None) => {}
+    }
+    match channels {
+        Some(1) => parts.push("單聲道".into()),
+        Some(2) => parts.push("立體聲".into()),
+        Some(n) if n > 0 => parts.push(format!("{n} 聲道")),
+        _ => {}
+    }
+    parts.join(" · ")
+}
+
 fn request_rate_everywhere(playbin: &gst::Element, rate: u32) {
     if let Some(bin) = playbin.downcast_ref::<gst::Bin>() {
         for e in bin.iterate_recurse().into_iter().flatten() {
@@ -261,6 +320,8 @@ impl Player {
             lyrics_full: false,
             lyrics_full_loaded: false,
             lyrics_rev: 0,
+            lyric_setting: LyricSetting::default(),
+            aligning: false,
             gapless: true,
             match_rate: false,
             rate: 1.0,
@@ -403,6 +464,21 @@ impl Player {
             self.seek(a);
         }
         self.tick.emit();
+    }
+
+    /// Where the song is now, read from the pipeline while playing: finer than `elapsed`, which
+    /// moves every 150 ms, for animations that follow the singing.
+    pub fn position(&self) -> f64 {
+        let (playing, elapsed) = {
+            let st = self.st.borrow();
+            (st.playing, st.elapsed)
+        };
+        if !playing {
+            return elapsed;
+        }
+        self.playbin
+            .query_position::<gst::ClockTime>()
+            .map_or(elapsed, |p| p.seconds_f64())
     }
 
     /// A listen counts after 30 seconds, or halfway through a shorter song.
@@ -1073,6 +1149,44 @@ impl Player {
         list
     }
 
+    /// The format playbin hands the sound server, once a song is loaded.
+    fn sent_caps(&self) -> Option<gst::Caps> {
+        let bin = self.playbin.downcast_ref::<gst::Bin>()?;
+        bin.iterate_recurse()
+            .into_iter()
+            .flatten()
+            .filter(|e| e.element_flags().contains(gst::ElementFlags::SINK) && !e.is::<gst::Bin>())
+            .find_map(|e| {
+                e.static_pad("sink")?
+                    .current_caps()
+                    .filter(|c| c.structure(0).is_some_and(|s| s.name() == "audio/x-raw"))
+            })
+    }
+
+    /// The output as the signal path shows it, for `done`: the device the sound goes to (the
+    /// system default unless one is chosen) and its format. Asking the sound server takes a moment,
+    /// so it is asked off the main thread.
+    pub fn describe_output(&self, done: impl FnOnce(String) + 'static) {
+        let chosen = self.st.borrow().output.clone();
+        let sent = self.sent_caps();
+        ui::spawn(
+            move || {
+                let mut devices = Player::outputs().into_iter();
+                let found = match &chosen {
+                    Some(name) => devices.find(|(_, n, _)| n == name),
+                    None => devices.find(|(d, ..)| {
+                        d.properties()
+                            .is_some_and(|p| p.get::<bool>("is-default").unwrap_or(false))
+                    }),
+                };
+                found
+                    .map(|(d, name, _)| (name, d.caps()))
+                    .or(chosen.map(|n| (n, None)))
+            },
+            move |found| done(output_spec(found, sent.as_ref())),
+        );
+    }
+
     /// Switches the output; None is the system default. playbin takes a new sink only when stopped.
     pub fn set_output(self: &Rc<Self>, device: Option<(&gst::Device, &str, bool)>) {
         let sink = match device {
@@ -1113,9 +1227,10 @@ impl Player {
     /// `quick` asks only what the NAS already has; the full list (asking the providers) comes when
     /// the lyrics are shown.
     fn fetch_lyrics(self: &Rc<Self>, id: &str, quick: bool) {
-        if quick && let Some(saved) = lyrics_cache::read(id) {
+        if quick && let Some((saved, set)) = lyrics_cache::read(id) {
             let mut st = self.st.borrow_mut();
             st.lyrics = vec![saved];
+            st.lyric_setting = set;
             st.selected_lyrics = 0;
             st.lyrics_loaded = true;
             st.lyrics_rev += 1;
@@ -1128,7 +1243,7 @@ impl Player {
         let path = api::paths::music_lyrics(&id);
         ui::spawn(
             move || {
-                let mut q = vec![("kana", "1"), ("sources", "1")];
+                let mut q = vec![("kana", "1"), ("sources", "1"), ("takes", "1")];
                 if quick {
                     q.push(("quick", "1"));
                 }
@@ -1146,23 +1261,26 @@ impl Player {
                         let was_quick = reply.quick;
                         let mut versions = reply.versions();
                         if !was_quick {
-                            // The version kept for this song stays; otherwise word-by-word timing
-                            // wins over line timing.
-                            let saved = lyrics_cache::read(&id);
-                            if let Some(saved) = &saved
-                                && !versions.iter().any(|v| v.source == saved.source)
+                            // The version the user picked for this song stays, as it was set;
+                            // otherwise word-by-word timing of this recording wins over line timing.
+                            let saved = lyrics_cache::read(&id).filter(|(_, set)| set.chosen);
+                            if let Some((saved, _)) = &saved
+                                && !versions.iter().any(|v| v.same_take(saved))
                             {
                                 versions.insert(0, saved.clone());
                             }
+                            let length = st.length();
                             st.selected_lyrics = saved
-                                .and_then(|s| versions.iter().position(|v| v.source == s.source))
-                                .or_else(|| versions.iter().position(|v| v.words))
+                                .as_ref()
+                                .and_then(|(s, _)| versions.iter().position(|v| v.same_take(s)))
+                                .or_else(|| versions.iter().position(|v| v.words && v.fits(length)))
                                 .unwrap_or(0);
+                            st.lyric_setting = saved.map(|(_, set)| set).unwrap_or_default();
                             st.lyrics = versions;
                             st.lyrics_full_loaded = true;
                             st.lyrics_rev += 1;
                             if let Some(l) = st.lyrics() {
-                                lyrics_cache::write(&id, l);
+                                lyrics_cache::write(&id, l, &st.lyric_setting);
                             }
                         } else if versions.first().is_some_and(|v| !v.lines.is_empty()) {
                             st.selected_lyrics = 0;
@@ -1196,22 +1314,67 @@ impl Player {
         self.fetch_lyrics(&id, false);
     }
 
-    pub fn select_lyrics(&self, i: usize) {
-        self.st.borrow_mut().selected_lyrics = i;
+    /// Changes how the lyrics are set on this song, keeps it for next time and redraws them.
+    pub fn set_lyrics(&self, f: impl FnOnce(&mut State)) {
         {
-            let st = self.st.borrow();
+            let mut st = self.st.borrow_mut();
+            f(&mut st);
+            st.lyric_setting.chosen = true;
+            st.lyrics_rev += 1;
             if let (Some(t), Some(l)) = (st.current(), st.lyrics()) {
-                lyrics_cache::write(&t.id, l);
+                lyrics_cache::write(&t.id, l, &st.lyric_setting);
             }
         }
         self.changed.emit();
+    }
+
+    /// Another version of the lyrics; how the last one was set (its alignment) doesn't carry over.
+    pub fn select_lyrics(&self, i: usize) {
+        self.set_lyrics(|st| {
+            if st.selected_lyrics != i {
+                st.lyric_setting = LyricSetting::default();
+            }
+            st.selected_lyrics = i;
+            st.lyric_setting.plain = false;
+            st.aligning = false;
+        });
+    }
+
+    /// A press on a lyric line at lyric time `t`: while aligning (or not yet aligned) it is the
+    /// line heard now; otherwise the song plays from it.
+    pub fn press_lyric(&self, t: f64) {
+        let (mode, aligning, at) = {
+            let st = self.st.borrow();
+            (st.lyric_mode(), st.aligning, self.position())
+        };
+        let tap = |p: &Self| {
+            p.set_lyrics(|st| {
+                st.lyric_setting.tap(t, at);
+                st.aligning = false;
+            })
+        };
+        match mode {
+            Some(LyricMode::Unaligned) => tap(self),
+            Some(LyricMode::Aligned) if aligning => tap(self),
+            Some(LyricMode::Synced | LyricMode::Aligned) => {
+                let to = {
+                    let st = self.st.borrow();
+                    st.lyrics()
+                        .map(|l| l.playback_time(t, st.length(), &st.lyric_setting))
+                };
+                if let Some(to) = to {
+                    self.seek(to);
+                }
+            }
+            _ => {}
+        }
     }
 }
 
 /// The lyrics version kept for each song, as the Mac's LyricsCache: it shows at once next time
 /// and stays chosen when every version comes in.
 mod lyrics_cache {
-    use super::Lyrics;
+    use super::{LyricSetting, Lyrics};
     use gtk::glib;
     use std::path::PathBuf;
 
@@ -1232,12 +1395,22 @@ mod lyrics_cache {
         )
     }
 
-    pub fn read(id: &str) -> Option<Lyrics> {
-        let bytes = std::fs::read(file(id)?).ok()?;
-        serde_json::from_slice(&bytes).ok()
+    /// The version kept, and how it was set; files from before settings were kept read as unset.
+    #[derive(serde::Serialize, serde::Deserialize)]
+    struct Kept {
+        #[serde(flatten)]
+        lyrics: Lyrics,
+        #[serde(default)]
+        setting: LyricSetting,
     }
 
-    pub fn write(id: &str, l: &Lyrics) {
+    pub fn read(id: &str) -> Option<(Lyrics, LyricSetting)> {
+        let bytes = std::fs::read(file(id)?).ok()?;
+        let kept: Kept = serde_json::from_slice(&bytes).ok()?;
+        Some((kept.lyrics, kept.setting))
+    }
+
+    pub fn write(id: &str, l: &Lyrics, setting: &LyricSetting) {
         let Some(path) = file(id) else { return };
         if l.lines.is_empty() {
             return;
@@ -1245,7 +1418,11 @@ mod lyrics_cache {
         let result = (|| -> std::io::Result<()> {
             std::fs::create_dir_all(path.parent().unwrap())?;
             let tmp = path.with_extension("tmp");
-            std::fs::write(&tmp, serde_json::to_vec(l)?)?;
+            let kept = Kept {
+                lyrics: l.clone(),
+                setting: setting.clone(),
+            };
+            std::fs::write(&tmp, serde_json::to_vec(&kept)?)?;
             std::fs::rename(tmp, &path)
         })();
         if let Err(e) = result {
@@ -1259,5 +1436,39 @@ pub fn shuffle<T>(v: &mut [T]) {
     for i in (1..v.len()).rev() {
         let j = glib::random_int_range(0, i as i32 + 1) as usize;
         v.swap(i, j);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_output_says_what_it_runs_at() {
+        gst::init().unwrap();
+        let caps = |s: &str| s.parse::<gst::Caps>().unwrap();
+        let fixed = caps("audio/x-raw, format=S32LE, rate=192000, channels=4");
+        let sent = caps("audio/x-raw, format=F32LE, rate=48000, channels=2");
+        assert_eq!(
+            output_spec(Some(("MiniFuse 1 Pro".into(), Some(fixed))), Some(&sent)),
+            "MiniFuse 1 Pro · 32-bit / 192 kHz · 4 聲道"
+        );
+        // A device that takes a range runs at what it is sent.
+        let range = caps("audio/x-raw, format={ S24LE, S16LE }, rate=[ 44100, 48000 ], channels=2");
+        assert_eq!(
+            output_spec(Some(("JLAB".into(), Some(range))), Some(&sent)),
+            "JLAB · 32-bit 浮點 / 48 kHz · 立體聲"
+        );
+        assert_eq!(
+            output_spec(
+                Some((
+                    "USB".into(),
+                    Some(caps("audio/x-raw, format=S24_32LE, rate=44100"))
+                )),
+                None
+            ),
+            "USB · 24-bit / 44.1 kHz"
+        );
+        assert_eq!(output_spec(None, None), "系統預設輸出");
     }
 }

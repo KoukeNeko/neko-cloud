@@ -148,6 +148,9 @@ pub struct LyricsReply {
     pub lines: Option<Vec<ReplyLine>>,
     pub alternatives: Option<Vec<LyricsReply>>,
     pub quick: bool,
+    pub duration: f64,
+    #[serde(deserialize_with = "null_default")]
+    pub album: String,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -155,7 +158,7 @@ pub struct LyricsReply {
 pub struct ReplyLine {
     pub t: f64,
     pub text: String,
-    pub words: Option<Vec<serde_json::Value>>,
+    pub words: Option<Vec<Word>>,
     #[serde(deserialize_with = "null_default")]
     pub tr: String,
     /// The line's reading in katakana (asked for with kana=1).
@@ -173,6 +176,15 @@ pub struct Ruby {
     pub kana: String,
 }
 
+/// A sung word (or syllable): when it starts and how long it lasts, in seconds from the song's start.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Word {
+    pub t: f64,
+    pub d: f64,
+    pub text: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Line {
     pub time: Option<f64>,
@@ -184,6 +196,51 @@ pub struct Line {
     /// The text cut so each kanji run carries its reading; empty from older servers.
     #[serde(default)]
     pub ruby: Vec<Ruby>,
+    /// The line's words with their times, for word-timed lyrics; empty otherwise.
+    #[serde(default)]
+    pub words: Vec<Word>,
+}
+
+impl Line {
+    /// Each character of the text at `t`: how far it has been sung and how far its word has
+    /// lifted, both 0 to 1, after the Mac's MacLyricWordMetrics. A word's characters light one
+    /// after another through its time; spaces keep the state of the character before them.
+    /// None without word times, or when the words don't spell the text.
+    pub fn sung(&self, t: f64) -> Option<Vec<(f64, f64)>> {
+        let mut timed = vec![];
+        for w in &self.words {
+            let d = w.d.max(0.08);
+            let lift = ((t - (w.t - 0.04)) / (d * 0.78).max(0.16)).clamp(0.0, 1.0);
+            let lift = 1.0 - (1.0 - lift).powi(3);
+            let n = w.text.chars().filter(|c| !c.is_whitespace()).count();
+            for j in 0..n {
+                timed.push((((t - w.t) / d * n as f64 - j as f64).clamp(0.0, 1.0), lift));
+            }
+        }
+        if timed.is_empty()
+            || timed.len() != self.text.chars().filter(|c| !c.is_whitespace()).count()
+        {
+            return None;
+        }
+        let mut timed = timed.into_iter();
+        let mut last = (0.0, 0.0);
+        Some(
+            self.text
+                .chars()
+                .map(|c| {
+                    if !c.is_whitespace() {
+                        last = timed.next().unwrap_or(last);
+                    }
+                    last
+                })
+                .collect(),
+        )
+    }
+
+    /// When the last word ends, for word-timed lines.
+    pub fn end(&self) -> Option<f64> {
+        self.words.last().map(|w| w.t + w.d)
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -192,6 +249,12 @@ pub struct Lyrics {
     pub synced: bool,
     pub words: bool,
     pub source: String,
+    /// The length of the recording they were timed to, in seconds; 0 when the source doesn't say.
+    #[serde(default)]
+    pub duration: f64,
+    /// That recording's album, which tells a live take.
+    #[serde(default)]
+    pub album: String,
 }
 
 impl Lyrics {
@@ -221,6 +284,155 @@ impl Lyrics {
     pub fn has_translation(&self) -> bool {
         self.lines.iter().any(|l| !l.translation.is_empty())
     }
+
+    /// Whether they are timed to a recording `length` seconds long, as the NAS judges it: within three
+    /// seconds, or either length unknown (under five seconds is a misread one).
+    pub fn fits(&self, length: f64) -> bool {
+        self.duration <= 5.0 || length <= 5.0 || (self.duration - length).abs() <= 3.0
+    }
+
+    /// 專輯版 or LIVE 版, by the album they were timed to.
+    pub fn version_name(&self) -> &'static str {
+        if says_live(&self.album) {
+            "LIVE 版"
+        } else {
+            "專輯版"
+        }
+    }
+
+    /// Whether `other` is this take from the same source, as kept from an earlier answer: the same
+    /// length, or one of them not saying.
+    pub fn same_take(&self, other: &Lyrics) -> bool {
+        self.source == other.source
+            && (self.duration == 0.0
+                || other.duration == 0.0
+                || (self.duration - other.duration).abs() < 0.5)
+    }
+
+    /// How they follow a song `length` seconds long, set as `set`.
+    pub fn mode(&self, length: f64, set: &LyricSetting) -> LyricMode {
+        if !self.synced || set.plain {
+            LyricMode::Plain
+        } else if self.fits(length) {
+            LyricMode::Synced
+        } else if !set.anchors.is_empty() {
+            LyricMode::Aligned
+        } else {
+            LyricMode::Unaligned
+        }
+    }
+
+    /// The lyrics' time at playback time `at`, when they follow playback.
+    pub fn lyric_time(&self, at: f64, length: f64, set: &LyricSetting) -> Option<f64> {
+        match self.mode(length, set) {
+            LyricMode::Synced => Some(at - set.offset),
+            LyricMode::Aligned => Some(set.map(at, 1, 0, self.duration, length)),
+            LyricMode::Unaligned | LyricMode::Plain => None,
+        }
+    }
+
+    /// The playback time at lyric time `at`.
+    pub fn playback_time(&self, at: f64, length: f64, set: &LyricSetting) -> f64 {
+        match self.mode(length, set) {
+            LyricMode::Aligned => set.map(at, 0, 1, self.duration, length),
+            _ => at + set.offset,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LyricMode {
+    /// Timed to this recording.
+    Synced,
+    /// Another take's, mapped onto this one by the user's taps.
+    Aligned,
+    /// Another take's, not mapped: shown still, to be tapped.
+    Unaligned,
+    /// Without times.
+    Plain,
+}
+
+/// Whether a name says it is a live recording.
+pub fn says_live(name: &str) -> bool {
+    let lower = name.to_lowercase();
+    let word = |w: &str| lower.split(|c: char| !c.is_alphanumeric()).any(|t| t == w);
+    ["live", "concert", "unplugged", "tour"]
+        .into_iter()
+        .any(word)
+        || ["現場", "演唱會", "巡迴"]
+            .into_iter()
+            .any(|w| lower.contains(w))
+}
+
+/// What a recording is (LIVE 版 or 專輯版) and what says so: the album of lyrics found timed to its
+/// length, else its own album or title. None when nothing tells; it is not guessed.
+pub fn recording_kind(
+    title: &str,
+    album: &str,
+    length: f64,
+    found: &[Lyrics],
+) -> Option<(&'static str, &'static str)> {
+    // The song's own lyrics carry its album, so they tell nothing more than it does.
+    if let Some(take) = found
+        .iter()
+        .find(|l| l.source != "local" && l.duration > 5.0 && l.fits(length))
+    {
+        return Some((take.version_name(), "時長相符的歌詞"));
+    }
+    (says_live(album) || says_live(title)).then_some(("LIVE 版", "曲目名稱"))
+}
+
+/// Playback seconds per lyric second a live take can plausibly run at.
+const PACE: (f64, f64) = (0.8, 1.25);
+/// A tap this soon after an earlier one corrects it rather than adding to it.
+const CORRECTION: f64 = 15.0;
+
+/// How the user set a song's lyrics: as plain text, moved in time (`offset`, lyrics of this
+/// recording), or aligned by the lines tapped while hearing them (another take's).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LyricSetting {
+    /// The user picked or set this version; otherwise the best one is picked each time.
+    pub chosen: bool,
+    pub plain: bool,
+    pub offset: f64,
+    /// (lyric time, playback time) of each tap, in order.
+    pub anchors: Vec<(f64, f64)>,
+}
+
+impl LyricSetting {
+    /// Maps lyric time to playback time (`from` 0, `to` 1) or back, for lyrics `lyrics` seconds long
+    /// on a track `track` long. Through one tap the pace comes from what is left of each to their
+    /// ends; between taps it is piecewise linear, so a solo or a speech affects only its stretch.
+    fn map(&self, x: f64, from: usize, to: usize, lyrics: f64, track: f64) -> f64 {
+        let pick = |a: (f64, f64), i: usize| if i == 0 { a.0 } else { a.1 };
+        let Some(&last) = self.anchors.last() else {
+            return x;
+        };
+        if self.anchors.len() == 1 || x >= pick(last, from) {
+            let pace = ((track - last.1) / (lyrics - last.0)).clamp(PACE.0, PACE.1);
+            let rate = if from == 0 { pace } else { 1.0 / pace };
+            return pick(last, to) + (x - pick(last, from)) * rate;
+        }
+        let i = self
+            .anchors
+            .windows(2)
+            .position(|w| x <= pick(w[1], from))
+            .unwrap_or(0);
+        let (a, b) = (self.anchors[i], self.anchors[i + 1]);
+        pick(a, to)
+            + (x - pick(a, from)) * (pick(b, to) - pick(a, to)) / (pick(b, from) - pick(a, from))
+    }
+
+    /// The user hears lyric time `lyric` at playback time `now`. Taps for later lines, and ones
+    /// too close to this or implying an implausible pace, are corrections and go.
+    pub fn tap(&mut self, lyric: f64, now: f64) {
+        self.anchors.retain(|&(l, p)| {
+            let pace = (now - p) / (lyric - l);
+            l < lyric && now - p >= CORRECTION && (PACE.0..=PACE.1).contains(&pace)
+        });
+        self.anchors.push((lyric, now));
+    }
 }
 
 impl LyricsReply {
@@ -248,6 +460,11 @@ impl LyricsReply {
                         translation: l.tr,
                         kana: l.kana,
                         ruby: l.ruby,
+                        words: if synced {
+                            l.words.unwrap_or_default()
+                        } else {
+                            vec![]
+                        },
                     })
                     .collect();
                 return Lyrics {
@@ -255,6 +472,8 @@ impl LyricsReply {
                     synced,
                     words,
                     source: self.source,
+                    duration: self.duration,
+                    album: self.album,
                 };
             }
             _ if self.synced => parse_lrc(&self.lyrics),
@@ -268,6 +487,7 @@ impl LyricsReply {
                     translation: String::new(),
                     kana: String::new(),
                     ruby: vec![],
+                    words: vec![],
                 })
                 .collect(),
         };
@@ -276,6 +496,8 @@ impl LyricsReply {
             synced: self.synced,
             words: false,
             source: self.source,
+            duration: self.duration,
+            album: self.album,
         }
     }
 }
@@ -310,6 +532,7 @@ pub fn parse_lrc(s: &str) -> Vec<Line> {
             translation: String::new(),
             kana: String::new(),
             ruby: vec![],
+            words: vec![],
         })
         .collect()
 }
@@ -838,6 +1061,93 @@ mod tests {
             .map(|t| t.id)
             .collect();
         assert_eq!(ids, vec!["1", "2"]);
+    }
+
+    #[test]
+    fn word_times_say_how_much_is_sung() {
+        let r: LyricsReply = serde_json::from_str(r#"{"synced":true,"lines":[{"t":1,"text":"ab cd","words":[{"t":1,"d":1,"text":"ab "},{"t":2,"d":2,"text":"cd"}]}]}"#).unwrap();
+        let l = &r.versions()[0].lines[0];
+        let lit = |t| l.sung(t).unwrap().iter().map(|c| c.0).collect::<Vec<_>>();
+        assert_eq!(lit(0.5), [0.0; 5]);
+        // Halfway through "ab": a is sung, b about to start; the space follows b.
+        assert_eq!(lit(1.5), [1.0, 0.0, 0.0, 0.0, 0.0]);
+        assert_eq!(lit(3.0), [1.0, 1.0, 1.0, 1.0, 0.0]);
+        assert_eq!(lit(9.0), [1.0; 5]);
+        assert_eq!(l.sung(9.0).unwrap()[0].1, 1.0);
+        assert_eq!(l.end(), Some(4.0));
+        assert_eq!(parse_lrc("[00:01]a")[0].sung(1.0), None);
+        // Words that don't spell the text light nothing.
+        let r: LyricsReply = serde_json::from_str(
+            r#"{"synced":true,"lines":[{"t":1,"text":"abc","words":[{"t":1,"d":1,"text":"ab"}]}]}"#,
+        )
+        .unwrap();
+        assert_eq!(r.versions()[0].lines[0].sung(1.0), None);
+    }
+
+    #[test]
+    fn one_tap_follows_a_slower_live_take() {
+        // The live take sings album time L at 1.08·L + 31 and is 303 s long against 252.
+        let live = Lyrics {
+            synced: true,
+            duration: 252.0,
+            ..Default::default()
+        };
+        let mut set = LyricSetting::default();
+        assert_eq!(live.mode(303.0, &set), LyricMode::Unaligned);
+        set.tap(37.0, 1.08 * 37.0 + 31.0);
+        assert_eq!(live.mode(303.0, &set), LyricMode::Aligned);
+        for lyric in [52.0, 98.0, 124.0] {
+            let heard = live.playback_time(lyric, 303.0, &set);
+            assert!(
+                (heard - (1.08 * lyric + 31.0)).abs() < 1.0,
+                "{lyric}: {heard}"
+            );
+            assert!((live.lyric_time(heard, 303.0, &set).unwrap() - lyric).abs() < 1e-9);
+        }
+        // A hurried second tap corrects the first.
+        set.tap(52.0, set.anchors[0].1 + 2.0);
+        assert_eq!(set.anchors.len(), 1);
+    }
+
+    #[test]
+    fn offsets_move_lyrics_of_this_recording() {
+        let own = Lyrics {
+            synced: true,
+            duration: 250.0,
+            ..Default::default()
+        };
+        let set = LyricSetting {
+            offset: -0.5,
+            ..Default::default()
+        };
+        assert_eq!(own.lyric_time(10.0, 252.0, &set), Some(10.5)); // 歌詞提早: shown sooner
+        assert_eq!(own.playback_time(10.5, 252.0, &set), 10.0);
+        let plain = LyricSetting { plain: true, ..set };
+        assert_eq!(own.lyric_time(10.0, 252.0, &plain), None);
+    }
+
+    #[test]
+    fn recordings_are_judged_without_guessing() {
+        let take = |album: &str, duration| Lyrics {
+            album: album.into(),
+            duration,
+            ..Default::default()
+        };
+        let found = [take("夜行 Live at Legacy", 303.0), take("午夜場", 252.0)];
+        assert_eq!(
+            recording_kind("夜行列車", "午夜場", 303.0, &found),
+            Some(("LIVE 版", "時長相符的歌詞"))
+        );
+        assert_eq!(
+            recording_kind("夜行列車", "午夜場", 252.0, &found),
+            Some(("專輯版", "時長相符的歌詞"))
+        );
+        assert_eq!(recording_kind("夜行列車", "午夜場", 200.0, &found), None);
+        assert_eq!(
+            recording_kind("夜行列車 (Live)", "午夜場", 200.0, &found),
+            Some(("LIVE 版", "曲目名稱"))
+        );
+        assert!(!says_live("Detour") && says_live("2019 巡迴演唱會"));
     }
 
     #[test]

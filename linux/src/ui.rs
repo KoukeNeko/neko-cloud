@@ -3,6 +3,7 @@
 
 use crate::api::Session;
 use adw::prelude::*;
+use gtk::subclass::prelude::ObjectSubclassIsExt;
 use gtk::{gdk, gdk_pixbuf, gio, glib};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -199,9 +200,13 @@ glib::wrapper! {
 
 mod flow_imp {
     use gtk::{glib, graphene, gsk, prelude::*, subclass::prelude::*};
+    use std::cell::RefCell;
 
     #[derive(Default)]
-    pub struct Flow;
+    pub struct Flow {
+        /// How far each child is drawn above its place, in pixels.
+        pub lifts: RefCell<Vec<f32>>,
+    }
 
     #[glib::object_subclass]
     impl ObjectSubclass for Flow {
@@ -271,14 +276,18 @@ mod flow_imp {
         }
 
         fn size_allocate(&self, width: i32, _height: i32, _baseline: i32) {
+            let lifts = self.lifts.borrow();
+            let mut i = 0;
             let mut y = 0;
             for (line, h) in self.lines(width) {
                 let mut x = 0;
                 for (w, cw) in line {
-                    let at =
-                        gsk::Transform::new().translate(&graphene::Point::new(x as f32, y as f32));
+                    let lift = lifts.get(i).copied().unwrap_or(0.0);
+                    let at = gsk::Transform::new()
+                        .translate(&graphene::Point::new(x as f32, y as f32 - lift));
                     w.allocate(cw, h, -1, Some(at));
                     x += cw;
+                    i += 1;
                 }
                 y += h;
             }
@@ -300,6 +309,146 @@ impl Flow {
 
     pub fn append(&self, child: &impl IsA<gtk::Widget>) {
         child.set_parent(self);
+    }
+
+    /// Draws each child `lifts[i]` pixels above its place, without moving the others.
+    pub fn set_lifts(&self, lifts: Vec<f32>) {
+        let imp = self.imp();
+        if *imp.lifts.borrow() != lifts {
+            *imp.lifts.borrow_mut() = lifts;
+            self.queue_allocate();
+        }
+    }
+}
+
+mod lines_imp {
+    use gtk::{glib, graphene, gsk, prelude::*, subclass::prelude::*};
+    use std::cell::{Cell, RefCell};
+
+    #[derive(Default)]
+    pub struct Lines {
+        pub spacing: Cell<i32>,
+        /// How far each child is drawn below its place, in pixels.
+        pub offsets: RefCell<Vec<f32>>,
+        /// Where the last layout put each child.
+        pub tops: RefCell<Vec<f32>>,
+    }
+
+    #[glib::object_subclass]
+    impl ObjectSubclass for Lines {
+        const NAME: &'static str = "NekoLines";
+        type Type = super::Lines;
+        type ParentType = gtk::Widget;
+    }
+
+    impl ObjectImpl for Lines {
+        fn dispose(&self) {
+            while let Some(c) = self.obj().first_child() {
+                c.unparent();
+            }
+        }
+    }
+
+    impl WidgetImpl for Lines {
+        fn request_mode(&self) -> gtk::SizeRequestMode {
+            gtk::SizeRequestMode::HeightForWidth
+        }
+
+        fn measure(&self, orientation: gtk::Orientation, for_size: i32) -> (i32, i32, i32, i32) {
+            let (mut min, mut nat) = (0, 0);
+            let mut c = self.obj().first_child();
+            while let Some(w) = c {
+                c = w.next_sibling();
+                if !w.should_layout() {
+                    continue;
+                }
+                let (m, n, _, _) = w.measure(orientation, for_size);
+                if orientation == gtk::Orientation::Horizontal {
+                    (min, nat) = (min.max(m), nat.max(n));
+                } else if n > 0 {
+                    // Collapsed children take no gap.
+                    let gap = if nat > 0 { self.spacing.get() } else { 0 };
+                    (min, nat) = (min + m + gap, nat + n + gap);
+                }
+            }
+            (min, nat, -1, -1)
+        }
+
+        fn size_allocate(&self, width: i32, height: i32, _baseline: i32) {
+            let offsets = self.offsets.borrow();
+            // Room left over goes to the first child that expands, as in a box.
+            let mut spare = (height - self.measure(gtk::Orientation::Vertical, width).1).max(0);
+            let mut tops = vec![];
+            let mut y = 0;
+            let mut c = self.obj().first_child();
+            while let Some(w) = c {
+                c = w.next_sibling();
+                if !w.should_layout() {
+                    continue;
+                }
+                let mut h = w.measure(gtk::Orientation::Vertical, width).1;
+                if w.compute_expand(gtk::Orientation::Vertical) {
+                    h += std::mem::take(&mut spare);
+                }
+                if h > 0 && y > 0 {
+                    y += self.spacing.get();
+                }
+                let off = offsets.get(tops.len()).copied().unwrap_or(0.0);
+                tops.push(y as f32);
+                let at =
+                    gsk::Transform::new().translate(&graphene::Point::new(0.0, y as f32 + off));
+                w.allocate(width, h, -1, Some(at));
+                y += h;
+            }
+            *self.tops.borrow_mut() = tops;
+        }
+    }
+}
+
+glib::wrapper! {
+    /// Children stacked top to bottom, each of which can be drawn off its place: lyric lines
+    /// rippling into a new scroll position.
+    pub struct Lines(ObjectSubclass<lines_imp::Lines>)
+        @extends gtk::Widget,
+        @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget;
+}
+
+impl Lines {
+    pub fn new(spacing: i32) -> Lines {
+        let l: Lines = glib::Object::new();
+        l.imp().spacing.set(spacing);
+        l
+    }
+
+    pub fn append(&self, child: &impl IsA<gtk::Widget>) {
+        child.set_parent(self);
+    }
+
+    pub fn clear(&self) {
+        while let Some(c) = self.first_child() {
+            c.unparent();
+        }
+        self.imp().tops.borrow_mut().clear();
+        self.imp().offsets.borrow_mut().clear();
+    }
+
+    /// Where the last layout put the `i`th child, in this widget's coordinates.
+    pub fn top(&self, i: usize) -> Option<f32> {
+        self.imp().tops.borrow().get(i).copied()
+    }
+
+    /// Whether the children have been laid out since they were added.
+    pub fn laid_out(&self, n: usize) -> bool {
+        self.imp().tops.borrow().len() == n
+    }
+
+    /// Draws child `i` `offsets[i]` pixels below its place.
+    pub fn set_offsets(&self, offsets: Vec<f32>) {
+        let imp = self.imp();
+        if *imp.offsets.borrow() != offsets {
+            *imp.offsets.borrow_mut() = offsets;
+            self.queue_allocate();
+        }
     }
 }
 
@@ -555,7 +704,6 @@ pub fn glass(child: &impl IsA<gtk::Widget>, backdrop: &impl IsA<gtk::Widget>) ->
             g.queue_resize();
         }
     });
-    use gtk::subclass::prelude::ObjectSubclassIsExt;
     *g.imp().backdrop.borrow_mut() = Some((backdrop.clone().upcast(), paint));
     g
 }

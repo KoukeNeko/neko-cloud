@@ -17,6 +17,8 @@ thread_local! {
     static TRANSLATE: Cell<bool> = Cell::new(api::load_settings().lyric_translation.unwrap_or(true));
     /// 日文讀音 above each line; saved, off at first as on the Mac.
     static READING: Cell<Reading> = Cell::new(Reading::from_key(&api::load_settings().lyric_reading));
+    /// The output's spec last found, for the output it was found for (None: the system default).
+    static OUTPUT_SPEC: RefCell<Option<(Option<String>, String)>> = const { RefCell::new(None) };
 }
 
 fn clock(sec: f64) -> String {
@@ -61,12 +63,16 @@ fn control(icon: &str, tooltip: &str) -> gtk::Button {
     b
 }
 
-fn set_on(w: &impl IsA<gtk::Widget>, on: bool) {
+fn set_class(w: &impl IsA<gtk::Widget>, class: &str, on: bool) {
     if on {
-        w.add_css_class("on")
+        w.add_css_class(class)
     } else {
-        w.remove_css_class("on")
+        w.remove_css_class(class)
     }
+}
+
+fn set_on(w: &impl IsA<gtk::Widget>, on: bool) {
+    set_class(w, "on", on);
 }
 
 // ---- capsule ----
@@ -320,12 +326,27 @@ fn signal_path() -> gtk::Widget {
         "nc-waveform-symbolic",
         "tint-indigo",
     ));
-    path.add(&row(
+    // Shown as last found until the sound server answers again.
+    let chosen = st.output.clone();
+    let known =
+        OUTPUT_SPEC.with_borrow(|o| o.as_ref().filter(|o| o.0 == chosen).map(|o| o.1.clone()));
+    let output = row(
         "輸出裝置",
-        st.output.as_deref().unwrap_or("系統預設輸出"),
+        known
+            .as_deref()
+            .or(chosen.as_deref())
+            .unwrap_or("系統預設輸出"),
         "audio-speakers-symbolic",
         "tint-green",
-    ));
+    );
+    path.add(&output);
+    let weak = output.downgrade();
+    p.describe_output(move |spec| {
+        if let Some(r) = weak.upgrade() {
+            r.set_subtitle(&spec);
+        }
+        OUTPUT_SPEC.with_borrow_mut(|o| *o = Some((chosen, spec)));
+    });
     col.append(&path);
 
     let tools = adw::PreferencesGroup::new();
@@ -681,7 +702,11 @@ fn lyric_preview(m: &M) -> Option<gtk::Widget> {
         let lines = lines.clone();
         let shown = Cell::new(usize::MAX);
         move || {
-            let cur = lyrics.current(player().st.borrow().elapsed);
+            let cur = {
+                let p = player();
+                let st = p.st.borrow();
+                st.lyric_time(st.elapsed).and_then(|t| lyrics.current(t))
+            };
             let i = cur.unwrap_or(0);
             if shown.get() == i && lines.first_child().is_some() {
                 return;
@@ -768,20 +793,377 @@ fn artist_card(m: &M, a: &Artist) -> gtk::Widget {
     card.upcast()
 }
 
-/// Lyrics lines that follow the song: the sung line bright, the ones further ahead blurred, a click
-/// plays from a line. `big` is the full-screen stage's size.
+/// How far ahead of the song the lines move, so a line is in place as its first word starts
+/// (the Mac's scrollAnticipationSeconds).
+const LEAD: f64 = 0.18;
+/// How long a sung line takes to settle back into the others.
+const EXIT: f64 = 0.55;
+/// How bright the words not yet sung are on the line being sung.
+const UNSUNG: f64 = 0.38;
+/// When the scroll's spring has come to rest.
+const SETTLE: f64 = 1.2;
+
+fn now() -> f64 {
+    glib::monotonic_time() as f64 / 1e6
+}
+
+/// The Mac's .spring(duration: 0.68, bounce: 0.12): 0 before it starts, 1 once it rests.
+fn spring(t: f64) -> f64 {
+    if t <= 0.0 {
+        return 0.0;
+    }
+    if t >= SETTLE {
+        return 1.0;
+    }
+    let w0 = std::f64::consts::TAU / 0.68;
+    let z: f64 = 0.88;
+    let wd = w0 * (1.0 - z * z).sqrt();
+    1.0 - (-z * w0 * t).exp() * ((wd * t).cos() + z * w0 / wd * (wd * t).sin())
+}
+
+/// How long row `i` waits before following the scroll from line `prev` to `focal`, as the Mac's
+/// MacLyricScrollStagger: going forward the rows below follow one after another, going back the
+/// rows above; jumps of more than six lines move together.
+fn stagger(i: usize, focal: usize, prev: Option<usize>) -> f64 {
+    let Some(prev) = prev else { return 0.0 };
+    let behind = if focal > prev {
+        i.checked_sub(focal)
+    } else {
+        focal.checked_sub(i)
+    };
+    match behind {
+        Some(d) if focal != prev && focal.abs_diff(prev) <= 6 => d.min(6) as f64 * 0.042,
+        _ => 0.0,
+    }
+}
+
+/// A run of a line's text, with its reading over it when readings show.
+struct Piece {
+    text: gtk::Label,
+    kana: Option<gtk::Label>,
+    /// Its characters' place in the line's text.
+    chars: std::ops::Range<usize>,
+    /// The brightness painted last, so a piece is repainted only when it changes.
+    shown: RefCell<Vec<u8>>,
+}
+
+/// A line's text as pieces in a Flow: with `reading`, each kanji run with its reading over it.
+/// Kana and punctuation go one character at a time and Latin a word at a time, so the line still
+/// wraps like text and each piece can light and lift on its own.
+fn pieces(line: &Line, reading: Option<Reading>) -> (ui::Flow, Vec<Piece>) {
+    let flow = ui::Flow::new();
+    let mut out = vec![];
+    let mut at = 0;
+    let mut add = |text: &str, kana: Option<String>| {
+        let label = gtk::Label::builder()
+            .label(text)
+            .css_classes(["lyric-text"])
+            .build();
+        let kana = kana.map(|k| {
+            gtk::Label::builder()
+                .label(k)
+                .css_classes(["lyric-kana"])
+                .build()
+        });
+        match &kana {
+            Some(k) => flow.append(&ui::ruby(k, &label)),
+            None => flow.append(&label),
+        }
+        let n = text.chars().count();
+        out.push(Piece {
+            text: label,
+            kana,
+            chars: at..at + n,
+            shown: RefCell::default(),
+        });
+        at += n;
+    };
+    // Pieces without a reading still get an empty one, so the line's text stays level.
+    let blank = reading.map(|_| String::new());
+    let runs: Vec<(&str, Option<String>)> = match reading {
+        Some(r) => line
+            .ruby
+            .iter()
+            .map(|p| {
+                (
+                    p.text.as_str(),
+                    (!p.kana.is_empty()).then(|| r.text(&p.kana)),
+                )
+            })
+            .collect(),
+        None => vec![(line.text.as_str(), None)],
+    };
+    for (text, kana) in runs {
+        if kana.is_some() {
+            add(text, kana);
+            continue;
+        }
+        let mut word = String::new();
+        for c in text.chars() {
+            word.push(c);
+            if !c.is_ascii_alphanumeric() {
+                add(&word, blank.clone());
+                word.clear();
+            }
+        }
+        if !word.is_empty() {
+            add(&word, blank.clone());
+        }
+    }
+    (flow, out)
+}
+
+/// Each character's brightness from how far it has been sung, as Pango attributes over `text`.
+fn brightness(text: &str, sung: &[(f64, f64)]) -> gtk::pango::AttrList {
+    let list = gtk::pango::AttrList::new();
+    for ((at, c), s) in text.char_indices().zip(sung) {
+        let mut a = gtk::pango::AttrInt::new_foreground_alpha(
+            ((UNSUNG + (1.0 - UNSUNG) * s.0) * 65535.0) as u16,
+        );
+        a.set_start_index(at as u32);
+        a.set_end_index((at + c.len_utf8()) as u32);
+        list.insert(a);
+    }
+    list
+}
+
+/// A word-timed line drawn in pieces: each lights as it is sung and its word lifts, as in
+/// Music.app.
+struct Sweep {
+    line: Line,
+    flow: ui::Flow,
+    pieces: Vec<Piece>,
+    lifts: RefCell<Vec<f32>>,
+}
+
+impl Sweep {
+    fn paint(&self, t: f64, max_lift: f32) {
+        let Some(chars) = self.line.sung(t) else {
+            return;
+        };
+        let mut lifts = vec![];
+        for p in &self.pieces {
+            let part = &chars[p.chars.clone()];
+            let shown: Vec<u8> = part.iter().map(|c| (c.0 * 48.0).round() as u8).collect();
+            if *p.shown.borrow() != shown {
+                p.text
+                    .set_attributes(Some(&brightness(&p.text.text(), part)));
+                *p.shown.borrow_mut() = shown;
+            }
+            let n = part.len().max(1) as f64;
+            if let Some(k) = &p.kana {
+                k.set_opacity(UNSUNG + (1.0 - UNSUNG) * part.iter().map(|c| c.0).sum::<f64>() / n);
+            }
+            lifts.push((part.iter().map(|c| c.1).sum::<f64>() / n) as f32 * max_lift);
+        }
+        self.flow.set_lifts(lifts.clone());
+        *self.lifts.borrow_mut() = lifts;
+    }
+
+    /// Back to plain text, the words lowered to `k` of their lift, as the line is left.
+    fn settle(&self, k: f32) {
+        for p in &self.pieces {
+            if !p.shown.borrow().is_empty() {
+                p.text.set_attributes(None);
+                p.shown.borrow_mut().clear();
+                if let Some(kana) = &p.kana {
+                    kana.set_opacity(1.0);
+                }
+            }
+        }
+        self.flow
+            .set_lifts(self.lifts.borrow().iter().map(|l| l * k).collect());
+    }
+}
+
+/// A row of the lyrics: a line, or dots through a pause in the singing.
+struct Row {
+    widget: gtk::Widget,
+    /// When it becomes the row being sung; None in lyrics without times.
+    start: Option<f64>,
+    kind: RowKind,
+}
+
+enum RowKind {
+    Line(Option<Sweep>),
+    Dots {
+        reveal: gtk::Revealer,
+        marks: Vec<gtk::Widget>,
+        end: f64,
+    },
+}
+
+impl Row {
+    /// `synced`: it follows the song; `press`: a click plays from it or aligns on it.
+    fn line(
+        line: &Line,
+        synced: bool,
+        press: bool,
+        reading: Reading,
+        translate: bool,
+        big: bool,
+    ) -> Row {
+        let b = ui::vbox(if big { 6 } else { 2 });
+        b.add_css_class("lyric-line");
+        // Each kanji run's reading sits over it; without the pieces, the whole line's
+        // reading sits above the line, as on the Mac.
+        let ruby = reading != Reading::Off
+            && !line.ruby.is_empty()
+            && line
+                .ruby
+                .iter()
+                .map(|r| r.text.as_str())
+                .collect::<String>()
+                == line.text;
+        let words = synced && line.sung(0.0).is_some();
+        if !ruby && reading != Reading::Off && !line.kana.is_empty() {
+            b.append(
+                &gtk::Label::builder()
+                    .label(reading.text(&line.kana))
+                    .xalign(0.0)
+                    .wrap(true)
+                    .css_classes(["lyric-kana"])
+                    .build(),
+            );
+        }
+        let mut sweep = None;
+        if ruby || words {
+            let (flow, pieces) = pieces(line, ruby.then_some(reading));
+            b.append(&flow);
+            if words {
+                sweep = Some(Sweep {
+                    line: line.clone(),
+                    flow,
+                    pieces,
+                    lifts: RefCell::default(),
+                });
+            }
+        } else {
+            b.append(
+                &gtk::Label::builder()
+                    .label(if line.text.is_empty() {
+                        "♪"
+                    } else {
+                        &line.text
+                    })
+                    .xalign(0.0)
+                    .wrap(true)
+                    .css_classes(["lyric-text"])
+                    .build(),
+            );
+        }
+        if translate && !line.translation.is_empty() {
+            b.append(
+                &gtk::Label::builder()
+                    .label(&line.translation)
+                    .xalign(0.0)
+                    .wrap(true)
+                    .css_classes(["lyric-tr"])
+                    .build(),
+            );
+        }
+        if let Some(t) = line.time.filter(|_| press) {
+            let click = gtk::GestureClick::new();
+            click.connect_released(move |_, _, _, _| player().press_lyric(t));
+            b.add_controller(click);
+            b.set_cursor_from_name(Some("pointer"));
+        }
+        if !synced {
+            b.add_css_class("on");
+        }
+        Row {
+            widget: b.upcast(),
+            start: line.time.filter(|_| synced),
+            kind: RowKind::Line(sweep),
+        }
+    }
+
+    /// Three dots that fill through a pause from `start` to `end`, shown only during it.
+    fn dots(start: f64, end: f64, big: bool) -> Row {
+        let marks: Vec<gtk::Widget> = (0..3)
+            .map(|_| {
+                gtk::Box::builder()
+                    .css_classes(["lyric-dot"])
+                    .valign(gtk::Align::Center)
+                    .build()
+                    .upcast()
+            })
+            .collect();
+        let line = ui::hbox(if big { 10 } else { 7 });
+        for m in &marks {
+            line.append(m);
+        }
+        let reveal = gtk::Revealer::builder()
+            .transition_type(gtk::RevealerTransitionType::SlideDown)
+            .transition_duration(350)
+            .child(&line)
+            .css_classes(["lyric-dots"])
+            .build();
+        Row {
+            widget: reveal.clone().upcast(),
+            start: Some(start),
+            kind: RowKind::Dots { reveal, marks, end },
+        }
+    }
+}
+
+/// The dots at `t`, after the Mac's MacLyricInterludeDotMetrics: each fills through its third of
+/// the pause and breathes while the song plays; they fold away just before the singing resumes.
+fn paint_dots(
+    reveal: &gtk::Revealer,
+    marks: &[gtk::Widget],
+    start: f64,
+    end: f64,
+    t: f64,
+    playing: bool,
+) {
+    let through = ((t - start) / (end - start).max(0.5)).clamp(0.0, 1.0);
+    for (i, m) in marks.iter().enumerate() {
+        let fill = ((through - i as f64 / 3.0) * 3.0).clamp(0.0, 1.0);
+        let breath = if playing {
+            (t * 3.1 - i as f64 * 0.85).sin().max(0.0)
+        } else {
+            0.0
+        };
+        m.set_opacity((0.28 + 0.62 * fill + 0.1 * breath).clamp(0.22, 1.0));
+    }
+    reveal.set_reveal_child(t < end - 0.35);
+}
+
+/// A glide of the scroll to a new line: the rows ripple there one after another.
+struct Wave {
+    delta: f64,
+    start: f64,
+    /// How long each row waits before it follows.
+    delays: Vec<f64>,
+}
+
+/// Lyrics that follow the song as Music.app's do: the line being sung grows into place and lights
+/// word by word, the others sit smaller, dimmer and blurred by their distance, and the lines ripple
+/// up as the song moves on. A click plays from a line. `big` is the full-screen stage's size.
 struct LyricView {
     scroll: gtk::ScrolledWindow,
-    holder: gtk::Box,
-    lines: RefCell<Vec<gtk::Box>>,
+    holder: ui::Lines,
+    rows: RefCell<Vec<Row>>,
+    synced: Cell<bool>,
     shown: RefCell<(u64, usize, bool, bool, Reading)>,
-    current: Cell<Option<usize>>,
+    /// The row being sung, and whether the view has yet to jump to it.
+    focal: Cell<Option<usize>>,
+    jump: Cell<bool>,
+    /// The row just sung, settling back, and since when.
+    leaving: Cell<Option<(usize, f64)>>,
+    /// Where the scroll rests once the waves have landed.
+    base: Cell<f64>,
+    waves: RefCell<Vec<Wave>>,
+    /// After the reader scrolls by hand, the lines stay put until then.
+    browse_until: Cell<Option<f64>>,
+    ticking: Cell<bool>,
     big: bool,
 }
 
 impl LyricView {
     fn new(big: bool) -> Rc<LyricView> {
-        let holder = ui::vbox(if big { 28 } else { 22 });
+        let holder = ui::Lines::new(if big { 28 } else { 22 });
         holder.add_css_class(if big { "stage-lines" } else { "pane-lines" });
         let scroll = gtk::ScrolledWindow::builder()
             .child(&holder)
@@ -793,9 +1175,16 @@ impl LyricView {
         let v = Rc::new(LyricView {
             scroll,
             holder,
-            lines: RefCell::default(),
+            rows: RefCell::default(),
+            synced: Cell::new(false),
             shown: RefCell::new((u64::MAX, usize::MAX, false, true, Reading::Off)),
-            current: Cell::new(None),
+            focal: Cell::new(None),
+            jump: Cell::new(true),
+            leaving: Cell::new(None),
+            base: Cell::new(0.0),
+            waves: RefCell::default(),
+            browse_until: Cell::new(None),
+            ticking: Cell::new(false),
             big,
         });
         v.rebuild();
@@ -803,14 +1192,27 @@ impl LyricView {
         player().changed.watch(&v.scroll, move |_| {
             if let Some(v) = w.upgrade() {
                 v.rebuild();
+                v.wake();
             }
         });
         let w = Rc::downgrade(&v);
         player().tick.watch(&v.scroll, move |_| {
             if let Some(v) = w.upgrade() {
-                v.follow(false);
+                v.wake();
             }
         });
+        // Scrolling by hand holds the lines where the reader put them for a while, as on the Mac.
+        let browse = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::VERTICAL);
+        browse.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let w = Rc::downgrade(&v);
+        browse.connect_scroll(move |_, _, _| {
+            if let Some(v) = w.upgrade() {
+                v.browse();
+            }
+            glib::Propagation::Proceed
+        });
+        v.scroll.add_controller(browse);
+        v.wake();
         v
     }
 
@@ -821,17 +1223,21 @@ impl LyricView {
             st.lyrics_rev,
             st.selected_lyrics,
             st.lyrics_loaded,
-            TRANSLATE.with(Cell::get) || !self.big,
+            TRANSLATE.with(Cell::get),
             READING.with(Cell::get),
         );
         if *self.shown.borrow() == key {
             return;
         }
         *self.shown.borrow_mut() = key;
-        ui::clear(&self.holder);
-        self.lines.borrow_mut().clear();
-        self.current.set(None);
+        self.holder.clear();
+        self.rows.borrow_mut().clear();
+        self.focal.set(None);
+        self.leaving.set(None);
+        self.waves.borrow_mut().clear();
+        self.jump.set(true);
         let Some(l) = st.lyrics().cloned().filter(|l| !l.lines.is_empty()) else {
+            self.synced.set(false);
             let text = if st.current().is_some() && !st.lyrics_loaded {
                 "正在載入歌詞…"
             } else {
@@ -847,128 +1253,256 @@ impl LyricView {
             );
             return;
         };
+        let mode = st.lyric_mode();
         drop(st);
-        for line in &l.lines {
-            let b = ui::vbox(if self.big { 6 } else { 2 });
-            b.add_css_class("lyric-line");
-            // Each kanji run's reading sits over it; without the pieces, the whole line's
-            // reading sits above the line, as on the Mac.
-            let ruby = key.4 != Reading::Off
-                && !line.ruby.is_empty()
-                && line
-                    .ruby
-                    .iter()
-                    .map(|r| r.text.as_str())
-                    .collect::<String>()
-                    == line.text;
-            if ruby {
-                b.append(&ruby_line(&line.ruby, key.4));
-            } else if key.4 != Reading::Off && !line.kana.is_empty() {
-                b.append(
-                    &gtk::Label::builder()
-                        .label(key.4.text(&line.kana))
-                        .xalign(0.0)
-                        .wrap(true)
-                        .css_classes(["lyric-kana"])
-                        .build(),
-                );
-            }
-            if !ruby {
-                b.append(
-                    &gtk::Label::builder()
-                        .label(if line.text.is_empty() {
-                            "♪"
-                        } else {
-                            &line.text
-                        })
-                        .xalign(0.0)
-                        .wrap(true)
-                        .css_classes(["lyric-text"])
-                        .build(),
-                );
-            }
-            if key.3 && !line.translation.is_empty() {
-                b.append(
-                    &gtk::Label::builder()
-                        .label(&line.translation)
-                        .xalign(0.0)
-                        .wrap(true)
-                        .css_classes(["lyric-tr"])
-                        .build(),
-                );
-            }
-            if let Some(t) = line.time {
-                let click = gtk::GestureClick::new();
-                click.connect_released(move |_, _, _, _| player().seek(t));
-                b.add_controller(click);
-                b.set_cursor_from_name(Some("pointer"));
-            }
-            if !l.synced {
-                b.add_css_class("on");
-            }
-            self.holder.append(&b);
-            self.lines.borrow_mut().push(b);
+        // Lyrics shown still (plain, or another take's not yet aligned) don't follow the song.
+        let synced = matches!(mode, Some(LyricMode::Synced | LyricMode::Aligned));
+        let press = l.synced && mode != Some(LyricMode::Plain);
+        self.synced.set(synced);
+        let mut rows = vec![];
+        // Dots through an opening of 3 s or more, through lines left empty, and through pauses of
+        // 4.5 s or more after a word-timed line, as on the Mac.
+        if synced
+            && let Some(first) = l.lines.first().and_then(|x| x.time)
+            && first >= 3.0
+        {
+            rows.push(Row::dots(0.0, first, self.big));
         }
-        self.follow(true);
+        for (i, line) in l.lines.iter().enumerate() {
+            let next = l.lines.get(i + 1).and_then(|x| x.time);
+            if synced
+                && line.text.trim().is_empty()
+                && let Some(t) = line.time
+            {
+                rows.push(Row::dots(t, next.unwrap_or(t + 4.0), self.big));
+                continue;
+            }
+            if !synced && line.text.trim().is_empty() {
+                continue;
+            }
+            rows.push(Row::line(line, synced, press, key.4, key.3, self.big));
+            if synced
+                && let (Some(end), Some(next)) = (line.end(), next)
+                && next - end >= 4.5
+            {
+                rows.push(Row::dots(end, next, self.big));
+            }
+        }
+        for r in &rows {
+            self.holder.append(&r.widget);
+        }
+        *self.rows.borrow_mut() = rows;
     }
 
-    /// Marks the line being sung and scrolls it to the reading height.
-    fn follow(&self, force: bool) {
-        let p = player();
-        let st = p.st.borrow();
-        let Some(l) = st.lyrics() else { return };
-        if !l.synced {
+    /// Runs `frame` on every frame until there is nothing left to move.
+    fn wake(self: &Rc<Self>) {
+        if self.ticking.replace(true) {
             return;
         }
-        let cur = l.current(st.elapsed);
-        drop(st);
-        if cur == self.current.get() && !force {
-            return;
-        }
-        self.current.set(cur);
-        let lines = self.lines.borrow();
-        let at = cur.unwrap_or(0);
-        for (i, b) in lines.iter().enumerate() {
-            set_on(b, Some(i) == cur);
-            for k in 1..=4 {
-                b.remove_css_class(&format!("blur-{k}"));
-            }
-            // Lines further below blur more, as Music.app's do.
-            let ahead = i.saturating_sub(at + 2).min(4);
-            if ahead > 0 {
-                b.add_css_class(&format!("blur-{ahead}"));
-            }
-        }
-        let Some(target) = lines.get(at).cloned() else {
-            return;
-        };
-        drop(lines);
-        let (scroll, big) = (self.scroll.clone(), self.big);
-        // After layout, so the line has its place. Measured in the scrolled window, which doesn't
-        // move, plus how far it is scrolled: the lines' own box would leave out its padding.
-        glib::idle_add_local_once(move || {
-            let Some(pt) = target.compute_point(&scroll, &gtk::graphene::Point::new(0.0, 0.0))
-            else {
-                return;
+        let w = Rc::downgrade(self);
+        self.holder.add_tick_callback(move |_, _| {
+            let Some(v) = w.upgrade() else {
+                return glib::ControlFlow::Break;
             };
-            let adj = scroll.vadjustment();
-            let anchor = if big { 0.4 } else { 0.35 };
-            let to = (pt.y() as f64 + adj.value() - adj.page_size() * anchor)
-                .clamp(0.0, (adj.upper() - adj.page_size()).max(0.0));
-            let anim = adw::TimedAnimation::new(
-                &scroll,
-                adj.value(),
-                to,
-                450,
-                adw::PropertyAnimationTarget::new(&adj, "value"),
-            );
-            anim.set_easing(adw::Easing::EaseOutCubic);
-            anim.play();
+            if v.frame() {
+                glib::ControlFlow::Continue
+            } else {
+                v.ticking.set(false);
+                glib::ControlFlow::Break
+            }
         });
+    }
+
+    fn browse(self: &Rc<Self>) {
+        self.browse_until.set(Some(now() + 3.5));
+        self.waves.borrow_mut().clear();
+        self.base.set(self.scroll.vadjustment().value());
+        self.holder.set_offsets(vec![]);
+        self.holder.add_css_class("browsing");
+        self.wake();
+    }
+
+    /// Follows the song for one frame: the row being sung, its words, and the scroll. Whether
+    /// there is more to do on the next.
+    fn frame(&self) -> bool {
+        let now = now();
+        let p = player();
+        let (t, playing) = {
+            let st = p.st.borrow();
+            // In the lyrics' own time: moved by an offset, or mapped through the user's taps.
+            (st.lyric_time(p.position()), st.playing)
+        };
+        let Some(t) = t else {
+            self.jump.set(false);
+            return false;
+        };
+        let rows = self.rows.borrow();
+        if !self.synced.get() {
+            self.jump.set(false);
+            return false;
+        }
+        if let Some(until) = self.browse_until.get()
+            && now >= until
+        {
+            self.browse_until.set(None);
+            self.holder.remove_css_class("browsing");
+            self.scroll_to(rows.len(), self.focal.get().unwrap_or(0), None, now, true);
+        }
+        let focal = rows
+            .iter()
+            .rposition(|r| r.start.is_some_and(|s| s <= t + LEAD));
+        if focal != self.focal.get() || self.jump.get() {
+            self.focus(&rows, focal, now);
+        }
+        match focal.and_then(|f| rows.get(f)).map(|r| (&r.kind, r.start)) {
+            Some((RowKind::Line(Some(s)), _)) => s.paint(t, if self.big { 3.2 } else { 2.2 }),
+            Some((RowKind::Dots { reveal, marks, end }, Some(start))) => {
+                paint_dots(reveal, marks, start, *end, t, playing)
+            }
+            _ => {}
+        }
+        if let Some((i, since)) = self.leaving.get() {
+            let e = ((now - since) / EXIT).clamp(0.0, 1.0);
+            if let Some(Row {
+                kind: RowKind::Line(Some(s)),
+                ..
+            }) = rows.get(i)
+            {
+                s.settle((1.0 - e * e * (3.0 - 2.0 * e)) as f32);
+            }
+            if e >= 1.0 {
+                self.leaving.set(None);
+            }
+        }
+        let gliding = self.glide(now, rows.len());
+        playing
+            || gliding
+            || self.jump.get()
+            || self.leaving.get().is_some()
+            || self.browse_until.get().is_some()
+    }
+
+    /// Makes `focal` the row being sung: it grows and brightens, the rest dim and blur by their
+    /// distance, and the scroll glides to it.
+    fn focus(&self, rows: &[Row], focal: Option<usize>, now: f64) {
+        let prev = self.focal.replace(focal);
+        if prev != focal {
+            if let Some((i, _)) = self.leaving.take()
+                && let Some(Row {
+                    kind: RowKind::Line(Some(s)),
+                    ..
+                }) = rows.get(i)
+            {
+                s.settle(0.0);
+            }
+            match prev.and_then(|i| rows.get(i)).map(|r| &r.kind) {
+                Some(RowKind::Line(Some(s))) => {
+                    s.settle(1.0);
+                    self.leaving.set(prev.map(|i| (i, now)));
+                }
+                Some(RowKind::Dots { reveal, .. }) => reveal.set_reveal_child(false),
+                _ => {}
+            }
+        }
+        let at = focal.unwrap_or(0);
+        for (i, r) in rows.iter().enumerate() {
+            let w = &r.widget;
+            set_class(w, "on", Some(i) == focal);
+            set_class(w, "past", focal.is_some_and(|f| i < f));
+            let d = i.abs_diff(at).min(4);
+            for k in 1..=4 {
+                set_class(w, &format!("blur-{k}"), k == d);
+            }
+        }
+        let glide = !self.jump.get();
+        if self.scroll_to(rows.len(), at, prev.filter(|_| glide), now, glide) {
+            self.jump.set(false);
+        }
+    }
+
+    /// Moves the scroll so row `at` sits at the reading height: a glide rippling out from the
+    /// line left, or a jump. False when the rows haven't been laid out yet.
+    fn scroll_to(&self, n: usize, at: usize, prev: Option<usize>, now: f64, glide: bool) -> bool {
+        if self.browse_until.get().is_some() {
+            return true;
+        }
+        let (Some(top), true) = (self.holder.top(at), self.holder.laid_out(n)) else {
+            return false;
+        };
+        let Some(origin) = self
+            .holder
+            .compute_point(&self.scroll, &gtk::graphene::Point::zero())
+        else {
+            return false;
+        };
+        let adj = self.scroll.vadjustment();
+        let anchor = if self.big { 0.34 } else { 0.28 };
+        let to = (origin.y() as f64 + adj.value() + top as f64 - adj.page_size() * anchor)
+            .clamp(0.0, (adj.upper() - adj.page_size()).max(0.0));
+        let mut waves = self.waves.borrow_mut();
+        if waves.is_empty() {
+            self.base.set(adj.value());
+        }
+        if !glide {
+            waves.clear();
+            self.base.set(to);
+            adj.set_value(to);
+            self.holder.set_offsets(vec![]);
+            return true;
+        }
+        let delta = to - self.base.get() - waves.iter().map(|w| w.delta).sum::<f64>();
+        if delta.abs() >= 0.5 {
+            waves.push(Wave {
+                delta,
+                start: now,
+                delays: (0..n).map(|i| stagger(i, at, prev)).collect(),
+            });
+        }
+        true
+    }
+
+    /// Moves the scroll and each row along the waves under way. Whether any are left.
+    fn glide(&self, now: f64, n: usize) -> bool {
+        let mut waves = self.waves.borrow_mut();
+        if waves.is_empty() {
+            return false;
+        }
+        let mut base = self.base.get();
+        waves.retain(|w| {
+            let done = now - w.start >= SETTLE + w.delays.iter().copied().fold(0.0, f64::max);
+            if done {
+                base += w.delta;
+            }
+            !done
+        });
+        self.base.set(base);
+        self.scroll.vadjustment().set_value(
+            base + waves
+                .iter()
+                .map(|w| w.delta * spring(now - w.start))
+                .sum::<f64>(),
+        );
+        // Each row is drawn where the scroll was when it set off, its delay ago.
+        self.holder.set_offsets(
+            (0..n)
+                .map(|i| {
+                    waves
+                        .iter()
+                        .map(|w| {
+                            let d = w.delays.get(i).copied().unwrap_or(0.0);
+                            w.delta * (spring(now - w.start) - spring(now - w.start - d))
+                        })
+                        .sum::<f64>() as f32
+                })
+                .collect(),
+        );
+        !waves.is_empty()
     }
 }
 
-/// The lyric source menu (本機歌詞, LRCLIB …), when there is more than one version.
+/// The lyrics' menu, as the Nekoland dock's: what this recording is judged to be and on what,
+/// every version found (its kind, source, and length against the song's), plain text, aligning
+/// another take by hand and, for lyrics of this recording, moving them in time.
 fn source_menu(class: &str) -> gtk::MenuButton {
     let b = gtk::MenuButton::builder()
         .icon_name("nc-quote-symbolic")
@@ -977,41 +1511,181 @@ fn source_menu(class: &str) -> gtk::MenuButton {
         .build();
     let update = {
         let b = b.clone();
-        let shown = Cell::new((u64::MAX, usize::MAX));
+        let shown = Cell::new(u64::MAX);
         move || {
             let p = player();
             let st = p.st.borrow();
-            // Redrawn only when the versions change, so an open menu isn't swapped under the pointer.
-            if shown.replace((st.lyrics_rev, st.selected_lyrics))
-                == (st.lyrics_rev, st.selected_lyrics)
-            {
+            // Redrawn only when the lyrics change, so an open menu isn't swapped under the pointer.
+            if shown.replace(st.lyrics_rev) == st.lyrics_rev {
                 return;
             }
-            b.set_visible(st.lyrics.len() > 1);
-            let col = ui::vbox(2);
-            let mut first: Option<gtk::CheckButton> = None;
-            for (i, v) in st.lyrics.iter().enumerate() {
-                let c = gtk::CheckButton::builder()
-                    .label(
-                        v.source_name()
-                            .map(str::to_string)
-                            .unwrap_or_else(|| format!("歌詞版本 {}", i + 1)),
-                    )
-                    .active(i == st.selected_lyrics)
-                    .build();
-                if let Some(f) = &first {
-                    c.set_group(Some(f));
-                } else {
-                    first = Some(c.clone());
-                }
-                c.connect_toggled(move |c| {
-                    if c.is_active() {
-                        player().select_lyrics(i);
+            b.set_visible(st.lyrics().is_some_and(|l| !l.lines.is_empty()));
+            let Some(chosen) = st.lyrics() else { return };
+            let (length, set) = (st.length(), &st.lyric_setting);
+            let mode = chosen.mode(length, set);
+            let menu = ui::vbox(0);
+            menu.add_css_class("lyric-menu");
+            let button = b.downgrade();
+            let row =
+                |label: &str, detail: &str, checked: bool, enabled: bool, act: Box<dyn Fn()>| {
+                    let check = gtk::Image::from_icon_name("object-select-symbolic");
+                    check.set_opacity(if checked { 1.0 } else { 0.0 });
+                    let line = ui::hbox(8);
+                    line.append(&check);
+                    line.append(
+                        &gtk::Label::builder()
+                            .label(label)
+                            .xalign(0.0)
+                            .hexpand(true)
+                            .build(),
+                    );
+                    if !detail.is_empty() {
+                        line.append(&ui::label(detail, &["dim-label", "numeric"]));
                     }
-                });
-                col.append(&c);
+                    let r = gtk::Button::builder()
+                        .css_classes(["flat", "menu-row"])
+                        .accessible_role(gtk::AccessibleRole::MenuItemRadio)
+                        .sensitive(enabled)
+                        .child(&line)
+                        .build();
+                    r.update_state(&[gtk::accessible::State::Checked(if checked {
+                        gtk::AccessibleTristate::True
+                    } else {
+                        gtk::AccessibleTristate::False
+                    })]);
+                    let button = button.clone();
+                    r.connect_clicked(move |_| {
+                        if let Some(b) = button.upgrade() {
+                            b.popdown();
+                        }
+                        act();
+                    });
+                    r
+                };
+            if let Some((kind, by)) = st
+                .current()
+                .and_then(|t| recording_kind(&t.title, &t.album, length, &st.lyrics))
+            {
+                let kind = if kind.starts_with('L') {
+                    format!(" {kind}")
+                } else {
+                    kind.to_string()
+                };
+                menu.append(&ui::label(
+                    &format!("這首是{kind}（依{by}）"),
+                    &["dim-label", "lyric-menu-why"],
+                ));
             }
-            b.set_popover(Some(&gtk::Popover::builder().child(&col).build()));
+            // Each source's takes together, in the order the sources came, its best first: timed
+            // to this recording, timed by word, then nearest in length.
+            let first = |i: usize| {
+                st.lyrics
+                    .iter()
+                    .position(|v| v.source == st.lyrics[i].source)
+            };
+            let mut order: Vec<usize> = (0..st.lyrics.len()).collect();
+            order.sort_by_key(|&i| {
+                let v = &st.lyrics[i];
+                (
+                    first(i),
+                    !v.fits(length),
+                    !v.synced,
+                    !v.words,
+                    ((v.duration - length).abs() * 10.0) as i64,
+                )
+            });
+            let versions = ui::vbox(0);
+            for i in order {
+                let v = &st.lyrics[i];
+                let words = if v.words { " · 逐字" } else { "" };
+                let text = if v.synced { "" } else { " · 純文字" };
+                let source = v.source_name().unwrap_or(&v.source);
+                let detail = if v.duration > 5.0 {
+                    let fit = if v.fits(length) {
+                        "相符".to_string()
+                    } else {
+                        format!("差 {}", clock((v.duration - length).abs()))
+                    };
+                    format!("{} · {fit}", clock(v.duration))
+                } else {
+                    String::new()
+                };
+                let checked = i == st.selected_lyrics && !set.plain && mode != LyricMode::Aligned;
+                versions.append(&row(
+                    &format!("{} · {source}{words}{text}", v.version_name()),
+                    &detail,
+                    checked,
+                    true,
+                    Box::new(move || player().select_lyrics(i)),
+                ));
+            }
+            menu.append(
+                &gtk::ScrolledWindow::builder()
+                    .child(&versions)
+                    .hscrollbar_policy(gtk::PolicyType::Never)
+                    .propagate_natural_height(true)
+                    .max_content_height(6 * 34)
+                    .build(),
+            );
+            menu.append(&row(
+                "純文字",
+                "",
+                set.plain,
+                true,
+                Box::new(|| {
+                    player().set_lyrics(|st| {
+                        st.lyric_setting.plain = true;
+                        st.aligning = false;
+                    })
+                }),
+            ));
+            menu.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+            menu.append(&row(
+                "手動對齊",
+                "",
+                mode == LyricMode::Aligned,
+                chosen.synced && !chosen.fits(length),
+                Box::new(|| {
+                    player().set_lyrics(|st| {
+                        st.lyric_setting.plain = false;
+                        st.aligning = true;
+                    })
+                }),
+            ));
+            menu.append(&row(
+                "重設對齊",
+                "",
+                false,
+                !set.anchors.is_empty(),
+                Box::new(|| {
+                    player().set_lyrics(|st| {
+                        st.lyric_setting.anchors.clear();
+                        st.aligning = false;
+                    })
+                }),
+            ));
+            if mode == LyricMode::Synced {
+                menu.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+                let offset = set.offset;
+                let shift = |label: &str, by: f64| {
+                    // The offset so far is shown on the way it was moved.
+                    let detail = if offset != 0.0 && offset.signum() == by.signum() {
+                        format!("{offset:+.1} 秒")
+                    } else {
+                        String::new()
+                    };
+                    row(
+                        label,
+                        &detail,
+                        false,
+                        true,
+                        Box::new(move || player().set_lyrics(|st| st.lyric_setting.offset += by)),
+                    )
+                };
+                menu.append(&shift("歌詞提早 0.5 秒", -0.5));
+                menu.append(&shift("歌詞延後 0.5 秒", 0.5));
+            }
+            b.set_popover(Some(&gtk::Popover::builder().child(&menu).build()));
         }
     };
     update();
@@ -1019,73 +1693,93 @@ fn source_menu(class: &str) -> gtk::MenuButton {
     b
 }
 
-/// A lyric line as pieces, each kanji run with its reading over it. Kana and punctuation go
-/// one character at a time and Latin a word at a time, so the line still wraps like text.
-fn ruby_line(pieces: &[Ruby], style: Reading) -> ui::Flow {
-    let flow = ui::Flow::new();
-    let piece = |text: &str, kana: &str| {
-        ui::ruby(
-            &gtk::Label::builder()
-                .label(kana)
-                .css_classes(["lyric-kana"])
-                .build(),
-            &gtk::Label::builder()
-                .label(text)
-                .css_classes(["lyric-text"])
-                .build(),
-        )
+/// While another take's lyrics wait to be aligned: what to tap, and 取消 while re-aligning.
+fn align_bar() -> gtk::Box {
+    let bar = ui::hbox(12);
+    bar.add_css_class("lyric-align-bar");
+    bar.set_halign(gtk::Align::Center);
+    bar.set_valign(gtk::Align::End);
+    bar.append(&ui::label("點正在唱的那句", &["heading"]));
+    let cancel = gtk::Button::builder()
+        .label("取消")
+        .css_classes(["pill", "small"])
+        .build();
+    cancel.connect_clicked(|_| player().set_lyrics(|st| st.aligning = false));
+    bar.append(&cancel);
+    let show = move |bar: &gtk::Box| {
+        let p = player();
+        let st = p.st.borrow();
+        let mode = st.lyric_mode();
+        bar.set_visible(st.aligning || mode == Some(LyricMode::Unaligned));
+        cancel.set_visible(st.aligning);
     };
-    for p in pieces {
-        if !p.kana.is_empty() {
-            flow.append(&piece(&p.text, &style.text(&p.kana)));
-            continue;
-        }
-        let mut word = String::new();
-        for c in p.text.chars() {
-            word.push(c);
-            if !c.is_ascii_alphanumeric() {
-                flow.append(&piece(&word, ""));
-                word.clear();
-            }
-        }
-        if !word.is_empty() {
-            flow.append(&piece(&word, ""));
-        }
-    }
-    flow
+    show(&bar);
+    player().changed.watch(&bar, show);
+    bar
 }
 
-/// 日文讀音 for the stage: shown when the lyrics carry readings, as on the Mac.
-fn reading_menu() -> gtk::MenuButton {
+/// 翻譯 for the lyrics, shown when they carry translations; every lyric view follows it.
+fn translate_button(class: &str) -> gtk::ToggleButton {
+    let b = gtk::ToggleButton::builder()
+        .icon_name("nc-translate-symbolic")
+        .tooltip_text("翻譯")
+        .css_classes(["circular", class])
+        .active(TRANSLATE.with(Cell::get))
+        .build();
+    b.connect_toggled(|b| {
+        let on = b.is_active();
+        if TRANSLATE.with(|t| t.replace(on)) != on {
+            api::update_settings(|s| s.lyric_translation = Some(on));
+            // Every lyric view redraws on this, and the other buttons follow.
+            player().changed.emit();
+        }
+    });
+    let sync = |b: &gtk::ToggleButton| {
+        b.set_active(TRANSLATE.with(Cell::get));
+        let p = player();
+        let st = p.st.borrow();
+        b.set_visible(st.lyrics().is_some_and(|l| l.has_translation()));
+    };
+    sync(&b);
+    player().changed.watch(&b, sync);
+    b
+}
+
+/// 日文讀音: shown when the lyrics carry readings, as on the Mac.
+fn reading_menu(class: &str) -> gtk::MenuButton {
     let col = ui::vbox(2);
-    let mut first: Option<gtk::CheckButton> = None;
+    let mut checks: Vec<(Reading, gtk::CheckButton)> = vec![];
     for r in Reading::ALL {
         let c = gtk::CheckButton::builder()
             .label(r.title())
             .active(READING.with(Cell::get) == r)
             .build();
-        if let Some(f) = &first {
+        if let Some((_, f)) = checks.first() {
             c.set_group(Some(f));
-        } else {
-            first = Some(c.clone());
         }
         c.connect_toggled(move |c| {
-            if c.is_active() {
-                READING.with(|x| x.set(r));
+            if c.is_active() && READING.with(|x| x.replace(r)) != r {
                 api::update_settings(|s| s.lyric_reading = r.key().into());
-                // Every lyric view redraws on this.
+                // Every lyric view redraws on this, and the other menus follow.
                 player().changed.emit();
             }
         });
         col.append(&c);
+        checks.push((r, c));
     }
     let b = gtk::MenuButton::builder()
         .child(&gtk::Label::new(Some("あ")))
         .tooltip_text("日文讀音")
-        .css_classes(["flat", "circular", "stage-round"])
+        .css_classes(["flat", "circular", class])
         .popover(&gtk::Popover::builder().child(&col).build())
         .build();
-    let has_kana = |b: &gtk::MenuButton| {
+    let sync = move |b: &gtk::MenuButton| {
+        let on = READING.with(Cell::get);
+        for (r, c) in &checks {
+            if *r == on {
+                c.set_active(true);
+            }
+        }
         let p = player();
         let st = p.st.borrow();
         b.set_visible(
@@ -1093,8 +1787,8 @@ fn reading_menu() -> gtk::MenuButton {
                 .is_some_and(|l| l.lines.iter().any(|x| !x.kana.is_empty())),
         );
     };
-    has_kana(&b);
-    player().changed.watch(&b, has_kana);
+    sync(&b);
+    player().changed.watch(&b, sync);
     b
 }
 
@@ -1112,8 +1806,11 @@ fn lyrics_pane(m: &M) -> gtk::Widget {
     let m2 = m.clone();
     full.connect_clicked(move |_| m2.show_stage(true));
     bar.pack_end(&full);
+    bar.pack_end(&reading_menu("flat"));
+    bar.pack_end(&translate_button("flat"));
     bar.pack_end(&source_menu("flat"));
     o.add_overlay(&bar);
+    o.add_overlay(&align_bar());
     // Keeps the view alive with its widgets.
     let keep = view.clone();
     o.connect_destroy(move |_| {
@@ -1409,23 +2106,8 @@ pub fn stage(m: &M) -> gtk::Widget {
     top.set_valign(gtk::Align::Start);
     top.add_css_class("stage-top");
     top.append(&source_menu("stage-round"));
-    let translate = gtk::ToggleButton::builder()
-        .icon_name("nc-translate-symbolic")
-        .tooltip_text("翻譯")
-        .css_classes(["circular", "stage-round"])
-        .active(TRANSLATE.with(Cell::get))
-        .build();
-    let v2 = view.clone();
-    translate.connect_toggled(move |b| {
-        TRANSLATE.with(|t| t.set(b.is_active()));
-        let on = b.is_active();
-        api::update_settings(|s| s.lyric_translation = Some(on));
-        if let Some(v) = v2.borrow().as_ref() {
-            v.rebuild();
-        }
-    });
-    top.append(&translate);
-    top.append(&reading_menu());
+    top.append(&translate_button("stage-round"));
+    top.append(&reading_menu("stage-round"));
     let close = gtk::Button::builder()
         .icon_name("go-down-symbolic")
         .tooltip_text("關閉")
@@ -1435,6 +2117,7 @@ pub fn stage(m: &M) -> gtk::Widget {
     close.connect_clicked(move |_| m2.show_stage(false));
     top.append(&close);
     o.add_overlay(&top);
+    o.add_overlay(&align_bar());
 
     // The song, transport and audio spec in one strip, over a hairline of the song's progress.
     let strip = ui::vbox(0);
@@ -1483,14 +2166,13 @@ pub fn stage(m: &M) -> gtk::Widget {
     o.add_controller(keys);
 
     let update = {
-        let (m, cover, title, artist, spec, play, translate) = (
+        let (m, cover, title, artist, spec, play) = (
             m.clone(),
             cover.clone(),
             title.clone(),
             artist.clone(),
             spec.clone(),
             play.clone(),
-            translate.clone(),
         );
         let shown = RefCell::new(String::new());
         move || {
@@ -1506,7 +2188,6 @@ pub fn stage(m: &M) -> gtk::Widget {
             title.set_label(&t.title);
             artist.set_label(&t.artist);
             spec.set_label(&detailed_spec(&t));
-            translate.set_visible(st.lyrics().is_some_and(|l| l.has_translation()));
             play.set_icon_name(if st.playing {
                 "media-playback-pause-symbolic"
             } else {
@@ -1540,4 +2221,32 @@ pub fn stage(m: &M) -> gtk::Widget {
     });
     o.set_focusable(true);
     o.upcast()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_scroll_springs_into_place() {
+        assert_eq!(spring(0.0), 0.0);
+        // A little past the line, then back, and resting without a jump at the end.
+        assert!((1..80).any(|i| spring(i as f64 * 0.01) > 1.0));
+        assert!((spring(SETTLE - 0.001) - 1.0).abs() < 0.001);
+    }
+
+    #[test]
+    fn rows_follow_one_after_another() {
+        // Forward from line 3 to 4: the line and those above go at once, those below in turn.
+        assert_eq!(stagger(2, 4, Some(3)), 0.0);
+        assert_eq!(stagger(4, 4, Some(3)), 0.0);
+        assert!((stagger(6, 4, Some(3)) - 2.0 * 0.042).abs() < 1e-9);
+        assert!((stagger(40, 4, Some(3)) - 6.0 * 0.042).abs() < 1e-9);
+        // Back: those above follow instead.
+        assert!(stagger(2, 4, Some(5)) > 0.0);
+        assert_eq!(stagger(6, 4, Some(5)), 0.0);
+        // A long jump, or the first line, moves everything together.
+        assert_eq!(stagger(6, 4, Some(20)), 0.0);
+        assert_eq!(stagger(6, 4, None), 0.0);
+    }
 }

@@ -1004,7 +1004,6 @@ impl Row {
         big: bool,
     ) -> Row {
         let b = ui::vbox(if big { 6 } else { 2 });
-        b.add_css_class("lyric-line");
         // Each kanji run's reading sits over it; without the pieces, the whole line's
         // reading sits above the line, as on the Mac.
         let ruby = reading != Reading::Off
@@ -1068,11 +1067,13 @@ impl Row {
             b.add_controller(click);
             b.set_cursor_from_name(Some("pointer"));
         }
+        let row = ui::Blurred::new(&b);
+        row.add_css_class("lyric-line");
         if !synced {
-            b.add_css_class("on");
+            row.add_css_class("on");
         }
         Row {
-            widget: b.upcast(),
+            widget: row.upcast(),
             start: line.time.filter(|_| synced),
             kind: RowKind::Line(sweep),
         }
@@ -1318,7 +1319,7 @@ impl LyricView {
         self.waves.borrow_mut().clear();
         self.base.set(self.scroll.vadjustment().value());
         self.holder.set_offsets(vec![]);
-        self.holder.add_css_class("browsing");
+        self.blur(&self.rows.borrow(), self.focal.get().unwrap_or(0));
         self.wake();
     }
 
@@ -1345,7 +1346,7 @@ impl LyricView {
             && now >= until
         {
             self.browse_until.set(None);
-            self.holder.remove_css_class("browsing");
+            self.blur(&rows, self.focal.get().unwrap_or(0));
             self.scroll_to(rows.len(), self.focal.get().unwrap_or(0), None, now, true);
         }
         let focal = rows
@@ -1409,14 +1410,30 @@ impl LyricView {
             let w = &r.widget;
             set_class(w, "on", Some(i) == focal);
             set_class(w, "past", focal.is_some_and(|f| i < f));
-            let d = i.abs_diff(at).min(4);
-            for k in 1..=4 {
-                set_class(w, &format!("blur-{k}"), k == d);
-            }
         }
+        self.blur(rows, at);
         let glide = !self.jump.get();
         if self.scroll_to(rows.len(), at, prev.filter(|_| glide), now, glide) {
             self.jump.set(false);
+        }
+    }
+
+    /// Blurs the lines by their distance from row `at`; none while the reader scrolls by hand.
+    fn blur(&self, rows: &[Row], at: usize) {
+        let radii = if self.big {
+            [0.0, 1.3, 2.6, 3.9, 4.2]
+        } else {
+            [0.0, 1.1, 2.2, 3.4, 3.6]
+        };
+        let browsing = self.browse_until.get().is_some();
+        for (i, r) in rows.iter().enumerate() {
+            if let Some(w) = r.widget.downcast_ref::<ui::Blurred>() {
+                w.set_radius(if browsing {
+                    0.0
+                } else {
+                    radii[i.abs_diff(at).min(4)]
+                });
+            }
         }
     }
 
@@ -1845,6 +1862,9 @@ fn backdrop(m: &M, px: i32, stage: bool) -> gtk::Widget {
         .can_shrink(true)
         .css_classes(["backdrop-art"])
         .build();
+    let art = ui::Blurred::new(&pic);
+    art.set_radius(60.0);
+    art.set_can_target(false);
     let tint = Rc::new(Cell::new(if stage { NO_AMBIENT } else { (0.0, 0.0, 0.0) }));
     let area = gtk::DrawingArea::new();
     let t2 = tint.clone();
@@ -1897,7 +1917,7 @@ fn backdrop(m: &M, px: i32, stage: bool) -> gtk::Widget {
         .overflow(gtk::Overflow::Hidden)
         .build();
     if !stage {
-        o.add_overlay(&pic);
+        o.add_overlay(&art);
     }
     let dim = if stage { "stage-dim" } else { "backdrop-dim" };
     o.add_overlay(&gtk::Box::builder().css_classes([dim]).build());

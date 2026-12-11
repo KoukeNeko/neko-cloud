@@ -452,6 +452,102 @@ impl Lines {
     }
 }
 
+mod blurred_imp {
+    use gtk::{glib, graphene, prelude::*, subclass::prelude::*};
+    use std::cell::Cell;
+
+    #[derive(Default)]
+    pub struct Blurred {
+        pub radius: Cell<f64>,
+    }
+
+    #[glib::object_subclass]
+    impl ObjectSubclass for Blurred {
+        const NAME: &'static str = "NekoBlurred";
+        type Type = super::Blurred;
+        type ParentType = gtk::Widget;
+    }
+
+    impl ObjectImpl for Blurred {
+        fn dispose(&self) {
+            while let Some(c) = self.obj().first_child() {
+                c.unparent();
+            }
+        }
+    }
+
+    impl WidgetImpl for Blurred {
+        // A wrapping child's height depends on its width; GTK measures that only if asked.
+        fn request_mode(&self) -> gtk::SizeRequestMode {
+            self.obj()
+                .first_child()
+                .map_or(gtk::SizeRequestMode::ConstantSize, |c| c.request_mode())
+        }
+
+        fn measure(&self, orientation: gtk::Orientation, for_size: i32) -> (i32, i32, i32, i32) {
+            self.obj()
+                .first_child()
+                .map_or((0, 0, -1, -1), |c| c.measure(orientation, for_size))
+        }
+
+        fn size_allocate(&self, width: i32, height: i32, baseline: i32) {
+            if let Some(c) = self.obj().first_child() {
+                c.allocate(width, height, baseline, None);
+            }
+        }
+
+        // GSK redoes a blur node on every frame it draws, even one that only moved; at 2x a
+        // pane of blurred lyric lines took 30 ms a frame. So the blur is drawn once into a
+        // texture, here, which runs only when the child changes; moving it reuses the texture.
+        fn snapshot(&self, s: &gtk::Snapshot) {
+            let o = self.obj();
+            let Some(child) = o.first_child() else { return };
+            let r = self.radius.get();
+            let native = o.native();
+            let renderer = native.as_ref().and_then(|n| n.renderer());
+            // Sharp while pointed at: the lyric lines' :hover colour redraws them, and this with them.
+            let hovered = o.state_flags().contains(gtk::StateFlags::PRELIGHT);
+            let (Some(renderer), true) = (renderer, r > 0.0 && !hovered) else {
+                return o.snapshot_child(&child, s);
+            };
+            let scale = native.and_then(|n| n.surface()).map_or(1.0, |s| s.scale()) as f32;
+            // `r` is CSS blur()'s, a standard deviation; GSK takes twice that. It fades out by 3σ.
+            let m = 3.0 * r as f32;
+            let (w, h) = (o.width() as f32 + 2.0 * m, o.height() as f32 + 2.0 * m);
+            let sub = gtk::Snapshot::new();
+            sub.scale(scale, scale);
+            sub.push_blur(2.0 * r);
+            o.snapshot_child(&child, &sub);
+            sub.pop();
+            let Some(node) = sub.to_node() else { return };
+            let area = graphene::Rect::new(-m * scale, -m * scale, w * scale, h * scale);
+            let texture = renderer.render_texture(node, Some(&area));
+            s.append_texture(&texture, &graphene::Rect::new(-m, -m, w, h));
+        }
+    }
+}
+
+glib::wrapper! {
+    /// Its child blurred by `radius` (0: sharp), and sharp while the pointer is over it.
+    pub struct Blurred(ObjectSubclass<blurred_imp::Blurred>)
+        @extends gtk::Widget,
+        @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget;
+}
+
+impl Blurred {
+    pub fn new(child: &impl IsA<gtk::Widget>) -> Blurred {
+        let b: Blurred = glib::Object::new();
+        child.set_parent(&b);
+        b
+    }
+
+    pub fn set_radius(&self, r: f64) {
+        if self.imp().radius.replace(r) != r {
+            self.queue_draw();
+        }
+    }
+}
+
 mod fade_imp {
     use gtk::{gdk, glib, graphene, gsk, prelude::*, subclass::prelude::*};
 

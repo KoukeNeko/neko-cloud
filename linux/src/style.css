@@ -344,7 +344,7 @@ scale.horizontal.capsule-progress { margin: 0; }
 .queue-row:hover { background: color-mix(in srgb, currentColor 7%, transparent); }
 
 /* lyrics: the cover blurred behind them, the sung line bright */
-.backdrop-art { filter: blur(60px) saturate(1.3); opacity: 0.5; }
+.backdrop-art { filter: saturate(1.3); opacity: 0.5; }
 .backdrop-dim { background: rgba(0, 0, 0, 0.45); }
 .stage-dim { background: rgba(0, 0, 0, 0.35); }
 .lyrics-pane, .stage { color: white; }
@@ -355,16 +355,12 @@ button.stage-round:checked, menubutton.stage-round > button:checked { background
 .pane-lines { padding: 56px 22px 120px; }
 /* As Music.app's: the line being sung springs up to full size and brightness; the others sit
    smaller, dimmer (those sung dimmest) and blurred by their distance from it. */
-.lyric-line { color: rgba(255, 255, 255, 0.38); transform: scale(0.94); transform-origin: left center; transition: filter 520ms ease-out, color 520ms ease-out, transform 520ms cubic-bezier(0.3, 1.25, 0.6, 1); }
+.lyric-line { color: rgba(255, 255, 255, 0.38); transform: scale(0.94); transform-origin: left center; transition: color 520ms ease-out, transform 520ms cubic-bezier(0.3, 1.25, 0.6, 1); }
 .lyric-line.past { color: rgba(255, 255, 255, 0.28); }
 .lyric-line.on { color: white; transform: scale(1); }
 .lyric-line.on .lyric-text { text-shadow: 0 0 10px rgba(255, 255, 255, 0.24); }
 .lyric-text { font-size: 22px; font-weight: 900; }
 .lyric-tr { font-size: 13px; font-weight: 600; opacity: 0.7; }
-.lyric-line.blur-1 { filter: blur(1.1px); }
-.lyric-line.blur-2 { filter: blur(2.2px); }
-.lyric-line.blur-3 { filter: blur(3.4px); }
-.lyric-line.blur-4 { filter: blur(3.6px); }
 .no-lyrics { color: rgba(255, 255, 255, 0.45); font-size: 15px; }
 .lyric-dots { padding: 6px 0; }
 .lyric-dot { min-width: 9px; min-height: 9px; border-radius: 99px; background: white; }
@@ -376,14 +372,9 @@ button.stage-round:checked, menubutton.stage-round > button:checked { background
 .stage-lines .lyric-tr { font-size: 18px; }
 .lyric-kana { font-size: 11px; font-weight: 600; opacity: 0.8; }
 .stage-lines .lyric-kana { font-size: 13px; }
-.stage-lines .lyric-line.blur-1 { filter: blur(1.3px); }
-.stage-lines .lyric-line.blur-2 { filter: blur(2.6px); }
-.stage-lines .lyric-line.blur-3 { filter: blur(3.9px); }
-.stage-lines .lyric-line.blur-4 { filter: blur(4.2px); }
 .stage-lines .lyric-dot { min-width: 12px; min-height: 12px; }
-/* Pointed at, or scrolled through by hand, the lines come into focus. */
-.lyric-line:hover:not(.on) { color: rgba(255, 255, 255, 0.82); filter: none; }
-.browsing .lyric-line:not(.on) { filter: none; }
+/* Pointed at, or scrolled through by hand, the lines come into focus (blur: LyricView::blur). */
+.lyric-line:hover:not(.on) { color: rgba(255, 255, 255, 0.82); }
 .stage-top { margin: 14px 18px; }
 .stage-top button, .stage-top menubutton > button { min-width: 34px; min-height: 34px; }
 .stage-strip { padding: 40px 24px 0; background: linear-gradient(to bottom, transparent, rgba(0, 0, 0, 0.5)); color: white; }

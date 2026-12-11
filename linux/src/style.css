@@ -51,8 +51,6 @@
 .account-menu contents { padding: 6px; min-width: 240px; }
 .account-menu .who { padding: 8px 12px 10px; }
 .menu-row { padding: 6px 12px; border-radius: 6px; font-weight: normal; }
-.lyric-menu { min-width: 360px; }
-.lyric-menu-why { padding: 6px 12px; }
 .lyric-align-bar { margin-bottom: 28px; padding: 6px 6px 6px 16px; border-radius: 999px; background: alpha(black, 0.5); color: white; }
 .badge {
   background: var(--accent-bg-color);

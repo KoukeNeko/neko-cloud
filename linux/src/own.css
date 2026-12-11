@@ -14,3 +14,14 @@ dropdown.format-menu > button {
   background-color: color-mix(in srgb, currentColor 10%, transparent);
 }
 dropdown.format-menu arrow { -gtk-icon-size: 12px; }
+
+/* The lyrics bar's buttons sit in a row with the window buttons, so they take their size and
+ * spacing: 24px circles, 8px apart. */
+.lyrics-bar button.flat,
+.lyrics-bar menubutton > button {
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0;
+  border-radius: 999px;
+}
+.lyrics-bar .end { border-spacing: 8px; }

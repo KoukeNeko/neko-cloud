@@ -8,7 +8,7 @@ use super::{M, Pane, Route, player};
 use crate::api;
 use crate::ui;
 use adw::prelude::*;
-use gtk::{gdk, glib};
+use gtk::{gdk, gio, glib};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -1525,6 +1525,7 @@ fn source_menu(class: &str) -> gtk::MenuButton {
         .icon_name("nc-quote-symbolic")
         .tooltip_text("歌詞來源")
         .css_classes(["flat", "circular", class])
+        .valign(gtk::Align::Center)
         .build();
     let update = {
         let b = b.clone();
@@ -1540,59 +1541,61 @@ fn source_menu(class: &str) -> gtk::MenuButton {
             let Some(chosen) = st.lyrics() else { return };
             let (length, set) = (st.length(), &st.lyric_setting);
             let mode = chosen.mode(length, set);
-            let menu = ui::vbox(0);
-            menu.add_css_class("lyric-menu");
-            let button = b.downgrade();
-            let row =
-                |label: &str, detail: &str, checked: bool, enabled: bool, act: Box<dyn Fn()>| {
-                    let check = gtk::Image::from_icon_name("object-select-symbolic");
-                    check.set_opacity(if checked { 1.0 } else { 0.0 });
-                    let line = ui::hbox(8);
-                    line.append(&check);
-                    line.append(
-                        &gtk::Label::builder()
-                            .label(label)
-                            .xalign(0.0)
-                            .hexpand(true)
-                            .build(),
-                    );
-                    if !detail.is_empty() {
-                        line.append(&ui::label(detail, &["dim-label", "numeric"]));
-                    }
-                    let r = gtk::Button::builder()
-                        .css_classes(["flat", "menu-row"])
-                        .accessible_role(gtk::AccessibleRole::MenuItemRadio)
-                        .sensitive(enabled)
-                        .child(&line)
-                        .build();
-                    r.update_state(&[gtk::accessible::State::Checked(if checked {
-                        gtk::AccessibleTristate::True
-                    } else {
-                        gtk::AccessibleTristate::False
-                    })]);
-                    let button = button.clone();
-                    r.connect_clicked(move |_| {
-                        if let Some(b) = button.upgrade() {
-                            b.popdown();
-                        }
-                        act();
-                    });
-                    r
-                };
-            if let Some((kind, by)) = st
-                .current()
-                .and_then(|t| recording_kind(&t.title, &t.album, length, &st.lyrics))
-            {
-                let kind = if kind.starts_with('L') {
-                    format!(" {kind}")
-                } else {
-                    kind.to_string()
-                };
-                menu.append(&ui::label(
-                    &format!("這首是{kind}（依{by}）"),
-                    &["dim-label", "lyric-menu-why"],
-                ));
+
+            let group = gio::SimpleActionGroup::new();
+            // The version shown: its index, -1 for 純文字, none while another take is aligned by hand.
+            let picked: i32 = if set.plain {
+                -1
+            } else if mode == LyricMode::Aligned {
+                -2
+            } else {
+                st.selected_lyrics as i32
+            };
+            let pick = gio::SimpleAction::new_stateful(
+                "pick",
+                Some(glib::VariantTy::INT32),
+                &picked.to_variant(),
+            );
+            pick.connect_activate(|_, v| match v.and_then(|v| v.get::<i32>()) {
+                Some(-1) => player().set_lyrics(|st| {
+                    st.lyric_setting.plain = true;
+                    st.aligning = false;
+                }),
+                Some(i) if i >= 0 => player().select_lyrics(i as usize),
+                _ => {}
+            });
+            group.add_action(&pick);
+            let align = gio::SimpleAction::new_stateful(
+                "align",
+                None,
+                &(mode == LyricMode::Aligned).to_variant(),
+            );
+            align.set_enabled(chosen.synced && !chosen.fits(length));
+            align.connect_activate(|_, _| {
+                player().set_lyrics(|st| {
+                    st.lyric_setting.plain = false;
+                    st.aligning = true;
+                })
+            });
+            group.add_action(&align);
+            let reset = gio::SimpleAction::new("reset", None);
+            reset.set_enabled(!set.anchors.is_empty());
+            reset.connect_activate(|_, _| {
+                player().set_lyrics(|st| {
+                    st.lyric_setting.anchors.clear();
+                    st.aligning = false;
+                })
+            });
+            group.add_action(&reset);
+            for (name, by) in [("earlier", -0.5), ("later", 0.5)] {
+                let a = gio::SimpleAction::new(name, None);
+                a.connect_activate(move |_, _| {
+                    player().set_lyrics(|st| st.lyric_setting.offset += by)
+                });
+                group.add_action(&a);
             }
+            b.insert_action_group("lyrics", Some(&group));
+
             // Each source's takes together, in the order the sources came, its best first: timed
             // to this recording, timed by word, then nearest in length.
             let first = |i: usize| {
@@ -1611,98 +1614,59 @@ fn source_menu(class: &str) -> gtk::MenuButton {
                     ((v.duration - length).abs() * 10.0) as i64,
                 )
             });
-            let versions = ui::vbox(0);
+            let versions = gio::Menu::new();
             for i in order {
                 let v = &st.lyrics[i];
-                let words = if v.words { " · 逐字" } else { "" };
-                let text = if v.synced { "" } else { " · 純文字" };
-                let source = v.source_name().unwrap_or(&v.source);
-                let detail = if v.duration > 5.0 {
-                    let fit = if v.fits(length) {
-                        "相符".to_string()
+                let mut label = format!(
+                    "{} · {}",
+                    v.version_name(),
+                    v.source_name().unwrap_or(&v.source)
+                );
+                if v.words {
+                    label += " · 逐字";
+                }
+                if !v.synced {
+                    label += " · 純文字";
+                }
+                if v.duration > 5.0 {
+                    label += &format!(" · {}", clock(v.duration));
+                    label += &if v.fits(length) {
+                        " · 相符".to_string()
                     } else {
-                        format!("差 {}", clock((v.duration - length).abs()))
+                        format!(" · 差 {}", clock((v.duration - length).abs()))
                     };
-                    format!("{} · {fit}", clock(v.duration))
-                } else {
-                    String::new()
-                };
-                let checked = i == st.selected_lyrics && !set.plain && mode != LyricMode::Aligned;
-                versions.append(&row(
-                    &format!("{} · {source}{words}{text}", v.version_name()),
-                    &detail,
-                    checked,
-                    true,
-                    Box::new(move || player().select_lyrics(i)),
-                ));
+                }
+                // Menu labels take "_" as a mnemonic.
+                versions.append(
+                    Some(&label.replace('_', "__")),
+                    Some(&format!("lyrics.pick({i})")),
+                );
             }
-            menu.append(
-                &gtk::ScrolledWindow::builder()
-                    .child(&versions)
-                    .hscrollbar_policy(gtk::PolicyType::Never)
-                    .propagate_natural_height(true)
-                    .max_content_height(6 * 34)
-                    .build(),
-            );
-            menu.append(&row(
-                "純文字",
-                "",
-                set.plain,
-                true,
-                Box::new(|| {
-                    player().set_lyrics(|st| {
-                        st.lyric_setting.plain = true;
-                        st.aligning = false;
-                    })
-                }),
-            ));
-            menu.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
-            menu.append(&row(
-                "手動對齊",
-                "",
-                mode == LyricMode::Aligned,
-                chosen.synced && !chosen.fits(length),
-                Box::new(|| {
-                    player().set_lyrics(|st| {
-                        st.lyric_setting.plain = false;
-                        st.aligning = true;
-                    })
-                }),
-            ));
-            menu.append(&row(
-                "重設對齊",
-                "",
-                false,
-                !set.anchors.is_empty(),
-                Box::new(|| {
-                    player().set_lyrics(|st| {
-                        st.lyric_setting.anchors.clear();
-                        st.aligning = false;
-                    })
-                }),
-            ));
+            versions.append(Some("純文字"), Some("lyrics.pick(-1)"));
+            let why = st
+                .current()
+                .and_then(|t| recording_kind(&t.title, &t.album, length, &st.lyrics))
+                .map(|(kind, by)| {
+                    let kind = if kind.starts_with('L') {
+                        format!(" {kind}")
+                    } else {
+                        kind.to_string()
+                    };
+                    format!("這首是{kind}（依{by}）")
+                });
+            let menu = gio::Menu::new();
+            menu.append_section(why.as_deref(), &versions);
+            let aligning = gio::Menu::new();
+            aligning.append(Some("手動對齊"), Some("lyrics.align"));
+            aligning.append(Some("重設對齊"), Some("lyrics.reset"));
+            menu.append_section(None, &aligning);
             if mode == LyricMode::Synced {
-                menu.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
-                let offset = set.offset;
-                let shift = |label: &str, by: f64| {
-                    // The offset so far is shown on the way it was moved.
-                    let detail = if offset != 0.0 && offset.signum() == by.signum() {
-                        format!("{offset:+.1} 秒")
-                    } else {
-                        String::new()
-                    };
-                    row(
-                        label,
-                        &detail,
-                        false,
-                        true,
-                        Box::new(move || player().set_lyrics(|st| st.lyric_setting.offset += by)),
-                    )
-                };
-                menu.append(&shift("歌詞提早 0.5 秒", -0.5));
-                menu.append(&shift("歌詞延後 0.5 秒", 0.5));
+                let shift = gio::Menu::new();
+                shift.append(Some("歌詞提早 0.5 秒"), Some("lyrics.earlier"));
+                shift.append(Some("歌詞延後 0.5 秒"), Some("lyrics.later"));
+                menu.append_section(None, &shift);
             }
-            b.set_popover(Some(&gtk::Popover::builder().child(&menu).build()));
+            b.set_menu_model(Some(&menu));
         }
     };
     update();
@@ -1741,6 +1705,7 @@ fn translate_button(class: &str) -> gtk::ToggleButton {
         .icon_name("nc-translate-symbolic")
         .tooltip_text("翻譯")
         .css_classes(["circular", class])
+        .valign(gtk::Align::Center)
         .active(TRANSLATE.with(Cell::get))
         .build();
     b.connect_toggled(|b| {
@@ -1788,6 +1753,7 @@ fn reading_menu(class: &str) -> gtk::MenuButton {
         .child(&gtk::Label::new(Some("あ")))
         .tooltip_text("日文讀音")
         .css_classes(["flat", "circular", class])
+        .valign(gtk::Align::Center)
         .popover(&gtk::Popover::builder().child(&col).build())
         .build();
     let sync = move |b: &gtk::MenuButton| {
@@ -1820,6 +1786,8 @@ fn lyrics_pane(m: &M) -> gtk::Widget {
     bar.add_css_class("lyrics-bar");
     bar.set_valign(gtk::Align::Start);
     let full = ui::icon_button("view-fullscreen-symbolic", "全螢幕");
+    // Centred, not stretched to the bar, so it stays a circle beside the window buttons.
+    full.set_valign(gtk::Align::Center);
     let m2 = m.clone();
     full.connect_clicked(move |_| m2.show_stage(true));
     bar.pack_end(&full);

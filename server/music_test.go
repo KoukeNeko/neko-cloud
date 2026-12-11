@@ -135,11 +135,14 @@ func TestMusicEndToEnd(t *testing.T) {
 			}
 			writeJSON(w, 200, map[string]any{"candidates": []any{}})
 		case "/kugou/download":
-			if q.Get("id") != "1" {
-				t.Errorf("downloaded the live take")
-			}
 			lang := base64.StdEncoding.EncodeToString([]byte(`{"content":[{"type":1,"lyricContent":[["你好"]]}]}`))
-			writeJSON(w, 200, map[string]any{"content": encodeKRC("[language:" + lang + "]\n[500,1000]<0,400,0>hel<400,600,0>lo\n")})
+			word := "lo" // the live take's lines differ, so it isn't dropped as a repeat
+			if q.Get("id") == "9" {
+				word = "lo!"
+			}
+			writeJSON(w, 200, map[string]any{"content": encodeKRC("[language:" + lang + "]\n[500,1000]<0,400,0>hel<400,600,0>" + word + "\n")})
+		case "/kugou/songs":
+			writeJSON(w, 200, map[string]any{"data": map[string]any{"info": []any{}}})
 		case "/qq/search":
 			writeJSON(w, 200, map[string]any{"data": map[string]any{"song": map[string]any{"list": []any{}}}})
 		case "/netease/search":
@@ -155,12 +158,12 @@ func TestMusicEndToEnd(t *testing.T) {
 		}
 	}))
 	defer fake.Close()
-	saved := []string{kugouSearchURL, kugouDownloadURL, neteaseSearchURL, neteaseLyricURL, lrclibURL, qqSearchURL, qqLyricURL}
+	saved := []string{kugouSearchURL, kugouDownloadURL, neteaseSearchURL, neteaseLyricURL, lrclibURL, qqSearchURL, qqLyricURL, kugouSongsURL}
 	kugouSearchURL, kugouDownloadURL, neteaseSearchURL, neteaseLyricURL, lrclibURL = fake.URL+"/kugou/search", fake.URL+"/kugou/download", fake.URL+"/netease/search", fake.URL+"/netease/lyric", fake.URL+"/lrclib"
-	qqSearchURL, qqLyricURL = fake.URL+"/qq/search", fake.URL+"/qq/lyric"
+	qqSearchURL, qqLyricURL, kugouSongsURL = fake.URL+"/qq/search", fake.URL+"/qq/lyric", fake.URL+"/kugou/songs"
 	defer func() {
 		kugouSearchURL, kugouDownloadURL, neteaseSearchURL, neteaseLyricURL, lrclibURL = saved[0], saved[1], saved[2], saved[3], saved[4]
-		qqSearchURL, qqLyricURL = saved[5], saved[6]
+		qqSearchURL, qqLyricURL, kugouSongsURL = saved[5], saved[6], saved[7]
 	}()
 	s.cfg.LyricsOnline = true
 	s.db.Exec(ctx, `UPDATE tracks SET duration_ms = 30000`) // song-like lengths, so the live take (9s) is too far off
@@ -177,7 +180,7 @@ func TestMusicEndToEnd(t *testing.T) {
 		t.Fatalf("ordinary lyrics response unexpectedly returned alternatives: %v", ly)
 	}
 	// A database upgraded from the previous release has only the winning provider cached.
-	if _, err := s.db.Exec(ctx, `UPDATE track_lyrics SET body = body->'options'->0 WHERE track_id=$1`, id); err != nil {
+	if _, err := s.db.Exec(ctx, `UPDATE track_lyrics SET body = body - 'options' - 'asked' - 'partial' - 'takes' WHERE track_id=$1`, id); err != nil {
 		t.Fatal(err)
 	}
 	beforeDiscovery := hits["/kugou/search"]
@@ -196,13 +199,15 @@ func TestMusicEndToEnd(t *testing.T) {
 	if hits["/kugou/search"] != beforeDiscovery+1 {
 		t.Fatalf("legacy lyrics should be expanded once and then cached: %v", hits)
 	}
-	// takes=1 adds LRCLIB's take of another length last, with its length and album.
+	// takes=1 adds the takes of other lengths last (KuGou's 9 s one, LRCLIB's live one, with its
+	// length and album).
 	alternatives, _ := c.do("GET", "/api/music/tracks/"+id+"/lyrics?sources=1&takes=1", nil, 200)["alternatives"].([]any)
-	if len(alternatives) != 3 {
+	if len(alternatives) != 4 {
 		t.Fatalf("takes: %v", alternatives)
 	}
-	if live := alternatives[2].(map[string]any); live["duration"] != 95.0 || live["album"] != "Live at Budokan" || alternatives[0].(map[string]any)["duration"] != 30.0 {
-		t.Fatalf("take of another length: %v", alternatives)
+	if kugou, live := alternatives[2].(map[string]any), alternatives[3].(map[string]any); kugou["duration"] != 9.0 ||
+		live["duration"] != 95.0 || live["album"] != "Live at Budokan" || alternatives[0].(map[string]any)["duration"] != 30.0 {
+		t.Fatalf("takes of other lengths: %v", alternatives)
 	}
 	before := hits["/lrclib/search"]
 	for range 2 { // the second time comes from the cache

@@ -372,6 +372,42 @@ func sameLength(a, b int) bool {
 	return a <= 5000 || b <= 5000 || abs(a-b) <= 3000
 }
 
+// named is the query without its length: a take of another length (a live one) is still the song.
+func (q lyricQuery) named() lyricQuery {
+	return lyricQuery{Title: q.Title, Artist: q.Artist}
+}
+
+// maxTakes is how many takes of a song are read from each provider, as the Nekoland dock reads.
+const maxTakes = 3
+
+// takes gathers a provider's takes of a song, one per length.
+type takes []lyricsDoc
+
+func (t takes) full() bool { return len(t) >= maxTakes }
+
+// has says a take of this length (within a second) is already taken.
+func (t takes) has(durationMs int) bool {
+	for _, d := range t {
+		if math.Abs(d.Duration*1000-float64(durationMs)) < 1000 {
+			return true
+		}
+	}
+	return false
+}
+
+// wants says a site's song, named title by artist and durationMs long, is a take of the song asked
+// by q and of a length not yet taken.
+func (t takes) wants(q lyricQuery, title, artist string, durationMs int) bool {
+	return q.matches(title, artist, durationMs) && !t.has(durationMs)
+}
+
+func (t takes) result() ([]lyricsDoc, error) {
+	if len(t) == 0 {
+		return nil, errNoLyrics
+	}
+	return t, nil
+}
+
 func abs(n int) int {
 	if n < 0 {
 		return -n
@@ -385,6 +421,7 @@ func abs(n int) int {
 var (
 	kugouSearchURL   = "https://krcs.kugou.com/search"
 	kugouDownloadURL = "https://lyrics.kugou.com/download"
+	kugouSongsURL    = "https://mobileservice.kugou.com/api/v3/search/song"
 	neteaseSearchURL = "https://music.163.com/api/search/get"
 	neteaseLyricURL  = "https://music.163.com/api/song/lyric"
 	lrclibURL        = "https://lrclib.net/api"
@@ -418,47 +455,100 @@ func getJSON(ctx context.Context, u string, out any) error {
 // errNoLyrics is a clean "this site has nothing for the song", as opposed to the site being down.
 var errNoLyrics = errors.New("no lyrics")
 
-func fetchKugou(ctx context.Context, q lyricQuery) (lyricsDoc, error) {
+type kugouCandidate struct {
+	ID        string `json:"id"`
+	AccessKey string `json:"accesskey"`
+	Song      string `json:"song"`
+	Singer    string `json:"singer"`
+	Duration  int    `json:"duration"`
+}
+
+// kugouCandidates asks KuGou's lyric search, by keyword or by a song's hash.
+func kugouCandidates(ctx context.Context, v url.Values) ([]kugouCandidate, error) {
+	v.Set("ver", "1")
+	v.Set("man", "yes")
+	v.Set("client", "mobi")
 	var found struct {
-		Candidates []struct {
-			ID        string `json:"id"`
-			AccessKey string `json:"accesskey"`
-			Song      string `json:"song"`
-			Singer    string `json:"singer"`
-			Duration  int    `json:"duration"`
-		} `json:"candidates"`
+		Candidates []kugouCandidate `json:"candidates"`
 	}
-	v := url.Values{"ver": {"1"}, "man": {"yes"}, "client": {"mobi"}, "keyword": {strings.TrimSpace(q.Artist + " " + q.Title)}, "hash": {""}}
+	err := getJSON(ctx, kugouSearchURL+"?"+v.Encode(), &found)
+	return found.Candidates, err
+}
+
+func fetchKugou(ctx context.Context, q lyricQuery) ([]lyricsDoc, error) {
+	v := url.Values{"keyword": {strings.TrimSpace(q.Artist + " " + q.Title)}, "hash": {""}}
 	if q.DurationMs > 0 {
 		v.Set("duration", strconv.Itoa(q.DurationMs))
 	}
-	if err := getJSON(ctx, kugouSearchURL+"?"+v.Encode(), &found); err != nil {
-		return lyricsDoc{}, err
+	found, err := kugouCandidates(ctx, v)
+	if err != nil {
+		return nil, err
 	}
-	for _, c := range found.Candidates {
-		if !q.matches(c.Song, c.Singer, c.Duration) {
-			continue
-		}
+	var got takes
+	take := func(c kugouCandidate, durationMs int, album string) error {
 		var dl struct {
 			Content string `json:"content"`
 		}
 		v := url.Values{"ver": {"1"}, "client": {"pc"}, "id": {c.ID}, "accesskey": {c.AccessKey}, "fmt": {"krc"}, "charset": {"utf8"}}
 		if err := getJSON(ctx, kugouDownloadURL+"?"+v.Encode(), &dl); err != nil {
-			return lyricsDoc{}, err
+			return err
 		}
-		text, err := decodeKRC(dl.Content)
-		if err != nil {
+		if text, err := decodeKRC(dl.Content); err == nil {
+			if d := parseKRC(text); d.rank() > 0 {
+				d.Duration, d.Album = float64(durationMs)/1000, album
+				got = append(got, d)
+			}
+		}
+		return nil
+	}
+	for _, c := range found {
+		if got.full() || got.has(c.Duration) || !q.named().matches(c.Song, c.Singer, c.Duration) {
 			continue
 		}
-		if d := parseKRC(text); d.rank() > 0 {
-			d.Duration = float64(c.Duration) / 1000
-			return d, nil
+		if err := take(c, c.Duration, ""); err != nil {
+			return got, err
 		}
 	}
-	return lyricsDoc{}, errNoLyrics
+	if len(got) > 0 {
+		return got, nil
+	}
+	// The lyric search knows songs only by its own names; the song search knows more of them (it
+	// names 詩書きとコーヒー 诗书きとコーヒー). A song there is this one by its title, or by its
+	// artist and its length to the second, as the Nekoland dock judges.
+	var songs struct {
+		Data struct {
+			Info []struct {
+				Hash     string `json:"hash"`
+				Song     string `json:"songname"`
+				Singer   string `json:"singername"`
+				Album    string `json:"album_name"`
+				Duration int    `json:"duration"` // seconds
+			} `json:"info"`
+		} `json:"data"`
+	}
+	if err := getJSON(ctx, kugouSongsURL+"?"+url.Values{"keyword": {q.Title}, "pagesize": {"10"}, "format": {"json"}, "showtype": {"1"}}.Encode(), &songs); err != nil {
+		return nil, err
+	}
+	for _, s := range songs.Data.Info {
+		ms, singer := s.Duration*1000, strings.ReplaceAll(s.Singer, "、", " ")
+		exact := q.DurationMs > 5000 && abs(ms-q.DurationMs) <= 1000 && namesMatch(q.Artist, singer)
+		if s.Hash == "" || got.full() || got.has(ms) || !(q.named().matches(s.Song, singer, ms) || exact) {
+			continue
+		}
+		found, err := kugouCandidates(ctx, url.Values{"hash": {s.Hash}, "duration": {strconv.Itoa(ms)}, "keyword": {""}})
+		if err != nil {
+			return got, err
+		}
+		if len(found) > 0 {
+			if err := take(found[0], ms, s.Album); err != nil {
+				return got, err
+			}
+		}
+	}
+	return got.result()
 }
 
-func fetchNetease(ctx context.Context, q lyricQuery) (lyricsDoc, error) {
+func fetchNetease(ctx context.Context, q lyricQuery) ([]lyricsDoc, error) {
 	var found struct {
 		Result struct {
 			Songs []struct {
@@ -473,14 +563,15 @@ func fetchNetease(ctx context.Context, q lyricQuery) (lyricsDoc, error) {
 	}
 	v := url.Values{"s": {strings.TrimSpace(q.Title + " " + q.Artist)}, "type": {"1"}, "limit": {"10"}}
 	if err := getJSON(ctx, neteaseSearchURL+"?"+v.Encode(), &found); err != nil {
-		return lyricsDoc{}, err
+		return nil, err
 	}
+	var got takes
 	for _, s := range found.Result.Songs {
 		artists := make([]string, len(s.Artists))
 		for i, a := range s.Artists {
 			artists[i] = a.Name
 		}
-		if !q.matches(s.Name, strings.Join(artists, " "), s.Duration) {
+		if got.full() || !got.wants(q.named(), s.Name, strings.Join(artists, " "), s.Duration) {
 			continue
 		}
 		var ly struct {
@@ -491,16 +582,17 @@ func fetchNetease(ctx context.Context, q lyricQuery) (lyricsDoc, error) {
 		}
 		v := url.Values{"id": {strconv.FormatInt(s.ID, 10)}, "lv": {"1"}, "tv": {"-1"}, "rv": {"1"}}
 		if err := getJSON(ctx, neteaseLyricURL+"?"+v.Encode(), &ly); err != nil {
-			return lyricsDoc{}, err
+			return got, err
 		}
 		if ly.Nolyric || strings.Contains(ly.Lrc.Lyric, "纯音乐，请欣赏") {
-			return lyricsDoc{}, errNoLyrics
+			continue
 		}
 		d := parseLRC(ly.Lrc.Lyric)
 		d.Source = "netease"
 		d.Duration = float64(s.Duration) / 1000
 		if !d.Synced {
-			return d, nil
+			got = append(got, d)
+			continue
 		}
 		// Translation and romaji are separate LRC files timed to the same lines.
 		extra := func(text string, set func(*lyricLine, string)) {
@@ -516,9 +608,9 @@ func fetchNetease(ctx context.Context, q lyricQuery) (lyricsDoc, error) {
 		}
 		extra(ly.Tlyric.Lyric, func(l *lyricLine, s string) { l.Tr = s })
 		extra(ly.Romalrc.Lyric, func(l *lyricLine, s string) { l.Roma = s })
-		return d, nil
+		got = append(got, d)
 	}
-	return lyricsDoc{}, errNoLyrics
+	return got.result()
 }
 
 type lrclibRecord struct {
@@ -566,9 +658,8 @@ func fetchLrclib(ctx context.Context, q lyricQuery) ([]lyricsDoc, error) {
 	if err := getJSON(ctx, lrclibURL+"/search?"+url.Values{"track_name": {q.Title}, "artist_name": {q.Artist}}.Encode(), &hits); err != nil {
 		return takes, err
 	}
-	named := lyricQuery{Title: q.Title, Artist: q.Artist}
 	for _, h := range hits {
-		if !h.Instrumental && named.matches(h.TrackName, h.ArtistName, 0) && h.doc().rank() > 0 {
+		if !h.Instrumental && q.named().matches(h.TrackName, h.ArtistName, 0) && h.doc().rank() > 0 {
 			takes = append(takes, h.doc())
 		}
 	}
@@ -592,8 +683,8 @@ var lyricProviders = []struct {
 	name  string
 	fetch func(context.Context, lyricQuery) ([]lyricsDoc, error)
 }{
-	{"betterlyrics", one(fetchBetterLyrics)}, {"lyricsplus", one(fetchLyricsPlus)}, {"binilyrics", one(fetchBiniLyrics)},
-	{"kugou", one(fetchKugou)}, {"qq", one(fetchQQ)}, {"netease", one(fetchNetease)}, {"lrclib", fetchLrclib},
+	{"betterlyrics", one(fetchBetterLyrics)}, {"lyricsplus", one(fetchLyricsPlus)}, {"binilyrics", fetchBiniLyrics},
+	{"kugou", fetchKugou}, {"qq", fetchQQ}, {"netease", fetchNetease}, {"lrclib", fetchLrclib},
 }
 
 //go:embed s2t.txt
@@ -742,7 +833,8 @@ func (s *Server) onlineLyrics(ctx context.Context, trackID string, q lyricQuery,
 }
 
 // distinctLyricOptions puts the takes of this recording (durationMs long) first, the most detailed
-// first among them, and leaves out repeats: a source's take of the same length, or the same lines.
+// first among them, and leaves out repeats: a source's take of the same length and number of lines,
+// or the same lines.
 func distinctLyricOptions(docs []lyricsDoc, durationMs int) []lyricsDoc {
 	sort.SliceStable(docs, func(i, j int) bool {
 		if a, b := docs[i].fits(durationMs), docs[j].fits(durationMs); a != b {
@@ -757,7 +849,8 @@ func distinctLyricOptions(docs []lyricsDoc, durationMs int) []lyricsDoc {
 		}
 		duplicate := false
 		for _, existing := range out {
-			if (existing.Source == doc.Source && math.Round(existing.Duration) == math.Round(doc.Duration)) ||
+			if (existing.Source == doc.Source && math.Round(existing.Duration) == math.Round(doc.Duration) &&
+				len(existing.Lines) == len(doc.Lines) && existing.Plain == doc.Plain) ||
 				(existing.Synced == doc.Synced && existing.Plain == doc.Plain && reflect.DeepEqual(existing.Lines, doc.Lines)) {
 				duplicate = true
 				break

@@ -41,26 +41,32 @@ func fetchBetterLyrics(ctx context.Context, q lyricQuery) (lyricsDoc, error) {
 	return d, nil
 }
 
-func fetchBiniLyrics(ctx context.Context, q lyricQuery) (lyricsDoc, error) {
+func fetchBiniLyrics(ctx context.Context, q lyricQuery) ([]lyricsDoc, error) {
 	var found struct {
 		Hits []struct {
 			ISRC     string  `json:"isrc"`
 			Title    string  `json:"title"`
+			Artist   string  `json:"artist"`
+			Album    string  `json:"album"`
 			Duration float64 `json:"duration"`
 		} `json:"hits"`
 	}
 	if err := getJSON(ctx, biniLyricsURL+"/search.json?"+url.Values{"q": {q.Title}}.Encode(), &found); err != nil {
-		return lyricsDoc{}, err
+		return nil, err
 	}
-	// Its artists are often romanized (Yorushika for ヨルシカ), so a hit is judged by title and length.
+	// Its artists are often romanized (Yorushika for ヨルシカ), so a hit with the title is taken by
+	// its artist or, failing that, by the song's length; a take of another length needs the artist.
 	byTitle := lyricQuery{Title: q.Title, DurationMs: q.DurationMs}
+	var got takes
 	for _, h := range found.Hits {
-		if h.ISRC == "" || !byTitle.matches(h.Title, "", int(h.Duration*1000)) {
+		ms := int(h.Duration * 1000)
+		if h.ISRC == "" || got.full() || !got.wants(q.named(), h.Title, "", ms) ||
+			!(byTitle.matches(h.Title, "", ms) || (h.Artist != "" && namesMatch(q.Artist, h.Artist))) {
 			continue
 		}
 		text, err := getText(ctx, biniLyricsURL+"/s/"+url.PathEscape(h.ISRC)+".ttml")
 		if err != nil {
-			return lyricsDoc{}, err
+			return got, err
 		}
 		d := parseTTML(text)
 		if d.rank() == 0 {
@@ -68,9 +74,10 @@ func fetchBiniLyrics(ctx context.Context, q lyricQuery) (lyricsDoc, error) {
 		}
 		d.Source = "binilyrics"
 		d.Duration = h.Duration
+		d.Album = h.Album
 		// It tags every song "en", which would hide Japanese readings; let the text decide.
 		d.Language = ""
-		return d, nil
+		got = append(got, d)
 	}
-	return lyricsDoc{}, errNoLyrics
+	return got.result()
 }

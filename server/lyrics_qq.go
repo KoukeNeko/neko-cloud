@@ -196,7 +196,7 @@ var (
 	qqPart      = regexp.MustCompile(`<(content|contentts|contentroma)\b[^>]*><!\[CDATA\[([0-9A-Fa-f]*)\]\]>`)
 )
 
-func fetchQQ(ctx context.Context, q lyricQuery) (lyricsDoc, error) {
+func fetchQQ(ctx context.Context, q lyricQuery) ([]lyricsDoc, error) {
 	var found struct {
 		Data struct {
 			Song struct {
@@ -213,19 +213,20 @@ func fetchQQ(ctx context.Context, q lyricQuery) (lyricsDoc, error) {
 	}
 	v := url.Values{"w": {strings.TrimSpace(q.Title + " " + q.Artist)}, "format": {"json"}, "p": {"1"}, "n": {"10"}}
 	if err := getJSON(ctx, qqSearchURL+"?"+v.Encode(), &found); err != nil {
-		return lyricsDoc{}, err
+		return nil, err
 	}
+	var got takes
 	for _, s := range found.Data.Song.List {
 		singers := make([]string, len(s.Singer))
 		for i, x := range s.Singer {
 			singers[i] = x.Name
 		}
-		if !q.matches(s.SongName, strings.Join(singers, " "), s.Interval*1000) {
+		if got.full() || !got.wants(q.named(), s.SongName, strings.Join(singers, " "), s.Interval*1000) {
 			continue
 		}
 		body, err := getText(ctx, qqLyricURL+"?"+url.Values{"version": {"15"}, "miniversion": {"82"}, "lrctype": {"4"}, "musicid": {strconv.FormatInt(s.SongID, 10)}}.Encode())
 		if err != nil {
-			return lyricsDoc{}, err
+			return got, err
 		}
 		parts := map[string]string{}
 		for _, m := range qqPart.FindAllStringSubmatch(body, -1) {
@@ -255,9 +256,9 @@ func fetchQQ(ctx context.Context, q lyricQuery) (lyricsDoc, error) {
 		}
 		attach(parseLRC(parts["contentts"]), func(l *lyricLine, s string) { l.Tr = s })
 		attach(parseQRC(parts["contentroma"]), func(l *lyricLine, s string) { l.Roma = strings.Join(strings.Fields(s), " ") })
-		return d, nil
+		got = append(got, d)
 	}
-	return lyricsDoc{}, errNoLyrics
+	return got.result()
 }
 
 // getText fetches a page as text, with the Referer QQ wants.

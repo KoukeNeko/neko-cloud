@@ -14,8 +14,13 @@ func TestLyricsLive(t *testing.T) {
 	}
 	q := lyricQuery{Title: "藍二乗", Artist: "ヨルシカ", Album: "だから僕は音楽を辞めた", DurationMs: 246000}
 	for _, p := range lyricProviders {
-		d, err := p.fetch(context.Background(), q)
-		t.Logf("%s: rank %d, %d lines, err %v", p.name, d.rank(), len(d.Lines), err)
+		takes, err := p.fetch(context.Background(), q)
+		if len(takes) == 0 {
+			t.Errorf("%s found nothing: %v", p.name, err)
+			continue
+		}
+		d := takes[0]
+		t.Logf("%s: rank %d, %d lines, %d takes, err %v", p.name, d.rank(), len(d.Lines), len(takes), err)
 		if len(d.Lines) > 2 {
 			t.Logf("  %+v", d.Lines[2])
 		}
@@ -24,7 +29,7 @@ func TestLyricsLive(t *testing.T) {
 		}
 	}
 	docs, _ := fetchOnline(context.Background(), q)
-	options := distinctLyricOptions(docs)
+	options := distinctLyricOptions(docs, q.DurationMs)
 	if len(options) == 0 {
 		t.Fatal("no lyrics matched")
 	}

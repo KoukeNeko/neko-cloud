@@ -67,6 +67,7 @@ func fetchBiniLyrics(ctx context.Context, q lyricQuery) (lyricsDoc, error) {
 			continue
 		}
 		d.Source = "binilyrics"
+		d.Duration = h.Duration
 		// It tags every song "en", which would hide Japanese readings; let the text decide.
 		d.Language = ""
 		return d, nil

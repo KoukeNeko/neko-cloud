@@ -149,6 +149,7 @@ func TestMusicEndToEnd(t *testing.T) {
 		case "/lrclib/search":
 			writeJSON(w, 200, []map[string]any{
 				{"trackName": "First", "artistName": "Moss", "duration": 30.0, "syncedLyrics": "[00:00.50]another line"},
+				{"trackName": "First", "artistName": "Moss", "albumName": "Live at Budokan", "duration": 95.0, "syncedLyrics": "[00:20.00]live line"},
 				{"trackName": "Second", "artistName": "Moss", "duration": 30.0, "syncedLyrics": "[00:00.50]second line"},
 			})
 		}
@@ -194,6 +195,14 @@ func TestMusicEndToEnd(t *testing.T) {
 	}
 	if hits["/kugou/search"] != beforeDiscovery+1 {
 		t.Fatalf("legacy lyrics should be expanded once and then cached: %v", hits)
+	}
+	// takes=1 adds LRCLIB's take of another length last, with its length and album.
+	alternatives, _ := c.do("GET", "/api/music/tracks/"+id+"/lyrics?sources=1&takes=1", nil, 200)["alternatives"].([]any)
+	if len(alternatives) != 3 {
+		t.Fatalf("takes: %v", alternatives)
+	}
+	if live := alternatives[2].(map[string]any); live["duration"] != 95.0 || live["album"] != "Live at Budokan" || alternatives[0].(map[string]any)["duration"] != 30.0 {
+		t.Fatalf("take of another length: %v", alternatives)
 	}
 	before := hits["/lrclib/search"]
 	for range 2 { // the second time comes from the cache

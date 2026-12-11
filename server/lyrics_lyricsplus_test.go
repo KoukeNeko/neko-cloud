@@ -42,7 +42,10 @@ func TestNewProviderIsAskedOnce(t *testing.T) {
 	if before.askedAll() {
 		t.Fatal("a row from before LyricsPlus counted as asked")
 	}
-	if !(cachedLyrics{Asked: providerNames()}).askedAll() {
+	if !(cachedLyrics{Asked: providerNames(), Takes: true}).askedAll() {
 		t.Fatal("a fresh row counted as stale")
+	}
+	if (cachedLyrics{Asked: providerNames()}).askedAll() {
+		t.Fatal("a row from before every take was kept counted as asked")
 	}
 }

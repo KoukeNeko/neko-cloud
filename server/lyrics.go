@@ -63,6 +63,15 @@ type lyricsDoc struct {
 	Synced   bool        `json:"synced"`
 	Words    bool        `json:"words"`
 	Language string      `json:"-"` // explicit language when the source supplies one
+	// The length of the recording the lyrics were timed to, in seconds (0 when the source doesn't
+	// say), and its album: a take of another length is another recording, such as a live one.
+	Duration float64 `json:"duration,omitempty"`
+	Album    string  `json:"album,omitempty"`
+}
+
+// fits says the lyrics are timed to a recording durationMs long, or don't say what they're timed to.
+func (d lyricsDoc) fits(durationMs int) bool {
+	return sameLength(int(math.Round(d.Duration*1000)), durationMs)
 }
 
 // rank orders kinds of lyrics: 3 word-synced, 2 line-synced, 1 plain, 0 none.
@@ -354,11 +363,13 @@ func (q lyricQuery) matches(title, artist string, durationMs int) bool {
 	if q.Artist != "" && artist != "" && !namesMatch(q.Artist, artist) {
 		return false
 	}
-	// Under five seconds is a misread length, not a song; treat it as unknown.
-	if q.DurationMs > 5000 && durationMs > 5000 && abs(q.DurationMs-durationMs) > 3000 {
-		return false
-	}
-	return true
+	return sameLength(q.DurationMs, durationMs)
+}
+
+// sameLength says two lengths in milliseconds are of one recording: within three seconds, or unknown.
+// Under five seconds is a misread length, not a song; treat it as unknown.
+func sameLength(a, b int) bool {
+	return a <= 5000 || b <= 5000 || abs(a-b) <= 3000
 }
 
 func abs(n int) int {
@@ -440,6 +451,7 @@ func fetchKugou(ctx context.Context, q lyricQuery) (lyricsDoc, error) {
 			continue
 		}
 		if d := parseKRC(text); d.rank() > 0 {
+			d.Duration = float64(c.Duration) / 1000
 			return d, nil
 		}
 	}
@@ -486,6 +498,7 @@ func fetchNetease(ctx context.Context, q lyricQuery) (lyricsDoc, error) {
 		}
 		d := parseLRC(ly.Lrc.Lyric)
 		d.Source = "netease"
+		d.Duration = float64(s.Duration) / 1000
 		if !d.Synced {
 			return d, nil
 		}
@@ -511,6 +524,7 @@ func fetchNetease(ctx context.Context, q lyricQuery) (lyricsDoc, error) {
 type lrclibRecord struct {
 	TrackName    string  `json:"trackName"`
 	ArtistName   string  `json:"artistName"`
+	AlbumName    string  `json:"albumName"`
 	Duration     float64 `json:"duration"`
 	Instrumental bool    `json:"instrumental"`
 	PlainLyrics  string  `json:"plainLyrics"`
@@ -523,10 +537,14 @@ func (r lrclibRecord) doc() lyricsDoc {
 		d = lyricsDoc{Plain: strings.TrimSpace(r.PlainLyrics)}
 	}
 	d.Source = "lrclib"
+	d.Duration = r.Duration
+	d.Album = r.AlbumName
 	return d
 }
 
-func fetchLrclib(ctx context.Context, q lyricQuery) (lyricsDoc, error) {
+// fetchLrclib returns the take timed to this recording, when LRCLIB has one, then every other take of
+// the song whatever its length (a live or radio version), which a client can align by hand.
+func fetchLrclib(ctx context.Context, q lyricQuery) ([]lyricsDoc, error) {
 	v := url.Values{"track_name": {q.Title}, "artist_name": {q.Artist}}
 	if q.Album != "" {
 		v.Set("album_name", q.Album)
@@ -534,39 +552,48 @@ func fetchLrclib(ctx context.Context, q lyricQuery) (lyricsDoc, error) {
 	if q.DurationMs > 0 {
 		v.Set("duration", strconv.Itoa(int(math.Round(float64(q.DurationMs)/1000))))
 	}
+	var takes []lyricsDoc
 	var rec lrclibRecord
 	err := getJSON(ctx, lrclibURL+"/get?"+v.Encode(), &rec)
 	if err == nil && !rec.Instrumental && rec.doc().rank() > 0 {
-		return rec.doc(), nil
+		takes = append(takes, rec.doc())
 	}
 	if err != nil && !errors.Is(err, errNoLyrics) {
-		return lyricsDoc{}, err
+		return nil, err
 	}
-	// /get wants an exact album and length; search is looser, so check each hit ourselves.
+	// /get wants an exact album and length; search is looser, so check each hit's names ourselves.
 	var hits []lrclibRecord
 	if err := getJSON(ctx, lrclibURL+"/search?"+url.Values{"track_name": {q.Title}, "artist_name": {q.Artist}}.Encode(), &hits); err != nil {
-		return lyricsDoc{}, err
+		return takes, err
 	}
-	best := lyricsDoc{}
+	named := lyricQuery{Title: q.Title, Artist: q.Artist}
 	for _, h := range hits {
-		if !h.Instrumental && q.matches(h.TrackName, h.ArtistName, int(h.Duration*1000)) && h.doc().rank() > best.rank() {
-			best = h.doc()
+		if !h.Instrumental && named.matches(h.TrackName, h.ArtistName, 0) && h.doc().rank() > 0 {
+			takes = append(takes, h.doc())
 		}
 	}
-	if best.rank() == 0 {
-		return best, errNoLyrics
+	if len(takes) == 0 {
+		return nil, errNoLyrics
 	}
-	return best, nil
+	return takes, nil
+}
+
+// one makes a provider that finds a single take into one of the list lyricProviders hold.
+func one(fetch func(context.Context, lyricQuery) (lyricsDoc, error)) func(context.Context, lyricQuery) ([]lyricsDoc, error) {
+	return func(ctx context.Context, q lyricQuery) ([]lyricsDoc, error) {
+		d, err := fetch(ctx, q)
+		return []lyricsDoc{d}, err
+	}
 }
 
 // lyricProviders run together; on a tie in kind, the earlier one wins, so Apple Music's word timing
 // (Better Lyrics, LyricsPlus) comes before BiniLyrics' and the Chinese sites'.
 var lyricProviders = []struct {
 	name  string
-	fetch func(context.Context, lyricQuery) (lyricsDoc, error)
+	fetch func(context.Context, lyricQuery) ([]lyricsDoc, error)
 }{
-	{"betterlyrics", fetchBetterLyrics}, {"lyricsplus", fetchLyricsPlus}, {"binilyrics", fetchBiniLyrics},
-	{"kugou", fetchKugou}, {"qq", fetchQQ}, {"netease", fetchNetease}, {"lrclib", fetchLrclib},
+	{"betterlyrics", one(fetchBetterLyrics)}, {"lyricsplus", one(fetchLyricsPlus)}, {"binilyrics", one(fetchBiniLyrics)},
+	{"kugou", one(fetchKugou)}, {"qq", one(fetchQQ)}, {"netease", one(fetchNetease)}, {"lrclib", fetchLrclib},
 }
 
 //go:embed s2t.txt
@@ -604,22 +631,24 @@ func fetchOnline(ctx context.Context, q lyricQuery) (matches []lyricsDoc, failed
 	}
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
-	docs := make([]lyricsDoc, len(lyricProviders))
+	docs := make([][]lyricsDoc, len(lyricProviders))
 	errs := make([]error, len(lyricProviders))
 	var wg sync.WaitGroup
 	for i, p := range lyricProviders {
 		wg.Go(func() { docs[i], errs[i] = p.fetch(ctx, q) })
 	}
 	wg.Wait()
-	for i, d := range docs {
+	for i, takes := range docs {
 		if errs[i] != nil && !errors.Is(errs[i], errNoLyrics) {
 			failed = true
 		}
-		if d.rank() > 0 {
-			for i := range d.Lines {
-				d.Lines[i].Tr = toTraditional(d.Lines[i].Tr)
+		for _, d := range takes {
+			if d.rank() > 0 {
+				for i := range d.Lines {
+					d.Lines[i].Tr = toTraditional(d.Lines[i].Tr)
+				}
+				matches = append(matches, d)
 			}
-			matches = append(matches, d)
 		}
 	}
 	return matches, failed
@@ -632,10 +661,16 @@ type cachedLyrics struct {
 	Options []lyricsDoc `json:"options"`
 	Partial bool        `json:"partial,omitempty"`
 	Asked   []string    `json:"asked,omitempty"` // the providers that were asked
+	// Takes marks rows written since every LRCLIB take and each take's length are kept; older
+	// rows are asked again once.
+	Takes bool `json:"takes,omitempty"`
 }
 
 // askedAll says no provider was added since the row was written; a new one is asked once.
 func (c cachedLyrics) askedAll() bool {
+	if !c.Takes {
+		return false
+	}
 	for _, p := range lyricProviders {
 		if !slices.Contains(c.Asked, p.name) {
 			return false
@@ -694,20 +729,27 @@ func (s *Server) onlineLyrics(ctx context.Context, trackID string, q lyricQuery,
 	if matches == nil {
 		matches = []lyricsDoc{}
 	}
-	options := distinctLyricOptions(append([]lyricsDoc(nil), matches...))
+	options := distinctLyricOptions(append([]lyricsDoc(nil), matches...), q.DurationMs)
 	var best lyricsDoc
 	if len(options) > 0 {
 		best = options[0]
 	}
-	if body, err := json.Marshal(cachedLyrics{lyricsDoc: best, Options: matches, Partial: failed, Asked: providerNames()}); err == nil {
+	if body, err := json.Marshal(cachedLyrics{lyricsDoc: best, Options: matches, Partial: failed, Asked: providerNames(), Takes: true}); err == nil {
 		s.db.Exec(ctx, `INSERT INTO track_lyrics (track_id, source, body) VALUES ($1::uuid, $2, $3)
 			ON CONFLICT (track_id) DO UPDATE SET source = EXCLUDED.source, body = EXCLUDED.body, fetched_at = now()`, trackID, best.Source, body)
 	}
 	return matches
 }
 
-func distinctLyricOptions(docs []lyricsDoc) []lyricsDoc {
-	sort.SliceStable(docs, func(i, j int) bool { return docs[i].rank() > docs[j].rank() })
+// distinctLyricOptions puts the takes of this recording (durationMs long) first, the most detailed
+// first among them, and leaves out repeats: a source's take of the same length, or the same lines.
+func distinctLyricOptions(docs []lyricsDoc, durationMs int) []lyricsDoc {
+	sort.SliceStable(docs, func(i, j int) bool {
+		if a, b := docs[i].fits(durationMs), docs[j].fits(durationMs); a != b {
+			return a
+		}
+		return docs[i].rank() > docs[j].rank()
+	})
 	out := docs[:0]
 	for _, doc := range docs {
 		if doc.rank() == 0 {
@@ -715,7 +757,7 @@ func distinctLyricOptions(docs []lyricsDoc) []lyricsDoc {
 		}
 		duplicate := false
 		for _, existing := range out {
-			if existing.Source == doc.Source ||
+			if (existing.Source == doc.Source && math.Round(existing.Duration) == math.Round(doc.Duration)) ||
 				(existing.Synced == doc.Synced && existing.Plain == doc.Plain && reflect.DeepEqual(existing.Lines, doc.Lines)) {
 				duplicate = true
 				break

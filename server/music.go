@@ -805,8 +805,9 @@ func (s *Server) musicStream(w http.ResponseWriter, r *http.Request) error {
 
 // musicLyrics answers with the song's own lyrics (a sidecar .ttml or .lrc next to the track, then its tags) or,
 // when those are missing or less detailed, the best match found online (lyrics.go). lyrics and synced
-// stay for older clients; sources=1 includes distinct alternatives, quick=1 skips provider requests,
-// and refresh=1 asks the providers again.
+// stay for older clients; sources=1 includes distinct alternatives, takes=1 among them the takes of
+// other lengths (a live version's, to align by hand), quick=1 skips provider requests, and refresh=1
+// asks the providers again.
 func (s *Server) musicLyrics(w http.ResponseWriter, r *http.Request) error {
 	libID, rel, _, text, err := s.trackFor(r)
 	if err != nil {
@@ -818,39 +819,44 @@ func (s *Server) musicLyrics(w http.ResponseWriter, r *http.Request) error {
 		text = local.text() // older clients read LRC, not TTML
 	}
 	discover := r.URL.Query().Get("sources") == "1"
+	takes := r.URL.Query().Get("takes") == "1"
 	quick := r.URL.Query().Get("quick") == "1"
 	withKana := r.URL.Query().Get("kana") == "1"
+	var q lyricQuery
+	if err := s.db.QueryRow(r.Context(), `SELECT title, CASE WHEN artist <> '' THEN artist ELSE album_artist END, album, duration_ms
+		FROM tracks WHERE id::text = $1`, r.PathValue("id")).Scan(&q.Title, &q.Artist, &q.Album, &q.DurationMs); err != nil {
+		return err
+	}
+	// The song's own lyrics are timed to it.
+	local.Duration, local.Album = float64(q.DurationMs)/1000, q.Album
 	docs := []lyricsDoc{local}
 	if quick && s.cfg.LyricsOnline {
 		cached, _, _ := s.readCachedLyrics(r.Context(), r.PathValue("id"))
 		docs = append(docs, cached.Options...)
 	} else if s.cfg.LyricsOnline && (local.rank() < 3 || discover) {
-		var q lyricQuery
-		if err := s.db.QueryRow(r.Context(), `SELECT title, CASE WHEN artist <> '' THEN artist ELSE album_artist END, album, duration_ms
-			FROM tracks WHERE id::text = $1`, r.PathValue("id")).Scan(&q.Title, &q.Artist, &q.Album, &q.DurationMs); err != nil {
-			return err
-		}
 		docs = append(docs, s.onlineLyrics(r.Context(), r.PathValue("id"), q, discover, r.URL.Query().Get("refresh") == "1")...)
 	}
-	options := distinctLyricOptions(docs)
+	options := distinctLyricOptions(docs, q.DurationMs)
 	best := local
 	if len(options) > 0 && options[0].Source != local.Source {
 		best = options[0]
 		text = best.text()
 	}
 	type option struct {
-		Lyrics string      `json:"lyrics"`
-		Synced bool        `json:"synced"`
-		Source string      `json:"source"`
-		Words  bool        `json:"words"`
-		Lines  []lyricLine `json:"lines"`
+		Lyrics   string      `json:"lyrics"`
+		Synced   bool        `json:"synced"`
+		Source   string      `json:"source"`
+		Words    bool        `json:"words"`
+		Lines    []lyricLine `json:"lines"`
+		Duration float64     `json:"duration,omitempty"`
+		Album    string      `json:"album,omitempty"`
 	}
 	version := func(d lyricsDoc, text string) option {
 		lines := d.Lines
 		if withKana {
 			lines = japaneseLyricReadings(d)
 		}
-		return option{text, d.Synced, d.Source, d.Words, lines}
+		return option{text, d.Synced, d.Source, d.Words, lines, d.Duration, d.Album}
 	}
 	result := struct {
 		option
@@ -859,7 +865,9 @@ func (s *Server) musicLyrics(w http.ResponseWriter, r *http.Request) error {
 	}{option: version(best, text), Quick: quick}
 	if discover && len(options) > 1 {
 		for _, d := range options[1:] {
-			result.Alternatives = append(result.Alternatives, version(d, d.text()))
+			if takes || d.fits(q.DurationMs) {
+				result.Alternatives = append(result.Alternatives, version(d, d.text()))
+			}
 		}
 	}
 	writeJSON(w, 200, result)

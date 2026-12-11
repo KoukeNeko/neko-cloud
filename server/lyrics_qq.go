@@ -240,6 +240,7 @@ func fetchQQ(ctx context.Context, q lyricQuery) (lyricsDoc, error) {
 			continue
 		}
 		d.Source = "qq"
+		d.Duration = float64(s.Interval)
 		// Translation (LRC) and romanization (QRC) follow the same lines, a few milliseconds apart.
 		attach := func(extra lyricsDoc, set func(*lyricLine, string)) {
 			j := 0

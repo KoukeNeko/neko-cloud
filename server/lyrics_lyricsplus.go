@@ -94,6 +94,7 @@ func fetchLyricsPlus(ctx context.Context, q lyricQuery) (lyricsDoc, error) {
 		return lyricsDoc{}, errNoLyrics
 	}
 	if d := r.doc(); d.rank() > 0 {
+		d.Duration = float64(r.durationMs()) / 1000
 		return d, nil
 	}
 	return lyricsDoc{}, errNoLyrics

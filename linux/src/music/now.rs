@@ -2,7 +2,7 @@
 //! output and volume), the 正在播放 / 歌詞 / 待播清單 column beside the page, and full-screen lyrics.
 
 use super::model::*;
-use super::player::{Player, Repeat};
+use super::player::{Player, Repeat, State};
 use super::table::{self, RowCtx};
 use super::{M, Pane, Route, player};
 use crate::api;
@@ -17,8 +17,6 @@ thread_local! {
     static TRANSLATE: Cell<bool> = Cell::new(api::load_settings().lyric_translation.unwrap_or(true));
     /// 日文讀音 above each line; saved, off at first as on the Mac.
     static READING: Cell<Reading> = Cell::new(Reading::from_key(&api::load_settings().lyric_reading));
-    /// The output's spec last found, for the output it was found for (None: the system default).
-    static OUTPUT_SPEC: RefCell<Option<(Option<String>, String)>> = const { RefCell::new(None) };
 }
 
 fn clock(sec: f64) -> String {
@@ -284,6 +282,23 @@ pub fn capsule(m: &M) -> gtk::Widget {
     bar.upcast()
 }
 
+/// 解碼: how the song is played, and what changes its samples when it isn't bit-perfect.
+fn decode_text(st: &State, t: &Track) -> String {
+    match st.quality(t) {
+        (q, Some(change)) => format!("{} · {change}", q.title()),
+        (q, None) => q.title().to_string(),
+    }
+}
+
+/// 輸出裝置: where the sound goes and the format the device runs at.
+fn output_text(st: &State) -> String {
+    st.route
+        .as_ref()
+        .map(|r| r.spec())
+        .or_else(|| st.output.clone())
+        .unwrap_or_else(|| "系統預設輸出".into())
+}
+
 /// 訊號路徑與音質: the file, how it is played, where it goes, and the listening tools.
 fn signal_path() -> gtk::Widget {
     let p = player();
@@ -320,32 +335,29 @@ fn signal_path() -> gtk::Widget {
         "folder-music-symbolic",
         "tint-pink",
     ));
-    path.add(&row(
+    // As the sound server last said, until it answers again.
+    let decode = row(
         "解碼",
-        st.quality(&t).title(),
+        &decode_text(&st, &t),
         "nc-waveform-symbolic",
         "tint-indigo",
-    ));
-    // Shown as last found until the sound server answers again.
-    let chosen = st.output.clone();
-    let known =
-        OUTPUT_SPEC.with_borrow(|o| o.as_ref().filter(|o| o.0 == chosen).map(|o| o.1.clone()));
+    );
+    path.add(&decode);
     let output = row(
         "輸出裝置",
-        known
-            .as_deref()
-            .or(chosen.as_deref())
-            .unwrap_or("系統預設輸出"),
+        &output_text(&st),
         "audio-speakers-symbolic",
         "tint-green",
     );
     path.add(&output);
-    let weak = output.downgrade();
-    p.describe_output(move |spec| {
-        if let Some(r) = weak.upgrade() {
-            r.set_subtitle(&spec);
+    let (decode, output) = (decode.downgrade(), output.downgrade());
+    p.describe_output(move || {
+        let p = player();
+        let st = p.st.borrow();
+        if let (Some(d), Some(o), Some(t)) = (decode.upgrade(), output.upgrade(), st.current()) {
+            d.set_subtitle(&decode_text(&st, t));
+            o.set_subtitle(&output_text(&st));
         }
-        OUTPUT_SPEC.with_borrow_mut(|o| *o = Some((chosen, spec)));
     });
     col.append(&path);
 

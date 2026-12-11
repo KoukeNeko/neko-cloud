@@ -13,8 +13,9 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Repeat {
+    #[default]
     Off,
     All,
     One,
@@ -39,6 +40,7 @@ impl Quality {
     }
 }
 
+#[derive(Default)]
 pub struct State {
     pub favs: HashSet<String>,
     pub queue: Vec<Track>,
@@ -80,6 +82,8 @@ pub struct State {
     /// The chosen output device's name; None is the system default.
     pub output: Option<String>,
     pub output_bluetooth: bool,
+    /// Where the sound server last said the sound goes; None until asked, or when it can't say.
+    pub route: Option<Route>,
     /// Every song in the library, for 自動播放.
     pub library: Vec<Track>,
 }
@@ -142,16 +146,40 @@ impl State {
         self.index = i;
     }
 
-    pub fn quality(&self, t: &Track) -> Quality {
+    /// How the song reaches the output, and what changes its samples on the way. 無損直通 only
+    /// when the sound server confirms the device runs at the song's rate and depth with nothing
+    /// scaling the sound.
+    pub fn quality(&self, t: &Track) -> (Quality, Option<String>) {
         if !super::model::is_lossless(&t.codec) {
-            Quality::Lossy
-        } else if self.output_bluetooth {
-            Quality::Bluetooth
-        } else if self.rate != 1.0 {
-            Quality::Lossless
-        } else {
-            Quality::BitPerfect
+            return (Quality::Lossy, None);
         }
+        if self.output_bluetooth || self.route.as_ref().is_some_and(|r| r.bluetooth) {
+            return (Quality::Bluetooth, None);
+        }
+        let change = if self.rate != 1.0 {
+            Some(format!("播放速度 {}x", self.rate))
+        } else if self.volume < 1.0 {
+            // playbin's volume is applied to the samples (soft-volume).
+            Some(format!("音量 {:.0}%", self.volume * 100.0))
+        } else {
+            match &self.route {
+                Some(r) if r.scaled => Some("系統音量".into()),
+                Some(r) if t.sample_rate > 0 && r.rate > 0 && r.rate != t.sample_rate => {
+                    Some(format!(
+                        "重新取樣 {} → {} kHz",
+                        super::model::khz(t.sample_rate),
+                        super::model::khz(r.rate)
+                    ))
+                }
+                Some(r) if t.sample_rate > 0 && r.rate > 0 && r.bits() < t.bit_depth => {
+                    Some(format!("降為 {}-bit", r.bits()))
+                }
+                Some(r) if t.sample_rate > 0 && r.rate > 0 => return (Quality::BitPerfect, None),
+                // Without the device's format it can't be confirmed.
+                _ => None,
+            }
+        };
+        (Quality::Lossless, change)
     }
 }
 
@@ -211,41 +239,146 @@ fn request_rate(sink: &gst::Element, rate: u32) {
     }
 }
 
-/// "MiniFuse 1 Pro · 32-bit / 192 kHz · 4 聲道": the device's name and the format it runs at,
-/// each part from the device where it gives one value, otherwise from what is `sent` to it (a
-/// device that takes a range runs at what the sound server picks).
-fn output_spec(device: Option<(String, Option<gst::Caps>)>, sent: Option<&gst::Caps>) -> String {
-    let (name, caps) = device.unwrap_or_else(|| ("系統預設輸出".into(), None));
-    let dev = caps.as_ref().and_then(|c| c.structure(0));
-    let sent = sent.and_then(|c| c.structure(0));
-    let pick = |field: &str| {
-        dev.and_then(|s| s.value(field).ok())
-            .filter(|v| v.type_().is_a(glib::Type::STRING) || v.type_().is_a(glib::Type::I32))
-            .or_else(|| sent.and_then(|s| s.value(field).ok()))
+/// Where the sound goes, as the sound server (PipeWire) reports it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Route {
+    pub device: String,
+    /// The format the device runs at: "S32LE", 192000, 4.
+    pub format: String,
+    pub rate: i64,
+    pub channels: i64,
+    /// The device's software volume, or this app's volume in the system mixer, scales the samples.
+    pub scaled: bool,
+    pub bluetooth: bool,
+}
+
+impl Route {
+    /// "S24_32LE" carries 24 bits; float carries a 24-bit sample exactly.
+    fn bits(&self) -> i64 {
+        let n: i64 = self
+            .format
+            .chars()
+            .skip(1)
+            .take_while(char::is_ascii_digit)
+            .collect::<String>()
+            .parse()
+            .unwrap_or(0);
+        if self.format.starts_with('F') {
+            n.min(24)
+        } else {
+            n
+        }
+    }
+
+    /// "MiniFuse 1 Pro · 32-bit / 192 kHz · 4 聲道"
+    pub fn spec(&self) -> String {
+        let mut parts = vec![self.device.clone()];
+        let float = if self.format.starts_with('F') {
+            " 浮點"
+        } else {
+            ""
+        };
+        let depth = self
+            .format
+            .chars()
+            .skip(1)
+            .take_while(char::is_ascii_digit)
+            .collect::<String>();
+        let rate = super::model::khz(self.rate);
+        match (depth.is_empty(), self.rate > 0) {
+            (false, true) => parts.push(format!("{depth}-bit{float} / {rate} kHz")),
+            (true, true) => parts.push(format!("{rate} kHz")),
+            (false, false) => parts.push(format!("{depth}-bit{float}")),
+            (true, false) => {}
+        }
+        match self.channels {
+            1 => parts.push("單聲道".into()),
+            2 => parts.push("立體聲".into()),
+            n if n > 2 => parts.push(format!("{n} 聲道")),
+            _ => {}
+        }
+        parts.join(" · ")
+    }
+}
+
+/// The route in a `pw-dump`: the device this process's stream is linked to, or without a stream
+/// (nothing loaded), the chosen device by name or else the default one.
+fn route_from_dump(dump: &serde_json::Value, pid: u32, chosen: Option<&str>) -> Option<Route> {
+    let objects = dump.as_array()?;
+    let props = |o: &serde_json::Value| o.pointer("/info/props").cloned().unwrap_or_default();
+    let prop = |o: &serde_json::Value, k: &str| props(o).get(k).cloned().unwrap_or_default();
+    let id = |o: &serde_json::Value| o.get("id").and_then(|v| v.as_u64());
+    let node = |f: &dyn Fn(&serde_json::Value) -> bool| {
+        objects.iter().find(|o| {
+            o.get("type").and_then(|t| t.as_str()) == Some("PipeWire:Interface:Node") && f(o)
+        })
     };
-    let format = pick("format").and_then(|v| v.get::<String>().ok());
-    let rate = pick("rate").and_then(|v| v.get::<i32>().ok());
-    let channels = pick("channels").and_then(|v| v.get::<i32>().ok());
-    // "S24_32LE" is 24-bit, "F32LE" 32-bit float.
-    let bits = format.and_then(|f| {
-        let n: String = f.chars().skip(1).take_while(char::is_ascii_digit).collect();
-        let float = if f.starts_with('F') { " 浮點" } else { "" };
-        (!n.is_empty()).then(|| format!("{n}-bit{float}"))
+    let stream = node(&|o| {
+        prop(o, "media.class") == "Stream/Output/Audio"
+            && (prop(o, "application.process.id") == pid
+                || prop(o, "application.process.id") == pid.to_string().as_str())
     });
-    let mut parts = vec![name];
-    match (bits, rate) {
-        (Some(b), Some(r)) => parts.push(format!("{b} / {} kHz", super::model::khz(r as i64))),
-        (None, Some(r)) => parts.push(format!("{} kHz", super::model::khz(r as i64))),
-        (Some(b), None) => parts.push(b),
-        (None, None) => {}
-    }
-    match channels {
-        Some(1) => parts.push("單聲道".into()),
-        Some(2) => parts.push("立體聲".into()),
-        Some(n) if n > 0 => parts.push(format!("{n} 聲道")),
-        _ => {}
-    }
-    parts.join(" · ")
+    let linked = stream.and_then(id).and_then(|sid| {
+        objects.iter().find_map(|o| {
+            let info = o.get("info")?;
+            (o.get("type")?.as_str()? == "PipeWire:Interface:Link"
+                && info.get("output-node-id")?.as_u64()? == sid)
+                .then(|| info.get("input-node-id")?.as_u64())?
+        })
+    });
+    let default = || {
+        objects.iter().find_map(|o| {
+            // Metadata keeps its props at the top, not under info.
+            (o.pointer("/props/metadata.name")?.as_str()? == "default").then_some(())?;
+            o.get("metadata")?.as_array()?.iter().find_map(|m| {
+                (m.get("key")?.as_str()? == "default.audio.sink")
+                    .then(|| m.pointer("/value/name")?.as_str().map(str::to_string))?
+            })
+        })
+    };
+    let device = match (linked, chosen) {
+        (Some(did), _) => node(&|o| id(o) == Some(did)),
+        (None, Some(name)) => node(&|o| prop(o, "node.description") == name),
+        (None, None) => {
+            let name = default()?;
+            node(&|o| prop(o, "node.name") == name.as_str())
+        }
+    }?;
+    let format = device.pointer("/info/params/Format/0");
+    let get = |k: &str| format.and_then(|f| f.get(k)).cloned().unwrap_or_default();
+    let unity = |v: Option<&serde_json::Value>| {
+        v.and_then(|v| v.as_array()).is_none_or(|a| {
+            a.iter()
+                .all(|x| x.as_f64().is_none_or(|x| (x - 1.0).abs() < 1e-6))
+        })
+    };
+    let dev_props = device.pointer("/info/params/Props/0");
+    let stream_props = stream.and_then(|s| s.pointer("/info/params/Props/0"));
+    let scaled = !unity(dev_props.and_then(|p| p.get("softVolumes")))
+        || dev_props
+            .and_then(|p| p.get("softMute"))
+            .and_then(|m| m.as_bool())
+            == Some(true)
+        || !unity(stream_props.and_then(|p| p.get("channelVolumes")))
+        || stream_props
+            .and_then(|p| p.get("volume"))
+            .and_then(|v| v.as_f64())
+            .is_some_and(|v| (v - 1.0).abs() >= 1e-6);
+    Some(Route {
+        device: prop(device, "node.description")
+            .as_str()
+            .or(prop(device, "node.name").as_str())
+            .unwrap_or_default()
+            .to_string(),
+        format: get("format").as_str().unwrap_or_default().to_string(),
+        rate: get("rate").as_i64().unwrap_or(0),
+        channels: get("channels").as_i64().unwrap_or(0),
+        scaled,
+        bluetooth: prop(device, "device.api") == "bluez5"
+            || prop(device, "node.name")
+                .as_str()
+                .is_some_and(|n| n.starts_with("bluez_")),
+    })
 }
 
 fn request_rate_everywhere(playbin: &gst::Element, rate: u32) {
@@ -331,6 +464,7 @@ impl Player {
             volume: 1.0,
             output: None,
             output_bluetooth: false,
+            route: None,
             library: vec![],
         };
         let p = Rc::new(Player {
@@ -1149,41 +1283,21 @@ impl Player {
         list
     }
 
-    /// The format playbin hands the sound server, once a song is loaded.
-    fn sent_caps(&self) -> Option<gst::Caps> {
-        let bin = self.playbin.downcast_ref::<gst::Bin>()?;
-        bin.iterate_recurse()
-            .into_iter()
-            .flatten()
-            .filter(|e| e.element_flags().contains(gst::ElementFlags::SINK) && !e.is::<gst::Bin>())
-            .find_map(|e| {
-                e.static_pad("sink")?
-                    .current_caps()
-                    .filter(|c| c.structure(0).is_some_and(|s| s.name() == "audio/x-raw"))
-            })
-    }
-
-    /// The output as the signal path shows it, for `done`: the device the sound goes to (the
-    /// system default unless one is chosen) and its format. Asking the sound server takes a moment,
-    /// so it is asked off the main thread.
-    pub fn describe_output(&self, done: impl FnOnce(String) + 'static) {
+    /// Asks the sound server where the sound goes (`State::route`), off the main thread; `done`
+    /// runs once it has answered.
+    pub fn describe_output(self: &Rc<Self>, done: impl FnOnce() + 'static) {
         let chosen = self.st.borrow().output.clone();
-        let sent = self.sent_caps();
+        let p = self.clone();
         ui::spawn(
             move || {
-                let mut devices = Player::outputs().into_iter();
-                let found = match &chosen {
-                    Some(name) => devices.find(|(_, n, _)| n == name),
-                    None => devices.find(|(d, ..)| {
-                        d.properties()
-                            .is_some_and(|p| p.get::<bool>("is-default").unwrap_or(false))
-                    }),
-                };
-                found
-                    .map(|(d, name, _)| (name, d.caps()))
-                    .or(chosen.map(|n| (n, None)))
+                let out = std::process::Command::new("pw-dump").output().ok()?;
+                let dump = serde_json::from_slice(&out.stdout).ok()?;
+                route_from_dump(&dump, std::process::id(), chosen.as_deref())
             },
-            move |found| done(output_spec(found, sent.as_ref())),
+            move |route| {
+                p.st.borrow_mut().route = route;
+                done();
+            },
         );
     }
 
@@ -1207,6 +1321,7 @@ impl Player {
             let mut st = self.st.borrow_mut();
             st.output = device.map(|(_, n, _)| n.to_string());
             st.output_bluetooth = device.is_some_and(|(_, _, bt)| bt);
+            st.route = None;
         }
         if cur >= gst::State::Paused {
             self.playbin
@@ -1443,32 +1558,70 @@ pub fn shuffle<T>(v: &mut [T]) {
 mod tests {
     use super::*;
 
+    /// A pw-dump with this process's stream linked to a USB DAC that runs at 192 kHz.
+    fn dump(stream_volume: f64) -> serde_json::Value {
+        serde_json::json!([
+            {"id": 30, "type": "PipeWire:Interface:Metadata", "props": {"metadata.name": "default"},
+             "metadata": [{"key": "default.audio.sink", "value": {"name": "hdmi"}}]},
+            {"id": 40, "type": "PipeWire:Interface:Node", "info": {"props": {"node.name": "hdmi", "node.description": "HDMI", "media.class": "Audio/Sink"},
+             "params": {"Format": [{"format": "S16LE", "rate": 48000, "channels": 2}]}}},
+            {"id": 62, "type": "PipeWire:Interface:Node", "info": {"props": {"node.name": "alsa_output.usb", "node.description": "MiniFuse 1 Pro", "media.class": "Audio/Sink", "device.api": "alsa"},
+             "params": {"Format": [{"format": "S32LE", "rate": 192000, "channels": 4}], "Props": [{"softVolumes": [1.0, 1.0, 1.0, 1.0], "softMute": false}]}}},
+            {"id": 90, "type": "PipeWire:Interface:Node", "info": {"props": {"media.class": "Stream/Output/Audio", "application.process.id": 4242},
+             "params": {"Props": [{"volume": stream_volume, "channelVolumes": [1.0, 1.0]}]}}},
+            {"id": 91, "type": "PipeWire:Interface:Link", "info": {"output-node-id": 90, "input-node-id": 62}}
+        ])
+    }
+
     #[test]
-    fn the_output_says_what_it_runs_at() {
-        gst::init().unwrap();
-        let caps = |s: &str| s.parse::<gst::Caps>().unwrap();
-        let fixed = caps("audio/x-raw, format=S32LE, rate=192000, channels=4");
-        let sent = caps("audio/x-raw, format=F32LE, rate=48000, channels=2");
+    fn the_route_is_where_the_stream_goes() {
+        let r = route_from_dump(&dump(1.0), 4242, None).unwrap();
+        assert_eq!(r.spec(), "MiniFuse 1 Pro · 32-bit / 192 kHz · 4 聲道");
+        assert!(!r.scaled && !r.bluetooth);
+        assert!(route_from_dump(&dump(0.5), 4242, None).unwrap().scaled);
+        // Nothing playing: the chosen device, else the default one.
         assert_eq!(
-            output_spec(Some(("MiniFuse 1 Pro".into(), Some(fixed))), Some(&sent)),
-            "MiniFuse 1 Pro · 32-bit / 192 kHz · 4 聲道"
-        );
-        // A device that takes a range runs at what it is sent.
-        let range = caps("audio/x-raw, format={ S24LE, S16LE }, rate=[ 44100, 48000 ], channels=2");
-        assert_eq!(
-            output_spec(Some(("JLAB".into(), Some(range))), Some(&sent)),
-            "JLAB · 32-bit 浮點 / 48 kHz · 立體聲"
+            route_from_dump(&dump(1.0), 1, Some("MiniFuse 1 Pro"))
+                .unwrap()
+                .rate,
+            192000
         );
         assert_eq!(
-            output_spec(
-                Some((
-                    "USB".into(),
-                    Some(caps("audio/x-raw, format=S24_32LE, rate=44100"))
-                )),
-                None
-            ),
-            "USB · 24-bit / 44.1 kHz"
+            route_from_dump(&dump(1.0), 1, None).unwrap().spec(),
+            "HDMI · 16-bit / 48 kHz · 立體聲"
         );
-        assert_eq!(output_spec(None, None), "系統預設輸出");
+        assert_eq!(route_from_dump(&serde_json::json!([]), 1, None), None);
+    }
+
+    #[test]
+    fn only_a_confirmed_route_is_bit_perfect() {
+        let mut st = State {
+            rate: 1.0,
+            volume: 1.0,
+            ..Default::default()
+        };
+        let t = Track {
+            codec: "FLAC".into(),
+            sample_rate: 48000,
+            bit_depth: 24,
+            ..Default::default()
+        };
+        let route = |rate, format: &str| Route {
+            rate,
+            format: format.into(),
+            ..Default::default()
+        };
+        assert_eq!(st.quality(&t), (Quality::Lossless, None));
+        st.route = Some(route(192000, "S32LE"));
+        assert_eq!(
+            st.quality(&t),
+            (Quality::Lossless, Some("重新取樣 48 → 192 kHz".into()))
+        );
+        st.route = Some(route(48000, "S16LE"));
+        assert_eq!(st.quality(&t).1.as_deref(), Some("降為 16-bit"));
+        st.route = Some(route(48000, "S32LE"));
+        assert_eq!(st.quality(&t), (Quality::BitPerfect, None));
+        st.volume = 0.8;
+        assert_eq!(st.quality(&t).1.as_deref(), Some("音量 80%"));
     }
 }

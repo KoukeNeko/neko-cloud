@@ -14,6 +14,7 @@ enum NekoRules {
     nonisolated static let maxTimelineLimit = 500
     nonisolated static let maxBackupCheckBatch = 5000
     nonisolated static let maxShareAssets = 5000
+    nonisolated static let uploadChunkBytes: Int64 = 67108864
     nonisolated static let albumNameMaxLen = 200
     nonisolated static let personNameMaxLen = 100
     nonisolated static let aspectRatioMin: Double = 0.4
@@ -53,6 +54,7 @@ enum ApiPaths {
     nonisolated static let filePreview = "/files/preview"
     nonisolated static let fileArchive = "/files/archive"
     nonisolated static let fileUpload = "/files/upload"
+    nonisolated static func uploadPart(_ id: String) -> String { "/uploads/\(id)" }
     nonisolated static let fileMkdir = "/files/mkdir"
     nonisolated static let fileMove = "/files/move"
     nonisolated static let fileDelete = "/files"

@@ -1,5 +1,5 @@
 // Shared pieces of the web app: the API client, formatting, toast and dialogs.
-import { API_PREFIX } from "./contract.js";
+import { API_PREFIX, ApiPaths, NekoRules } from "./contract.js";
 
 export const $ = (s, el = document) => el.querySelector(s);
 export const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -33,6 +33,36 @@ export function apiURL(path, query = {}) {
   for (const [k, v] of Object.entries(query)) (Array.isArray(v) ? v : [v]).forEach((x) => x != null && q.append(k, x));
   const s = q.toString();
   return API_PREFIX + path + (s ? "?" + s : "");
+}
+
+// sendFile PUTs a file to an upload call and resolves with the finished XMLHttpRequest. Proxies such as
+// Cloudflare refuse a body over 100 MB, so a larger file goes up in chunks the server stages, and the
+// last chunk goes to the upload call with &part=. onProgress gets the bytes sent so far.
+export async function sendFile(path, query, file, { headers = {}, onProgress = () => {}, signal } = {}) {
+  const put = (url, body, base) => new Promise((resolve) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("PUT", url);
+    if (session.token) xhr.setRequestHeader("Authorization", "Bearer " + session.token);
+    for (const [k, v] of Object.entries(headers)) xhr.setRequestHeader(k, v);
+    xhr.upload.onprogress = (e) => onProgress(base + e.loaded);
+    xhr.onloadend = () => resolve(xhr);
+    signal?.addEventListener("abort", () => xhr.abort(), { once: true });
+    xhr.send(body);
+  });
+  const chunk = NekoRules.uploadChunkBytes;
+  if (file.size <= chunk) return put(apiURL(path, query), file, 0);
+  // crypto.randomUUID needs a secure context; a LAN address is plain http.
+  const part = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
+  let at = 0;
+  for (; at + chunk < file.size; at += chunk) {
+    const xhr = await put(apiURL(ApiPaths.uploadPart(part), { offset: at }), file.slice(at, at + chunk), at);
+    if (xhr.status !== 200 || signal?.aborted) return xhr;
+  }
+  return put(apiURL(path, { ...query, part }), file.slice(at), at);
+}
+
+export function uploadError(xhr) {
+  try { return JSON.parse(xhr.responseText).error; } catch { return xhr.status ? `伺服器回應 ${xhr.status}` : "連線中斷"; }
 }
 
 export async function api(method, path, body, query) {

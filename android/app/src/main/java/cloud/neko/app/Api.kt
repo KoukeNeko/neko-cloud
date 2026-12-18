@@ -305,11 +305,31 @@ object Api {
     suspend fun move(lib: String, from: String, to: String) = send("POST", ApiPaths.FILE_MOVE, buildJsonObject { put("lib", lib); put("from", from); put("to", to) })
     suspend fun deleteFile(lib: String, path: String) = send("DELETE", ApiPaths.FILE_DELETE, null, "lib" to lib, "path" to path)
 
-    /** Uploads a stream; returns false when the server already has that path (409) and overwrite is off. */
-    suspend fun upload(lib: String, path: String, body: RequestBody, mtimeMs: Long?, overwrite: Boolean = false): Boolean {
-        val req = Request.Builder().url(url(ApiPaths.FILE_UPLOAD, "lib" to lib, "path" to path, "overwrite" to if (overwrite) "1" else "0"))
-            .put(body).apply { if (mtimeMs != null) header("X-Mtime", mtimeMs.toString()) }.build()
-        return try { call(req).close(); true } catch (e: ApiException) { if (e.code == 409) false else throw e }
+    /**
+     * PUTs a file of [size] bytes (-1 when unknown) to an upload call; body(from, len) is that byte range of it.
+     * Proxies such as Cloudflare refuse a body over 100 MB, so a larger file goes up in chunks the server stages,
+     * and the last one goes to the call, whose URL [target] builds with the given &part= id.
+     */
+    private suspend fun putFile(target: (part: String?) -> HttpUrl, size: Long, headers: Map<String, String>, body: (from: Long, len: Long) -> RequestBody): Response {
+        fun req(u: HttpUrl, b: RequestBody) = Request.Builder().url(u).put(b).apply { headers.forEach { (k, v) -> header(k, v) } }.build()
+        val chunk = NekoRules.UPLOAD_CHUNK_BYTES
+        if (size <= chunk) return call(req(target(null), body(0, size)))
+        val part = java.util.UUID.randomUUID().toString()
+        var at = 0L
+        while (at + chunk < size) {
+            call(req(url(ApiPaths.uploadPart(part), "offset" to at.toString()), body(at, chunk))).close()
+            at += chunk
+        }
+        return call(req(target(part), body(at, size - at)))
+    }
+
+    /** Uploads a file (see [putFile]); returns false when the server already has that path (409) and overwrite is off. */
+    suspend fun upload(lib: String, path: String, size: Long, mtimeMs: Long?, overwrite: Boolean = false, body: (from: Long, len: Long) -> RequestBody): Boolean {
+        val headers = if (mtimeMs != null) mapOf("X-Mtime" to mtimeMs.toString()) else emptyMap()
+        return try {
+            putFile({ part -> url(ApiPaths.FILE_UPLOAD, "lib" to lib, "path" to path, "overwrite" to if (overwrite) "1" else "0", "part" to part) }, size, headers, body).close()
+            true
+        } catch (e: ApiException) { if (e.code == 409) false else throw e }
     }
 
     // ---- backup devices (nekod applies the path rule) ----
@@ -339,11 +359,11 @@ object Api {
         return withContext(Dispatchers.IO) { r.use { json.decodeFromString<BackupCheckReply>(it.body.string()) } }
     }
 
-    suspend fun backupUpload(id: String, source: String, name: String, body: RequestBody, takenMs: Long) {
+    suspend fun backupUpload(id: String, source: String, name: String, size: Long, takenMs: Long, body: (from: Long, len: Long) -> RequestBody) {
         val taken = java.time.OffsetDateTime.ofInstant(java.time.Instant.ofEpochMilli(takenMs), java.time.ZoneId.systemDefault())
             .truncatedTo(java.time.temporal.ChronoUnit.SECONDS).format(java.time.format.DateTimeFormatter.ISO_OFFSET_DATE_TIME)
-        call(Request.Builder().url(url(ApiPaths.backupUpload(id), "source" to source, "name" to name)).put(body)
-            .header("X-Taken", taken).header("X-Mtime", takenMs.toString()).build()).close()
+        putFile({ part -> url(ApiPaths.backupUpload(id), "source" to source, "name" to name, "part" to part) }, size,
+            mapOf("X-Taken" to taken, "X-Mtime" to takenMs.toString()), body).close()
     }
 
     suspend fun downloadTo(lib: String, path: String, dest: File) = withContext(Dispatchers.IO) {

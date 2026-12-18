@@ -239,8 +239,10 @@ class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
                 val uri = runCatching { MediaStore.setRequireOriginal(item.uri) }.getOrDefault(item.uri)
                 val src = runCatching { c.contentResolver.openInputStream(uri)?.close(); uri }.getOrDefault(item.uri)
                 val type = (if (item.video) "video/*" else "image/*").toMediaTypeOrNull()
-                val body = progressBody(c, src, item.size, type) { Backup.progress.value = Progress(done, total, item.name, it, item.size, waitingCharge) }
-                Api.backupUpload(Backup.deviceId, item.source, item.name, body, item.taken) // the NAS picks the path and skips files it already has
+                // the NAS picks the path and skips files it already has
+                Api.backupUpload(Backup.deviceId, item.source, item.name, item.size, item.taken) { from, len ->
+                    progressBody(c, src, from, len, type) { Backup.progress.value = Progress(done, total, item.name, it, item.size, waitingCharge) }
+                }
                 Backup.markUploaded(item.key)
                 done++
                 if (i % 5 == 0) runCatching { setForeground(foreground(c, "正在備份到 NAS", i + 1, todo.size)) }

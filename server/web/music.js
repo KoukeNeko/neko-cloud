@@ -1,6 +1,6 @@
 // Neko Cloud web Music: home, albums, artists, songs, playlists, liked songs and search, plus the
 // player. The player's <audio> and bar live outside the routed view, so playback survives navigation.
-import { $, $$, esc, icon, api, apiURL, session, nav, toast, busy, dialog, sheet } from "./core.js";
+import { $, $$, esc, icon, api, apiURL, session, nav, toast, busy, dialog, sheet, sendFile, uploadError } from "./core.js";
 import { ApiPaths } from "./contract.js";
 import { menu } from "./drive.js";
 
@@ -815,9 +815,9 @@ export async function pickMusicUpload() {
     for (const f of files) {
       toast(`正在上傳 ${ok + 1} / ${files.length}：${f.name}`);
       try {
-        const res = await fetch(apiURL(ApiPaths.fileUpload, { lib: sum.uploadLib, path: (sum.uploadDir ? sum.uploadDir + "/" : "") + f.name, rename: "1" }), {
-          method: "PUT", headers: { Authorization: "Bearer " + session.token, "Content-Type": "application/octet-stream" }, body: f });
-        if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || `上傳失敗 (${res.status})`);
+        const xhr = await sendFile(ApiPaths.fileUpload, { lib: sum.uploadLib, path: (sum.uploadDir ? sum.uploadDir + "/" : "") + f.name, rename: "1" }, f,
+          { headers: { "Content-Type": "application/octet-stream" } });
+        if (xhr.status !== 201) throw new Error(uploadError(xhr));
         ok++;
       } catch (e) { toast(`${f.name}：${e.message}`, true); }
     }

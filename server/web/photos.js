@@ -1,6 +1,6 @@
 // Neko Cloud web Photos: 時間軸 (day / month / year), 相簿, 人物, 地點, 最近刪除, plus search, duplicates,
 // share links, the viewer (info panel, faces, mini map, editor), the memory player and upload.
-import { $, $$, esc, icon, api, apiURL, session, nav, toast, busy, dialog, sheet, fmtBytes, fmtTime } from "./core.js";
+import { $, $$, esc, icon, api, apiURL, session, nav, toast, busy, dialog, sheet, fmtBytes, fmtTime, sendFile, uploadError } from "./core.js";
 import { ApiPaths, NekoRules } from "./contract.js";
 import { drive, menu } from "./drive.js";
 import { copyExif } from "./exif.js";
@@ -131,12 +131,8 @@ async function uploadPhotoFiles(files) {
   toast(`正在上傳 ${media.length} 個項目…`);
   for (const f of media) {
     try {
-      const res = await fetch(apiURL(ApiPaths.fileUpload, { lib: lib.id, path: f.name }), {
-        method: "PUT",
-        headers: { ...(session.token ? { Authorization: "Bearer " + session.token } : {}), "Content-Type": f.type || "application/octet-stream" },
-        body: f,
-      });
-      if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || `上傳失敗 (${res.status})`);
+      const xhr = await sendFile(ApiPaths.fileUpload, { lib: lib.id, path: f.name }, f, { headers: { "Content-Type": f.type || "application/octet-stream" } });
+      if (xhr.status !== 201) throw new Error(uploadError(xhr));
       ok++;
     } catch (e) {
       toast(`${f.name}：${e.message}`, true);

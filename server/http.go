@@ -135,6 +135,7 @@ func (s *Server) routes() http.Handler {
 	auth("GET /api/files/preview", s.previewFile)
 	auth("GET /api/files/archive", s.archiveFile)
 	auth("PUT /api/files/upload", s.upload)
+	auth("PUT /api/uploads/{id}", s.putUploadPart)
 	auth("POST /api/files/mkdir", s.mkdir)
 	auth("POST /api/files/move", s.move)
 	auth("DELETE /api/files", s.deleteFile)

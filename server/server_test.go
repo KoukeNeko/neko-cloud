@@ -1107,6 +1107,24 @@ func testDrive(t *testing.T, s *Server, c *client, lib, dir string) {
 	if n := len(entries("/api/files/trash")); n != 0 {
 		t.Fatalf("trash after empty: %d", n)
 	}
+
+	// A file too large for one request through a proxy arrives in chunks; a chunk sent again
+	// after a cut connection replaces the partial copy, and a gap is refused.
+	part := "/api/uploads/chunk-0123456789abcdef"
+	c.do("PUT", "/api/uploads/short?offset=0", []byte("x"), 400)
+	c.do("PUT", part+"?offset=0", []byte("big-"), 200)
+	c.do("PUT", part+"?offset=9", []byte("x"), 409)
+	c.do("PUT", part+"?offset=4", []byte("fi"), 200)
+	if got := c.do("PUT", part+"?offset=4", []byte("file-"), 200)["size"]; got != float64(9) {
+		t.Fatalf("staged size: %v", got)
+	}
+	c.do("PUT", "/api/files/upload"+q+"&path=chunks/big.txt&part=chunk-0123456789abcdef", []byte("end"), 201)
+	if b, _ := os.ReadFile(filepath.Join(dir, "chunks", "big.txt")); string(b) != "big-file-end" {
+		t.Fatalf("chunked upload: %q", b)
+	}
+	c.do("PUT", "/api/files/upload"+q+"&path=chunks/again.txt&part=chunk-0123456789abcdef", []byte("end"), 409) // used up
+	c.do("DELETE", "/api/files"+q+"&path=chunks", nil, 200)
+	c.do("DELETE", "/api/files/trash", nil, 204)
 }
 
 // With NEKO_WEB_URL the API forwards the web app to the web service and keeps the API itself.

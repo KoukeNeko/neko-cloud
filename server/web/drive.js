@@ -1,5 +1,5 @@
 // 檔案: browse, select, upload, preview, share, move, pin and trash across every library.
-import { $, $$, esc, icon, api, apiURL, toast, busy, dialog, sheet, fmtBytes, fmtTime, nav, session } from "./core.js";
+import { $, $$, esc, icon, api, apiURL, toast, busy, dialog, sheet, fmtBytes, fmtTime, nav, session, sendFile, uploadError } from "./core.js";
 import { ApiPaths, NekoRules } from "./contract.js";
 import { dirOf, collapseUploads } from "./recent.js";
 export { dirOf };
@@ -1257,16 +1257,15 @@ function pump() {
     up.running++;
     row.state = "run";
     row.t0 = performance.now();
-    const xhr = new XMLHttpRequest();
-    row.xhr = xhr;
-    xhr.open("PUT", apiURL(ApiPaths.fileUpload, { lib: row.lib, path: row.path, ...(row.replace ? { overwrite: 1 } : { rename: 1 }) }));
-    xhr.setRequestHeader("Authorization", "Bearer " + session.token);
-    xhr.setRequestHeader("X-Mtime", String(row.file.lastModified));
-    xhr.upload.onprogress = (e) => { row.sent = e.loaded; paintUploads(); };
-    xhr.onloadend = () => {
+    row.ctl = new AbortController();
+    sendFile(ApiPaths.fileUpload, { lib: row.lib, path: row.path, ...(row.replace ? { overwrite: 1 } : { rename: 1 }) }, row.file, {
+      headers: { "X-Mtime": String(row.file.lastModified) },
+      onProgress: (n) => { row.sent = n; paintUploads(); },
+      signal: row.ctl.signal,
+    }).then((xhr) => {
       up.running--;
       if (xhr.status === 201) { row.state = "done"; row.sent = row.file.size; }
-      else if (row.state !== "cancel") { row.state = "fail"; try { row.err = JSON.parse(xhr.responseText).error; } catch { row.err = xhr.status ? `伺服器回應 ${xhr.status}` : "連線中斷"; } }
+      else if (row.state !== "cancel") { row.state = "fail"; row.err = uploadError(xhr); }
       clearTimeout(up.timer);
       up.timer = setTimeout(() => {
         drive.recentAt = 0;
@@ -1274,8 +1273,7 @@ function pump() {
       }, 400);
       pump();
       paintUploads();
-    };
-    xhr.send(row.file);
+    });
   }
 }
 
@@ -1315,7 +1313,7 @@ function paintUploads() {
   if (list) list.scrollTop = scrolled;
   el.querySelector('[data-u="toggle"]').onclick = () => { up.open = !up.open; paintUploads(); };
   el.querySelector('[data-u="close"]').onclick = () => {
-    up.rows.forEach((r) => { if (r.state === "run") { r.state = "cancel"; r.xhr.abort(); } else if (r.state === "wait") r.state = "cancel"; });
+    up.rows.forEach((r) => { if (r.state === "run") { r.state = "cancel"; r.ctl.abort(); } else if (r.state === "wait") r.state = "cancel"; });
     if (!left.length) up.rows = [];
     paintUploads();
   };

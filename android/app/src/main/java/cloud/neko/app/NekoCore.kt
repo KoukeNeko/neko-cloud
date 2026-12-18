@@ -21,6 +21,7 @@ object NekoRules {
     const val MAX_TIMELINE_LIMIT = 500
     const val MAX_BACKUP_CHECK_BATCH = 5000
     const val MAX_SHARE_ASSETS = 5000
+    const val UPLOAD_CHUNK_BYTES = 67108864L
     const val ALBUM_NAME_MAX_LEN = 200
     const val PERSON_NAME_MAX_LEN = 100
     const val ASPECT_RATIO_MIN = 0.4
@@ -60,6 +61,7 @@ object ApiPaths {
     const val FILE_PREVIEW = "/files/preview"
     const val FILE_ARCHIVE = "/files/archive"
     const val FILE_UPLOAD = "/files/upload"
+    fun uploadPart(id: String): String = "/uploads/$id"
     const val FILE_MKDIR = "/files/mkdir"
     const val FILE_MOVE = "/files/move"
     const val FILE_DELETE = "/files"

@@ -57,6 +57,7 @@ import okhttp3.MediaType
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.RequestBody
 import okio.BufferedSink
+import okio.buffer
 import okio.source
 
 /** An upload started from the Files tab. Runs in the app scope, so it continues while you browse. */
@@ -87,10 +88,10 @@ object Uploads {
                 var done: FileRef? = null
                 val job = launch {
                     try {
-                        val body = progressBody(ctx, uri, up.size, MimeTypeMap.getSingleton().getMimeTypeFromExtension(up.name.substringAfterLast('.', "").lowercase())?.toMediaTypeOrNull()) { up.sent = it }
+                        val type = MimeTypeMap.getSingleton().getMimeTypeFromExtension(up.name.substringAfterLast('.', "").lowercase())?.toMediaTypeOrNull()
                         val target = uniqueName(lib, dir, up.name)
                         val path = if (dir.isEmpty() || dir == ".") target else "$dir/$target"
-                        Api.upload(lib, path, body, null)
+                        Api.upload(lib, path, up.size, null) { from, len -> progressBody(ctx, uri, from, len, type) { up.sent = it } }
                         done = FileRef(lib, path, target, up.size.coerceAtLeast(0))
                     } catch (e: Exception) { if (e !is kotlinx.coroutines.CancellationException) Toast.show("${up.name}：${e.message}") }
                 }
@@ -113,16 +114,18 @@ object Uploads {
     }
 }
 
-fun progressBody(ctx: Context, uri: Uri, size: Long, type: MediaType?, onSent: (Long) -> Unit) = object : RequestBody() {
+/** Bytes [from, from + len) of [uri] (len -1: to the end); onSent gets the bytes of the whole file sent so far. */
+fun progressBody(ctx: Context, uri: Uri, from: Long, len: Long, type: MediaType?, onSent: (Long) -> Unit) = object : RequestBody() {
     override fun contentType() = type
-    override fun contentLength() = size
+    override fun contentLength() = len
     override fun writeTo(sink: BufferedSink) {
-        ctx.contentResolver.openInputStream(uri)!!.source().use { src ->
+        ctx.contentResolver.openInputStream(uri)!!.source().buffer().use { src ->
+            src.skip(from)
             var total = 0L
-            while (true) {
-                val n = src.read(sink.buffer, 256 * 1024)
+            while (len < 0 || total < len) {
+                val n = src.read(sink.buffer, if (len < 0) 256 * 1024L else minOf(256 * 1024L, len - total))
                 if (n < 0) break
-                total += n; sink.flush(); onSent(total)
+                total += n; sink.flush(); onSent(from + total)
             }
         }
     }

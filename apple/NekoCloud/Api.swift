@@ -593,16 +593,56 @@ enum Api {
         if let m = try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate {
             r.setValue(String(Int64(m.timeIntervalSince1970 * 1000)), forHTTPHeaderField: "X-Mtime")
         }
-        let resp: URLResponse
-        do { (_, resp) = try await http.upload(for: r, fromFile: file) } catch { throw offline(error) }
-        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        let size = Int64((try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+        let code: Int
+        if size > NekoRules.uploadChunkBytes {
+            code = try await sendChunked(r, file: file, size: size)
+        } else {
+            let resp: URLResponse
+            do { (_, resp) = try await http.upload(for: r, fromFile: file) } catch { throw offline(error) }
+            code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        }
         if code == 409 { return false }
         guard (200..<300).contains(code) else { throw ApiError(message: "無法上傳（\(code)）。請稍後再試一次。", code: code) }
         return true
     }
 
+    /**
+     * Proxies such as Cloudflare refuse a body over 100 MB, so a larger file goes up in chunks the server stages
+     * (PUT /uploads/{id}), and the last one goes in [req] with &part=<id>. Returns that last reply's status code.
+     */
+    static func sendChunked(_ req: URLRequest, file: URL, size: Int64) async throws -> Int {
+        let h = try FileHandle(forReadingFrom: file)
+        defer { try? h.close() }
+        let part = UUID().uuidString, chunk = NekoRules.uploadChunkBytes
+        var at: Int64 = 0
+        while at + chunk < size {
+            let data = try h.read(upToCount: Int(chunk)) ?? Data()
+            let r = request(try url(ApiPaths.uploadPart(part), ["offset": String(at)]), method: "PUT")
+            let resp: URLResponse
+            do { (_, resp) = try await http.upload(for: r, from: data) } catch { throw offline(error) }
+            let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            guard code == 200 else { throw ApiError(message: "無法上傳（\(code)）。請稍後再試一次。", code: code) }
+            at += chunk
+        }
+        var r = req
+        var c = URLComponents(url: req.url!, resolvingAgainstBaseURL: false)!
+        c.queryItems = (c.queryItems ?? []) + [URLQueryItem(name: "part", value: part)]
+        r.url = c.url
+        let last = try h.readToEnd() ?? Data()
+        let resp: URLResponse
+        do { (_, resp) = try await http.upload(for: r, from: last) } catch { throw offline(error) }
+        return (resp as? HTTPURLResponse)?.statusCode ?? 0
+    }
+
     /** Uploads in-memory data (e.g. from PhotosPicker). */
     static func uploadData(_ lib: String, _ path: String, data: Data, rename: Bool = true) async throws -> Bool {
+        if Int64(data.count) > NekoRules.uploadChunkBytes { // a long video: sent in chunks from a file
+            let tmp = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+            try data.write(to: tmp)
+            defer { try? FileManager.default.removeItem(at: tmp) }
+            return try await upload(lib, path, file: tmp, rename: rename)
+        }
         let r = request(try url(ApiPaths.fileUpload, ["lib": lib, "path": path, "overwrite": "0", "rename": rename ? "1" : nil]), method: "PUT")
         let resp: URLResponse
         do { (_, resp) = try await http.upload(for: r, from: data) } catch { throw offline(error) }
@@ -661,7 +701,14 @@ enum Api {
         r.setValue(f.string(from: taken), forHTTPHeaderField: "X-Taken")
         r.setValue(String(Int64(taken.timeIntervalSince1970 * 1000)), forHTTPHeaderField: "X-Mtime")
         let code: Int
-        do { code = try await BackupUploads.shared.send(r, file: file, source: source) } catch { throw offline(error) }
+        let size = Int64((try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+        if size > NekoRules.uploadChunkBytes {
+            // The background session sends one request per file; chunks go through the app's own session instead.
+            defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) } // the outbox copy
+            code = try await sendChunked(r, file: file, size: size)
+        } else {
+            do { code = try await BackupUploads.shared.send(r, file: file, source: source) } catch { throw offline(error) }
+        }
         guard (200..<300).contains(code) else { throw ApiError(message: "無法上傳（\(code)）。請稍後再試一次。", code: code) }
     }
 }

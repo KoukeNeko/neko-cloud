@@ -376,19 +376,53 @@ impl Session {
         std::fs::rename(&tmp, dest).map_err(|e| e.to_string())
     }
 
+    /// PUTs a file to an upload call. Proxies such as Cloudflare refuse a body over 100 MB, so a
+    /// larger file goes up in chunks the server stages, and the last one goes to the call with &part=.
+    #[allow(clippy::result_large_err)] // ureq's own error, kept so callers can match a 409
+    fn put_file(
+        &self,
+        path: &str,
+        query: &[(&str, &str)],
+        f: &std::fs::File,
+        meta: &std::fs::Metadata,
+    ) -> Result<ureq::Response, ureq::Error> {
+        let put = |path: &str, query: &[(&str, &str)], len: u64| {
+            self.req("PUT", path, query)
+                .set("Content-Length", &len.to_string())
+                .set("X-Mtime", &mtime_ms(meta).to_string())
+                .send(f.take(len))
+        };
+        let (size, chunk) = (meta.len(), rules::UPLOAD_CHUNK_BYTES);
+        if size <= chunk {
+            return put(path, query, size);
+        }
+        let part = glib::uuid_string_random();
+        let mut at = 0;
+        while at + chunk < size {
+            put(
+                &paths::upload_part(&part),
+                &[("offset", &at.to_string())],
+                chunk,
+            )?;
+            at += chunk;
+        }
+        put(
+            path,
+            &[query, &[("part", part.as_str())]].concat(),
+            size - at,
+        )
+    }
+
     /// Uploads a local file. Ok(false) means the server already has a file at that path.
     pub fn upload(&self, lib: &str, remote: &str, local: &Path) -> R<bool> {
         let meta = std::fs::metadata(local).map_err(|e| e.to_string())?;
         let f = std::fs::File::open(local).map_err(|e| e.to_string())?;
-        let r = self
-            .req(
-                "PUT",
-                paths::FILE_UPLOAD,
-                &[("lib", lib), ("path", remote), ("overwrite", "0")],
-            )
-            .set("Content-Length", &meta.len().to_string())
-            .set("X-Mtime", &mtime_ms(&meta).to_string())
-            .send(f);
+        let r = self.put_file(
+            paths::FILE_UPLOAD,
+            &[("lib", lib), ("path", remote), ("overwrite", "0")],
+            &f,
+            &meta,
+        );
         match r {
             Ok(_) => Ok(true),
             Err(ureq::Error::Status(409, _)) => Ok(false),
@@ -426,14 +460,12 @@ impl Session {
         let meta = std::fs::metadata(local).map_err(|e| e.to_string())?;
         let f = std::fs::File::open(local).map_err(|e| e.to_string())?;
         let r: BackupUploadReply = self
-            .req(
-                "PUT",
+            .put_file(
                 &paths::backup_upload(device),
                 &[("source", source), ("name", name)],
+                &f,
+                &meta,
             )
-            .set("Content-Length", &meta.len().to_string())
-            .set("X-Mtime", &mtime_ms(&meta).to_string())
-            .send(f)
             .map_err(err)?
             .into_json()
             .map_err(|e| e.to_string())?;

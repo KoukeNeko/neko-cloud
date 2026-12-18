@@ -293,6 +293,35 @@ impl Session {
         Ok(r.call().map_err(err)?.into_reader())
     }
 
+    /// PUTs a local file to an upload call. Proxies such as Cloudflare refuse a body over 100 MB, so
+    /// a larger file goes up in chunks the server stages, and the last one goes to the call with
+    /// &part=. The outer error is the local file's; the inner one is ureq's, so callers can match a 409.
+    #[allow(clippy::result_large_err)]
+    fn put_file(&self, path: &str, query: &[(&str, &str)], local: &Path) -> R<Result<ureq::Response, ureq::Error>> {
+        let meta = std::fs::metadata(local).map_err(|e| e.to_string())?;
+        let mtime = meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_millis()).unwrap_or(0);
+        let f = std::fs::File::open(local).map_err(|e| e.to_string())?;
+        let put = |path: &str, query: &[(&str, &str)], len: u64| {
+            self.req("PUT", path, query)
+                .set("Content-Length", &len.to_string())
+                .set("X-Mtime", &mtime.to_string())
+                .send((&f).take(len))
+        };
+        let (size, chunk) = (meta.len(), rules::UPLOAD_CHUNK_BYTES);
+        if size <= chunk {
+            return Ok(put(path, query, size));
+        }
+        let part = new_uuid();
+        let mut at = 0;
+        while at + chunk < size {
+            if let Err(e) = put(&paths::upload_part(&part), &[("offset", &at.to_string())], chunk) {
+                return Ok(Err(e));
+            }
+            at += chunk;
+        }
+        Ok(put(path, &[query, &[("part", part.as_str())]].concat(), size - at))
+    }
+
     /// Uploads a local file. Ok(false) means the server already has a file at that path.
     pub fn upload(&self, lib: &str, remote: &str, local: &Path) -> R<bool> {
         self.upload_as(lib, remote, local, false)
@@ -304,14 +333,7 @@ impl Session {
     }
 
     fn upload_as(&self, lib: &str, remote: &str, local: &Path, overwrite: bool) -> R<bool> {
-        let meta = std::fs::metadata(local).map_err(|e| e.to_string())?;
-        let mtime = meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_millis()).unwrap_or(0);
-        let f = std::fs::File::open(local).map_err(|e| e.to_string())?;
-        let r = self
-            .req("PUT", paths::FILE_UPLOAD, &[("lib", lib), ("path", remote), ("overwrite", if overwrite { "1" } else { "0" })])
-            .set("Content-Length", &meta.len().to_string())
-            .set("X-Mtime", &mtime.to_string())
-            .send(f);
+        let r = self.put_file(paths::FILE_UPLOAD, &[("lib", lib), ("path", remote), ("overwrite", if overwrite { "1" } else { "0" })], local)?;
         match r {
             Ok(_) => Ok(true),
             Err(ureq::Error::Status(409, _)) => Ok(false),
@@ -344,14 +366,8 @@ impl Session {
     /// Uploads one file; the NAS picks its path by the device's rule. Returns where it went and
     /// whether the NAS already had it.
     pub fn backup_upload(&self, device: &str, source: &str, name: &str, local: &Path) -> R<(String, bool)> {
-        let meta = std::fs::metadata(local).map_err(|e| e.to_string())?;
-        let mtime = meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_millis()).unwrap_or(0);
-        let f = std::fs::File::open(local).map_err(|e| e.to_string())?;
         let r: BackupUploadReply = self
-            .req("PUT", &paths::backup_upload(device), &[("source", source), ("name", name)])
-            .set("Content-Length", &meta.len().to_string())
-            .set("X-Mtime", &mtime.to_string())
-            .send(f)
+            .put_file(&paths::backup_upload(device), &[("source", source), ("name", name)], local)?
             .map_err(err)?
             .into_json()
             .map_err(|e| e.to_string())?;

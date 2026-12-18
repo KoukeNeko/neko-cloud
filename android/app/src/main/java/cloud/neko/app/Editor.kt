@@ -321,7 +321,8 @@ private suspend fun saveCopy(a: Asset, src: File, base: Bitmap, crop: Rect, adj:
     while (true) {
         val name = if (n == 1) "$stem-edited.jpg" else "$stem-edited-$n.jpg"
         val path = if (a.folder.isEmpty()) name else "${a.folder}/$name"
-        if (Api.upload(a.libraryId, path, bytes.toRequestBody("image/jpeg".toMediaType()), mtime)) { tmp.delete(); return@withContext name }
+        val uploaded = Api.upload(a.libraryId, path, bytes.size.toLong(), mtime) { from, len -> bytes.toRequestBody("image/jpeg".toMediaType(), from.toInt(), len.toInt()) }
+        if (uploaded) { tmp.delete(); return@withContext name }
         if (++n > 50) throw ApiException("找不到可用的檔名")
     }
     @Suppress("UNREACHABLE_CODE")

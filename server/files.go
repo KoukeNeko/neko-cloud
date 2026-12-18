@@ -339,6 +339,11 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) error {
 	if rel == "." {
 		return errBad("路徑必須是檔案")
 	}
+	body, want, done, err := s.uploadBody(r)
+	if err != nil {
+		return err
+	}
+	defer done()
 	overwrite, keepBoth := q.Get("overwrite") == "1", q.Get("rename") == "1"
 	if !overwrite && !keepBoth {
 		if _, err := root.Lstat(rel); err == nil {
@@ -362,11 +367,11 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	defer root.Remove(tmp)
-	n, err := io.Copy(f, r.Body)
+	n, err := io.Copy(f, body)
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
-	if err == nil && r.ContentLength >= 0 && n != r.ContentLength {
+	if err == nil && want >= 0 && n != want {
 		err = errBad("上傳中斷，檔案不完整")
 	}
 	if err != nil {

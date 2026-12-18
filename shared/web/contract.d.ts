@@ -14,6 +14,7 @@ export declare const NekoRules: Readonly<{
   maxTimelineLimit: number;
   maxBackupCheckBatch: number;
   maxShareAssets: number;
+  uploadChunkBytes: number;
   albumNameMaxLen: number;
   personNameMaxLen: number;
   aspectRatioMin: number;
@@ -52,6 +53,7 @@ export declare const ApiPaths: Readonly<{
   filePreview: string;
   fileArchive: string;
   fileUpload: string;
+  uploadPart: (id: string) => string;
   fileMkdir: string;
   fileMove: string;
   fileDelete: string;

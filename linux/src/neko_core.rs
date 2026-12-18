@@ -26,6 +26,7 @@ pub mod rules {
     pub const MAX_TIMELINE_LIMIT: usize = 500;
     pub const MAX_BACKUP_CHECK_BATCH: usize = 5000;
     pub const MAX_SHARE_ASSETS: usize = 5000;
+    pub const UPLOAD_CHUNK_BYTES: u64 = 67108864;
     pub const ALBUM_NAME_MAX_LEN: usize = 200;
     pub const PERSON_NAME_MAX_LEN: usize = 100;
     pub const ASPECT_RATIO_MIN: f64 = 0.4;
@@ -65,6 +66,7 @@ pub mod paths {
     pub const FILE_PREVIEW: &str = "/files/preview";
     pub const FILE_ARCHIVE: &str = "/files/archive";
     pub const FILE_UPLOAD: &str = "/files/upload";
+    pub fn upload_part(id: &str) -> String { format!("/uploads/{id}") }
     pub const FILE_MKDIR: &str = "/files/mkdir";
     pub const FILE_MOVE: &str = "/files/move";
     pub const FILE_DELETE: &str = "/files";

@@ -306,6 +306,11 @@ func (s *Server) backupUpload(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	defer root.Close()
+	body, size, done, err := s.uploadBody(r)
+	if err != nil {
+		return err
+	}
+	defer done()
 
 	b := make([]byte, 6)
 	rand.Read(b)
@@ -316,11 +321,11 @@ func (s *Server) backupUpload(w http.ResponseWriter, r *http.Request) error {
 	}
 	defer root.Remove(tmp)
 	hash := sha256.New()
-	n, err := io.Copy(io.MultiWriter(f, hash), r.Body)
+	n, err := io.Copy(io.MultiWriter(f, hash), body)
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
-	if err == nil && r.ContentLength >= 0 && n != r.ContentLength {
+	if err == nil && size >= 0 && n != size {
 		err = errBad("上傳中斷，檔案不完整")
 	}
 	if err != nil {

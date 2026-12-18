@@ -499,6 +499,8 @@ mod blurred_imp {
         // GSK redoes a blur node on every frame it draws, even one that only moved; at 2x a
         // pane of blurred lyric lines took 30 ms a frame. So the blur is drawn once into a
         // texture, here, which runs only when the child changes; moving it reuses the texture.
+        // A sharp line goes through a texture too: the lines' CSS scale transition would
+        // otherwise draw its text at a new size each frame, and GTK loads a font for each.
         fn snapshot(&self, s: &gtk::Snapshot) {
             let o = self.obj();
             let Some(child) = o.first_child() else { return };
@@ -507,18 +509,23 @@ mod blurred_imp {
             let renderer = native.as_ref().and_then(|n| n.renderer());
             // Sharp while pointed at: the lyric lines' :hover colour redraws them, and this with them.
             let hovered = o.state_flags().contains(gtk::StateFlags::PRELIGHT);
-            let (Some(renderer), true) = (renderer, r > 0.0 && !hovered) else {
+            let (Some(renderer), true) = (renderer, !hovered) else {
                 return o.snapshot_child(&child, s);
             };
             let scale = native.and_then(|n| n.surface()).map_or(1.0, |s| s.scale()) as f32;
             // `r` is CSS blur()'s, a standard deviation; GSK takes twice that. It fades out by 3σ.
-            let m = 3.0 * r as f32;
+            // A sharp line keeps room for the sung line's 10px glow (style.css).
+            let m = (3.0 * r as f32).max(12.0);
             let (w, h) = (o.width() as f32 + 2.0 * m, o.height() as f32 + 2.0 * m);
             let sub = gtk::Snapshot::new();
             sub.scale(scale, scale);
-            sub.push_blur(2.0 * r);
+            if r > 0.0 {
+                sub.push_blur(2.0 * r);
+            }
             o.snapshot_child(&child, &sub);
-            sub.pop();
+            if r > 0.0 {
+                sub.pop();
+            }
             let Some(node) = sub.to_node() else { return };
             let area = graphene::Rect::new(-m * scale, -m * scale, w * scale, h * scale);
             let texture = renderer.render_texture(node, Some(&area));

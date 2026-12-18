@@ -1385,6 +1385,7 @@ impl LyricView {
             }
             if e >= 1.0 {
                 self.leaving.set(None);
+                self.blur(&rows, self.focal.get().unwrap_or(0));
             }
         }
         let gliding = self.glide(now, rows.len());
@@ -1431,7 +1432,10 @@ impl LyricView {
     }
 
     /// Blurs the lines by their distance from row `at`; none while the reader scrolls by hand.
+    /// The line just sung stays sharp while its words settle: blurred, each frame of their
+    /// fall would draw its blur again.
     fn blur(&self, rows: &[Row], at: usize) {
+        let leaving = self.leaving.get().map(|(i, _)| i);
         let radii = if self.big {
             [0.0, 1.3, 2.6, 3.9, 4.2]
         } else {
@@ -1440,7 +1444,7 @@ impl LyricView {
         let browsing = self.browse_until.get().is_some();
         for (i, r) in rows.iter().enumerate() {
             if let Some(w) = r.widget.downcast_ref::<ui::Blurred>() {
-                w.set_radius(if browsing {
+                w.set_radius(if browsing || leaving == Some(i) {
                     0.0
                 } else {
                     radii[i.abs_diff(at).min(4)]
@@ -1505,23 +1509,31 @@ impl LyricView {
             !done
         });
         self.base.set(base);
-        self.scroll.vadjustment().set_value(
+        // On whole device pixels, so the lines' textures are drawn crisp as they move.
+        let scale = self
+            .holder
+            .native()
+            .and_then(|n| n.surface())
+            .map_or(1.0, |s| s.scale());
+        let snap = |v: f64| (v * scale).round() / scale;
+        self.scroll.vadjustment().set_value(snap(
             base + waves
                 .iter()
                 .map(|w| w.delta * spring(now - w.start))
                 .sum::<f64>(),
-        );
+        ));
         // Each row is drawn where the scroll was when it set off, its delay ago.
         self.holder.set_offsets(
             (0..n)
                 .map(|i| {
-                    waves
+                    let off: f64 = waves
                         .iter()
                         .map(|w| {
                             let d = w.delays.get(i).copied().unwrap_or(0.0);
                             w.delta * (spring(now - w.start) - spring(now - w.start - d))
                         })
-                        .sum::<f64>() as f32
+                        .sum();
+                    snap(off) as f32
                 })
                 .collect(),
         );

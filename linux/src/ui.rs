@@ -35,7 +35,7 @@ thread_local! {
 }
 
 /// Decodes an image scaled down to fit `max` pixels, off the main thread.
-fn decode(bytes: Vec<u8>, max: i32) -> Option<gdk::Texture> {
+pub fn decode(bytes: Vec<u8>, max: i32) -> Option<gdk::Texture> {
     let stream = gio::MemoryInputStream::from_bytes(&glib::Bytes::from_owned(bytes));
     let pb =
         gdk_pixbuf::Pixbuf::from_stream_at_scale(&stream, max, max, true, gio::Cancellable::NONE)

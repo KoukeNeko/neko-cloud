@@ -91,9 +91,20 @@
 .verify-code { font-size: 34px; font-weight: 800; letter-spacing: 0.18em; font-family: monospace; margin: 6px 0; }
 
 /* ---- photos ---- */
-.photo-grid { background: none; padding: 6px; }
-.photo-grid > child { padding: 2px; }
-.art.thumb { border-radius: 4px; }
+/* iCloud Photos: square tiles edge to edge with hairline gaps, no rounding. */
+.photo-days { background: none; }
+.photo-days > row { padding: 0; background: none; }
+.photo-day-title { font-weight: 700; font-size: 15px; margin: 18px 12px 8px; }
+.photo-day-sticky { background: color-mix(in srgb, var(--window-bg-color) 92%, transparent); }
+.photo-grid { background: none; padding: 0; }
+.photo-grid > flowboxchild { padding: 0; }
+.photo-grid > flowboxchild:focus-visible { outline: 2px solid var(--accent-color); outline-offset: -2px; }
+.art.photo-tile { border-radius: 0; }
+.photo-tile .tile-badge { color: white; margin: 5px 6px; font-size: 11px; font-weight: 600;
+  -gtk-icon-size: 12px; text-shadow: 0 0 3px rgba(0,0,0,0.6); -gtk-icon-shadow: 0 0 3px rgba(0,0,0,0.6); }
+.photo-viewer { background: black; }
+.photo-viewer .viewer-step { margin: 0 16px; min-width: 40px; min-height: 40px; }
+.photo-viewer .viewer-play { min-width: 64px; min-height: 64px; -gtk-icon-size: 28px; }
 
 /* ---- covers ---- */
 .art { background: color-mix(in srgb, currentColor 8%, transparent); }

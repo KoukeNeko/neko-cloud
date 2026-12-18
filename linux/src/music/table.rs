@@ -170,6 +170,25 @@ pub fn table(m: &M, tracks: Vec<Track>, o: Opts) -> (gtk::Box, gtk::ListView) {
         let _ = &m2;
     });
 
+    // The selection follows the song when playback moves on (next, auto-advance), so the
+    // highlighted row never stays on one that stopped playing. Only a song change moves it,
+    // so a row picked while the same song plays keeps its highlight.
+    let (rows2, last) = (rows.clone(), RefCell::new(None::<String>));
+    player().changed.watch(&selection, move |sel| {
+        let id = player().st.borrow().current().map(|t| t.id.clone());
+        if *last.borrow() == id {
+            return;
+        }
+        let pos = id
+            .as_ref()
+            .and_then(|id| rows2.borrow().iter().position(|t| &t.id == id));
+        last.replace(id);
+        match pos {
+            Some(p) => sel.set_selected(p as u32),
+            None => sel.set_selected(gtk::INVALID_LIST_POSITION),
+        }
+    });
+
     let head = header(&o, &cols, &store, &rows, &tracks);
     (head, list)
 }

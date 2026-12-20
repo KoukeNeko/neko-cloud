@@ -609,8 +609,10 @@ fn setup_row(
     });
     let cell2 = cell.clone();
     heart.connect_clicked(move |_| {
-        if let Some((c, _)) = cell2.borrow().as_ref() {
-            player().toggle_fav(&c.track.id);
+        // Toggling synchronously refreshes this cell and needs a mutable borrow.
+        let id = cell2.borrow().as_ref().map(|(c, _)| c.track.id.clone());
+        if let Some(id) = id {
+            player().toggle_fav(&id);
         }
     });
 
